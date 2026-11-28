@@ -182,6 +182,7 @@ export interface RenderJob {
   duration_seconds?: number | null
   music_track_classes?: string[]
   music_track?: string
+  cover_strength?: number | null
   pitch_shift?: number
   auto_shift?: boolean
 }

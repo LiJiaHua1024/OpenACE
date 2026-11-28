@@ -74,6 +74,7 @@ export default function RenderPanel(props: Props) {
   const [selectedBgmTracks, setSelectedBgmTracks] = useState<string[]>(DEFAULT_BGM_TRACKS)
   const [instrumentLayerTrack, setInstrumentLayerTrack] = useState('drums')
   const [extractTrack, setExtractTrack] = useState('vocals')
+  const [coverStrength, setCoverStrength] = useState('1.0')
   const autoRenderAttempts = useRef<Record<string, string>>({})
   const referenceInput = useRef<HTMLInputElement | null>(null)
   const lyricListRef = useRef<HTMLDivElement | null>(null)
@@ -623,6 +624,15 @@ export default function RenderPanel(props: Props) {
           title="Extract one isolated ACE-Step stem from the selected source segment; output is a separate audio lane, not a dry/wet Demucs pair"
           onClick={() => run('extract-stem', () => api.extractStem(props.project.id, effectiveSourceAudio, extractTrack, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
         >Extract stem</button>
+        <div className="repaint-grid cover-grid">
+          <label>Cover strength<input className="cover-strength-input" type="number" min="0" max="1" step="0.05" value={coverStrength} onChange={event => setCoverStrength(event.target.value)} /></label>
+        </div>
+        <button
+          disabled={!effectiveSourceAudio || !caption.trim() || (usesSelectedVocalRender && staleRender) || busy === 'cover'}
+          className="wide-action secondary cover-button"
+          title="Generate a full-length ACE-Step cover from the selected source segment; output is a separate full cover lane, not SVC voice conversion or repaint"
+          onClick={() => run('cover', () => api.coverGenerate(props.project.id, effectiveSourceAudio, caption, Math.max(0, Math.min(1, Number(coverStrength) || 0)), usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
+        >Generate cover</button>
         <div className="repaint-grid instrumental-grid">
           <label>Instrumental seconds<input className="instrumental-duration-input" type="number" min="1" max="180" step="1" value={instrumentalDuration} onChange={event => setInstrumentalDuration(event.target.value)} /></label>
         </div>
@@ -709,6 +719,7 @@ export default function RenderPanel(props: Props) {
             {job.mode === 'vocal2bgm' && !!job.music_track_classes?.length && <div className="job-message bgm-job-tracks">tracks: {job.music_track_classes.join(', ')}</div>}
             {job.mode === 'instrument_layer' && !!job.music_track && <div className="job-message bgm-job-tracks">layer: {job.music_track.replace('_', ' ')}</div>}
             {job.mode === 'extract_stem' && !!job.music_track && <div className="job-message bgm-job-tracks">stem: {job.music_track.replace('_', ' ')}</div>}
+            {job.mode === 'cover' && <div className="job-message bgm-job-tracks">cover strength: {(job.cover_strength ?? 1).toFixed(2)}</div>}
             {job.mode === 'svs_score' && !!job.acoustic_metrics && <div className="job-message acoustic-metrics">acoustics: onset {job.acoustic_metrics.onset?.median_abs_error_ms ?? '—'}ms med / {job.acoustic_metrics.onset?.max_abs_error_ms ?? '—'}ms max ({job.acoustic_metrics.onset?.measured_count ?? 0}/{job.acoustic_metrics.onset ? (job.acoustic_metrics.onset.measured_count || 0) + (job.acoustic_metrics.onset.unmeasured_count || 0) : 0}); pitch {job.acoustic_metrics.pitch?.median_abs_error_cents ?? '—'}¢ med / {job.acoustic_metrics.pitch?.p95_abs_error_cents ?? '—'}¢ p95</div>}
             <div className="job-timing">{jobTiming(job)}</div>
             {(job.status === 'queued' || job.status === 'running') && <button className="job-cancel danger" onClick={() => void cancelRenderJob(job)}>{job.status === 'queued' ? 'Cancel queued job' : 'Cancel running job'}</button>}

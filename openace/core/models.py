@@ -35,6 +35,7 @@ class RenderMode(str, Enum):
     TEXT2MUSIC = "text2music"
     INSTRUMENT_LAYER = "instrument_layer"
     EXTRACT_STEM = "extract_stem"
+    COVER = "cover"
 
 
 class Phoneme(BaseModel):
@@ -430,6 +431,7 @@ class RenderJob(BaseModel):
     duration_seconds: Optional[float] = None
     music_track_classes: List[str] = Field(default_factory=list)
     music_track: str = ""
+    cover_strength: Optional[float] = None
     pitch_shift: int = 0
     auto_shift: bool = False
 

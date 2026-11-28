@@ -244,6 +244,14 @@ async def extract_stem(project_id: str, music_track: str, source_audio: str = ""
     return dumps(result.model_dump(mode="json"))
 
 
+async def cover_generate(project_id: str, source_audio: str = "", caption: str = "faithful musical cover", cover_strength: float = 1.0, track_id: str = "", clip_id: str = "") -> str:
+    """Generate a full-length ACE-Step cover from project or uploaded source audio."""
+    job = render_service.create_job(project_id, RenderMode.COVER, track_id or None, source_audio=source_audio or None, caption=caption, clip_id=clip_id or None, cover_strength=cover_strength)
+    result = await render_service.run_music_generation(job.id, source_audio, caption)
+    notify_web(store.get(project_id))
+    return dumps(result.model_dump(mode="json"))
+
+
 async def text2music(project_id: str, caption: str, duration_seconds: float, arrangement_start_ticks: int = 0) -> str:
     """Generate a new instrumental accompaniment clip with the real ACE-Step text2music task and place it in the arrangement."""
     job = render_service.create_job(project_id, RenderMode.TEXT2MUSIC, caption=caption, duration_seconds=duration_seconds, arrangement_start_ticks=arrangement_start_ticks)
@@ -519,6 +527,7 @@ def build_mcp_server():
     mcp.tool()(vocal2bgm)
     mcp.tool()(instrument_layer)
     mcp.tool()(extract_stem)
+    mcp.tool()(cover_generate)
     mcp.tool()(text2music)
     mcp.tool()(repaint)
     mcp.tool()(svc_convert)

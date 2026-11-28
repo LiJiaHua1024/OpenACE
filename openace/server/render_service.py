@@ -274,6 +274,8 @@ class RenderService:
             return bool(job.source_audio and job.reference_voice)
         if job.mode == RenderMode.SEPARATE:
             return bool(job.source_audio)
+        if job.mode == RenderMode.COVER:
+            return bool(job.source_audio) and bool(job.caption.strip()) and job.cover_strength is not None
         if job.mode == RenderMode.TEXT2MUSIC:
             return bool(job.caption.strip()) and job.duration_seconds is not None and job.arrangement_start_ticks is not None
         if job.mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
@@ -310,7 +312,7 @@ class RenderService:
     def recovery_coro(self, job: RenderJob):
         if job.mode == RenderMode.SVS_SCORE:
             return self.run_vocal_render(job.id)
-        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
+        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER}:
             return self.run_music_generation(
                 job.id,
                 job.source_audio,
@@ -460,6 +462,7 @@ class RenderService:
         arrangement_start_ticks: Optional[int] = None,
         music_track_classes: Optional[List[str]] = None,
         music_track: Optional[str] = None,
+        cover_strength: Optional[float] = None,
     ) -> RenderJob:
         source_start_s = None
         source_end_s = None
@@ -472,6 +475,15 @@ class RenderService:
             raise ValueError("SVC pitch_shift must be between -24 and +24 semitones")
         if auto_shift and pitch_shift != 0:
             raise ValueError("choose either automatic SVC key matching or a nonzero manual pitch shift, not both")
+        if cover_strength is not None and mode != RenderMode.COVER:
+            raise ValueError("cover_strength applies only to ACE-Step cover jobs")
+        normalized_cover_strength = None
+        if mode == RenderMode.COVER:
+            if not caption.strip():
+                raise ValueError("ACE-Step cover requires a non-empty target-style caption")
+            normalized_cover_strength = 1.0 if cover_strength is None else float(cover_strength)
+            if not 0.0 <= normalized_cover_strength <= 1.0:
+                raise ValueError("ACE-Step cover strength must be between 0.0 and 1.0")
         normalized_music_tracks: List[str] = []
         if music_track_classes is not None and mode != RenderMode.VOCAL2BGM:
             raise ValueError("music_track_classes apply only to Vocal2BGM complete jobs")
@@ -498,7 +510,7 @@ class RenderService:
                 clip_id,
             )
             normalized_music_tracks = normalize_complete_track_classes(music_track_classes)
-        elif mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
+        elif mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER}:
             project = self.store.get(project_id)
             source_audio, arrangement_start_ticks, source_start_s, source_end_s, clip_id = resolve_vocal2bgm_source(
                 project,
@@ -506,7 +518,7 @@ class RenderService:
                 track_id,
                 clip_id,
             )
-            normalized_music_track = normalize_instrument_track_name(music_track) if mode == RenderMode.INSTRUMENT_LAYER else normalize_extract_track_name(music_track)
+            normalized_music_track = normalize_instrument_track_name(music_track) if mode == RenderMode.INSTRUMENT_LAYER else (normalize_extract_track_name(music_track) if mode == RenderMode.EXTRACT_STEM else "")
         elif mode == RenderMode.SVC:
             project = self.store.get(project_id)
             source_audio, arrangement_start_ticks, source_start_s, source_end_s, clip_id = resolve_svc_source(
@@ -546,6 +558,7 @@ class RenderService:
             duration_seconds=float(duration_seconds) if mode == RenderMode.TEXT2MUSIC and duration_seconds is not None else None,
             music_track_classes=normalized_music_tracks,
             music_track=normalized_music_track,
+            cover_strength=normalized_cover_strength,
             pitch_shift=pitch_shift if mode == RenderMode.SVC else 0,
             auto_shift=bool(auto_shift) if mode == RenderMode.SVC else False,
         )
@@ -787,7 +800,9 @@ class RenderService:
                     job.source_start_s,
                     job.source_end_s,
                 )
-                if job.mode == RenderMode.INSTRUMENT_LAYER:
+                if job.mode == RenderMode.COVER:
+                    await asyncio.to_thread(self.music_engine.cover_generate, engine_source, wav, caption, float(job.cover_strength if job.cover_strength is not None else 1.0), cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                elif job.mode == RenderMode.INSTRUMENT_LAYER:
                     await asyncio.to_thread(self.music_engine.instrument_layer, engine_source, wav, job.music_track, caption, source_duration_s, project.bpm, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 elif job.mode == RenderMode.EXTRACT_STEM:
                     await asyncio.to_thread(self.music_engine.extract_stem, engine_source, wav, job.music_track, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
@@ -820,6 +835,10 @@ class RenderService:
                 layer_name = job.music_track.replace("_", " ").title()
                 accompaniment = completion_project.add_track(
                     Track(name=f"ACE-Step {layer_name}", type=TrackType.ACCOMPANIMENT, color="#3a9bdc", created_by_job_id=job.id)
+                )
+            elif job.mode == RenderMode.COVER:
+                accompaniment = completion_project.add_track(
+                    Track(name="ACE-Step Cover", type=TrackType.AUDIO, color="#e0699f", created_by_job_id=job.id)
                 )
             elif job.mode == RenderMode.EXTRACT_STEM:
                 stem_name = job.music_track.replace("_", " ").title()
@@ -857,12 +876,22 @@ class RenderService:
                     if source_clip is not None:
                         arrangement_start_ticks = source_clip.start_ticks
                 if existing_generated_clip is None:
+                    if job.mode == RenderMode.TEXT2MUSIC:
+                        clip_label = "Generated instrumental"
+                    elif job.mode == RenderMode.INSTRUMENT_LAYER:
+                        clip_label = job.music_track.replace("_", " ").title() + " layer"
+                    elif job.mode == RenderMode.EXTRACT_STEM:
+                        clip_label = job.music_track.replace("_", " ").title() + " stem"
+                    elif job.mode == RenderMode.COVER:
+                        clip_label = "ACE-Step cover"
+                    else:
+                        clip_label = "Vocal2BGM"
                     accompaniment.clips.append(
                         AudioClip(
                             path=str(wav),
                             start_ticks=arrangement_start_ticks,
                             duration_ticks=duration_ticks,
-                            label=("Generated instrumental" if job.mode == RenderMode.TEXT2MUSIC else (job.music_track.replace("_", " ").title() + " layer" if job.mode == RenderMode.INSTRUMENT_LAYER else (job.music_track.replace("_", " ").title() + " stem" if job.mode == RenderMode.EXTRACT_STEM else "Vocal2BGM"))),
+                            label=clip_label,
                             created_by_job_id=job.id,
                         )
                     )

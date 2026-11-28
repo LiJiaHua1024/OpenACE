@@ -345,6 +345,46 @@ def test_extract_stem_generates_isolated_aligned_track(tmp_path, monkeypatch):
         service.create_job(project.id, RenderMode.EXTRACT_STEM, source_audio=str(source), music_track="kazoo")
 
 
+def test_acestep_cover_contract():
+    source = Path("openace/engines/acestep.py").read_text()
+    cover_fn = source.split("def cover_generate", 1)[1].split("def repaint", 1)[0]
+    assert '"task_type": "cover"' in cover_fn
+    assert '"audio_cover_strength": round(strength, 3)' in cover_fn
+    assert '"src_audio": str(source_audio)' in cover_fn
+
+
+def test_cover_generates_full_length_aligned_lane(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    sr = 24000
+    t = np.arange(sr * 2) / sr
+    source = tmp_path / "song.wav"
+    sf.write(source, 0.1 * np.sin(2 * np.pi * 220 * t), sr)
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("cover")
+    store.save(project)
+    service = RenderService(store, tmp_path / "renders")
+    job = service.create_job(project.id, RenderMode.COVER, source_audio=str(source), caption="dark cinematic synthwave cover", cover_strength=0.35)
+    assert job.cover_strength == 0.35
+    result = asyncio.run(service.run_music_generation(job.id, str(source), job.caption))
+    assert result.status == "completed"
+    updated = store.get(project.id)
+    lanes = [track for track in updated.tracks if track.name == "ACE-Step Cover"]
+    assert len(lanes) == 1
+    assert lanes[0].type == TrackType.AUDIO
+    assert len(lanes[0].clips) == 1
+    clip = lanes[0].clips[0]
+    assert clip.label == "ACE-Step cover"
+    assert clip.start_ticks == 0
+    assert clip.duration_ticks == updated.seconds_to_ticks(2.0)
+    audio, out_sr = read_audio(Path(clip.path))
+    assert out_sr == sr
+    assert float(np.max(np.abs(audio))) > 0.01
+    with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+        service.create_job(project.id, RenderMode.COVER, source_audio=str(source), caption="x", cover_strength=1.2)
+    with pytest.raises(ValueError, match="non-empty target-style caption"):
+        service.create_job(project.id, RenderMode.COVER, source_audio=str(source), caption=" ")
+
+
 def test_svc_conversion_is_added_to_arrangement_with_provenance(monkeypatch, tmp_path):
     import soundfile as sf
 

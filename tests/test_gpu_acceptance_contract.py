@@ -133,6 +133,14 @@ def test_gpu_acceptance_exercises_production_extract_adapter():
     assert '"acestep_extract": extract_out' in source
 
 
+def test_gpu_acceptance_exercises_production_cover_adapter():
+    source = Path("scripts/verify_local_gpu.py").read_text()
+    assert "ACEStepEngine.cover_generate" in source
+    assert '"task_type": "cover"' in source
+    assert '"cover_strength": 0.4' in source
+    assert '"acestep_cover": cover_out' in source
+
+
 def test_gpu_acceptance_exercises_production_text2music_adapter():
     source = Path("scripts/verify_local_gpu.py").read_text()
     assert "ACEStepEngine(device=\"auto\").text_to_music" in source

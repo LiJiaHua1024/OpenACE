@@ -139,6 +139,7 @@ class RenderRequest(BaseModel):
     arrangement_start_ticks: Optional[int] = None
     music_track_classes: Optional[List[str]] = None
     music_track: Optional[str] = None
+    cover_strength: Optional[float] = None
 
 
 def get_project(project_id: str) -> Project:
@@ -552,6 +553,17 @@ async def render_extract_stem(project_id: str, request: RenderRequest):
     get_project(project_id)
     try:
         job = render_service.create_job(project_id, RenderMode.EXTRACT_STEM, request.track_id, source_audio=request.source_audio, caption=request.caption, clip_id=request.clip_id, music_track=request.music_track)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/cover")
+async def render_cover(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    try:
+        job = render_service.create_job(project_id, RenderMode.COVER, request.track_id, source_audio=request.source_audio, caption=request.caption, clip_id=request.clip_id, cover_strength=request.cover_strength)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)

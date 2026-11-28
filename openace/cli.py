@@ -278,6 +278,14 @@ def cmd_extract_stem(args) -> None:
     emit(result.model_dump(mode="json"))
 
 
+def cmd_cover(args) -> None:
+    store, service = services()
+    job = service.create_job(args.project, RenderMode.COVER, args.track, source_audio=args.source_audio, caption=args.caption, clip_id=args.clip_id, cover_strength=args.cover_strength)
+    result = asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
 def cmd_text2music(args) -> None:
     store, service = services()
     job = service.create_job(args.project, RenderMode.TEXT2MUSIC, caption=args.caption, duration_seconds=args.duration, arrangement_start_ticks=args.start_ticks)
@@ -651,6 +659,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--source-audio", default=None)
     p.add_argument("--music-track", required=True, help="ACE-Step extraction stem, including vocals/backing_vocals or an instrument family")
     p.set_defaults(func=cmd_extract_stem)
+
+    p = sub.add_parser("cover")
+    p.add_argument("project")
+    p.add_argument("--track", default=None, help="rendered vocal track to use as project-aware input")
+    p.add_argument("--clip-id", default=None, help="arrangement clip whose visible segment is the input")
+    p.add_argument("--source-audio", default=None)
+    p.add_argument("--caption", required=True, help="target cover style")
+    p.add_argument("--cover-strength", type=float, default=1.0, help="source influence strength 0.0-1.0")
+    p.set_defaults(func=cmd_cover)
 
     p = sub.add_parser("text2music")
     p.add_argument("project")

@@ -28,5 +28,8 @@ class MusicEngine(Protocol):
     def extract_stem(self, source_audio: Path, output_path: Path, track_name: str, cancellation=None, progress=None) -> Path:
         raise NotImplementedError
 
+    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, cancellation=None, progress=None) -> Path:
+        raise NotImplementedError
+
     def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str) -> Path:
         ...

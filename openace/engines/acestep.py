@@ -218,6 +218,28 @@ class ACEStepEngine:
             progress,
         )
 
+
+    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+        if not source_audio.exists():
+            raise FileNotFoundError(source_audio)
+        strength = float(cover_strength)
+        if not 0.0 <= strength <= 1.0:
+            raise ValueError("ACE-Step cover strength must be between 0.0 and 1.0")
+        return self._run_generation(
+            {
+                # Cover returns a full-length transformed performance/song, not an
+                # isolated stem and not a voice conversion. Duration is locked upstream.
+                "task_type": "cover",
+                "src_audio": str(source_audio),
+                "caption": caption or "faithful musical cover preserving the source structure",
+                "audio_cover_strength": round(strength, 3),
+                "lyrics": "",
+            },
+            output_path,
+            cancellation,
+            progress,
+        )
+
     def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
         if not source_audio.exists():
             raise FileNotFoundError(source_audio)
