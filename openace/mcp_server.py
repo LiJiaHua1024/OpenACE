@@ -446,7 +446,7 @@ def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, p
 
 
 def warp_clip(project_id: str, track_id: str, clip_id: str, enabled: bool | None = None, markers: Optional[list[dict]] = None, reset: bool = False, sync_project: bool = False, mode: Optional[str] = None) -> str:
-    """Edit fixed-boundary non-destructive warp markers, toggle warp, or reset markers; playback/export use the truthfully rendered proxy."""
+    """Edit non-destructive warp markers, toggle warp, or reset markers; playback/export use the truthfully rendered proxy, and the end marker may change output duration."""
     project = store.get(project_id)
     track = project.track(track_id)
     clip = next((item for item in track.clips if item.id == clip_id), None)

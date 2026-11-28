@@ -92,17 +92,26 @@ def _rubberband(segment: np.ndarray, sample_rate: int, *, tempo: float = 1.0, pi
 
 
 def _warp_visible_seconds(project: Project, clip: AudioClip) -> float:
+    """Return the current warped output span in seconds."""
     return project.tick_duration_seconds(clip.start_ticks, _clip_duration(project, clip))
 
 
-def default_warp_markers(visible_seconds: float) -> list[WarpMarker]:
+def _warp_input_seconds(project: Project, clip: AudioClip) -> float:
+    """Return the unwarped source span consumed by the warp mapping."""
+    snapshot = clip.warp_source or {} if clip.warp_active else {}
+    duration_ticks = int(snapshot.get("duration_ticks") or _clip_duration(project, clip))
+    return project.tick_duration_seconds(clip.start_ticks, duration_ticks)
+
+
+def default_warp_markers(input_seconds: float, target_seconds: Optional[float] = None) -> list[WarpMarker]:
+    output_seconds = input_seconds if target_seconds is None else target_seconds
     return [
         WarpMarker(source_seconds=0.0, target_seconds=0.0),
-        WarpMarker(source_seconds=round(float(visible_seconds), 6), target_seconds=round(float(visible_seconds), 6)),
+        WarpMarker(source_seconds=round(float(input_seconds), 6), target_seconds=round(float(output_seconds), 6)),
     ]
 
 
-def _validate_warp_markers(markers: list[WarpMarker], visible_seconds: float) -> list[WarpMarker]:
+def _validate_warp_markers(markers: list[WarpMarker], input_seconds: float) -> list[WarpMarker]:
     if len(markers) < 2:
         raise ValueError("warp requires start and end markers")
     ordered = sorted(markers, key=lambda item: item.source_seconds)
@@ -110,8 +119,10 @@ def _validate_warp_markers(markers: list[WarpMarker], visible_seconds: float) ->
     tolerance = 0.0005
     if abs(first.source_seconds) > tolerance or abs(first.target_seconds) > tolerance:
         raise ValueError("the first warp marker must pin source 0s to target 0s")
-    if abs(last.source_seconds - visible_seconds) > tolerance or abs(last.target_seconds - visible_seconds) > tolerance:
-        raise ValueError("the last warp marker must pin the clip end to the fixed visible clip end")
+    if abs(last.source_seconds - input_seconds) > tolerance:
+        raise ValueError("the last warp marker must consume the complete unwarped visible source segment")
+    if last.target_seconds < 0.02:
+        raise ValueError("the warped clip end must be at least 20ms after the clip start")
     for left, right in zip(ordered, ordered[1:]):
         if right.source_seconds - left.source_seconds < 0.02 or right.target_seconds - left.target_seconds < 0.02:
             raise ValueError("warp markers cannot cross or create segments shorter than 20ms")
@@ -186,16 +197,19 @@ def _render_piecewise_warp(segment: np.ndarray, sample_rate: int, markers: list[
 
 
 def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[WarpMarker], uploads_dir: Path) -> tuple[AudioClip, Path]:
-    """Render a non-destructive fixed-boundary warp proxy from editable markers.
+    """Render a non-destructive piecewise warp proxy from editable markers.
 
-    The original unwarped media/reference is snapshotted and retained. Playback/export
-    use the rendered proxy, so no unwarped-but-marked metadata is faked; disabling warp
-    restores the original reference while markers remain available.
+    Marker source positions are relative to the unwarped input span; target positions
+    are relative to the clip start on the rendered output timeline. The end marker may
+    therefore change the clip boundary truthfully. The original unwarped reference is
+    snapshotted and retained; playback/export use the rendered proxy, so no
+    unwarped-but-marked metadata is faked.
     """
     if clip.warp_mode not in {"crisp", "mixed", "smooth"}:
         raise ValueError("warp mode must be crisp, mixed, or smooth")
-    segment, sample_rate, source_offset, visible_seconds, snapshot = _unwarped_input(project, clip)
-    ordered = _validate_warp_markers(markers, visible_seconds)
+    segment, sample_rate, source_offset, input_seconds, snapshot = _unwarped_input(project, clip)
+    ordered = _validate_warp_markers(markers, input_seconds)
+    output_seconds = ordered[-1].target_seconds
     if not np.max(np.abs(segment)) > 1e-7:
         raise ValueError("cannot warp a silent or empty visible clip segment")
     output_audio = _render_piecewise_warp(segment, sample_rate, ordered, clip.warp_mode)
@@ -209,21 +223,21 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
         "operation": "warp",
         "source_path": str(_resolve(str(snapshot["path"]))),
         "source_offset_seconds": round(source_offset, 6),
-        "visible_seconds": round(visible_seconds, 6),
+        "visible_seconds": round(input_seconds, 6),
         "markers": [item.model_dump(mode="json") for item in ordered],
-        "mode": "fixed-boundary-piecewise-rubberband",
+        "mode": "piecewise-rubberband",
         "transients": clip.warp_mode,
     })
     clip.processing_history = history
     clip.path = str(output)
     clip.offset_ticks = 0
-    clip.duration_ticks = int(snapshot.get("duration_ticks") or _clip_duration(project, clip))
+    clip.duration_ticks = project.seconds_to_ticks_from(clip.start_ticks, output_seconds)
     clip.warp_markers = ordered
     clip.warp_active = True
 
     original_words = [TimedLyric.model_validate(item) for item in snapshot.get("transcribed_lyrics", [])]
     mapped_words: list[TimedLyric] = []
-    end_limit = source_offset + visible_seconds
+    end_limit = source_offset + input_seconds
     for word in original_words:
         if word.end < source_offset or word.start > end_limit:
             continue
@@ -256,8 +270,9 @@ def _unwarped_timing_reference(project: Project, clip: AudioClip) -> tuple[dict,
 
 
 def project_sync_warp_markers(project: Project, clip: AudioClip) -> list[WarpMarker]:
-    """Build fixed-boundary markers aligning analyzed downbeats to project bar lines."""
-    snapshot, source_offset, visible_seconds = _unwarped_timing_reference(project, clip)
+    """Build markers aligning analyzed downbeats to project bar lines."""
+    snapshot, source_offset, input_seconds = _unwarped_timing_reference(project, clip)
+    output_seconds = _warp_visible_seconds(project, clip)
     downbeats = list(snapshot.get("downbeat_times") or [])
     if not downbeats:
         raise ValueError("sync to project requires analyzed downbeats; run Analyze BPM first")
@@ -269,22 +284,22 @@ def project_sync_warp_markers(project: Project, clip: AudioClip) -> list[WarpMar
     edge = 0.021
     for downbeat in sorted(float(item) for item in downbeats):
         source_relative = downbeat - source_offset
-        if source_relative <= edge or source_relative >= visible_seconds - edge:
+        if source_relative <= edge or source_relative >= input_seconds - edge:
             continue
         nominal_seconds = clip_start_seconds + source_relative
         nominal_ticks = project.seconds_to_ticks_float(nominal_seconds)
         nearest_bar_tick = max(0, int(round(nominal_ticks / bar_ticks)) * bar_ticks)
         target_relative = project.ticks_to_seconds(nearest_bar_tick) - clip_start_seconds
-        if target_relative <= edge or target_relative >= visible_seconds - edge:
+        if target_relative <= edge or target_relative >= output_seconds - edge:
             continue
         if interior and (source_relative - interior[-1].source_seconds < 0.02 or target_relative - interior[-1].target_seconds < 0.02):
             continue
         interior.append(WarpMarker(source_seconds=round(source_relative, 6), target_seconds=round(target_relative, 6)))
     if not interior:
-        raise ValueError("no analyzed downbeat can map inside the fixed visible clip boundaries")
-    markers = default_warp_markers(visible_seconds)
+        raise ValueError("no analyzed downbeat can map inside the visible clip boundaries")
+    markers = default_warp_markers(input_seconds, output_seconds)
     markers[1:1] = interior
-    return _validate_warp_markers(markers, visible_seconds)
+    return _validate_warp_markers(markers, input_seconds)
 
 
 def sync_clip_warp_to_project(project: Project, clip: AudioClip, uploads_dir: Path) -> tuple[AudioClip, Path]:
@@ -337,7 +352,7 @@ def set_clip_warp_mode(project: Project, clip: AudioClip, mode: str, uploads_dir
 
 
 def reset_clip_warp_markers(project: Project, clip: AudioClip, uploads_dir: Path) -> tuple[AudioClip, Optional[Path]]:
-    markers = default_warp_markers(_warp_visible_seconds(project, clip))
+    markers = default_warp_markers(_warp_input_seconds(project, clip))
     clip.warp_markers = markers
     if clip.warp_active:
         return update_clip_warp_markers(project, clip, markers, uploads_dir)

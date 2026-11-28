@@ -199,6 +199,46 @@ def test_fixed_boundary_warp_retimes_audio_words_and_restores_original(tmp_path)
     assert reenabled.warp_active is True
 
 
+def test_boundary_changing_warp_end_marker_updates_clip_duration_and_reset_restores_input_span(tmp_path):
+    sr = 24000
+    duration_ticks = 1920  # 2s at 120 BPM / 480 PPQ
+    samples = np.zeros((sr * 2, 2), dtype=np.float32)
+    for at in (0.5, 1.5):
+        center = int(at * sr)
+        samples[center:center + 48] = 0.7 * np.sin(2 * np.pi * 900 * np.arange(48) / sr)[:, None]
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=duration_ticks)
+    original_path = str(clip.path)
+    clip.transcribed_lyrics = [TimedLyric(text="hey", start=1.5, end=1.8)]
+    markers = [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=1.0, target_seconds=0.5),
+        WarpMarker(source_seconds=2.0, target_seconds=1.2),
+    ]
+    updated, output = update_clip_warp_markers(project, clip, markers, tmp_path / "uploads")
+    assert output is not None and output.exists()
+    assert updated.duration_ticks == 1152  # 1.2s from the clip start at 120 BPM
+    assert project.tick_duration_seconds(updated.start_ticks, updated.duration_ticks) == pytest.approx(1.2)
+    processed, _ = read_audio(output)
+    assert len(processed) == int(sr * 1.2)
+    assert updated.warp_markers[-1].source_seconds == pytest.approx(2.0)
+    assert updated.warp_markers[-1].target_seconds == pytest.approx(1.2)
+    assert updated.transcribed_lyrics[0].start == pytest.approx(0.85, abs=0.004)
+
+    disabled, proxy = set_clip_warp_enabled(project, updated, False, tmp_path / "uploads")
+    assert proxy is None
+    assert disabled.path == original_path
+    assert disabled.duration_ticks == duration_ticks
+
+    enabled, proxy = set_clip_warp_enabled(project, disabled, True, tmp_path / "uploads")
+    assert proxy is not None
+    assert enabled.duration_ticks == 1152
+    reset, reset_output = reset_clip_warp_markers(project, enabled, tmp_path / "uploads")
+    assert reset_output is not None
+    assert reset.duration_ticks == duration_ticks
+    assert reset.warp_markers[-1].source_seconds == pytest.approx(2.0)
+    assert reset.warp_markers[-1].target_seconds == pytest.approx(2.0)
+
+
 def test_sync_to_project_aligns_analyzed_downbeats_inside_fixed_bounds(tmp_path):
     sr = 24000
     duration_ticks = 3840  # 4s at 120 BPM / 480 PPQ
