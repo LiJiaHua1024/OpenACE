@@ -436,6 +436,11 @@ export default function RenderPanel(props: Props) {
     letter_spacing: 1,
     lane_font_step: 5,
     background_effect: 'clean',
+    visualizer: 'off',
+    visualizer_color: '#58a6ff',
+    visualizer_height: 140,
+    visualizer_opacity: 0.55,
+    visualizer_position: 'bottom',
     ...((props.project.metadata?.karaoke_style && typeof props.project.metadata.karaoke_style === 'object') ? props.project.metadata.karaoke_style : {}),
   }
 
@@ -786,6 +791,19 @@ export default function RenderPanel(props: Props) {
             <option value="clean">Clean gradient</option>
             <option value="texture">Animated texture</option>
             <option value="grid">Studio grid</option>
+          </select></label>
+          <label>Visualizer<select value={karaokeStyle.visualizer} onChange={event => updateKaraokeStyle({ visualizer: event.target.value })}>
+            <option value="off">Off</option>
+            <option value="waveform">Audio waveform</option>
+            <option value="spectrum">Frequency spectrum</option>
+          </select></label>
+          <label>Visual color<input type="color" value={karaokeStyle.visualizer_color} onChange={event => updateKaraokeStyle({ visualizer_color: event.target.value })} /></label>
+          <label>Visual height<input type="number" min="72" max="240" value={karaokeStyle.visualizer_height} onChange={event => updateKaraokeStyle({ visualizer_height: Number(event.target.value) })} /></label>
+          <label>Visual opacity<input type="number" min="0.2" max="0.9" step="0.05" value={karaokeStyle.visualizer_opacity} onChange={event => updateKaraokeStyle({ visualizer_opacity: Number(event.target.value) })} /></label>
+          <label>Visual position<select value={karaokeStyle.visualizer_position} onChange={event => updateKaraokeStyle({ visualizer_position: event.target.value })}>
+            <option value="bottom">Bottom</option>
+            <option value="center">Center</option>
+            <option value="top">Top</option>
           </select></label>
           <label className="check-row"><input type="checkbox" checked={karaokeStyle.lyric_bold} onChange={event => updateKaraokeStyle({ lyric_bold: event.target.checked })} /> Bold</label>
           <label className="check-row"><input type="checkbox" checked={karaokeStyle.background_motion} onChange={event => updateKaraokeStyle({ background_motion: event.target.checked })} /> Motion</label>

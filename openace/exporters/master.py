@@ -415,6 +415,16 @@ def _bounded_int(value: object, default: int, minimum: int, maximum: int) -> int
     return max(minimum, min(maximum, number))
 
 
+def _bounded_float(value: object, default: float, minimum: float, maximum: float) -> float:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        number = default
+    if not math.isfinite(number):
+        number = default
+    return max(minimum, min(maximum, number))
+
+
 def _font_family(value: object) -> str:
     text = str(value or "Noto Sans CJK SC").strip()
     text = "".join(ch for ch in text if ch not in ",\r\n\t" and ord(ch) >= 32)
@@ -443,6 +453,11 @@ def karaoke_style_settings(project: Project) -> dict[str, object]:
         "letter_spacing": _bounded_int(raw.get("letter_spacing", 1), 1, 0, 8),
         "lane_font_step": _bounded_int(raw.get("lane_font_step", 5), 5, 0, 12),
         "background_effect": str(raw.get("background_effect") or "clean") if str(raw.get("background_effect") or "clean") in {"clean", "texture", "grid"} else "clean",
+        "visualizer": str(raw.get("visualizer") or "off") if str(raw.get("visualizer") or "off") in {"off", "waveform", "spectrum"} else "off",
+        "visualizer_color": _hex_color(raw.get("visualizer_color"), "#58a6ff"),
+        "visualizer_height": _bounded_int(raw.get("visualizer_height", 140), 140, 72, 240),
+        "visualizer_opacity": _bounded_float(raw.get("visualizer_opacity", 0.55), 0.55, 0.2, 0.9),
+        "visualizer_position": str(raw.get("visualizer_position") or "bottom") if str(raw.get("visualizer_position") or "bottom") in {"bottom", "center", "top"} else "bottom",
     }
 
 
@@ -535,18 +550,42 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
         f"gradients=s=1920x1080:r=30:c0={c0}:c1={c1}:c2={c2}:"
         f"nb_colors=3:x0=0:y0=0:x1=1920:y1=1080:speed={0.025 if style['background_motion'] else 0.00001}"
     )
-    video_filters = []
+    background_filters = []
     if style["background_effect"] == "texture":
-        video_filters.extend(["noise=alls=5:allf=t+u", "vignette=PI/6"])
+        background_filters.extend(["noise=alls=5:allf=t+u", "vignette=PI/6"])
     elif style["background_effect"] == "grid":
-        video_filters.extend(["drawgrid=w=120:h=120:t=1:c=white@0.04", "vignette=PI/6"])
-    video_filters.append(f"subtitles='{filter_path}'")
+        background_filters.extend(["drawgrid=w=120:h=120:t=1:c=white@0.04", "vignette=PI/6"])
+    background_chain = "[0:v]format=rgba" + ("," + ",".join(background_filters) if background_filters else "") + "[bg]"
+    filter_chains = [background_chain]
+    composite = "[bg]"
+    visualizer = str(style["visualizer"])
+    if visualizer != "off":
+        height = int(style["visualizer_height"])
+        color = "0x" + str(style["visualizer_color"])[1:]
+        opacity = float(style["visualizer_opacity"])
+        if visualizer == "waveform":
+            source = f"showwaves=s=1920x{height}:mode=cline:rate=30:colors={color}|{color}:scale=sqrt"
+        else:
+            source = f"showfreqs=s=1920x{height}:mode=bar:ascale=sqrt:fscale=log:colors={color}|{color}:cmode=combined"
+        filter_chains.append(
+            f"[1:a]{source},fps=30,format=rgba,colorkey=0x000000:0.01:0.0,colorchannelmixer=aa={opacity:.2f}[visualizer]"
+        )
+        if style["visualizer_position"] == "top":
+            overlay_y = 72
+        elif style["visualizer_position"] == "center":
+            overlay_y = (1080 - height) // 2
+        else:
+            overlay_y = 1080 - height - 72
+        filter_chains.append(f"[bg][visualizer]overlay=0:{overlay_y}[scene]")
+        composite = "[scene]"
+    filter_chains.append(f"{composite}subtitles='{filter_path}',format=yuv420p[vout]")
     cmd = [
         "ffmpeg", "-y",
         "-f", "lavfi", "-i", gradient,
         "-i", str(master_wav),
         "-t", f"{duration:.3f}",
-        "-vf", ",".join(video_filters),
+        "-filter_complex", ";".join(filter_chains),
+        "-map", "[vout]", "-map", "1:a",
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
         "-metadata", f"title={project.title}",
         str(output_path),

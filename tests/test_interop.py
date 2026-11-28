@@ -630,12 +630,15 @@ def test_karaoke_style_settings_clamp_invalid_metadata():
     from openace.exporters.master import karaoke_style_settings
 
     project = sample_project()
-    project.metadata = {"karaoke_style": {"font_size": "bad", "lane_spacing": 999, "sung_color": "red", "background_theme": "unknown"}}
+    project.metadata = {"karaoke_style": {"font_size": "bad", "lane_spacing": 999, "sung_color": "red", "background_theme": "unknown", "visualizer": "bad", "visualizer_height": 999, "visualizer_opacity": "nan"}}
     style = karaoke_style_settings(project)
     assert style["font_size"] == 66
     assert style["lane_spacing"] == 112
     assert style["sung_color"] == "#ffb000"
     assert style["background_theme"] == "midnight"
+    assert style["visualizer"] == "off"
+    assert style["visualizer_height"] == 240
+    assert style["visualizer_opacity"] == pytest.approx(0.55)
 
 
 
@@ -744,3 +747,75 @@ def test_karaoke_typography_position_and_background_effects_are_real(tmp_path):
     style = karaoke_style_settings(project)
     assert style["lyric_position"] == "center"
     assert style["background_effect"] == "texture"
+
+
+def _mp4_frame_rgb(path: Path, seconds: float) -> np.ndarray:
+    import subprocess
+
+    result = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-ss", f"{seconds:.2f}", "-i", str(path), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    return np.frombuffer(result.stdout, dtype=np.uint8).reshape((1080, 1920, 3))
+
+
+def test_karaoke_audio_visualizer_is_real_and_reactive(tmp_path):
+    from openace.core.audio import write_wav
+    from openace.exporters.master import karaoke_style_settings
+
+    project = sample_project()
+    project.metadata = {"karaoke_style": {
+        "background_theme": "monochrome",
+        "background_motion": False,
+        "show_title": False,
+        "show_brand": False,
+        "visualizer": "waveform",
+        "visualizer_color": "#00ff00",
+        "visualizer_height": 160,
+        "visualizer_opacity": 0.85,
+        "visualizer_position": "bottom",
+    }}
+    sr = 24000
+    audio = np.zeros(int(sr * 1.2), dtype=np.float32)
+    loud = np.arange(int(sr * 0.4), dtype=np.float32) / sr
+    audio[int(sr * 0.4):int(sr * 0.8)] = 0.7 * np.sin(2 * np.pi * 440 * loud)
+    wav = tmp_path / "reactive.wav"
+    write_wav(wav, audio, sr)
+    out = export_lyrics_video(project, wav, tmp_path / "reactive.mp4")
+    assert out.exists() and out.stat().st_size > 1000
+
+    def green_visualizer_count(seconds: float) -> int:
+        frame = _mp4_frame_rgb(out, seconds)
+        band = frame[830:1040]
+        mask = (band[:, :, 1] > 70) & (band[:, :, 1] > band[:, :, 0] * 1.25) & (band[:, :, 1] > band[:, :, 2] * 1.25)
+        return int(mask.sum())
+
+    quiet_count = green_visualizer_count(0.2)
+    loud_count = green_visualizer_count(0.6)
+    assert loud_count > quiet_count * 2
+
+    style = karaoke_style_settings(project)
+    assert style["visualizer"] == "waveform"
+    assert style["visualizer_color"] == "#00ff00"
+    assert style["visualizer_height"] == 160
+    assert style["visualizer_opacity"] == pytest.approx(0.85)
+
+
+def test_karaoke_spectrum_visualizer_exports_successfully(tmp_path):
+    from openace.core.audio import write_wav
+
+    project = sample_project()
+    project.metadata = {"karaoke_style": {"visualizer": "spectrum", "visualizer_position": "top", "visualizer_height": 120}}
+    sr = 24000
+    t = np.arange(int(sr * 0.5), dtype=np.float32) / sr
+    wav = tmp_path / "tone.wav"
+    write_wav(wav, 0.4 * np.sin(2 * np.pi * 440 * t), sr)
+    project.metadata["karaoke_style"]["visualizer_color"] = "#00ff00"
+    out = export_lyrics_video(project, wav, tmp_path / "spectrum.mp4")
+    assert out.exists() and out.stat().st_size > 1000
+    frame = _mp4_frame_rgb(out, 0.25)
+    band = frame[72:220]
+    green = int(((band[:, :, 1] > 50) & (band[:, :, 1] > band[:, :, 0] * 1.2) & (band[:, :, 1] > band[:, :, 2] * 1.2)).sum())
+    assert green > 100
