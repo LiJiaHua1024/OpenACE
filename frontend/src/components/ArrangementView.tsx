@@ -69,6 +69,7 @@ export default function ArrangementView(props: Props) {
   const [clipToolError, setClipToolError] = useState('')
   const [clipToolNotice, setClipToolNotice] = useState('')
   const [warpDragPreview, setWarpDragPreview] = useState<{ clipId: string; markerId: string; targetSeconds: number } | null>(null)
+  const [clipEditorMenu, setClipEditorMenu] = useState<{ x: number; y: number; trackId: string; clipId: string; targetSeconds: number; markerId?: string } | null>(null)
   const [clipExtractTrack, setClipExtractTrack] = useState('vocals')
   const [clipEditorViews, setClipEditorViews] = useState<Record<string, { start: number; zoom: number }>>({})
   const pitchShiftInputRef = useRef<HTMLInputElement | null>(null)
@@ -85,6 +86,13 @@ export default function ArrangementView(props: Props) {
 
   const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
   const tickForX = (x: number) => Math.max(0, Math.round(scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq))
+
+  useEffect(() => {
+    if (!clipEditorMenu) return
+    const close = () => setClipEditorMenu(null)
+    window.addEventListener('pointerdown', close)
+    return () => window.removeEventListener('pointerdown', close)
+  }, [clipEditorMenu])
 
   useEffect(() => {
     const element = clipEditorRef.current
@@ -1132,36 +1140,79 @@ export default function ArrangementView(props: Props) {
     ]
   }
 
-  function addWarpMarkerAt(event: React.MouseEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number) {
-    if (!clip.warp_active) return
-    event.preventDefault()
-    event.stopPropagation()
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-    const ratio = elementPositionRatio(event.currentTarget as HTMLElement, event.clientX)
-    const editorBounds = clipEditorBounds(clip, visibleSeconds)
-    const targetAt = editorBounds.start + ratio * editorBounds.span
-    const inputSeconds = warpInputSeconds(clip, visibleSeconds)
-    const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
-    let at = targetAt
+  function inverseWarpTarget(targetAt: number, markers: WarpMarker[]): number {
     for (let index = 0; index < markers.length - 1; index++) {
       const left = markers[index]
       const right = markers[index + 1]
       if (targetAt >= left.target_seconds && targetAt <= right.target_seconds) {
         const span = right.target_seconds - left.target_seconds
         const ratioInSegment = span > 0 ? (targetAt - left.target_seconds) / span : 0
-        at = left.source_seconds + ratioInSegment * (right.source_seconds - left.source_seconds)
-        break
+        return left.source_seconds + ratioInSegment * (right.source_seconds - left.source_seconds)
       }
     }
-    const unwarpedBeats = ((clip.warp_source?.beat_times as number[] | undefined) || clip.beat_times || [])
-      .map(time => time - Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - ((clip.warp_source?.offset_ticks as number | undefined) ?? (clip.offset_ticks || 0)), clip.start_ticks)))
+    return targetAt
+  }
+
+  function warpMapSource(sourceAt: number, markers: WarpMarker[]): number {
+    for (let index = 0; index < markers.length - 1; index++) {
+      const left = markers[index]
+      const right = markers[index + 1]
+      if (sourceAt >= left.source_seconds && sourceAt <= right.source_seconds) {
+        const span = right.source_seconds - left.source_seconds
+        const ratioInSegment = span > 0 ? (sourceAt - left.source_seconds) / span : 0
+        return left.target_seconds + ratioInSegment * (right.target_seconds - left.target_seconds)
+      }
+    }
+    return sourceAt
+  }
+
+  function unwarpedBeatSourceTimes(clip: AudioClip, inputSeconds: number): number[] {
+    const sourceOffsetTicks = ((clip.warp_source?.offset_ticks as number | undefined) ?? (clip.offset_ticks || 0))
+    const sourceOffset = Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - sourceOffsetTicks, clip.start_ticks))
+    return (((clip.warp_source?.beat_times as number[] | undefined) || clip.beat_times || []) as number[])
+      .map(time => time - sourceOffset)
       .filter(time => time >= 0 && time <= inputSeconds)
-    const nearestBeat = unwarpedBeats.reduce<number | null>((best, time) => best === null || Math.abs(time - at) < Math.abs(best - at) ? time : best, null)
-    if (nearestBeat !== null && Math.abs(nearestBeat - at) <= 0.08) at = nearestBeat
-    if (markers.some(item => Math.abs(item.source_seconds - at) < 0.025)) return
-    markers.push({ id: (crypto.randomUUID ? crypto.randomUUID() : `warp-${Date.now()}`), source_seconds: at, target_seconds: targetAt })
+  }
+
+  function insertWarpMarker(targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number, targetAt: number, sourceAt?: number) {
+    const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
+    const source = sourceAt ?? inverseWarpTarget(targetAt, markers)
+    if (markers.some(item => Math.abs(item.source_seconds - source) < 0.025)) return
+    markers.push({ id: (crypto.randomUUID ? crypto.randomUUID() : `warp-${Date.now()}`), source_seconds: source, target_seconds: targetAt })
     markers.sort((a, b) => a.source_seconds - b.source_seconds)
     void applyWarp(targetItem, { markers }, 'warp_render')
+  }
+
+  function addWarpMarkerAt(event: React.MouseEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number) {
+    if (!clip.warp_active) return
+    event.preventDefault()
+    event.stopPropagation()
+    const ratio = elementPositionRatio(event.currentTarget as HTMLElement, event.clientX)
+    const editorBounds = clipEditorBounds(clip, visibleSeconds)
+    insertWarpMarker(targetItem, clip, visibleSeconds, editorBounds.start + ratio * editorBounds.span)
+  }
+
+  function addSuggestedWarpMarker(targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number, sourceAt: number) {
+    const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
+    insertWarpMarker(targetItem, clip, visibleSeconds, warpMapSource(sourceAt, markers), sourceAt)
+  }
+
+  function openWarpContextMenu(event: React.MouseEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number, marker?: WarpMarker) {
+    if (!clip.warp_active) return
+    event.preventDefault()
+    event.stopPropagation()
+    const waveform = (event.currentTarget as HTMLElement).closest('.audio-clip-waveform') as HTMLElement | null
+    if (!waveform) return
+    const ratio = elementPositionRatio(waveform, event.clientX)
+    const editorBounds = clipEditorBounds(clip, visibleSeconds)
+    setClipEditorMenu({
+      x: event.clientX,
+      y: event.clientY,
+      trackId: targetItem.trackId,
+      clipId: targetItem.clipId,
+      targetSeconds: marker?.target_seconds ?? (editorBounds.start + ratio * editorBounds.span),
+      markerId: marker?.id,
+    })
   }
 
   function beginWarpMarkerDrag(event: React.PointerEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, marker: WarpMarker, visibleSeconds: number) {
@@ -1203,13 +1254,17 @@ export default function ArrangementView(props: Props) {
     window.addEventListener('pointerup', up, { once: true })
   }
 
-  function deleteWarpMarker(event: React.MouseEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, marker: WarpMarker, visibleSeconds: number) {
+  function removeWarpMarker(targetItem: { trackId: string; clipId: string }, clip: AudioClip, marker: WarpMarker, visibleSeconds: number) {
     const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
     const index = markers.findIndex(item => item.id === marker.id)
     if (index <= 0 || index >= markers.length - 1) return
+    void applyWarp(targetItem, { markers: markers.filter(item => item.id !== marker.id) }, 'warp_render')
+  }
+
+  function deleteWarpMarker(event: React.MouseEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, marker: WarpMarker, visibleSeconds: number) {
     event.preventDefault()
     event.stopPropagation()
-    void applyWarp(targetItem, { markers: markers.filter(item => item.id !== marker.id) }, 'warp_render')
+    removeWarpMarker(targetItem, clip, marker, visibleSeconds)
   }
 
   function beginClipEditorTrimDrag(event: React.PointerEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, edge: 'start' | 'end', editorTotalSeconds: number) {
@@ -1514,6 +1569,14 @@ export default function ArrangementView(props: Props) {
         const xForEditorTime = (time: number) => ((time - editorBounds.start) / Math.max(0.001, editorBounds.span)) * 100
         const trimStartX = xForEditorTime(sourceOffsetSeconds)
         const trimEndX = xForEditorTime(sourceEndSeconds)
+        const activeWarpMarkers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
+        const warpInputLength = warpInputSeconds(clip, visibleSeconds)
+        const suggestedWarpBeats = clip.warp_active ? unwarpedBeatSourceTimes(clip, warpInputLength)
+          .filter(source => !activeWarpMarkers.some(item => Math.abs(item.source_seconds - source) < 0.025))
+          .map(source => ({
+            source,
+            target: warpMapSource(source, activeWarpMarkers),
+          })) : []
         return (
           <div ref={clipEditorRef} className="audio-clip-editor" onClick={event => event.stopPropagation()}>
             <div className="audio-clip-editor-header">
@@ -1521,7 +1584,7 @@ export default function ArrangementView(props: Props) {
               <div className="audio-clip-editor-meta">{clip.analyzed_bpm ? `${clip.analyzed_bpm.toFixed(3)} BPM` : 'no BPM'}<button onClick={() => setClipEditorTarget(null)}>Close</button></div>
             </div>
             <div className="audio-clip-ruler" title="Drag horizontally to pan, vertically to zoom, or Ctrl/⌘+wheel to zoom" onPointerDown={event => beginClipEditorRulerDrag(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}><span>{editorBounds.start.toFixed(2)}s</span><span>{(editorBounds.start + editorBounds.span).toFixed(2)}s · {editorBounds.zoom.toFixed(1)}×</span>{!clip.warp_active && trimStartX >= -1 && trimStartX <= 101 ? <i className="clip-trim-flag clip-trim-start" title="Drag to trim or re-extend clip start" style={{ left: `${Math.max(0, Math.min(100, trimStartX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'start', editorTotalSeconds)} /> : null}{!clip.warp_active && trimEndX >= -1 && trimEndX <= 101 ? <i className="clip-trim-flag clip-trim-end" title="Drag to trim or re-extend clip end" style={{ left: `${Math.max(0, Math.min(100, trimEndX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'end', editorTotalSeconds)} /> : null}</div>
-            <div className="audio-clip-waveform" title="Full source waveform with the audible trim range; double-click to add a warp marker; middle-drag to pan" onDoubleClick={event => addWarpMarkerAt(event, target, clip, visibleSeconds)} onPointerDown={event => beginClipEditorMiddlePan(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
+            <div className="audio-clip-waveform" title="Full source waveform with the audible trim range; double-click to add a warp marker; middle-drag to pan" onDoubleClick={event => addWarpMarkerAt(event, target, clip, visibleSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds)} onPointerDown={event => beginClipEditorMiddlePan(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
               {!clip.warp_active && trimStartX > 0 ? <div className="clip-editor-outside-trim clip-editor-outside-left" style={{ width: `${Math.min(100, trimStartX)}%` }} /> : null}
               {!clip.warp_active && trimEndX < 100 ? <div className="clip-editor-outside-trim clip-editor-outside-right" style={{ left: `${Math.max(0, trimEndX)}%` }} /> : null}
               {viewPeaks.length ? viewPeaks.map((peak, index) => <i key={index} style={{ height: `${Math.max(4, Math.min(100, peak * 100))}%` }} />) : <span>Loading waveform…</span>}
@@ -1535,13 +1598,17 @@ export default function ArrangementView(props: Props) {
                 const x = xForEditorTime(time)
                 return x >= 0 && x <= 100 ? <s key={`d${index}`} style={{ left: `${x}%` }} /> : null
               })}
-              {clip.warp_active && warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds).map(marker => {
+              {suggestedWarpBeats.map((beat, index) => {
+                const x = xForEditorTime(beat.target)
+                return x >= 0 && x <= 100 ? <button type="button" key={`suggest-${index}`} className="warp-beat-suggestion" title={`Insert warp marker at analyzed beat ${beat.source.toFixed(3)}s`} style={{ left: `${x}%` }} onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); addSuggestedWarpMarker(target, clip, visibleSeconds, beat.source) }} /> : null
+              })}
+              {clip.warp_active && activeWarpMarkers.map(marker => {
                 const preview = warpDragPreview?.clipId === clip.id && warpDragPreview.markerId === marker.id ? warpDragPreview.targetSeconds : marker.target_seconds
                 const rawX = xForEditorTime(preview)
                 const x = Math.max(0, Math.min(100, rawX))
                 const index = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds).findIndex(item => item.id === marker.id)
                 const isEnd = index === warpMarkersFor(clip, visibleSeconds).length - 1
-                return rawX >= -1 && rawX <= 101 ? <span key={marker.id} className={`warp-marker${isEnd ? ' warp-marker-end' : ''}`} title={`Warp marker source ${marker.source_seconds.toFixed(3)}s → target ${preview.toFixed(3)}s; drag interior or end markers, double-click interior markers to delete`} style={{ left: `${x}%` }} onPointerDown={event => beginWarpMarkerDrag(event, target, clip, marker, visibleSeconds)} onDoubleClick={event => deleteWarpMarker(event, target, clip, marker, visibleSeconds)} /> : null
+                return rawX >= -1 && rawX <= 101 ? <span key={marker.id} className={`warp-marker${isEnd ? ' warp-marker-end' : ''}`} title={`Warp marker source ${marker.source_seconds.toFixed(3)}s → target ${preview.toFixed(3)}s; drag interior or end markers, double-click interior markers to delete`} style={{ left: `${x}%` }} onPointerDown={event => beginWarpMarkerDrag(event, target, clip, marker, visibleSeconds)} onDoubleClick={event => deleteWarpMarker(event, target, clip, marker, visibleSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, marker)} /> : null
               })}
               <em style={{ left: `${trimStartX}%`, width: `${Math.min(50, ((clip.fade_in_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
               <b style={{ left: `${trimEndX - Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%`, width: `${Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
@@ -1566,7 +1633,19 @@ export default function ArrangementView(props: Props) {
               }}>{clipProcessing === 'warp_sync' ? 'Syncing…' : 'Sync to Project'}</button>
               <label>Stem<select className="clip-extract-stem-select" value={clipExtractTrack} onChange={event => setClipExtractTrack(event.target.value)}>{ACESTEP_STEM_TRACKS.map(name => <option key={name} value={name}>{name.replace('_', ' ')}</option>)}</select><button disabled={busy} onClick={() => { void extractStemFromClip(target, clip) }}>{clipProcessing === 'extract_stem' ? 'Queueing…' : 'Extract'}</button></label>
             </div>
-            <div className="audio-clip-editor-note">Warp is non-destructive proxy warping: use the ruler to pan/zoom, double-click the waveform to add markers, drag them horizontally, drag the end marker to change the rendered clip boundary, and double-click an interior marker to delete. Other bake operations are blocked while warp is active. Double-click creation snaps within 80ms to analyzed beats; Sync to Project maps analyzed downbeats onto project bars inside the visible clip boundaries. Warp mode selects real Rubber Band crisp/mixed/smooth transient handling (not a claim of proprietary ACE algorithm parity). Stem extraction sends the exact currently audible clip segment to the ACE-Step extract job and creates a separate aligned lane.</div>
+            <div className="audio-clip-editor-note">Warp is non-destructive proxy warping: use the ruler to pan/zoom, double-click the waveform to add markers, drag them horizontally, drag the end marker to change the rendered clip boundary, and double-click an interior marker to delete. Other bake operations are blocked while warp is active. Double-click creation is exact; click a beat suggestion above the waveform or use the right-click menu to insert/delete/reset markers. Sync to Project maps analyzed downbeats onto project bars inside the visible clip boundaries. Warp mode selects real Rubber Band crisp/mixed/smooth transient handling (not a claim of proprietary ACE algorithm parity). Stem extraction sends the exact currently audible clip segment to the ACE-Step extract job and creates a separate aligned lane.</div>
+            {clipEditorMenu && clipEditorMenu.clipId === clip.id && clipEditorMenu.trackId === track.id ? <div className="warp-context-menu" style={{ left: clipEditorMenu.x, top: clipEditorMenu.y }} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
+              <button type="button" onClick={() => { insertWarpMarker(target, clip, visibleSeconds, clipEditorMenu.targetSeconds); setClipEditorMenu(null) }}>Insert warp marker</button>
+              {clipEditorMenu.markerId && (() => {
+                const markerIndex = activeWarpMarkers.findIndex(item => item.id === clipEditorMenu.markerId)
+                return markerIndex > 0 && markerIndex < activeWarpMarkers.length - 1
+              })() ? <button type="button" onClick={() => {
+                const marker = activeWarpMarkers.find(item => item.id === clipEditorMenu.markerId)
+                if (marker) removeWarpMarker(target, clip, marker, visibleSeconds)
+                setClipEditorMenu(null)
+              }}>Delete warp marker</button> : null}
+              <button type="button" onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset'); setClipEditorMenu(null) }}>Reset all warp markers</button>
+            </div> : null}
             {clipToolError && <div className="clip-tool-error">{clipToolError}</div>}
             {clipToolNotice && <div className="clip-tool-notice">{clipToolNotice}</div>}
           </div>

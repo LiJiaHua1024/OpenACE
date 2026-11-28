@@ -969,3 +969,41 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   pointer-events: none;
 }
 .clip-editor-outside-right { right: 0; left: auto; }
+.warp-beat-suggestion {
+  position: absolute;
+  top: 1px;
+  width: 10px;
+  height: 9px;
+  margin-left: -5px;
+  padding: 0;
+  border: 1px solid #7ee7ce88;
+  border-radius: 5px 5px 1px 1px;
+  background: #173c35cc;
+  cursor: pointer;
+  z-index: 6;
+  opacity: .18;
+}
+.warp-beat-suggestion:hover { background: #54e6c7; opacity: 1; }
+.warp-context-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 150px;
+  background: #151b2c;
+  border: 1px solid #47506f;
+  border-radius: 6px;
+  box-shadow: 0 10px 24px #000b;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.warp-context-menu button {
+  background: transparent;
+  color: #e8eeff;
+  border: 0;
+  border-radius: 4px;
+  text-align: left;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.warp-context-menu button:hover { background: #26314f; }
