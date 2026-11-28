@@ -103,10 +103,27 @@ def analyze_clip_tempo(project: Project, clip: AudioClip) -> float:
     onset = librosa.onset.onset_strength(y=np.asarray(mono, dtype=np.float32), sr=sample_rate)
     if not len(onset) or float(np.max(onset)) < 0.05 or float(np.std(onset)) < 0.01:
         raise ValueError("no detectable rhythmic onsets in the visible clip segment")
-    tempo, _ = librosa.beat.beat_track(onset_envelope=onset, sr=sample_rate)
+    tempo, beat_frames = librosa.beat.beat_track(onset_envelope=onset, sr=sample_rate)
     value = float(np.asarray(tempo).reshape(-1)[0])
     if not math.isfinite(value) or not 30.0 <= value <= 300.0:
         raise ValueError("tempo analysis did not produce a plausible BPM estimate")
+    segment, sample_rate, source_offset, _visible = visible_clip_audio(project, clip)
+    beat_times = [round(float(t) + source_offset, 6) for t in librosa.frames_to_time(beat_frames, sr=sample_rate)]
+    # Estimate the most accented beat phase in the project meter. This is signal
+    # evidence, not a fabricated assumption: the phase with the greatest mean onset
+    # strength is treated as the downbeat phase.
+    numerator = max(1, int(project.time_signature.numerator))
+    if len(beat_frames):
+        scores = []
+        for phase in range(numerator):
+            positions = list(range(phase, len(beat_frames), numerator))
+            scores.append(float(np.mean(onset[beat_frames[positions]])) if positions else -1.0)
+        best_phase = max(range(numerator), key=lambda phase: scores[phase])
+        downbeats = [beat_times[index] for index in range(best_phase, len(beat_times), numerator)]
+    else:
+        downbeats = []
+    clip.beat_times = beat_times
+    clip.downbeat_times = downbeats
     return round(value, 3)
 
 
@@ -291,6 +308,21 @@ def process_audio_clip(
         clip.analyzed_bpm = round(float(previous_analyzed_bpm) * float(parameters["tempo_factor"]), 3)
     # Normalize/reverse/pitch shifting do not change the underlying beat rate.
 
+    def retimed(times: list[float]) -> list[float]:
+        values = []
+        end_limit = source_offset + visible_seconds
+        for source_time in times:
+            if source_time < source_offset or source_time > end_limit:
+                continue
+            relative = float(source_time) - source_offset
+            if transform == "reverse":
+                relative = max(0.0, visible_seconds - relative)
+            elif transform == "stretch":
+                relative *= time_scale
+            values.append(round(relative, 6))
+        return sorted(values)
+    clip.beat_times = retimed(list(clip.beat_times or []))
+    clip.downbeat_times = retimed(list(clip.downbeat_times or []))
     clip.transcribed_lyrics = _shifted_visible_lyrics(clip, source_offset, visible_seconds, transform, time_scale)
     return clip, output, clip.analyzed_bpm
 

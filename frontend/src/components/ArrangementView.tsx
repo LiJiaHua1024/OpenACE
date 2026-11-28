@@ -1217,6 +1217,16 @@ export default function ArrangementView(props: Props) {
             </div>
             <div className="audio-clip-waveform" title="Exact visible clip segment">
               {peaks.length ? peaks.map((peak, index) => <i key={index} style={{ height: `${Math.max(4, Math.min(100, peak * 100))}%` }} />) : <span>Loading waveform…</span>}
+              {(clip.beat_times || []).map((time, index) => {
+                const sourceOffset = Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - (clip.offset_ticks || 0), clip.start_ticks))
+                const x = ((time - sourceOffset) / Math.max(0.001, visibleSeconds)) * 100
+                return x >= 0 && x <= 100 ? <u key={`b${index}`} style={{ left: `${x}%` }} /> : null
+              })}
+              {(clip.downbeat_times || []).map((time, index) => {
+                const sourceOffset = Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - (clip.offset_ticks || 0), clip.start_ticks))
+                const x = ((time - sourceOffset) / Math.max(0.001, visibleSeconds)) * 100
+                return x >= 0 && x <= 100 ? <s key={`d${index}`} style={{ left: `${x}%` }} /> : null
+              })}
               <em style={{ width: `${Math.min(50, ((clip.fade_in_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * 100)}%` }} />
               <b style={{ width: `${Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * 100)}%` }} />
             </div>

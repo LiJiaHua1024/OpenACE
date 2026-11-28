@@ -293,3 +293,31 @@ def test_formant_shift_moves_spectral_envelope_without_pitch_or_duration_change(
             raise AssertionError("invalid formant shift accepted")
         except ValueError:
             pass
+
+
+def test_tempo_analysis_persists_real_beat_and_accented_downbeat_times(tmp_path):
+    sr = 24000
+    seconds = 8
+    samples = np.zeros((sr * seconds, 2), dtype=np.float32)
+    beat = 0.5
+    for index in range(int(seconds / beat)):
+        start = int(index * beat * sr)
+        length = int(0.035 * sr)
+        amp = 0.7 if index % 4 == 0 else 0.25
+        t = np.arange(length) / sr
+        samples[start:start + length, 0] = amp * np.sin(2 * np.pi * 1800 * t) * np.exp(-t * 90)
+        samples[start:start + length, 1] = samples[start:start + length, 0]
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960 * 8)
+    from openace.core.audio_editing import analyze_clip_tempo
+    bpm = analyze_clip_tempo(project, clip)
+    assert abs(bpm - 120) < 8
+    assert len(clip.beat_times) >= 10
+    assert len(clip.downbeat_times) >= 2
+    def peak_near(time):
+        center = int(time * sr); window = samples[max(0, center - 300):center + 300, 0]
+        return float(np.max(np.abs(window))) if len(window) else 0.0
+    downbeat_peaks = [peak_near(time) for time in clip.downbeat_times]
+    beat_peaks = [peak_near(time) for time in clip.beat_times]
+    assert np.mean(downbeat_peaks) > np.mean(beat_peaks) * 1.2
+    spacings = np.diff(clip.downbeat_times)
+    assert np.all(np.abs(spacings - 2.0) < 0.2)
