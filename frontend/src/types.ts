@@ -72,6 +72,7 @@ export interface AudioClip {
   processing_history?: Record<string, unknown>[]
   warp_active?: boolean
   warp_mode?: string
+  warp_slide_seconds?: number
   warp_markers?: WarpMarker[]
   warp_source?: Record<string, unknown> | null
   created_by_job_id?: string | null

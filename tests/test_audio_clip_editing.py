@@ -5,7 +5,7 @@ import pytest
 import soundfile as sf
 
 from openace.core.audio import read_audio, write_wav
-from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_start_at_warp_position, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, visible_clip_audio
+from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, visible_clip_audio
 from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, WarpMarker
 
 
@@ -237,6 +237,59 @@ def test_boundary_changing_warp_end_marker_updates_clip_duration_and_reset_resto
     assert reset.duration_ticks == duration_ticks
     assert reset.warp_markers[-1].source_seconds == pytest.approx(2.0)
     assert reset.warp_markers[-1].target_seconds == pytest.approx(2.0)
+
+
+def test_single_marker_slide_translates_audio_without_stretching_or_boundary_change(tmp_path):
+    sr = 24000
+    duration_ticks = 1920  # 2s at 120 BPM
+    samples = np.zeros((sr * 3, 2), dtype=np.float32)
+    center = int(1.0 * sr)
+    samples[center:center + 48] = 0.8 * np.sin(2 * np.pi * 900 * np.arange(48) / sr)[:, None]
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=duration_ticks)
+    clip.warp_active = True
+    clip.warp_markers = [WarpMarker(source_seconds=0.0, target_seconds=0.0), WarpMarker(source_seconds=2.0, target_seconds=2.0)]
+
+    slid, output = slide_clip_warp(project, clip, 0.5, tmp_path / "uploads")
+    audio, out_sr = read_audio(output)
+    assert out_sr == sr
+    assert len(audio) == sr * 2
+    assert slid.duration_ticks == duration_ticks
+    mono = audio[:, 0]
+    peak_index = int(np.argmax(np.abs(mono)))
+    assert peak_index / sr == pytest.approx(1.5, abs=0.004)
+    assert np.max(np.abs(audio[:int(1.2 * sr)])) < 0.01
+    assert np.max(np.abs(audio[int(1.7 * sr):])) < 0.01
+    assert slid.warp_slide_seconds == pytest.approx(0.5)
+
+    negative, negative_output = slide_clip_warp(project, slid, -0.5, tmp_path / "uploads")
+    negative_audio, _ = read_audio(negative_output)
+    assert int(np.argmax(np.abs(negative_audio[:, 0]))) / sr == pytest.approx(0.5, abs=0.004)
+    assert negative.duration_ticks == duration_ticks
+
+
+def test_adding_constraint_after_slide_materializes_truthful_pin(tmp_path):
+    sr = 24000
+    samples = np.ones((sr * 3, 2), dtype=np.float32) * 0.05
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=1920)
+    clip.warp_active = True
+    clip.warp_markers = [WarpMarker(source_seconds=0.0, target_seconds=0.0), WarpMarker(source_seconds=2.0, target_seconds=2.0)]
+    slid, _ = slide_clip_warp(project, clip, 0.5, tmp_path / "uploads")
+    markers = [WarpMarker(source_seconds=0.0, target_seconds=0.0), WarpMarker(source_seconds=1.2, target_seconds=1.4), WarpMarker(source_seconds=2.0, target_seconds=2.0)]
+    updated, _ = update_clip_warp_markers(project, slid, markers, tmp_path / "uploads")
+    assert any(item.source_seconds == pytest.approx(0.5) and item.target_seconds == pytest.approx(0.5) for item in updated.warp_markers)
+    assert len(updated.warp_markers) == 4
+
+
+def test_negative_slide_pin_is_preserved_when_first_constraint_is_added(tmp_path):
+    sr = 24000
+    samples = np.ones((sr * 3, 2), dtype=np.float32) * 0.05
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=1920)
+    clip.warp_active = True
+    clip.warp_markers = [WarpMarker(source_seconds=0.0, target_seconds=0.0), WarpMarker(source_seconds=2.0, target_seconds=2.0)]
+    slid, _ = slide_clip_warp(project, clip, -0.5, tmp_path / "uploads")
+    markers = [WarpMarker(source_seconds=0.0, target_seconds=0.0), WarpMarker(source_seconds=1.2, target_seconds=1.4), WarpMarker(source_seconds=2.0, target_seconds=2.0)]
+    updated, _ = update_clip_warp_markers(project, slid, markers, tmp_path / "uploads")
+    assert any(item.source_seconds == pytest.approx(-0.5) and item.target_seconds == pytest.approx(-0.5) for item in updated.warp_markers)
 
 
 def test_set_as_clip_start_rebases_crop_and_preserves_out_of_range_markers(tmp_path):

@@ -189,6 +189,32 @@ def test_mcp_and_cli_clip_warp_atoms(tmp_path, monkeypatch):
     assert len(restored["warp_markers"]) == 4
 
 
+def test_mcp_and_cli_single_marker_slide_atoms(tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir(parents=True)
+    sr = 24000
+    samples = np.zeros(sr, dtype=np.float32)
+    center = int(0.4 * sr)
+    samples[center:center + 48] = 0.7 * np.sin(2 * np.pi * 760 * np.arange(48) / sr)
+    sf.write(uploads / "warp_slide_agent.wav", samples, sr)
+    monkeypatch.setattr(mcp_server, "DATA", tmp_path)
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(mcp_server, "store", store)
+    project = store.create("warp slide atoms")
+    placed = json.loads(mcp_server.place_media(project.id, "warp_slide_agent.wav", start_ticks=0))
+    track_id = placed["track"]["id"]
+    clip_id = placed["clip"]["id"]
+    enabled = json.loads(mcp_server.warp_clip(project.id, track_id, clip_id, enabled=True))
+    assert enabled["clip"]["warp_active"] is True
+    payload = json.loads(mcp_server.warp_clip(project.id, track_id, clip_id, slide=0.2))
+    assert payload["clip"]["warp_slide_seconds"] == pytest.approx(0.2)
+    assert payload["clip"]["duration_ticks"] == placed["clip"]["duration_ticks"]
+    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
+    cli = subprocess.run([sys.executable, "-m", "openace.cli", "warp-clip", project.id, track_id, clip_id, "--slide", "-0.1"], cwd="/home/ubuntu/repos/OpenACE", env=env, text=True, capture_output=True)
+    assert cli.returncode == 0, cli.stderr
+    assert json.loads(cli.stdout)["clip"]["warp_slide_seconds"] == pytest.approx(-0.1)
+
+
 def test_mcp_and_cli_clip_sync_project_warp_atoms(tmp_path, monkeypatch):
     uploads = tmp_path / "uploads"
     uploads.mkdir(parents=True)

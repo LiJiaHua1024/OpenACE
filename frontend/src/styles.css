@@ -867,11 +867,11 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 2px;
-  margin: 0 0 0 -1px;
+  width: 10px;
+  margin: 0 0 0 -5px;
   padding: 0;
-  background: #54e6c7;
-  box-shadow: 0 0 7px #54e6c7aa;
+  background: linear-gradient(90deg, transparent 0, transparent 4px, #54e6c7 4px, #54e6c7 6px, transparent 6px);
+  box-shadow: none;
   cursor: ew-resize;
   z-index: 4;
   pointer-events: auto;
@@ -879,7 +879,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .audio-clip-waveform .warp-marker::after {
   content: '';
   position: absolute;
-  left: -4px;
+  left: 1px;
   top: 2px;
   width: 8px;
   height: 8px;

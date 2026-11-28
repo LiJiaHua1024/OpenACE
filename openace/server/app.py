@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, new_id
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.editing import merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation
-from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_start_at_warp_position, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
+from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.diagnostics import extract_f0, write_f0_json
@@ -126,6 +126,7 @@ class AudioClipWarpRequest(BaseModel):
     sync_project: bool = False
     mode: Optional[str] = None
     set_clip_start: Optional[float] = None
+    slide: Optional[float] = None
 
 
 class PhonemeTimingRequest(BaseModel):
@@ -995,12 +996,14 @@ def warp_clip(project_id: str, track_id: str, clip_id: str, request: AudioClipWa
             updated, output = set_clip_warp_mode(project, clip, request.mode, UPLOADS)
         elif request.set_clip_start is not None:
             updated, output = set_clip_start_at_warp_position(project, clip, request.set_clip_start, UPLOADS)
+        elif request.slide is not None:
+            updated, output = slide_clip_warp(project, clip, request.slide, UPLOADS)
         elif request.markers is not None:
             updated, output = update_clip_warp_markers(project, clip, request.markers, UPLOADS)
         elif request.enabled is not None:
             updated, output = set_clip_warp_enabled(project, clip, bool(request.enabled), UPLOADS)
         else:
-            raise ValueError("warp request requires enabled, markers, mode, set_clip_start, reset, or sync_project")
+            raise ValueError("warp request requires enabled, markers, mode, set_clip_start, slide, reset, or sync_project")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     validate_project_editing_invariants(project)

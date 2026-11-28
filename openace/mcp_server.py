@@ -12,7 +12,7 @@ from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, list_media, media_entry as core_media_entry, place_media_clip, rename_media as rename_media_entry
-from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, set_clip_analyzed_bpm, set_clip_start_at_warp_position, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
+from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -445,8 +445,8 @@ def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, p
     return dumps({"clip": updated.model_dump(mode="json"), "media": media, "analyzed_bpm": analyzed_bpm})
 
 
-def warp_clip(project_id: str, track_id: str, clip_id: str, enabled: bool | None = None, markers: Optional[list[dict]] = None, reset: bool = False, sync_project: bool = False, mode: Optional[str] = None, set_clip_start: float | None = None) -> str:
-    """Edit non-destructive warp markers, toggle warp, or reset markers; playback/export use the truthfully rendered proxy, the end marker may change output duration, and set_clip_start rebases the unwarped crop while preserving out-of-range markers."""
+def warp_clip(project_id: str, track_id: str, clip_id: str, enabled: bool | None = None, markers: Optional[list[dict]] = None, reset: bool = False, sync_project: bool = False, mode: Optional[str] = None, set_clip_start: float | None = None, slide: float | None = None) -> str:
+    """Edit non-destructive warp markers, toggle warp, or reset markers; playback/export use the truthfully rendered proxy, the end marker may change output duration, and set_clip_start rebases the unwarped crop while preserving out-of-range markers; slide translates the whole unwarped source inside fixed clip bounds without stretching."""
     project = store.get(project_id)
     track = project.track(track_id)
     clip = next((item for item in track.clips if item.id == clip_id), None)
@@ -461,12 +461,14 @@ def warp_clip(project_id: str, track_id: str, clip_id: str, enabled: bool | None
         updated, output = set_clip_warp_mode(project, clip, mode, DATA / "uploads")
     elif set_clip_start is not None:
         updated, output = set_clip_start_at_warp_position(project, clip, set_clip_start, DATA / "uploads")
+    elif slide is not None:
+        updated, output = slide_clip_warp(project, clip, slide, DATA / "uploads")
     elif markers is not None:
         updated, output = update_clip_warp_markers(project, clip, [WarpMarker.model_validate(item) for item in markers], DATA / "uploads")
     elif enabled is not None:
         updated, output = set_clip_warp_enabled(project, clip, enabled, DATA / "uploads")
     else:
-        raise ValueError("provide enabled, markers, mode, set_clip_start, reset, or sync_project")
+        raise ValueError("provide enabled, markers, mode, set_clip_start, slide, reset, or sync_project")
     save_and_notify(project)
     media = None
     if output is not None:
