@@ -156,6 +156,18 @@ class FixtureMusicEngine:
         if progress: progress(0.82, "writing fixture accompaniment output")
         return write_fixture_wav(output_path, chord * gate, sr)
 
+    def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]", cancellation=None, progress=None) -> Path:
+        require_fixture_enabled()
+        sr = 24000
+        n = int(max(1.0, duration) * sr)
+        t = np.arange(n) / sr
+        beat_hz = bpm / 60.0
+        bass = 0.09 * np.sin(2 * np.pi * 82.5 * t)
+        harmony = 0.06 * np.sin(2 * np.pi * 220 * t) + 0.035 * np.sin(2 * np.pi * 330 * t)
+        gate = (np.sin(2 * np.pi * beat_hz * t) > -0.35).astype(np.float32)
+        if progress: progress(0.82, "writing fixture instrumental output")
+        return write_fixture_wav(output_path, (bass + harmony) * gate, sr)
+
     def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, cancellation=None, progress=None) -> Path:
         require_fixture_enabled()
         data, sr = sf.read(str(source_audio), always_2d=False)

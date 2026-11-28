@@ -144,7 +144,7 @@ class ACEStepEngine:
             progress,
         )
 
-    def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]") -> Path:
+    def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]", cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
         return self._run_generation(
             {
                 "task_type": "text2music",
@@ -155,4 +155,6 @@ class ACEStepEngine:
                 "bpm": round(bpm),
             },
             output_path,
+            cancellation,
+            progress,
         )

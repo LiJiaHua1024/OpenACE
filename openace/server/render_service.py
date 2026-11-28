@@ -264,6 +264,8 @@ class RenderService:
             return bool(job.source_audio and job.reference_voice)
         if job.mode == RenderMode.SEPARATE:
             return bool(job.source_audio)
+        if job.mode == RenderMode.TEXT2MUSIC:
+            return bool(job.caption.strip()) and job.duration_seconds is not None and job.arrangement_start_ticks is not None
         return False
 
     def recover_interrupted_jobs(self) -> List[RenderJob]:
@@ -296,7 +298,7 @@ class RenderService:
     def recovery_coro(self, job: RenderJob):
         if job.mode == RenderMode.SVS_SCORE:
             return self.run_vocal_render(job.id)
-        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT}:
+        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC}:
             return self.run_music_generation(
                 job.id,
                 job.source_audio,
@@ -442,9 +444,12 @@ class RenderService:
         clip_id: Optional[str] = None,
         pitch_shift: int = 0,
         auto_shift: bool = False,
+        duration_seconds: Optional[float] = None,
+        arrangement_start_ticks: Optional[int] = None,
     ) -> RenderJob:
         source_start_s = None
         source_end_s = None
+        requested_arrangement_start_ticks = arrangement_start_ticks
         arrangement_start_ticks = None
         pitch_shift = int(pitch_shift)
         if mode != RenderMode.SVC and (pitch_shift != 0 or auto_shift):
@@ -486,6 +491,15 @@ class RenderService:
                 source_audio,
                 clip_id,
             )
+        elif mode == RenderMode.TEXT2MUSIC:
+            self.store.get(project_id)
+            if not caption.strip():
+                raise ValueError("text2music requires a non-empty style caption")
+            if duration_seconds is None or not 1.0 <= float(duration_seconds) <= 180.0:
+                raise ValueError("text2music duration_seconds must be between 1 and 180 seconds")
+            arrangement_start_ticks = max(0, int(requested_arrangement_start_ticks or 0))
+            source_audio = None
+            clip_id = None
         job = RenderJob(
             project_id=project_id,
             track_id=track_id,
@@ -499,6 +513,7 @@ class RenderService:
             source_start_s=source_start_s,
             source_end_s=source_end_s,
             arrangement_start_ticks=arrangement_start_ticks,
+            duration_seconds=float(duration_seconds) if mode == RenderMode.TEXT2MUSIC and duration_seconds is not None else None,
             pitch_shift=pitch_shift if mode == RenderMode.SVC else 0,
             auto_shift=bool(auto_shift) if mode == RenderMode.SVC else False,
         )
@@ -638,6 +653,12 @@ class RenderService:
                 engine_end_s = job.source_end_s if job.source_end_s is not None else end_s
                 await asyncio.to_thread(self.music_engine.repaint, Path(source_audio), wav, engine_start_s, engine_end_s, caption, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 self.raise_if_cancelled(job_id)
+            elif job.mode == RenderMode.TEXT2MUSIC:
+                duration_seconds = float(job.duration_seconds or 0.0)
+                if duration_seconds <= 0:
+                    raise ValueError("text2music requires a positive duration")
+                await asyncio.to_thread(self.music_engine.text_to_music, wav, caption, duration_seconds, project.bpm, "[Instrumental]", cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                self.raise_if_cancelled(job_id)
             else:
                 if not source_audio:
                     raise ValueError("vocal2bgm requires source_audio")
@@ -688,7 +709,7 @@ class RenderService:
                         path=str(wav),
                         start_ticks=arrangement_start_ticks,
                         duration_ticks=duration_ticks,
-                        label="Vocal2BGM",
+                        label="Generated instrumental" if job.mode == RenderMode.TEXT2MUSIC else "Vocal2BGM",
                         created_by_job_id=job.id,
                     )
                 )

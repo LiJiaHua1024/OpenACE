@@ -228,6 +228,14 @@ async def vocal2bgm(project_id: str, source_audio: str = "", caption: str = "pro
     return dumps(result.model_dump(mode="json"))
 
 
+async def text2music(project_id: str, caption: str, duration_seconds: float, arrangement_start_ticks: int = 0) -> str:
+    """Generate a new instrumental accompaniment clip with the real ACE-Step text2music task and place it in the arrangement."""
+    job = render_service.create_job(project_id, RenderMode.TEXT2MUSIC, caption=caption, duration_seconds=duration_seconds, arrangement_start_ticks=arrangement_start_ticks)
+    result = await render_service.run_music_generation(job.id, None, caption)
+    notify_web(store.get(project_id))
+    return dumps(result.model_dump(mode="json"))
+
+
 async def repaint(project_id: str, source_audio: str, start_s: float, end_s: float, caption: str = "", clip_id: str = "") -> str:
     job = render_service.create_job(project_id, RenderMode.REPAINT, source_audio=source_audio, caption=caption, start_s=start_s, end_s=end_s, clip_id=clip_id or None)
     result = await render_service.run_music_generation(job.id, source_audio, caption, start_s, end_s)
@@ -493,6 +501,7 @@ def build_mcp_server():
     mcp.tool()(transpose_track)
     mcp.tool()(render_vocal)
     mcp.tool()(vocal2bgm)
+    mcp.tool()(text2music)
     mcp.tool()(repaint)
     mcp.tool()(svc_convert)
     mcp.tool()(cancel_render_job)

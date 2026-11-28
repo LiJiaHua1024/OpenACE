@@ -262,6 +262,14 @@ def cmd_vocal2bgm(args) -> None:
     emit(result.model_dump(mode="json"))
 
 
+def cmd_text2music(args) -> None:
+    store, service = services()
+    job = service.create_job(args.project, RenderMode.TEXT2MUSIC, caption=args.caption, duration_seconds=args.duration, arrangement_start_ticks=args.start_ticks)
+    result = asyncio.run(service.run_music_generation(job.id, None, args.caption))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
 def cmd_repaint(args) -> None:
     store, service = services()
     job = service.create_job(args.project, RenderMode.REPAINT, args.track, source_audio=args.source_audio, caption=args.caption, start_s=args.start, end_s=args.end, clip_id=args.clip_id)
@@ -609,6 +617,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--clip-id", default=None, help="arrangement clip whose visible segment is the input")
     p.add_argument("--caption", default="professional instrumental accompaniment")
     p.set_defaults(func=cmd_vocal2bgm)
+
+    p = sub.add_parser("text2music")
+    p.add_argument("project")
+    p.add_argument("--caption", required=True)
+    p.add_argument("--duration", type=float, required=True, help="instrumental duration in seconds, 1-180")
+    p.add_argument("--start-ticks", type=int, default=0, help="arrangement insertion position")
+    p.set_defaults(func=cmd_text2music)
 
     p = sub.add_parser("repaint")
     p.add_argument("project")

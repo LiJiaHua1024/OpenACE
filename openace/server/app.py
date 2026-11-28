@@ -135,6 +135,8 @@ class RenderRequest(BaseModel):
     clip_id: Optional[str] = None
     pitch_shift: int = 0
     auto_shift: bool = False
+    duration_seconds: Optional[float] = None
+    arrangement_start_ticks: Optional[int] = None
 
 
 def get_project(project_id: str) -> Project:
@@ -526,6 +528,23 @@ async def render_vocal2bgm(project_id: str, request: RenderRequest):
     get_project(project_id)
     try:
         job = render_service.create_job(project_id, RenderMode.VOCAL2BGM, request.track_id, source_audio=request.source_audio, caption=request.caption, clip_id=request.clip_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/text2music")
+async def render_text2music(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    try:
+        job = render_service.create_job(
+            project_id,
+            RenderMode.TEXT2MUSIC,
+            caption=request.caption,
+            duration_seconds=request.duration_seconds,
+            arrangement_start_ticks=request.arrangement_start_ticks,
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)

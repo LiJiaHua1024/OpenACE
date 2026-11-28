@@ -755,3 +755,66 @@ def test_svc_creates_editable_score_track_aligned_to_clip(monkeypatch, tmp_path)
     assert provenance["editable_track_id"] == score.id
     assert provenance["editable_note_count"] == 1
     assert provenance["editable_score_error"] is None
+
+def test_text2music_generates_instrumental_at_arrangement_position(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("text2music")
+    project.bpm = 120
+    store.save(project)
+
+    service = RenderService(store, tmp_path / "renders")
+    job = service.create_job(
+        project.id,
+        RenderMode.TEXT2MUSIC,
+        caption="sparse cinematic electronica",
+        duration_seconds=4.0,
+        arrangement_start_ticks=960,
+    )
+    assert job.source_audio is None
+    assert job.duration_seconds == pytest.approx(4.0)
+    assert job.arrangement_start_ticks == 960
+    assert service._can_recover(job)
+
+    result = asyncio.run(service.run_music_generation(job.id, None, "sparse cinematic electronica"))
+    assert result.status == "completed"
+    output_audio, sr = read_audio(Path(result.output_path))
+    assert len(output_audio) / sr == pytest.approx(4.0, abs=0.02)
+
+    updated = store.get(project.id)
+    generated_track = next(track for track in updated.tracks if track.type == TrackType.ACCOMPANIMENT)
+    generated = generated_track.clips[-1]
+    assert generated.label == "Generated instrumental"
+    assert generated.start_ticks == 960
+    assert generated.duration_ticks == 3840
+    assert generated.created_by_job_id == job.id
+    assert generated_track.created_by_job_id == job.id
+
+
+def test_text2music_validation_and_recovery_contract(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("text2music-validation")
+    store.save(project)
+    service = RenderService(store, tmp_path / "renders")
+
+    with pytest.raises(ValueError, match="non-empty style caption"):
+        service.create_job(project.id, RenderMode.TEXT2MUSIC, caption=" ", duration_seconds=4, arrangement_start_ticks=0)
+    with pytest.raises(ValueError, match="between 1 and 180"):
+        service.create_job(project.id, RenderMode.TEXT2MUSIC, caption="test", duration_seconds=0.5, arrangement_start_ticks=0)
+
+    job = service.create_job(project.id, RenderMode.TEXT2MUSIC, caption="test", duration_seconds=2, arrangement_start_ticks=480)
+    assert service._can_recover(job)
+    coro = service.recovery_coro(job)
+    assert asyncio.iscoroutine(coro)
+    coro.close()
+
+def test_acestep_text2music_uses_instrumental_text2music_task_and_cancellation_contract():
+    source = Path("openace/engines/acestep.py").read_text()
+    fn = source.split("def text_to_music", 1)[1]
+    assert '"task_type": "text2music"' in fn
+    assert '"instrumental": lyrics.strip().lower() == "[instrumental]"' in fn
+    assert '"duration": round(duration, 2)' in fn
+    assert '"bpm": round(bpm)' in fn
+    assert "cancellation,\n            progress," in fn
+

@@ -131,3 +131,17 @@ def test_vocal2bgm_input_validation_returns_actionable_422(tmp_path, monkeypatch
     response = client.post(f"/api/projects/{project.id}/render/separate", json={"source_audio": "/tmp/shared.wav"})
     assert response.status_code == 422
     assert "clip_id" in response.json()["detail"]
+
+def test_text2music_validation_returns_actionable_422(tmp_path, monkeypatch):
+    client, store, _ = make_client(tmp_path, monkeypatch)
+    project = store.create("text2music validation")
+    store.save(project)
+
+    response = client.post(f"/api/projects/{project.id}/render/text2music", json={"caption": " ", "duration_seconds": 4, "arrangement_start_ticks": 960})
+    assert response.status_code == 422
+    assert "caption" in response.json()["detail"]
+
+    response = client.post(f"/api/projects/{project.id}/render/text2music", json={"caption": "techno", "duration_seconds": 0.5, "arrangement_start_ticks": 960})
+    assert response.status_code == 422
+    assert "duration" in response.json()["detail"]
+

@@ -66,6 +66,7 @@ export default function RenderPanel(props: Props) {
   const [exportRangeMode, setExportRangeMode] = useState<'full' | 'loop'>('full')
   const [svcTransposeMode, setSvcTransposeMode] = useState<'preserve' | 'auto' | 'manual'>('preserve')
   const [svcPitchShift, setSvcPitchShift] = useState('0')
+  const [instrumentalDuration, setInstrumentalDuration] = useState('8')
   const autoRenderAttempts = useRef<Record<string, string>>({})
   const referenceInput = useRef<HTMLInputElement | null>(null)
   const lyricListRef = useRef<HTMLDivElement | null>(null)
@@ -574,6 +575,15 @@ export default function RenderPanel(props: Props) {
         <button disabled={!effectiveSourceAudio || (usesSelectedVocalRender && staleRender) || busy === 'bgm'} className="wide-action" title={usesSelectedVocalRender && staleRender ? 'Selected vocal render is stale; render it first' : usesSelectedVocalRender ? 'Use the selected vocal track render as input' : (vocal2bgmClip ? 'Use the matching arrangement clip segment as input' : 'Use the uploaded source file as input')} onClick={() => run('bgm', () => api.vocal2bgm(props.project.id, effectiveSourceAudio, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}>Vocal2BGM</button>
         {usesSelectedVocalRender && <div className="hint vocal2bgm-source">input: selected vocal render</div>}
         {vocal2bgmClip && <div className="hint vocal2bgm-source">Vocal2BGM/SVC/separation input: visible clip segment · aligned to clip start</div>}
+        <div className="repaint-grid instrumental-grid">
+          <label>Instrumental seconds<input className="instrumental-duration-input" type="number" min="1" max="180" step="1" value={instrumentalDuration} onChange={event => setInstrumentalDuration(event.target.value)} /></label>
+        </div>
+        <button
+          disabled={!caption.trim() || busy === 'text2music'}
+          className="wide-action secondary instrumental-generate-button"
+          title="Generate a new instrumental at the playhead with the real ACE-Step text2music task"
+          onClick={() => run('text2music', () => api.text2music(props.project.id, caption, Math.max(1, Math.min(180, Number(instrumentalDuration) || 8)), props.playheadTicks))}
+        >Generate instrumental at playhead</button>
         <p className="hint">Alt-drag on the arrangement timeline to draw the repaint region.</p>
         <div className="repaint-grid">
           <label>Start<input type="number" min="0" step="0.1" value={Number(repaintStart.toFixed(2))} onChange={e => props.onRepaintRange({ start: Number(e.target.value), end: repaintEnd })} /></label>

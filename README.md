@@ -7,7 +7,7 @@ OpenACE is a local-first, open-source virtual singer workstation built to replic
 - **Web workstation**: React + Canvas arrangement view, piano-roll editor, lyric editing, vocal automation lanes, track mixer, render jobs, acoustic diagnostics, and export center.
 - **Local API**: FastAPI project store, atomic editing endpoints, atomic project-file persistence (fsynced temporary write + atomic replacement), SSE synchronization, cancellable FIFO render orchestration, uploads, and format export.
 - **Vocal core**: production adapter for [SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer) (Apache 2.0) score/melody SVS and SoulX-Singer-SVC.
-- **Music/edit core**: production adapter for [ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5) (MIT), including ACE-Step `complete` Vocal2BGM and explicit interval repaint.
+- **Music/edit core**: production adapter for [ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5) (MIT), including ACE-Step `complete` Vocal2BGM, explicit interval repaint, and instrumental `text2music` generation placed directly in the arrangement.
 - **Agent surface**: `openace-tool` atomic CLI, `openace-mcp` MCP server (`stdio` and `streamable-http`), and `skills/openace/SKILL.md`.
 - **Interop**: MIDI+LRC, OpenUtau `.ustx`, Synthesizer V `.svp`, VOCALOID `.vpr`, mastered `.wav`, and lyric `.mp4` export paths.
 
@@ -97,7 +97,7 @@ The canvas piano roll supports brush/select/erase tools, freehand user-pitch bru
 
 ## Project-aware Vocal2BGM
 
-Vocal2BGM can use the selected vocal track's fresh render directly; stale renders are rejected instead of silently arranging accompaniment around old audio. If the input file is present as an arrangement clip, OpenACE uses the clip's exact visible source segment (including trim/source offset), passes the measured segment duration to ACE-Step `complete`, and places the generated accompaniment at the clip's current arrangement position. Arbitrary uploaded audio outside the arrangement remains supported and is placed at zero without invented timeline context.
+Vocal2BGM can use the selected vocal track's fresh render directly; stale renders are rejected instead of silently arranging accompaniment around old audio. If the input file is present as an arrangement clip, OpenACE uses the clip's exact visible source segment (including trim/source offset), passes the measured segment duration to ACE-Step `complete`, and places the generated accompaniment at the clip's current arrangement position. Arbitrary uploaded audio outside the arrangement remains supported and is placed at zero without invented timeline context. The same panel can generate a standalone instrumental at the current playhead through ACE-Step's real `text2music` task: duration is validated, generation is a durable cancellable FIFO job, output is inserted as a `Generated instrumental` accompaniment clip at the exact playhead tick, and CLI/MCP expose the same atom.
 
 ## Project-aware SVC conversion
 
@@ -142,7 +142,7 @@ openace-mcp --transport stdio
 openace-mcp --transport streamable-http --host 127.0.0.1 --port 8788
 ```
 
-The MCP tools mirror the atomic CLI: create/duplicate/delete projects, create tracks/notes, batch/edit notes, write expression lanes and breath events, edit audio clips and tempo maps, import/list/trim/rename/delete reference voices with explicit in-use unassignment, assign reference voices, transpose with interval conservation, render, separate stems, repaint, convert voices, import real audio/MIDI projects, and export project formats. External project creation/import/deletion and render-produced arrangement changes issue best-effort loopback SSE notifications so an already-open workstation updates without reload. No hosted model or vendor API key is involved.
+The MCP tools mirror the atomic CLI: create/duplicate/delete projects, create tracks/notes, batch/edit notes, write expression lanes and breath events, edit audio clips and tempo maps, import/list/trim/rename/delete reference voices with explicit in-use unassignment, assign reference voices, transpose with interval conservation, render, generate text2music instrumentals, separate stems, repaint, convert voices, import real audio/MIDI projects, and export project formats. External project creation/import/deletion and render-produced arrangement changes issue best-effort loopback SSE notifications so an already-open workstation updates without reload. No hosted model or vendor API key is involved.
 
 ## Repository layout
 

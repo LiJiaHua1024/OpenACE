@@ -32,6 +32,7 @@ class RenderMode(str, Enum):
     SEPARATE = "separate"
     VOCAL2BGM = "vocal2bgm"
     REPAINT = "repaint"
+    TEXT2MUSIC = "text2music"
 
 
 class Phoneme(BaseModel):
@@ -422,6 +423,7 @@ class RenderJob(BaseModel):
     source_start_s: Optional[float] = None
     source_end_s: Optional[float] = None
     arrangement_start_ticks: Optional[int] = None
+    duration_seconds: Optional[float] = None
     pitch_shift: int = 0
     auto_shift: bool = False
 
