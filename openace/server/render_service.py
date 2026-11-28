@@ -11,7 +11,7 @@ import soundfile as sf
 
 from openace.core.audio import read_audio
 from openace.core.breath import apply_breath_events, load_reference_audio
-from openace.core.diagnostics import extract_f0, write_diagnostic, write_f0_json
+from openace.core.diagnostics import extract_f0, rendered_vocal_acoustic_metrics, write_acoustic_metrics, write_diagnostic, write_f0_json
 from openace.core.expression import apply_air_envelope, apply_dynamic_envelope, apply_energy_envelope, apply_falsetto_envelope, apply_note_velocity, apply_tension_envelope
 from openace.core.models import AudioClip, Project, RenderJob, RenderJobStatus, RenderMode, TimedLyric, Track, TrackType
 from openace.core.project_store import ProjectStore
@@ -609,10 +609,23 @@ class RenderService:
             except RuntimeError:
                 actual_f0 = None
             f0_path = outdir / "f0.json"
+            acoustic_metrics = None
+            acoustic_metrics_path = outdir / "acoustic_metrics.json"
             if actual_f0 is not None:
                 await asyncio.to_thread(write_f0_json, f0_path, actual_f0[0], actual_f0[1])
-            elif f0_path.exists():
-                f0_path.unlink()
+                acoustic_metrics = await asyncio.to_thread(
+                    rendered_vocal_acoustic_metrics,
+                    project,
+                    track.sorted_notes(),
+                    actual_f0[0],
+                    actual_f0[1],
+                    track.automation.pitch_cents,
+                )
+                await asyncio.to_thread(write_acoustic_metrics, acoustic_metrics_path, acoustic_metrics)
+            else:
+                acoustic_metrics_path = None
+                if f0_path.exists():
+                    f0_path.unlink()
             provenance = "OPENACE_CI_SYNTH_FIXTURE=1 — ORCHESTRATION TEST AUDIO, NOT MODEL OUTPUT" if self.fixture_mode else self.vocal_engine_name
             if breath_result.applied:
                 provenance += " + Breath events real donor-noise overlays (post-render DSP, not neural conditioning)"
@@ -646,6 +659,8 @@ class RenderService:
             self._publish_project(latest_project)
             job.output_path = str(wav)
             job.diagnostic_path = str(diagnostic)
+            job.acoustic_metrics_path = str(acoustic_metrics_path) if acoustic_metrics_path is not None else None
+            job.acoustic_metrics = acoustic_metrics
             self.raise_if_cancelled(job_id)
             job.status = RenderJobStatus.COMPLETED
             job.progress = 1.0

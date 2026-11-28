@@ -165,6 +165,11 @@ export interface RenderJob {
   message: string
   output_path?: string | null
   diagnostic_path?: string | null
+  acoustic_metrics_path?: string | null
+  acoustic_metrics?: {
+    onset?: { measured_count?: number; unmeasured_count?: number; median_abs_error_ms?: number | null; max_abs_error_ms?: number | null }
+    pitch?: { measured_frame_count?: number; median_abs_error_cents?: number | null; p95_abs_error_cents?: number | null }
+  } | null
   error?: string | null
   engine?: string | null
   fixture?: boolean

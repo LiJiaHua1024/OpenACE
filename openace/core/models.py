@@ -410,6 +410,8 @@ class RenderJob(BaseModel):
     message: str = "queued"
     output_path: Optional[str] = None
     diagnostic_path: Optional[str] = None
+    acoustic_metrics_path: Optional[str] = None
+    acoustic_metrics: Optional[dict] = None
     created_at: float = Field(default_factory=time.time)
     finished_at: Optional[float] = None
     error: Optional[str] = None

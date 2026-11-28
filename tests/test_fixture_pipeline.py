@@ -45,9 +45,30 @@ def test_explicit_ci_fixture_renders_wav_and_diagnostic(monkeypatch, tmp_path):
     import json
     f0_payload = json.loads(f0_path.read_text())
     assert len(f0_payload["times"]) == len(f0_payload["f0_hz"]) > 10
+    assert result.acoustic_metrics_path is not None
+    assert Path(result.acoustic_metrics_path).exists()
+    assert result.acoustic_metrics["onset"]["measured_count"] == 2
+    assert result.acoustic_metrics["pitch"]["measured_frame_count"] > 20
+    assert result.acoustic_metrics["pitch"]["median_abs_error_cents"] <= 30
     stored = store.get(project.id)
     stored_track = stored.track(track.id)
     assert stored_track.render_fingerprint == vocal_render_input_hash(stored, stored_track)
+
+
+def test_acoustic_metrics_truthfully_marks_same_pitch_contiguous_onset_ambiguous():
+    from openace.core.diagnostics import measure_note_onsets_from_f0
+
+    store = ProjectStore(tmp_path := Path("/tmp/openace_acoustic_unit"))
+    project = store.create("acoustic-unit")
+    track = project.add_track(Track(name="Lead"))
+    first = track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
+    second = track.add_note(Note(start_ticks=480, duration_ticks=480, pitch=60, lyric="好"))
+    times = np.arange(0.0, 1.0, 0.01)
+    f0 = np.full_like(times, 261.6255653, dtype=float)
+    rows = measure_note_onsets_from_f0(project, [first, second], times, f0)
+    assert rows[0]["status"] == "measured"
+    assert rows[1]["status"] == "unmeasured"
+    assert "ambiguous" in rows[1]["reason"]
 
 
 def test_dynamic_automation_postprocesses_fixture_render(monkeypatch, tmp_path):
