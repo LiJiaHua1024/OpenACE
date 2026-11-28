@@ -129,13 +129,14 @@ def test_mcp_and_cli_audio_clip_process_atoms(tmp_path, monkeypatch):
     env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
     cmd = [sys.executable, "-m", "openace.cli"]
     cli = subprocess.run(
-        cmd + ["process-clip", project.id, track_id, clip_id, "reverse"],
+        cmd + ["process-clip", project.id, track_id, clip_id, "formant_shift", "--formant-semitones", "2"],
         cwd="/home/ubuntu/repos/OpenACE", env=env, text=True, capture_output=True,
     )
     assert cli.returncode == 0, cli.stderr
     payload = json.loads(cli.stdout)
-    assert payload["clip"]["processing_history"][-1]["operation"] == "reverse"
-    assert payload["media"]["file_name"].endswith("_reverse.wav")
+    assert payload["clip"]["processing_history"][-1]["operation"] == "formant_shift"
+    assert payload["clip"]["processing_history"][-1]["semitones"] == 2
+    assert payload["media"]["file_name"].endswith("_formant_shift.wav")
     stored = store.get(project.id)
     assert stored.tracks[-1].clips[0].path == payload["clip"]["path"]
 

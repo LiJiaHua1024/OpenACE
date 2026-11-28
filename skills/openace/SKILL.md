@@ -45,7 +45,7 @@ openace-tool set-expression <project-id> <track-id> dynamic '[{"ticks":0,"value"
 openace-tool upsert-breath <project-id> <track-id> '{"start_ticks":960,"duration_ticks":120,"intensity":1.2,"timbre":"natural"}'
 openace-tool upsert-clip <project-id> <track-id> '{"path":"/path/audio.wav","start_ticks":0,"duration_ticks":960}'
 # exact visible-segment audio editor operations; pitch_shift uses --pitch-semitones, time_stretch uses --tempo-factor
-openace-tool process-clip <project-id> <track-id> <clip-id> analyze_tempo|normalize|reverse|pitch_shift|time_stretch|align_tempo [--pitch-semitones 2] [--tempo-factor 1.25]
+openace-tool process-clip <project-id> <track-id> <clip-id> analyze_tempo|normalize|reverse|pitch_shift|formant_shift|time_stretch|align_tempo [--pitch-semitones 2] [--formant-semitones 3] [--tempo-factor 1.25]
 openace-tool clip-vocal-to-midi <project-id> <track-id> <clip-id>
 openace-tool set-clip-bpm <project-id> <track-id> <clip-id> --bpm 123.456   # or --clear
 openace-tool set-tempo <project-id> --bpm 120 --points-json '[{"ticks":960,"bpm":60}]'

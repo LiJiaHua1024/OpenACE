@@ -12,7 +12,7 @@ import soundfile as sf
 from openace.core.audio import read_audio
 from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, new_id
 
-AUDIO_CLIP_OPERATIONS = {"analyze_tempo", "normalize", "reverse", "pitch_shift", "time_stretch", "align_tempo"}
+AUDIO_CLIP_OPERATIONS = {"analyze_tempo", "normalize", "reverse", "pitch_shift", "formant_shift", "time_stretch", "align_tempo"}
 
 
 def _resolve(path_value: str) -> Path:
@@ -152,6 +152,41 @@ def _scaled_fade_ticks(project: Project, clip: AudioClip, original_duration_tick
     return fade_in, max(0, new_duration_ticks - scaled_start)
 
 
+
+def _formant_shift(segment: np.ndarray, sample_rate: int, semitones: float) -> np.ndarray:
+    """Shift spectral-envelope formants while preserving pitch timing and phase."""
+    import librosa
+    factor = 2.0 ** (float(semitones) / 12.0)
+    n_fft = 2048 if sample_rate >= 16000 else 1024
+    hop = n_fft // 4
+    freqs = np.linspace(0.0, sample_rate / 2.0, n_fft // 2 + 1)
+    output = np.zeros_like(segment)
+    for channel in range(segment.shape[1]):
+        x = np.ascontiguousarray(segment[:, channel]).astype(np.float32)
+        if not np.max(np.abs(x)) > 1e-8:
+            continue
+        stft = librosa.stft(x, n_fft=n_fft, hop_length=hop, window="hann", center=True)
+        magnitude = np.abs(stft)
+        phase = stft / np.maximum(magnitude, 1e-12)
+        bin_hz = (sample_rate / 2.0) / max(1, magnitude.shape[0] - 1)
+        smooth_bins = max(5, int(round(300.0 / max(1.0, bin_hz))))
+        if smooth_bins % 2 == 0:
+            smooth_bins += 1
+        from scipy.ndimage import uniform_filter1d
+        envelope = uniform_filter1d(magnitude + 1e-9, size=smooth_bins, axis=0, mode="nearest")
+        fine = magnitude / np.maximum(envelope, 1e-9)
+        shifted = np.empty_like(envelope)
+        for frame in range(envelope.shape[1]):
+            shifted[:, frame] = np.interp(freqs / factor, freqs, envelope[:, frame], left=envelope[0, frame], right=envelope[-1, frame])
+        rebuilt = librosa.istft((fine * shifted) * phase, hop_length=hop, window="hann", center=True, length=len(x))
+        peak_in = float(np.max(np.abs(x)))
+        peak_out = float(np.max(np.abs(rebuilt))) if len(rebuilt) else 0.0
+        if peak_out > 1e-8:
+            rebuilt = rebuilt * min(1.0, peak_in / peak_out)
+        output[:, channel] = rebuilt[:len(x)].astype(np.float32)
+    return output
+
+
 def process_audio_clip(
     project: Project,
     clip: AudioClip,
@@ -159,6 +194,7 @@ def process_audio_clip(
     uploads_dir: Path,
     *,
     pitch_semitones: float = 0.0,
+    formant_semitones: float = 0.0,
     tempo_factor: Optional[float] = None,
 ) -> tuple[AudioClip, Optional[Path], float | None]:
     """Analyze or bake a truthful visible-segment audio transform into a new media file.
@@ -197,6 +233,12 @@ def process_audio_clip(
             raise ValueError("pitch shift requires a nonzero semitone amount in [-24, 24]")
         processed = _rubberband(segment, sample_rate, pitch=2.0 ** (semitones / 12.0))
         parameters = {"semitones": semitones, "formant": "preserved"}
+    elif operation == "formant_shift":
+        semitones = float(formant_semitones)
+        if not math.isfinite(semitones) or not -12.0 <= semitones <= 12.0 or abs(semitones) < 1e-9:
+            raise ValueError("formant shift requires a nonzero semitone amount in [-12, 12]")
+        processed = _formant_shift(segment, sample_rate, semitones)
+        parameters = {"semitones": semitones, "pitch": "preserved", "method": "spectral-envelope"}
     else:
         if operation == "time_stretch":
             if tempo_factor is None:

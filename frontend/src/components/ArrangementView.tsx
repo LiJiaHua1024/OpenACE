@@ -67,6 +67,7 @@ export default function ArrangementView(props: Props) {
   const [clipToolError, setClipToolError] = useState('')
   const [clipToolNotice, setClipToolNotice] = useState('')
   const pitchShiftInputRef = useRef<HTMLInputElement | null>(null)
+  const formantShiftInputRef = useRef<HTMLInputElement | null>(null)
   const stretchInputRef = useRef<HTMLInputElement | null>(null)
   const bpmInputRef = useRef<HTMLInputElement | null>(null)
   const mediaDropLeaveTimer = useRef<number | null>(null)
@@ -950,7 +951,7 @@ export default function ArrangementView(props: Props) {
     setMenu(null)
   }
 
-  async function processClip(menuItem: { trackId: string; clipId: string }, operation: string, options: { pitchSemitones?: number; tempoFactor?: number } = {}) {
+  async function processClip(menuItem: { trackId: string; clipId: string }, operation: string, options: { pitchSemitones?: number; formantSemitones?: number; tempoFactor?: number } = {}) {
     setClipToolError('')
     setClipToolNotice('')
     setClipProcessing(operation)
@@ -959,6 +960,7 @@ export default function ArrangementView(props: Props) {
       const result = await api.processClip(props.project.id, menuItem.trackId, menuItem.clipId, {
         operation,
         pitch_semitones: options.pitchSemitones || 0,
+        formant_semitones: options.formantSemitones || 0,
         tempo_factor: options.tempoFactor,
       })
       props.updateProject(project => {
@@ -1028,6 +1030,15 @@ export default function ArrangementView(props: Props) {
       return
     }
     void processClip(menuItem, 'pitch_shift', { pitchSemitones: semitones })
+  }
+
+  function formantShiftFromInput(menuItem: { trackId: string; clipId: string }) {
+    const semitones = Number(formantShiftInputRef.current?.value || 0)
+    if (!Number.isFinite(semitones) || !semitones || Math.abs(semitones) > 12) {
+      setClipToolError('Enter a nonzero formant shift within ±12 semitones')
+      return
+    }
+    void processClip(menuItem, 'formant_shift', { formantSemitones: semitones })
   }
 
   function timeStretchFromInput(menuItem: { trackId: string; clipId: string }) {
@@ -1195,9 +1206,10 @@ export default function ArrangementView(props: Props) {
               <button disabled={busy} onClick={() => { void vocalToMidi(target) }}>{clipProcessing === 'vocal_to_midi' ? 'Converting…' : 'Vocal to MIDI'}</button>
               <label>BPM<input key={`panel-bpm-${clip.id}:${clip.analyzed_bpm ?? 'blank'}`} ref={bpmInputRef} type="number" min="30" max="300" step="0.001" defaultValue={clip.analyzed_bpm ?? ''} placeholder="—" /><button type="button" onClick={() => applyManualClipBpm(target)}>Set</button><button type="button" disabled={clip.analyzed_bpm == null} onClick={() => applyManualClipBpm(target, true)}>Clear</button></label>
               <label>Pitch ±st<input key={`panel-pitch-${clip.id}`} ref={pitchShiftInputRef} type="number" min="-24" max="24" step="0.5" defaultValue="2" /><button disabled={busy} onClick={() => pitchShiftFromInput(target)}>{clipProcessing === 'pitch_shift' ? 'Pitching…' : 'Apply'}</button></label>
+              <label>Formant ±st<input key={`panel-formant-${clip.id}`} ref={formantShiftInputRef} type="number" min="-12" max="12" step="0.5" defaultValue="3" /><button disabled={busy} onClick={() => formantShiftFromInput(target)}>{clipProcessing === 'formant_shift' ? 'Shifting…' : 'Apply'}</button></label>
               <label>Speed %<input key={`panel-speed-${clip.id}`} ref={stretchInputRef} type="number" min="50" max="200" step="1" defaultValue="125" /><button disabled={busy} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? 'Stretching…' : 'Apply'}</button></label>
             </div>
-            <div className="audio-clip-editor-note">Formant shift and non-destructive warp markers are not yet implemented; operations bake the exact visible segment while preserving source media.</div>
+            <div className="audio-clip-editor-note">Non-destructive warp markers are not yet implemented; operations bake the exact visible segment while preserving source media.</div>
             {clipToolError && <div className="clip-tool-error">{clipToolError}</div>}
             {clipToolNotice && <div className="clip-tool-notice">{clipToolNotice}</div>}
           </div>

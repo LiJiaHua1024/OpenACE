@@ -421,7 +421,7 @@ def upsert_audio_clip(project_id: str, track_id: str, clip: dict, clip_id: Optio
     return dumps(item.model_dump(mode="json"))
 
 
-def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, pitch_semitones: float = 0.0, tempo_factor: Optional[float] = None) -> str:
+def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, pitch_semitones: float = 0.0, formant_semitones: float = 0.0, tempo_factor: Optional[float] = None) -> str:
     """Analyze, normalize, reverse, pitch-shift, time-stretch, or tempo-align the exact visible segment of an arrangement audio clip."""
     project = store.get(project_id)
     track = project.track(track_id)
@@ -434,6 +434,7 @@ def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, p
         operation,
         DATA / "uploads",
         pitch_semitones=pitch_semitones,
+        formant_semitones=formant_semitones,
         tempo_factor=tempo_factor,
     )
     save_and_notify(project)

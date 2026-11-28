@@ -253,3 +253,43 @@ def test_long_media_placement_auto_analyzes_bpm_threshold(tmp_path, monkeypatch)
     _, short_clip = media_library.place_media_clip(store, project, uploads, "short.wav", 0)
     assert short_clip.analyzed_bpm is None
     assert calls == [57600]
+
+
+def test_formant_shift_moves_spectral_envelope_without_pitch_or_duration_change(tmp_path):
+    sr = 24000
+    t = np.arange(sr) / sr
+    f0 = 220.0
+    samples = np.zeros_like(t)
+    for harmonic in range(1, 18):
+        frequency = f0 * harmonic
+        amplitude = np.exp(-((frequency - 900.0) / 420.0) ** 2) + 0.02
+        samples += amplitude * np.sin(2 * np.pi * frequency * t)
+    samples = (0.2 * samples / np.max(np.abs(samples)))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
+    original_path = Path(clip.path)
+    from openace.core.audio_editing import process_audio_clip
+    updated, output, _ = process_audio_clip(project, clip, "formant_shift", tmp_path / "out", formant_semitones=4.0)
+    assert output and output.exists() and output != original_path
+    assert updated.processing_history[-1]["operation"] == "formant_shift"
+    assert updated.processing_history[-1]["pitch"] == "preserved"
+    data, out_sr = sf.read(output, always_2d=True)
+    assert out_sr == sr and len(data) == len(samples)
+
+    def centroid(x):
+        spectrum = np.abs(np.fft.rfft(x[:, 0] * np.hanning(len(x))))
+        freqs = np.fft.rfftfreq(len(x), 1 / sr)
+        return float(np.sum(freqs * spectrum) / np.sum(spectrum))
+    assert centroid(data) > centroid(samples) * 1.08
+
+    def pitch_lag(x):
+        mono = x[:, 0] - np.mean(x[:, 0])
+        corr = np.correlate(mono, mono, mode="full")[len(mono) - 1:]
+        lo, hi = int(sr / 300), int(sr / 150)
+        return sr / (lo + int(np.argmax(corr[lo:hi])))
+    assert abs(pitch_lag(data) - pitch_lag(samples)) < 1.0
+    for invalid in (0.0, 12.5, float("nan")):
+        try:
+            process_audio_clip(project, clip, "formant_shift", tmp_path / "out", formant_semitones=invalid)
+            raise AssertionError("invalid formant shift accepted")
+        except ValueError:
+            pass

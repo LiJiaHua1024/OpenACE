@@ -115,6 +115,7 @@ class PlaceMediaClipRequest(BaseModel):
 class AudioClipProcessRequest(BaseModel):
     operation: str
     pitch_semitones: float = 0.0
+    formant_semitones: float = 0.0
     tempo_factor: Optional[float] = None
 
 
@@ -944,6 +945,7 @@ def process_clip(project_id: str, track_id: str, clip_id: str, request: AudioCli
             request.operation,
             UPLOADS,
             pitch_semitones=request.pitch_semitones,
+            formant_semitones=request.formant_semitones,
             tempo_factor=request.tempo_factor,
         )
     except ValueError as exc:

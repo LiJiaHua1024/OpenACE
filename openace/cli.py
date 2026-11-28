@@ -506,6 +506,7 @@ def cmd_process_clip(args) -> None:
             args.operation,
             DATA / "uploads",
             pitch_semitones=args.pitch_semitones,
+            formant_semitones=args.formant_semitones,
             tempo_factor=args.tempo_factor,
         )
     except ValueError as exc:
@@ -836,8 +837,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_upsert_clip)
 
     p = sub.add_parser("process-clip")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("operation", choices=["analyze_tempo", "normalize", "reverse", "pitch_shift", "time_stretch", "align_tempo"])
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("operation", choices=["analyze_tempo", "normalize", "reverse", "pitch_shift", "formant_shift", "time_stretch", "align_tempo"])
     p.add_argument("--pitch-semitones", type=float, default=0.0)
+    p.add_argument("--formant-semitones", type=float, default=0.0)
     p.add_argument("--tempo-factor", type=float)
     p.set_defaults(func=cmd_process_clip)
 
