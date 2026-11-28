@@ -307,6 +307,44 @@ def test_breath_event_postprocesses_fixture_render_with_real_reference_donor(mon
     assert breath_rms > 0.004
     assert breath_rms < float(np.sqrt(np.mean(note_region**2)))
 
+def test_acestep_extract_stem_contract():
+    source = Path("openace/engines/acestep.py").read_text()
+    extract_fn = source.split("def extract_stem", 1)[1].split("def repaint", 1)[0]
+    assert '"task_type": "extract"' in extract_fn
+    assert '"extract_track": track' in extract_fn
+    assert '"caption"' not in extract_fn
+    assert 'Extract the " + track.upper() + " track from the audio:' in extract_fn
+
+
+def test_extract_stem_generates_isolated_aligned_track(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    sr = 24000
+    t = np.arange(sr * 2) / sr
+    source = tmp_path / "song.wav"
+    sf.write(source, 0.1 * np.sin(2 * np.pi * 220 * t), sr)
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("extract-stem")
+    store.save(project)
+    service = RenderService(store, tmp_path / "renders")
+    job = service.create_job(project.id, RenderMode.EXTRACT_STEM, source_audio=str(source), music_track=" Vocals ")
+    result = asyncio.run(service.run_music_generation(job.id, str(source), ""))
+    assert result.status == "completed"
+    updated = store.get(project.id)
+    lanes = [track for track in updated.tracks if track.name == "Extracted Vocals"]
+    assert len(lanes) == 1
+    assert lanes[0].type == TrackType.AUDIO
+    assert len(lanes[0].clips) == 1
+    clip = lanes[0].clips[0]
+    assert clip.label == "Vocals stem"
+    assert clip.start_ticks == 0
+    assert clip.duration_ticks == updated.seconds_to_ticks(2.0)
+    audio, out_sr = read_audio(Path(clip.path))
+    assert out_sr == sr
+    assert float(np.max(np.abs(audio))) > 0.01
+    with pytest.raises(ValueError, match="unsupported ACE-Step extraction track"):
+        service.create_job(project.id, RenderMode.EXTRACT_STEM, source_audio=str(source), music_track="kazoo")
+
+
 def test_svc_conversion_is_added_to_arrangement_with_provenance(monkeypatch, tmp_path):
     import soundfile as sf
 

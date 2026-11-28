@@ -54,6 +54,14 @@ def normalize_instrument_track_name(track_name: Optional[str]) -> str:
     return name
 
 
+def normalize_extract_track_name(track_name: Optional[str]) -> str:
+    """Validate one upstream ACE-Step extraction stem name, including vocal stems."""
+    name = str(track_name or "").strip().lower()
+    if name not in ACESTEP_TRACK_NAMES:
+        raise ValueError("unsupported ACE-Step extraction track: " + (name or "<empty>") + "; supported: " + ", ".join(ACESTEP_TRACK_NAMES))
+    return name
+
+
 def acestep_repo_path() -> Path:
     return Path(os.environ.get("OPENACE_ACESTEP_REPO", external_dir() / "ACE-Step-1.5")).resolve()
 
@@ -182,6 +190,28 @@ class ACEStepEngine:
                 "lyrics": "[Instrumental]",
                 "duration": round(duration, 2),
                 "bpm": round(bpm),
+            },
+            output_path,
+            cancellation,
+            progress,
+        )
+
+
+    def extract_stem(self, source_audio: Path, output_path: Path, track_name: str, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+        if not source_audio.exists():
+            raise FileNotFoundError(source_audio)
+        track = normalize_extract_track_name(track_name)
+        return self._run_generation(
+            {
+                # ACE-Step extract emits only the requested stem. Do not provide a
+                # conflicting caption; upstream warns that LM captions can make DiT
+                # reconstruct the input instead of extracting the stem.
+                "task_type": "extract",
+                "src_audio": str(source_audio),
+                "instruction": "Extract the " + track.upper() + " track from the audio:",
+                "extract_track": track,
+                "instrumental": track not in {"vocals", "backing_vocals"},
+                "lyrics": "[Instrumental]" if track not in {"vocals", "backing_vocals"} else "",
             },
             output_path,
             cancellation,

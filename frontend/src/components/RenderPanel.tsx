@@ -73,6 +73,7 @@ export default function RenderPanel(props: Props) {
   const [instrumentalDuration, setInstrumentalDuration] = useState('8')
   const [selectedBgmTracks, setSelectedBgmTracks] = useState<string[]>(DEFAULT_BGM_TRACKS)
   const [instrumentLayerTrack, setInstrumentLayerTrack] = useState('drums')
+  const [extractTrack, setExtractTrack] = useState('vocals')
   const autoRenderAttempts = useRef<Record<string, string>>({})
   const referenceInput = useRef<HTMLInputElement | null>(null)
   const lyricListRef = useRef<HTMLDivElement | null>(null)
@@ -609,6 +610,19 @@ export default function RenderPanel(props: Props) {
           title="Generate one isolated ACE-Step lego instrument track conditioned on the selected source segment; output is a separate accompaniment lane, not a full mix"
           onClick={() => run('instrument-layer', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
         >Generate instrument layer</button>
+        <div className="repaint-grid extract-stem-grid">
+          <label>Extract stem
+            <select className="extract-stem-select" value={extractTrack} onChange={event => setExtractTrack(event.target.value)}>
+              {ACESTEP_TRACK_NAMES.map(name => <option key={name} value={name}>{name.replace('_', ' ')}</option>)}
+            </select>
+          </label>
+        </div>
+        <button
+          disabled={!effectiveSourceAudio || (usesSelectedVocalRender && staleRender) || busy === 'extract-stem'}
+          className="wide-action secondary extract-stem-button"
+          title="Extract one isolated ACE-Step stem from the selected source segment; output is a separate audio lane, not a dry/wet Demucs pair"
+          onClick={() => run('extract-stem', () => api.extractStem(props.project.id, effectiveSourceAudio, extractTrack, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
+        >Extract stem</button>
         <div className="repaint-grid instrumental-grid">
           <label>Instrumental seconds<input className="instrumental-duration-input" type="number" min="1" max="180" step="1" value={instrumentalDuration} onChange={event => setInstrumentalDuration(event.target.value)} /></label>
         </div>
@@ -694,6 +708,7 @@ export default function RenderPanel(props: Props) {
             {job.mode === 'svc' && <div className="job-message svc-key-mode">key: {job.auto_shift ? 'auto-match reference' : ((job.pitch_shift || 0) === 0 ? 'preserve source' : `${(job.pitch_shift || 0) > 0 ? '+' : ''}${job.pitch_shift} semitones`)}</div>}
             {job.mode === 'vocal2bgm' && !!job.music_track_classes?.length && <div className="job-message bgm-job-tracks">tracks: {job.music_track_classes.join(', ')}</div>}
             {job.mode === 'instrument_layer' && !!job.music_track && <div className="job-message bgm-job-tracks">layer: {job.music_track.replace('_', ' ')}</div>}
+            {job.mode === 'extract_stem' && !!job.music_track && <div className="job-message bgm-job-tracks">stem: {job.music_track.replace('_', ' ')}</div>}
             {job.mode === 'svs_score' && !!job.acoustic_metrics && <div className="job-message acoustic-metrics">acoustics: onset {job.acoustic_metrics.onset?.median_abs_error_ms ?? '—'}ms med / {job.acoustic_metrics.onset?.max_abs_error_ms ?? '—'}ms max ({job.acoustic_metrics.onset?.measured_count ?? 0}/{job.acoustic_metrics.onset ? (job.acoustic_metrics.onset.measured_count || 0) + (job.acoustic_metrics.onset.unmeasured_count || 0) : 0}); pitch {job.acoustic_metrics.pitch?.median_abs_error_cents ?? '—'}¢ med / {job.acoustic_metrics.pitch?.p95_abs_error_cents ?? '—'}¢ p95</div>}
             <div className="job-timing">{jobTiming(job)}</div>
             {(job.status === 'queued' || job.status === 'running') && <button className="job-cancel danger" onClick={() => void cancelRenderJob(job)}>{job.status === 'queued' ? 'Cancel queued job' : 'Cancel running job'}</button>}

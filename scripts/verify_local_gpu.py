@@ -369,6 +369,36 @@ def main() -> int:
         "memory": layer_memory,
     })
 
+
+    extract_out = artifacts / "acestep_extracted_vocals_real.wav"
+    extract_progress_events = []
+
+    def extract_progress(fraction, message):
+        extract_progress_events.append({"fraction": round(float(fraction), 3), "message": message})
+        print(f"ACE-Step extract adapter {fraction:.0%}: {message}", flush=True)
+
+    extract_telemetry = NvidiaMemoryTelemetry()
+    extract_telemetry.start()
+    try:
+        ACEStepEngine(device="auto").extract_stem(
+            vocal_out,
+            extract_out,
+            track_name="vocals",
+            progress=extract_progress,
+        )
+    finally:
+        extract_memory = extract_telemetry.stop()
+    if not extract_out.exists() or extract_out.stat().st_size == 0:
+        raise RuntimeError("OpenACE ACE-Step extract adapter did not produce a nonempty wav")
+    report["steps"].append({
+        "acestep_extract_real_render": str(extract_out),
+        "adapter": "ACEStepEngine.extract_stem",
+        "task_type": "extract",
+        "music_track": "vocals",
+        "progress_events": extract_progress_events,
+        "memory": extract_memory,
+    })
+
     repaint_progress_events = []
 
     def repaint_progress(fraction, message):
@@ -440,7 +470,7 @@ def main() -> int:
     from openace.core.audio import integrated_loudness_lufs, read_audio, true_peak_db
 
     audio_report = {}
-    for name, path in {"soulx": vocal_out, "soulx_svc": svc_out, "acestep": bgm_out, "acestep_instrument_layer": layer_out, "acestep_repaint": repaint_out, "acestep_text2music": text2music_out}.items():
+    for name, path in {"soulx": vocal_out, "soulx_svc": svc_out, "acestep": bgm_out, "acestep_instrument_layer": layer_out, "acestep_extract": extract_out, "acestep_repaint": repaint_out, "acestep_text2music": text2music_out}.items():
         data, sr = read_audio(path)
         peak = float(max(0.0, abs(data).max())) if len(data) else 0.0
         audio_report[name] = {
@@ -457,6 +487,7 @@ def main() -> int:
         "soulx_svc": (audio_report["soulx"]["seconds"], 0.35),
         "acestep": (audio_report["soulx"]["seconds"], 0.75),
         "acestep_instrument_layer": (audio_report["soulx"]["seconds"], 0.75),
+        "acestep_extract": (audio_report["soulx"]["seconds"], 0.75),
         "acestep_repaint": (audio_report["acestep"]["seconds"], 0.20),
         "acestep_text2music": (3.0, 0.35),
     }
@@ -527,7 +558,7 @@ def main() -> int:
     report["ok"] = True
     (artifacts / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    print(f"\nLocal GPU acceptance passed. Listen to:\n  {vocal_out}\n  {svc_out}\n  {bgm_out}\n  {layer_out}\n  {repaint_out}\n  {text2music_out}")
+    print(f"\nLocal GPU acceptance passed. Listen to:\n  {vocal_out}\n  {svc_out}\n  {bgm_out}\n  {layer_out}\n  {extract_out}\n  {repaint_out}\n  {text2music_out}")
     return 0
 
 

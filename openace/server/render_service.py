@@ -16,7 +16,7 @@ from openace.core.expression import apply_air_envelope, apply_dynamic_envelope, 
 from openace.core.models import AudioClip, Project, RenderJob, RenderJobStatus, RenderMode, TimedLyric, Track, TrackType
 from openace.core.project_store import ProjectStore
 from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.engines.acestep import ACEStepEngine, normalize_complete_track_classes, normalize_instrument_track_name
+from openace.engines.acestep import ACEStepEngine, normalize_complete_track_classes, normalize_extract_track_name, normalize_instrument_track_name
 from openace.engines.base import EngineUnavailable
 from openace.engines.fixture import FixtureMusicEngine, FixtureVocalEngine, fixture_enabled, fixture_separate_stems
 from openace.engines.processes import CancellationToken, JobCancelled
@@ -276,7 +276,7 @@ class RenderService:
             return bool(job.source_audio)
         if job.mode == RenderMode.TEXT2MUSIC:
             return bool(job.caption.strip()) and job.duration_seconds is not None and job.arrangement_start_ticks is not None
-        if job.mode == RenderMode.INSTRUMENT_LAYER:
+        if job.mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
             return bool(job.source_audio) and bool(job.music_track)
         return False
 
@@ -310,7 +310,7 @@ class RenderService:
     def recovery_coro(self, job: RenderJob):
         if job.mode == RenderMode.SVS_SCORE:
             return self.run_vocal_render(job.id)
-        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER}:
+        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
             return self.run_music_generation(
                 job.id,
                 job.source_audio,
@@ -475,8 +475,8 @@ class RenderService:
         normalized_music_tracks: List[str] = []
         if music_track_classes is not None and mode != RenderMode.VOCAL2BGM:
             raise ValueError("music_track_classes apply only to Vocal2BGM complete jobs")
-        if music_track is not None and mode != RenderMode.INSTRUMENT_LAYER:
-            raise ValueError("music_track applies only to instrument-layer generation jobs")
+        if music_track is not None and mode not in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
+            raise ValueError("music_track applies only to instrument-layer generation or stem-extraction jobs")
         normalized_music_track = ""
         if mode == RenderMode.REPAINT:
             project = self.store.get(project_id)
@@ -498,7 +498,7 @@ class RenderService:
                 clip_id,
             )
             normalized_music_tracks = normalize_complete_track_classes(music_track_classes)
-        elif mode == RenderMode.INSTRUMENT_LAYER:
+        elif mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
             project = self.store.get(project_id)
             source_audio, arrangement_start_ticks, source_start_s, source_end_s, clip_id = resolve_vocal2bgm_source(
                 project,
@@ -506,7 +506,7 @@ class RenderService:
                 track_id,
                 clip_id,
             )
-            normalized_music_track = normalize_instrument_track_name(music_track)
+            normalized_music_track = normalize_instrument_track_name(music_track) if mode == RenderMode.INSTRUMENT_LAYER else normalize_extract_track_name(music_track)
         elif mode == RenderMode.SVC:
             project = self.store.get(project_id)
             source_audio, arrangement_start_ticks, source_start_s, source_end_s, clip_id = resolve_svc_source(
@@ -789,6 +789,8 @@ class RenderService:
                 )
                 if job.mode == RenderMode.INSTRUMENT_LAYER:
                     await asyncio.to_thread(self.music_engine.instrument_layer, engine_source, wav, job.music_track, caption, source_duration_s, project.bpm, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                elif job.mode == RenderMode.EXTRACT_STEM:
+                    await asyncio.to_thread(self.music_engine.extract_stem, engine_source, wav, job.music_track, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 else:
                     await asyncio.to_thread(self.music_engine.vocal_to_bgm, engine_source, wav, caption, source_duration_s, project.bpm, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id), track_classes=job.music_track_classes or None)
                 self.raise_if_cancelled(job_id)
@@ -818,6 +820,11 @@ class RenderService:
                 layer_name = job.music_track.replace("_", " ").title()
                 accompaniment = completion_project.add_track(
                     Track(name=f"ACE-Step {layer_name}", type=TrackType.ACCOMPANIMENT, color="#3a9bdc", created_by_job_id=job.id)
+                )
+            elif job.mode == RenderMode.EXTRACT_STEM:
+                stem_name = job.music_track.replace("_", " ").title()
+                accompaniment = completion_project.add_track(
+                    Track(name=f"Extracted {stem_name}", type=TrackType.AUDIO, color="#a876e0", created_by_job_id=job.id)
                 )
             else:
                 accompaniment = next((t for t in completion_project.tracks if t.type == TrackType.ACCOMPANIMENT), None)
@@ -855,7 +862,7 @@ class RenderService:
                             path=str(wav),
                             start_ticks=arrangement_start_ticks,
                             duration_ticks=duration_ticks,
-                            label=("Generated instrumental" if job.mode == RenderMode.TEXT2MUSIC else (job.music_track.replace("_", " ").title() + " layer" if job.mode == RenderMode.INSTRUMENT_LAYER else "Vocal2BGM")),
+                            label=("Generated instrumental" if job.mode == RenderMode.TEXT2MUSIC else (job.music_track.replace("_", " ").title() + " layer" if job.mode == RenderMode.INSTRUMENT_LAYER else (job.music_track.replace("_", " ").title() + " stem" if job.mode == RenderMode.EXTRACT_STEM else "Vocal2BGM"))),
                             created_by_job_id=job.id,
                         )
                     )

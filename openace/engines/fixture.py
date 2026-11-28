@@ -17,7 +17,7 @@ from typing import Optional
 import numpy as np
 import soundfile as sf
 
-from openace.engines.acestep import ACESTEP_INSTRUMENT_TRACK_NAMES
+from openace.engines.acestep import ACESTEP_INSTRUMENT_TRACK_NAMES, ACESTEP_TRACK_NAMES
 
 from openace.core.models import Project, Track
 from openace.core.pitch import midi_to_hz, vibrato_envelope, pitch_envelope_state
@@ -188,6 +188,20 @@ class FixtureMusicEngine:
         gate = (np.sin(2 * np.pi * beat_hz * t) > -0.35).astype(np.float32)
         if progress: progress(0.82, "writing fixture instrumental output")
         return write_fixture_wav(output_path, (bass + harmony) * gate, sr)
+
+
+    def extract_stem(self, source_audio: Path, output_path: Path, track_name: str, cancellation=None, progress=None) -> Path:
+        require_fixture_enabled()
+        info = sf.info(str(source_audio))
+        sr = info.samplerate
+        n = info.frames
+        t = np.arange(n) / sr
+        name = track_name.lower()
+        index = ACESTEP_TRACK_NAMES.index(name) if name in ACESTEP_TRACK_NAMES else 0
+        freq = (160.0 if name in {"vocals", "backing_vocals"} else 90.0 + index * 35.0)
+        audio = 0.09 * np.sin(2 * np.pi * freq * t) * (np.sin(2 * np.pi * 2 * t) > -0.6)
+        if progress: progress(0.82, "writing fixture extracted stem output")
+        return write_fixture_wav(output_path, np.asarray(audio, dtype=np.float32), sr)
 
     def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, cancellation=None, progress=None) -> Path:
         require_fixture_enabled()

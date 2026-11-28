@@ -34,6 +34,7 @@ class RenderMode(str, Enum):
     REPAINT = "repaint"
     TEXT2MUSIC = "text2music"
     INSTRUMENT_LAYER = "instrument_layer"
+    EXTRACT_STEM = "extract_stem"
 
 
 class Phoneme(BaseModel):

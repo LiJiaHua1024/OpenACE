@@ -125,6 +125,14 @@ def test_gpu_acceptance_exercises_production_instrument_layer_adapter():
     assert '"acestep_instrument_layer": layer_out' in source
 
 
+def test_gpu_acceptance_exercises_production_extract_adapter():
+    source = Path("scripts/verify_local_gpu.py").read_text()
+    assert "ACEStepEngine.extract_stem" in source
+    assert '"task_type": "extract"' in source
+    assert '"music_track": "vocals"' in source
+    assert '"acestep_extract": extract_out' in source
+
+
 def test_gpu_acceptance_exercises_production_text2music_adapter():
     source = Path("scripts/verify_local_gpu.py").read_text()
     assert "ACEStepEngine(device=\"auto\").text_to_music" in source
