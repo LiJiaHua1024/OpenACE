@@ -110,3 +110,14 @@ def test_gpu_acceptance_validates_timing_contracts_and_separation_stems():
     assert '"acestep_repaint": (audio_report["acestep"]["seconds"], 0.20)' in source
     assert "stem_report" in source
     assert "Demucs vocal stem is silent" in source or 'Demucs {stem_name} stem is silent' in source
+
+def test_gpu_acceptance_exercises_production_text2music_adapter():
+    source = Path("scripts/verify_local_gpu.py").read_text()
+    assert "ACEStepEngine(device=\"auto\").text_to_music" in source
+    assert '"acestep_text2music_real_render"' in source
+    assert '"task_type": "text2music"' in source
+    assert '"acestep_text2music": text2music_out' in source
+    assert '"acestep_text2music": (3.0, 0.35)' in source
+    assert "text2music_telemetry.start()" in source
+    assert '"memory": text2music_memory' in source
+

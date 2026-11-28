@@ -213,6 +213,7 @@ def main() -> int:
     svc_out = artifacts / "soulx_svc_real.wav"
     bgm_out = artifacts / "acestep_real.wav"
     repaint_out = artifacts / "acestep_repaint_real.wav"
+    text2music_out = artifacts / "acestep_text2music_real.wav"
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
 
@@ -371,10 +372,41 @@ def main() -> int:
         "memory": repaint_memory,
     })
 
+    # Exercise standalone production text2music as well. Vocal2BGM/repaint prove
+    # source-conditioned tasks, but this catches regressions in the no-source task
+    # configuration used by OpenACE's Generate instrumental workflow.
+    text2music_progress_events = []
+
+    def text2music_progress(fraction, message):
+        text2music_progress_events.append({"fraction": round(float(fraction), 3), "message": message})
+        print(f"ACE-Step text2music adapter {fraction:.0%}: {message}", flush=True)
+
+    text2music_telemetry = NvidiaMemoryTelemetry()
+    text2music_telemetry.start()
+    try:
+        ACEStepEngine(device="auto").text_to_music(
+            text2music_out,
+            caption="short minimal cinematic instrumental verification",
+            duration=3.0,
+            bpm=120,
+            progress=text2music_progress,
+        )
+    finally:
+        text2music_memory = text2music_telemetry.stop()
+    if not text2music_out.exists() or text2music_out.stat().st_size == 0:
+        raise RuntimeError("OpenACE ACE-Step text2music adapter did not produce a nonempty wav")
+    report["steps"].append({
+        "acestep_text2music_real_render": str(text2music_out),
+        "adapter": "ACEStepEngine.text_to_music",
+        "task_type": "text2music",
+        "progress_events": text2music_progress_events,
+        "memory": text2music_memory,
+    })
+
     from openace.core.audio import integrated_loudness_lufs, read_audio, true_peak_db
 
     audio_report = {}
-    for name, path in {"soulx": vocal_out, "soulx_svc": svc_out, "acestep": bgm_out, "acestep_repaint": repaint_out}.items():
+    for name, path in {"soulx": vocal_out, "soulx_svc": svc_out, "acestep": bgm_out, "acestep_repaint": repaint_out, "acestep_text2music": text2music_out}.items():
         data, sr = read_audio(path)
         peak = float(max(0.0, abs(data).max())) if len(data) else 0.0
         audio_report[name] = {
@@ -391,6 +423,7 @@ def main() -> int:
         "soulx_svc": (audio_report["soulx"]["seconds"], 0.35),
         "acestep": (audio_report["soulx"]["seconds"], 0.75),
         "acestep_repaint": (audio_report["acestep"]["seconds"], 0.20),
+        "acestep_text2music": (3.0, 0.35),
     }
     duration_report = {}
     for name, (expected, tolerance) in duration_expectations.items():
@@ -459,7 +492,7 @@ def main() -> int:
     report["ok"] = True
     (artifacts / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    print(f"\nLocal GPU acceptance passed. Listen to:\n  {vocal_out}\n  {svc_out}\n  {bgm_out}\n  {repaint_out}")
+    print(f"\nLocal GPU acceptance passed. Listen to:\n  {vocal_out}\n  {svc_out}\n  {bgm_out}\n  {repaint_out}\n  {text2music_out}")
     return 0
 
 
