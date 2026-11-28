@@ -262,6 +262,14 @@ def cmd_vocal2bgm(args) -> None:
     emit(result.model_dump(mode="json"))
 
 
+def cmd_instrument_layer(args) -> None:
+    store, service = services()
+    job = service.create_job(args.project, RenderMode.INSTRUMENT_LAYER, args.track, source_audio=args.source_audio, caption=args.caption, clip_id=args.clip_id, music_track=args.music_track)
+    result = asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
 def cmd_text2music(args) -> None:
     store, service = services()
     job = service.create_job(args.project, RenderMode.TEXT2MUSIC, caption=args.caption, duration_seconds=args.duration, arrangement_start_ticks=args.start_ticks)
@@ -618,6 +626,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--caption", default="professional instrumental accompaniment")
     p.add_argument("--tracks", default=None, help="comma-separated ACE-Step accompaniment tracks (drums,bass,keyboard,guitar,strings,synth,...)")
     p.set_defaults(func=cmd_vocal2bgm)
+
+    p = sub.add_parser("instrument-layer")
+    p.add_argument("project")
+    p.add_argument("--track", default=None, help="rendered vocal track to use as project-aware input")
+    p.add_argument("--clip-id", default=None, help="arrangement clip whose visible segment is the input")
+    p.add_argument("--source-audio", default=None)
+    p.add_argument("--music-track", required=True, help="non-vocal ACE-Step lego track, e.g. drums/bass/guitar/keyboard/strings/synth")
+    p.add_argument("--caption", default="musically coherent instrument layer")
+    p.set_defaults(func=cmd_instrument_layer)
 
     p = sub.add_parser("text2music")
     p.add_argument("project")

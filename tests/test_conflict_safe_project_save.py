@@ -139,6 +139,17 @@ def test_vocal2bgm_input_validation_returns_actionable_422(tmp_path, monkeypatch
     assert response.status_code == 422
     assert "clip_id" in response.json()["detail"]
 
+def test_instrument_layer_validation_returns_actionable_422(tmp_path, monkeypatch):
+    client, store, _ = make_client(tmp_path, monkeypatch)
+    project = store.create("instrument layer validation")
+    response = client.post(f"/api/projects/{project.id}/render/instrument-layer", json={"source_audio": "/tmp/source.wav", "music_track": "kazoo"})
+    assert response.status_code == 422
+    assert "unsupported ACE-Step instrument layer" in response.json()["detail"]
+    response = client.post(f"/api/projects/{project.id}/render/instrument-layer", json={"source_audio": "/tmp/source.wav", "music_track": "backing_vocals"})
+    assert response.status_code == 422
+    assert "vocal layer generation requires lyrics" in response.json()["detail"]
+
+
 def test_text2music_validation_returns_actionable_422(tmp_path, monkeypatch):
     client, store, _ = make_client(tmp_path, monkeypatch)
     project = store.create("text2music validation")

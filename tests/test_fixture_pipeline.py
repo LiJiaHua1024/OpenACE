@@ -98,6 +98,25 @@ def test_acestep_complete_track_class_normalization_contract():
         normalize_complete_track_classes("")
 
 
+def test_acestep_lego_instrument_layer_contract():
+    from openace.engines.acestep import ACESTEP_INSTRUMENT_TRACK_NAMES, normalize_instrument_track_name
+
+    assert "vocals" not in ACESTEP_INSTRUMENT_TRACK_NAMES
+    assert "backing_vocals" not in ACESTEP_INSTRUMENT_TRACK_NAMES
+    assert len(ACESTEP_INSTRUMENT_TRACK_NAMES) == 10
+    assert normalize_instrument_track_name(" Strings ") == "strings"
+    with pytest.raises(ValueError, match="unsupported ACE-Step instrument layer"):
+        normalize_instrument_track_name("kazoo")
+    with pytest.raises(ValueError, match="vocal layer generation requires lyrics"):
+        normalize_instrument_track_name("backing_vocals")
+    source = Path("openace/engines/acestep.py").read_text()
+    layer_fn = source.split("def instrument_layer", 1)[1].split("def repaint", 1)[0]
+    assert '"task_type": "lego"' in layer_fn
+    assert '"lego_track": track' in layer_fn
+    assert '"instrumental": True' in layer_fn
+    assert '"task_type": "complete"' not in layer_fn
+
+
 def test_render_jobs_persist_and_interrupted_vocal_job_requeues(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")
@@ -497,10 +516,59 @@ def test_repaint_requires_intersecting_arrangement_clip_and_honors_explicit_clip
 class RecordingMusicEngine(FixtureMusicEngine):
     def __init__(self):
         self.vocal_calls = []
+        self.layer_calls = []
 
     def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation=None, progress=None, track_classes=None) -> Path:
         self.vocal_calls.append({"source": Path(vocal_audio), "duration": duration, "bpm": bpm, "track_classes": list(track_classes or [])})
         return super().vocal_to_bgm(vocal_audio, output_path, caption, duration, bpm, cancellation=cancellation, progress=progress, track_classes=track_classes)
+
+    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, cancellation=None, progress=None) -> Path:
+        self.layer_calls.append({"source": Path(source_audio), "track": track_name, "duration": duration, "bpm": bpm})
+        return super().instrument_layer(source_audio, output_path, track_name, caption, duration, bpm, cancellation=cancellation, progress=progress)
+
+
+def test_instrument_layer_generates_isolated_project_aligned_track(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("lego-layer")
+    source = tmp_path / "source.wav"
+    sf.write(str(source), np.zeros(24000 * 2, dtype=np.float32), 24000)
+    store.save(project)
+
+    service = RenderService(store, tmp_path / "renders")
+    recorder = RecordingMusicEngine()
+    service.music_engine = recorder
+    job = service.create_job(project.id, RenderMode.INSTRUMENT_LAYER, source_audio=str(source), caption="bright strings", music_track=" Strings ")
+    assert job.music_track == "strings"
+    result = asyncio.run(service.run_music_generation(job.id, str(source), "bright strings"))
+
+    assert result.status == "completed"
+    assert recorder.layer_calls[0]["track"] == "strings"
+    assert recorder.layer_calls[0]["duration"] == pytest.approx(2.0)
+    updated = store.get(project.id)
+    layer_track = updated.tracks[-1]
+    assert layer_track.type == TrackType.ACCOMPANIMENT
+    assert layer_track.name == "ACE-Step Strings"
+    assert layer_track.created_by_job_id == job.id
+    clip = layer_track.clips[0]
+    assert clip.start_ticks == 0
+    assert clip.duration_ticks == 1920
+    assert clip.label == "Strings layer"
+    assert clip.created_by_job_id == job.id
+
+    with pytest.raises(ValueError, match="vocal layer generation requires lyrics"):
+        service.create_job(project.id, RenderMode.INSTRUMENT_LAYER, source_audio=str(source), music_track="vocals")
+    with pytest.raises(ValueError, match="unsupported ACE-Step instrument layer"):
+        service.create_job(project.id, RenderMode.INSTRUMENT_LAYER, source_audio=str(source), music_track="kazoo")
+    with pytest.raises(ValueError, match="music_track applies only"):
+        service.create_job(project.id, RenderMode.VOCAL2BGM, source_audio=str(source), music_track="drums")
+
+    # Re-running a recovered job after integration must reuse the job-created lane/clip.
+    recovered = asyncio.run(service.run_music_generation(job.id, str(source), "bright strings"))
+    assert recovered.status == "completed"
+    recovered_project = store.get(project.id)
+    assert sum(1 for track in recovered_project.tracks if track.name == "ACE-Step Strings") == 1
+    assert sum(1 for track in recovered_project.tracks for item in track.clips if item.created_by_job_id == job.id) == 1
 
 
 def test_vocal2bgm_uses_selected_vocal_render_and_measured_source_duration(tmp_path, monkeypatch):

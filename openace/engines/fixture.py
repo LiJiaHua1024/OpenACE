@@ -17,6 +17,8 @@ from typing import Optional
 import numpy as np
 import soundfile as sf
 
+from openace.engines.acestep import ACESTEP_INSTRUMENT_TRACK_NAMES
+
 from openace.core.models import Project, Track
 from openace.core.pitch import midi_to_hz, vibrato_envelope, pitch_envelope_state
 from openace.engines.processes import JobCancelled
@@ -155,6 +157,25 @@ class FixtureMusicEngine:
         gate = (np.sin(2 * np.pi * beat_hz * t) > -0.2).astype(np.float32)
         if progress: progress(0.82, "writing fixture accompaniment output")
         return write_fixture_wav(output_path, chord * gate, sr)
+
+    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, cancellation=None, progress=None) -> Path:
+        require_fixture_enabled()
+        sr = 24000
+        n = int(max(0.25, duration) * sr)
+        t = np.arange(n) / sr
+        beat_hz = bpm / 60.0
+        name = track_name.lower()
+        if name == "drums" or name == "percussion":
+            gate = (np.sin(2 * np.pi * beat_hz * t) > 0.35).astype(np.float32)
+            audio = 0.11 * np.sign(np.sin(2 * np.pi * 190 * t)) * gate
+        elif name == "bass":
+            audio = 0.11 * np.sin(2 * np.pi * 82.5 * t) * (np.sin(2 * np.pi * beat_hz * t) > -0.4)
+        else:
+            semitone = (ACESTEP_INSTRUMENT_TRACK_NAMES.index(name) if name in ACESTEP_INSTRUMENT_TRACK_NAMES else 0) * 2
+            freq = 220.0 * (2 ** (semitone / 12.0))
+            audio = 0.08 * np.sin(2 * np.pi * freq * t) * (np.sin(2 * np.pi * beat_hz * 0.5 * t) > -0.55)
+        if progress: progress(0.82, "writing fixture instrument layer output")
+        return write_fixture_wav(output_path, np.asarray(audio, dtype=np.float32), sr)
 
     def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]", cancellation=None, progress=None) -> Path:
         require_fixture_enabled()

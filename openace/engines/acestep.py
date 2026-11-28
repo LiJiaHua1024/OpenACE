@@ -19,6 +19,7 @@ ACESTEP_TRACK_NAMES = (
     "keyboard", "guitar", "bass", "drums", "backing_vocals", "vocals",
 )
 DEFAULT_COMPLETE_TRACK_CLASSES = ("drums", "bass", "keyboard", "guitar")
+ACESTEP_INSTRUMENT_TRACK_NAMES = tuple(name for name in ACESTEP_TRACK_NAMES if name not in {"vocals", "backing_vocals"})
 
 
 def normalize_complete_track_classes(track_classes: Optional[list[str] | tuple[str, ...] | str]) -> list[str]:
@@ -41,6 +42,16 @@ def normalize_complete_track_classes(track_classes: Optional[list[str] | tuple[s
     if not normalized:
         raise ValueError("choose at least one ACE-Step accompaniment track")
     return normalized
+
+
+def normalize_instrument_track_name(track_name: Optional[str]) -> str:
+    """Validate one non-vocal ACE-Step lego instrument-layer track name."""
+    name = str(track_name or "").strip().lower()
+    if name in {"vocals", "backing_vocals"}:
+        raise ValueError("vocal layer generation requires lyrics and is not exposed by the instrument-layer workflow")
+    if name not in ACESTEP_INSTRUMENT_TRACK_NAMES:
+        raise ValueError("unsupported ACE-Step instrument layer track: " + (name or "<empty>") + "; supported: " + ", ".join(ACESTEP_INSTRUMENT_TRACK_NAMES))
+    return name
 
 
 def acestep_repo_path() -> Path:
@@ -147,6 +158,28 @@ class ACEStepEngine:
                 "complete_tracks": ",".join(tracks),
                 "caption": caption or "professional accompaniment matching the vocal melody",
                 "lyrics": "",
+                "duration": round(duration, 2),
+                "bpm": round(bpm),
+            },
+            output_path,
+            cancellation,
+            progress,
+        )
+
+    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+        if not source_audio.exists():
+            raise FileNotFoundError(source_audio)
+        track = normalize_instrument_track_name(track_name)
+        return self._run_generation(
+            {
+                # ACE-Step lego emits only the requested new track, not a full mix.
+                "task_type": "lego",
+                "src_audio": str(source_audio),
+                "instruction": "Generate the " + track.upper() + " track based on the audio context:",
+                "lego_track": track,
+                "caption": caption or ("musically coherent " + track.replace("_", " ") + " layer"),
+                "instrumental": True,
+                "lyrics": "[Instrumental]",
                 "duration": round(duration, 2),
                 "bpm": round(bpm),
             },

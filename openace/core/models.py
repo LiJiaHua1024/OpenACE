@@ -33,6 +33,7 @@ class RenderMode(str, Enum):
     VOCAL2BGM = "vocal2bgm"
     REPAINT = "repaint"
     TEXT2MUSIC = "text2music"
+    INSTRUMENT_LAYER = "instrument_layer"
 
 
 class Phoneme(BaseModel):
@@ -425,6 +426,7 @@ class RenderJob(BaseModel):
     arrangement_start_ticks: Optional[int] = None
     duration_seconds: Optional[float] = None
     music_track_classes: List[str] = Field(default_factory=list)
+    music_track: str = ""
     pitch_shift: int = 0
     auto_shift: bool = False
 

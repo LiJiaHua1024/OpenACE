@@ -337,6 +337,38 @@ def main() -> int:
         "memory": ace_memory,
     })
 
+    layer_out = artifacts / "acestep_instrument_layer_real.wav"
+    layer_progress_events = []
+
+    def layer_progress(fraction, message):
+        layer_progress_events.append({"fraction": round(float(fraction), 3), "message": message})
+        print(f"ACE-Step instrument-layer adapter {fraction:.0%}: {message}", flush=True)
+
+    layer_telemetry = NvidiaMemoryTelemetry()
+    layer_telemetry.start()
+    try:
+        ACEStepEngine(device="auto").instrument_layer(
+            vocal_out,
+            layer_out,
+            track_name="drums",
+            caption="tight cinematic pop drums matching the source vocal",
+            duration=vocal_info.frames / float(vocal_info.samplerate),
+            bpm=120,
+            progress=layer_progress,
+        )
+    finally:
+        layer_memory = layer_telemetry.stop()
+    if not layer_out.exists() or layer_out.stat().st_size == 0:
+        raise RuntimeError("OpenACE ACE-Step instrument-layer adapter did not produce a nonempty wav")
+    report["steps"].append({
+        "acestep_instrument_layer_real_render": str(layer_out),
+        "adapter": "ACEStepEngine.instrument_layer",
+        "task_type": "lego",
+        "music_track": "drums",
+        "progress_events": layer_progress_events,
+        "memory": layer_memory,
+    })
+
     repaint_progress_events = []
 
     def repaint_progress(fraction, message):
@@ -408,7 +440,7 @@ def main() -> int:
     from openace.core.audio import integrated_loudness_lufs, read_audio, true_peak_db
 
     audio_report = {}
-    for name, path in {"soulx": vocal_out, "soulx_svc": svc_out, "acestep": bgm_out, "acestep_repaint": repaint_out, "acestep_text2music": text2music_out}.items():
+    for name, path in {"soulx": vocal_out, "soulx_svc": svc_out, "acestep": bgm_out, "acestep_instrument_layer": layer_out, "acestep_repaint": repaint_out, "acestep_text2music": text2music_out}.items():
         data, sr = read_audio(path)
         peak = float(max(0.0, abs(data).max())) if len(data) else 0.0
         audio_report[name] = {
@@ -424,6 +456,7 @@ def main() -> int:
         "soulx": (expected_vocal_seconds, 0.35),
         "soulx_svc": (audio_report["soulx"]["seconds"], 0.35),
         "acestep": (audio_report["soulx"]["seconds"], 0.75),
+        "acestep_instrument_layer": (audio_report["soulx"]["seconds"], 0.75),
         "acestep_repaint": (audio_report["acestep"]["seconds"], 0.20),
         "acestep_text2music": (3.0, 0.35),
     }
@@ -494,7 +527,7 @@ def main() -> int:
     report["ok"] = True
     (artifacts / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    print(f"\nLocal GPU acceptance passed. Listen to:\n  {vocal_out}\n  {svc_out}\n  {bgm_out}\n  {repaint_out}\n  {text2music_out}")
+    print(f"\nLocal GPU acceptance passed. Listen to:\n  {vocal_out}\n  {svc_out}\n  {bgm_out}\n  {layer_out}\n  {repaint_out}\n  {text2music_out}")
     return 0
 
 

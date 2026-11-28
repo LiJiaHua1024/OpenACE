@@ -138,6 +138,7 @@ class RenderRequest(BaseModel):
     duration_seconds: Optional[float] = None
     arrangement_start_ticks: Optional[int] = None
     music_track_classes: Optional[List[str]] = None
+    music_track: Optional[str] = None
 
 
 def get_project(project_id: str) -> Project:
@@ -529,6 +530,17 @@ async def render_vocal2bgm(project_id: str, request: RenderRequest):
     get_project(project_id)
     try:
         job = render_service.create_job(project_id, RenderMode.VOCAL2BGM, request.track_id, source_audio=request.source_audio, caption=request.caption, clip_id=request.clip_id, music_track_classes=request.music_track_classes)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/instrument-layer")
+async def render_instrument_layer(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    try:
+        job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, request.track_id, source_audio=request.source_audio, caption=request.caption, clip_id=request.clip_id, music_track=request.music_track)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)

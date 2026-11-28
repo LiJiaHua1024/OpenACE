@@ -228,6 +228,14 @@ async def vocal2bgm(project_id: str, source_audio: str = "", caption: str = "pro
     return dumps(result.model_dump(mode="json"))
 
 
+async def instrument_layer(project_id: str, music_track: str, source_audio: str = "", caption: str = "musically coherent instrument layer", track_id: str = "", clip_id: str = "") -> str:
+    """Generate one isolated ACE-Step lego instrument layer conditioned on project or uploaded source audio."""
+    job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, track_id or None, source_audio=source_audio or None, caption=caption, clip_id=clip_id or None, music_track=music_track)
+    result = await render_service.run_music_generation(job.id, source_audio, caption)
+    notify_web(store.get(project_id))
+    return dumps(result.model_dump(mode="json"))
+
+
 async def text2music(project_id: str, caption: str, duration_seconds: float, arrangement_start_ticks: int = 0) -> str:
     """Generate a new instrumental accompaniment clip with the real ACE-Step text2music task and place it in the arrangement."""
     job = render_service.create_job(project_id, RenderMode.TEXT2MUSIC, caption=caption, duration_seconds=duration_seconds, arrangement_start_ticks=arrangement_start_ticks)
@@ -501,6 +509,7 @@ def build_mcp_server():
     mcp.tool()(transpose_track)
     mcp.tool()(render_vocal)
     mcp.tool()(vocal2bgm)
+    mcp.tool()(instrument_layer)
     mcp.tool()(text2music)
     mcp.tool()(repaint)
     mcp.tool()(svc_convert)

@@ -117,6 +117,14 @@ def test_gpu_acceptance_vocal2bgm_exercises_explicit_complete_tracks():
     assert '"music_track_classes": ["drums", "bass", "strings"]' in source
 
 
+def test_gpu_acceptance_exercises_production_instrument_layer_adapter():
+    source = Path("scripts/verify_local_gpu.py").read_text()
+    assert "ACEStepEngine.instrument_layer" in source
+    assert '"task_type": "lego"' in source
+    assert '"music_track": "drums"' in source
+    assert '"acestep_instrument_layer": layer_out' in source
+
+
 def test_gpu_acceptance_exercises_production_text2music_adapter():
     source = Path("scripts/verify_local_gpu.py").read_text()
     assert "ACEStepEngine(device=\"auto\").text_to_music" in source

@@ -47,6 +47,7 @@ function overlappingRepaintClip(project: Project, startS: number, endS: number, 
 
 const ACESTEP_TRACK_NAMES = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 const DEFAULT_BGM_TRACKS = ['drums', 'bass', 'keyboard', 'guitar']
+const ACESTEP_LAYER_TRACKS = ACESTEP_TRACK_NAMES.filter(name => name !== 'vocals' && name !== 'backing_vocals')
 
 export default function RenderPanel(props: Props) {
   const sourceAudio = props.sourceAudio
@@ -71,6 +72,7 @@ export default function RenderPanel(props: Props) {
   const [svcPitchShift, setSvcPitchShift] = useState('0')
   const [instrumentalDuration, setInstrumentalDuration] = useState('8')
   const [selectedBgmTracks, setSelectedBgmTracks] = useState<string[]>(DEFAULT_BGM_TRACKS)
+  const [instrumentLayerTrack, setInstrumentLayerTrack] = useState('drums')
   const autoRenderAttempts = useRef<Record<string, string>>({})
   const referenceInput = useRef<HTMLInputElement | null>(null)
   const lyricListRef = useRef<HTMLDivElement | null>(null)
@@ -594,6 +596,19 @@ export default function RenderPanel(props: Props) {
         <button disabled={!effectiveSourceAudio || !selectedBgmTracks.length || (usesSelectedVocalRender && staleRender) || busy === 'bgm'} className="wide-action" title={!selectedBgmTracks.length ? 'Choose at least one accompaniment instrument' : usesSelectedVocalRender && staleRender ? 'Selected vocal render is stale; render it first' : usesSelectedVocalRender ? 'Use the selected vocal track render as input' : (vocal2bgmClip ? 'Use the matching arrangement clip segment as input' : 'Use the uploaded source file as input')} onClick={() => run('bgm', () => api.vocal2bgm(props.project.id, effectiveSourceAudio, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id, selectedBgmTracks))}>Vocal2BGM</button>
         {usesSelectedVocalRender && <div className="hint vocal2bgm-source">input: selected vocal render</div>}
         {vocal2bgmClip && <div className="hint vocal2bgm-source">Vocal2BGM/SVC/separation input: visible clip segment · aligned to clip start</div>}
+        <div className="repaint-grid instrument-layer-grid">
+          <label>Instrument layer
+            <select className="instrument-layer-select" value={instrumentLayerTrack} onChange={event => setInstrumentLayerTrack(event.target.value)}>
+              {ACESTEP_LAYER_TRACKS.map(name => <option key={name} value={name}>{name.replace('_', ' ')}</option>)}
+            </select>
+          </label>
+        </div>
+        <button
+          disabled={!effectiveSourceAudio || (usesSelectedVocalRender && staleRender) || busy === 'instrument-layer'}
+          className="wide-action secondary instrument-layer-button"
+          title="Generate one isolated ACE-Step lego instrument track conditioned on the selected source segment; output is a separate accompaniment lane, not a full mix"
+          onClick={() => run('instrument-layer', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
+        >Generate instrument layer</button>
         <div className="repaint-grid instrumental-grid">
           <label>Instrumental seconds<input className="instrumental-duration-input" type="number" min="1" max="180" step="1" value={instrumentalDuration} onChange={event => setInstrumentalDuration(event.target.value)} /></label>
         </div>
@@ -678,6 +693,7 @@ export default function RenderPanel(props: Props) {
             <div className="job-message">{job.error || job.message}</div>
             {job.mode === 'svc' && <div className="job-message svc-key-mode">key: {job.auto_shift ? 'auto-match reference' : ((job.pitch_shift || 0) === 0 ? 'preserve source' : `${(job.pitch_shift || 0) > 0 ? '+' : ''}${job.pitch_shift} semitones`)}</div>}
             {job.mode === 'vocal2bgm' && !!job.music_track_classes?.length && <div className="job-message bgm-job-tracks">tracks: {job.music_track_classes.join(', ')}</div>}
+            {job.mode === 'instrument_layer' && !!job.music_track && <div className="job-message bgm-job-tracks">layer: {job.music_track.replace('_', ' ')}</div>}
             <div className="job-timing">{jobTiming(job)}</div>
             {(job.status === 'queued' || job.status === 'running') && <button className="job-cancel danger" onClick={() => void cancelRenderJob(job)}>{job.status === 'queued' ? 'Cancel queued job' : 'Cancel running job'}</button>}
             {job.output_path && renderFileUrl(job.output_path) && <audio controls src={renderFileUrl(job.output_path)!} />}
