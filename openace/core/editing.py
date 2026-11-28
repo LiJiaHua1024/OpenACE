@@ -244,31 +244,52 @@ def split_note(project: Project, track_id: str, note_id: str, split_ticks: int) 
     second.pitch_curve = second_pitch
     if second_phonemes:
         second.lyric = "-"
-        if "continuation" not in second.techniques:
-            second.techniques.append("continuation")
+    if (second_phonemes or not note.lyric.strip()) and "continuation" not in second.techniques:
+        # Empty-lyric notes have no vowel continuation token to write, but the right-hand
+        # piece is still a structural continuation of the original expressive span.
+        second.techniques.append("continuation")
 
-    if note.vibrato and (note.vibrato.attack_ratio > 0.000001 or note.vibrato.release_ratio > 0.000001):
-        raise ValueError("splitting vibrato attack/release envelopes is not yet truthful; clear the envelopes before splitting")
     if note.vibrato:
-        split_ratio = left_ticks / note.duration_ticks
-        vibrato_start = note.vibrato.start_ratio
-        if vibrato_start < split_ratio:
-            first.vibrato = note.vibrato.model_copy(deep=True)
-            first.vibrato.start_ratio = vibrato_start / split_ratio
-            # Vibrato phase is expressed in the note-local oscillator coordinate used by
-            # pitch rendering (2πft + phase from note onset), not at the vibrato activation
-            # point. Preserve exact oscillator continuity across the split boundary.
-            continuation_phase = note.vibrato.phase + 2.0 * 3.141592653589793 * note.vibrato.frequency_hz * (split_ms / 1000.0)
+        vibrato = note.vibrato
+        total_ms = original_duration_ms
+        start_ms = vibrato.start_ratio * total_ms
+        span_ms = max(0.0, total_ms - start_ms)
+        attack_ms = max(0.0, min(1.0, vibrato.attack_ratio)) * span_ms
+        release_ms = max(0.0, min(1.0, vibrato.release_ratio)) * span_ms
+        attack_end_ms = start_ms + attack_ms
+        release_start_ms = total_ms - release_ms if release_ms > 0 else float("inf")
+        continuation_phase = vibrato.phase + math.tau * vibrato.frequency_hz * (split_ms / 1000.0)
+        tolerance_ms = 0.05
+        second_duration_ms = max(1e-9, total_ms - split_ms)
+        if split_ms <= start_ms + tolerance_ms:
+            # Split before activation: the first piece has no vibrato and the second
+            # piece preserves the same absolute activation/envelope shape exactly.
+            first.vibrato = None
+            second.vibrato = vibrato.model_copy(deep=True)
+            second.vibrato.start_ratio = max(0.0, min(1.0, (start_ms - split_ms) / second_duration_ms))
+            second.vibrato.phase = continuation_phase
+        elif split_ms + tolerance_ms >= attack_end_ms and split_ms <= release_start_ms + tolerance_ms:
+            # Split inside the full-strength plateau. Attack can be represented exactly
+            # in the first piece because its slope/start are unchanged; release can be
+            # represented exactly in the second because both share the same absolute end.
+            first.vibrato = vibrato.model_copy(deep=True)
+            first.vibrato.start_ratio = max(0.0, min(1.0, start_ms / max(1e-9, split_ms)))
+            first_span_ms = max(1e-9, split_ms - start_ms)
+            first_attack_ratio = attack_ms / first_span_ms
+            if first_attack_ratio > 1.000001:
+                raise ValueError("split point inside vibrato attack cannot be represented truthfully")
+            first.vibrato.attack_ratio = max(0.0, min(1.0, first_attack_ratio))
+            first.vibrato.release_ratio = 0.0
             second.vibrato = Vibrato(
                 start_ratio=0.0,
-                depth_cents=note.vibrato.depth_cents,
-                frequency_hz=note.vibrato.frequency_hz,
+                depth_cents=vibrato.depth_cents,
+                frequency_hz=vibrato.frequency_hz,
                 phase=continuation_phase,
+                attack_ratio=0.0,
+                release_ratio=max(0.0, min(1.0, release_ms / second_duration_ms)),
             )
         else:
-            first.vibrato = None
-            second.vibrato = note.vibrato.model_copy(deep=True)
-            second.vibrato.start_ratio = max(0.0, (vibrato_start - split_ratio) / (right_ticks / note.duration_ticks))
+            raise ValueError("split point falls inside the vibrato attack/release transition where the current envelope model cannot represent a nonzero carry-in truthfully; split before activation or inside the full-strength plateau")
     else:
         first.vibrato = None
         second.vibrato = None
@@ -277,6 +298,99 @@ def split_note(project: Project, track_id: str, note_id: str, split_ticks: int) 
     track.notes.sort(key=lambda item: (item.start_ticks, item.pitch))
     validate_project(project)
     return first, second
+
+
+def _reconstruct_continuation_vibrato(project: Project, notes: List[Note], total_ms: float) -> Optional[Vibrato]:
+    """Reconstruct one vibrato span from exactly representable split continuations.
+
+    The model has no nonzero carry-in envelope parameter, so arbitrary envelope-bearing
+    vibrato pieces cannot be merged truthfully. This accepts the plateau/pre-activation
+    piece shapes produced by `split_note` and rejects transition-carry-in shapes loudly.
+    """
+    tolerance_ms = 1.0
+    infos = []
+    silent_ranges = []
+    for note in notes:
+        offset_ms = project.seconds_between_ticks(notes[0].start_ticks, note.start_ticks) * 1000.0
+        duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
+        if note.vibrato:
+            infos.append({"note": note, "vibrato": note.vibrato, "offset": offset_ms, "duration": duration_ms})
+        else:
+            silent_ranges.append((offset_ms, offset_ms + duration_ms, note.id))
+    if not infos:
+        return None
+
+    template = infos[0]["vibrato"]
+    frequency = template.frequency_hz
+    for info in infos:
+        vibrato = info["vibrato"]
+        if abs(vibrato.depth_cents - template.depth_cents) > 0.01 or abs(vibrato.frequency_hz - frequency) > 0.001:
+            raise ValueError("split continuations have inconsistent vibrato depth/frequency and cannot be merged truthfully")
+
+    activation_start_ms = None
+    merged_phase = None
+    for info in infos:
+        vibrato = info["vibrato"]
+        local_start_ms = vibrato.start_ratio * info["duration"] if vibrato.start_ratio > 0.000001 else 0.0
+        candidate_start = info["offset"] + local_start_ms
+        if activation_start_ms is None:
+            activation_start_ms = candidate_start
+        elif vibrato.start_ratio > 0.000001 and abs(candidate_start - activation_start_ms) > tolerance_ms:
+            raise ValueError("split continuations have inconsistent vibrato start times and cannot be merged truthfully")
+        candidate_phase = (vibrato.phase - math.tau * frequency * info["offset"] / 1000.0) % math.tau
+        if merged_phase is None:
+            merged_phase = candidate_phase
+        else:
+            phase_error = abs((candidate_phase - merged_phase + math.pi) % math.tau - math.pi)
+            if phase_error > 0.05:
+                raise ValueError("split continuations have inconsistent vibrato phase and cannot be merged truthfully")
+
+    assert activation_start_ms is not None and merged_phase is not None
+    for start, end, note_id in silent_ranges:
+        if end > activation_start_ms + tolerance_ms:
+            raise ValueError("vibrato continuity is broken inside the selected continuation chain")
+
+    first_info = infos[0]
+    final_info = infos[-1]
+    first_vibrato = first_info["vibrato"]
+    final_vibrato = final_info["vibrato"]
+    first_local_start = first_vibrato.start_ratio * first_info["duration"] if first_vibrato.start_ratio > 0.000001 else 0.0
+    first_local_span = max(0.0, first_info["duration"] - first_local_start)
+    attack_ms = max(0.0, min(1.0, first_vibrato.attack_ratio)) * first_local_span
+    attack_end_ms = activation_start_ms + attack_ms
+    first_piece_end = first_info["offset"] + first_info["duration"]
+
+    if len(infos) > 1:
+        if first_vibrato.release_ratio > 0.000001:
+            raise ValueError("vibrato release begins before an intermediate split boundary and cannot be merged truthfully")
+        for info in infos[1:-1]:
+            vibrato = info["vibrato"]
+            if vibrato.start_ratio > 0.000001 or vibrato.attack_ratio > 0.000001 or vibrato.release_ratio > 0.000001:
+                raise ValueError("intermediate vibrato continuation pieces must be full-strength plateau segments to merge truthfully")
+        if final_vibrato.start_ratio > 0.000001 or final_vibrato.attack_ratio > 0.000001:
+            raise ValueError("final vibrato continuation piece has an attack/carry-in shape that cannot be merged truthfully")
+        final_local_span = final_info["duration"]
+    else:
+        final_local_span = first_local_span
+
+    release_ms = max(0.0, min(1.0, final_vibrato.release_ratio)) * final_local_span
+    release_start_ms = total_ms - release_ms if release_ms > 0 else float("inf")
+    if len(infos) > 1 and release_ms > 0 and release_start_ms < final_info["offset"] - tolerance_ms:
+        raise ValueError("vibrato release starts before the final continuation piece and cannot be merged truthfully")
+    if len(infos) > 1 and attack_end_ms > first_piece_end + tolerance_ms:
+        raise ValueError("vibrato attack continues beyond the first continuation piece and cannot be merged truthfully")
+
+    vibrato_span_ms = total_ms - activation_start_ms
+    if vibrato_span_ms <= 0:
+        raise ValueError("vibrato activation starts after the merged note end")
+    return Vibrato(
+        start_ratio=max(0.0, min(1.0, activation_start_ms / total_ms)),
+        depth_cents=template.depth_cents,
+        frequency_hz=frequency,
+        phase=merged_phase,
+        attack_ratio=max(0.0, min(1.0, attack_ms / vibrato_span_ms)),
+        release_ratio=max(0.0, min(1.0, release_ms / vibrato_span_ms)),
+    )
 
 
 def merge_notes(project: Project, track_id: str, note_ids: List[str]) -> Note:
@@ -305,7 +419,7 @@ def merge_notes(project: Project, track_id: str, note_ids: List[str]) -> Note:
         raise ValueError("notes with different pitch-snap behavior cannot be merged truthfully")
     if len({round(note.pitch_modulation, 4) for note in notes}) != 1:
         raise ValueError("notes with different pitch modulation cannot be merged truthfully")
-    continuation_chain = all(note.lyric == "-" and "continuation" in note.techniques for note in notes[1:])
+    continuation_chain = all((note.lyric == "-" or not note.lyric.strip()) and "continuation" in note.techniques for note in notes[1:])
     if any(note.vibrato for note in notes) and not continuation_chain:
         raise ValueError("vibrato-bearing notes can only be merged when they are split continuations of one vibrato span")
     if not continuation_chain:
@@ -377,40 +491,8 @@ def merge_notes(project: Project, track_id: str, note_ids: List[str]) -> Note:
     merged.vibrato = None
     if continuation_chain:
         total_ms = project.tick_duration_seconds(first.start_ticks, merged_duration) * 1000.0
-        vibrato_start_ms = None
-        vibrato_template = None
-        vibrato_phase = None
-        for note in notes:
-            note_offset_ms = project.seconds_between_ticks(first.start_ticks, note.start_ticks) * 1000.0
-            note_duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
-            if not note.vibrato:
-                if vibrato_template is not None:
-                    raise ValueError("vibrato continuity is broken inside the selected continuation chain")
-                continue
-            candidate_start = note_offset_ms + note.vibrato.start_ratio * note_duration_ms if note.vibrato.start_ratio > 0.000001 else note_offset_ms
-            candidate_phase = (note.vibrato.phase - math.tau * note.vibrato.frequency_hz * note_offset_ms / 1000.0) % math.tau
-            if vibrato_template is None:
-                vibrato_template = note.vibrato
-                vibrato_start_ms = candidate_start
-                vibrato_phase = candidate_phase
-                continue
-            if abs(note.vibrato.depth_cents - vibrato_template.depth_cents) > 0.01 or abs(note.vibrato.frequency_hz - vibrato_template.frequency_hz) > 0.001:
-                raise ValueError("split continuations have inconsistent vibrato depth/frequency and cannot be merged truthfully")
-            if note.vibrato.attack_ratio > 0.000001 or note.vibrato.release_ratio > 0.000001:
-                raise ValueError("merging vibrato attack/release envelopes is not yet truthful; clear the envelopes before merging")
-            if note.vibrato.start_ratio > 0.000001 and vibrato_start_ms is not None and abs(candidate_start - vibrato_start_ms) > 1.0:
-                raise ValueError("split continuations have inconsistent vibrato start times and cannot be merged truthfully")
-            if vibrato_phase is not None:
-                phase_error = abs((candidate_phase - vibrato_phase + math.pi) % math.tau - math.pi)
-                if phase_error > 0.05:
-                    raise ValueError("split continuations have inconsistent vibrato phase and cannot be merged truthfully")
-        if vibrato_template is not None and vibrato_start_ms is not None and vibrato_phase is not None and total_ms > 0:
-            merged.vibrato = Vibrato(
-                start_ratio=max(0.0, min(1.0, vibrato_start_ms / total_ms)),
-                depth_cents=vibrato_template.depth_cents,
-                frequency_hz=vibrato_template.frequency_hz,
-                phase=vibrato_phase,
-            )
+        merged.vibrato = _reconstruct_continuation_vibrato(project, notes, total_ms)
+
 
     ids = {note.id for note in notes}
     track.notes = [note for note in track.notes if note.id not in ids] + [merged]
