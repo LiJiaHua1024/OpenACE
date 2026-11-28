@@ -253,6 +253,22 @@ def process_audio_clip(
     return clip, output, clip.analyzed_bpm
 
 
+
+def set_clip_analyzed_bpm(clip: AudioClip, bpm: Optional[float]) -> None:
+    """Set or clear the clip's reference-only analyzed BPM.
+
+    The value is documented as analysis metadata: it must never alter playback or
+    warping by itself. Invalid/nonfinite values are rejected instead of silently
+    becoming meaningless badge text.
+    """
+    if bpm is None:
+        clip.analyzed_bpm = None
+        return
+    value = float(bpm)
+    if not math.isfinite(value) or value < 30.0 or value > 300.0:
+        raise ValueError("analyzed BPM must be blank or a finite value between 30 and 300")
+    clip.analyzed_bpm = value
+
 def vocal_midi_track_from_clip(project: Project, clip: AudioClip) -> tuple[Track, dict]:
     """Convert the exact visible clip segment into aligned editable vocal notes.
 

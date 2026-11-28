@@ -12,7 +12,7 @@ from openace.core.models import Note, RenderMode, Track, new_id
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, list_media, media_entry as core_media_entry, place_media_clip, rename_media as rename_media_entry
-from openace.core.audio_editing import process_audio_clip, vocal_midi_track_from_clip
+from openace.core.audio_editing import process_audio_clip, set_clip_analyzed_bpm, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -444,6 +444,22 @@ def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, p
     return dumps({"clip": updated.model_dump(mode="json"), "media": media, "analyzed_bpm": analyzed_bpm})
 
 
+def set_clip_bpm(project_id: str, track_id: str, clip_id: str, bpm: float | None = None, clear: bool = False) -> str:
+    """Manually set or clear a clip's reference-only analyzed BPM without affecting playback or warping."""
+    if clear and bpm is not None:
+        raise ValueError("choose either bpm or clear")
+    if not clear and bpm is None:
+        raise ValueError("provide bpm or clear")
+    project = store.get(project_id)
+    source_track = project.track(track_id)
+    clip = next((item for item in source_track.clips if item.id == clip_id), None)
+    if clip is None:
+        raise KeyError(f"clip not found: {clip_id}")
+    set_clip_analyzed_bpm(clip, None if clear else bpm)
+    save_and_notify(project)
+    return dumps({"clip": clip.model_dump(mode="json")})
+
+
 async def clip_vocal_to_midi(project_id: str, track_id: str, clip_id: str) -> str:
     """Convert the exact visible segment of an arrangement audio clip into aligned editable vocal notes with best-effort real lyric alignment."""
     project = store.get(project_id)
@@ -590,6 +606,7 @@ def build_mcp_server():
     mcp.tool()(upsert_audio_clip)
     mcp.tool()(process_clip)
     mcp.tool()(clip_vocal_to_midi)
+    mcp.tool()(set_clip_bpm)
     mcp.tool()(delete_audio_clip)
     mcp.tool()(set_tempo_map)
     mcp.tool()(list_voices)

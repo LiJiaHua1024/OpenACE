@@ -213,3 +213,21 @@ def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp
     assert language == "en"
     assert words[0]["text"] == "hello"
     assert words[0]["probability"] == 0.8
+
+
+def test_manual_clip_bpm_validation_and_clear(tmp_path):
+    sr = 24000
+    samples = np.zeros((sr // 2, 2), dtype=np.float32)
+    project, clip = clip_project(tmp_path, samples, sr=sr)
+    from openace.core.audio_editing import set_clip_analyzed_bpm
+    set_clip_analyzed_bpm(clip, 123.456)
+    assert clip.analyzed_bpm == 123.456
+    for invalid in (0.0, 29.999, 300.001, float("nan"), float("inf")):
+        try:
+            set_clip_analyzed_bpm(clip, invalid)
+            raise AssertionError(f"invalid BPM accepted: {invalid}")
+        except ValueError as exc:
+            assert "30 and 300" in str(exc)
+    assert clip.analyzed_bpm == 123.456
+    set_clip_analyzed_bpm(clip, None)
+    assert clip.analyzed_bpm is None

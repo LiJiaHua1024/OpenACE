@@ -67,6 +67,7 @@ export default function ArrangementView(props: Props) {
   const [clipToolNotice, setClipToolNotice] = useState('')
   const pitchShiftInputRef = useRef<HTMLInputElement | null>(null)
   const stretchInputRef = useRef<HTMLInputElement | null>(null)
+  const bpmInputRef = useRef<HTMLInputElement | null>(null)
   const mediaDropLeaveTimer = useRef<number | null>(null)
   const clipClipboardRef = useRef<{ trackId: string; clip: AudioClip; relativeStart: number }[]>([])
   const [, setClipClipboardVersion] = useState(0)
@@ -973,6 +974,27 @@ export default function ArrangementView(props: Props) {
     }
   }
 
+  function applyManualClipBpm(menuItem: { trackId: string; clipId: string }, clear = false) {
+    setClipToolError('')
+    setClipToolNotice('')
+    let bpm: number | null = null
+    if (!clear) {
+      const raw = bpmInputRef.current?.value.trim() || ''
+      bpm = Number(raw)
+      if (!raw || !Number.isFinite(bpm) || bpm < 30 || bpm > 300) {
+        setClipToolError('BPM must be blank/cleared or a finite value between 30 and 300')
+        return
+      }
+    }
+    props.beginTransaction()
+    props.updateProject(project => {
+      const track = project.tracks.find(item => item.id === menuItem.trackId)
+      const clip = track?.clips.find(item => item.id === menuItem.clipId)
+      if (clip) clip.analyzed_bpm = clear ? null : bpm
+    }, true)
+    props.endTransaction()
+  }
+
   async function vocalToMidi(menuItem: { trackId: string; clipId: string }) {
     setClipToolError('')
     setClipToolNotice('')
@@ -1140,6 +1162,13 @@ export default function ArrangementView(props: Props) {
                     <button disabled={busy} onClick={() => { void processClip(menu, 'reverse') }}>{clipProcessing === 'reverse' ? 'Reversing…' : 'Reverse'}</button>
                     <button disabled={busy || !clip.analyzed_bpm} title={clip.analyzed_bpm ? 'Time-stretch visible audio to the project tempo' : 'Analyze BPM first'} onClick={() => { void processClip(menu, 'align_tempo') }}>{clipProcessing === 'align_tempo' ? 'Aligning…' : 'Align project BPM'}</button>
                     <button className="wide-menu-action" disabled={busy} title="Extract editable monophonic notes and real ASR lyrics from this exact visible audio segment" onClick={() => { void vocalToMidi(menu) }}>{clipProcessing === 'vocal_to_midi' ? 'Converting…' : 'Vocal to MIDI'}</button>
+                    <label>BPM
+                      <span>
+                        <input key={`${clip.id}:bpm:${clip.analyzed_bpm ?? 'blank'}`} ref={bpmInputRef} type="number" min="30" max="300" step="0.001" defaultValue={clip.analyzed_bpm ?? ''} placeholder="—" />
+                        <button type="button" onClick={() => applyManualClipBpm(menu)}>Set</button>
+                        <button type="button" disabled={clip.analyzed_bpm == null} onClick={() => applyManualClipBpm(menu, true)}>Clear</button>
+                      </span>
+                    </label>
                   </div>
                   <label>Pitch ±st<span><input ref={pitchShiftInputRef} key={`pitch-${clip.id}`} type="number" min="-24" max="24" step="0.5" defaultValue="2" /><button disabled={busy} onClick={() => pitchShiftFromInput(menu)}>{clipProcessing === 'pitch_shift' ? 'Pitching…' : 'Apply'}</button></span></label>
                   <label>Speed %<span><input ref={stretchInputRef} key={`stretch-${clip.id}`} type="number" min="50" max="200" step="1" defaultValue="125" /><button disabled={busy} onClick={() => timeStretchFromInput(menu)}>{clipProcessing === 'time_stretch' ? 'Stretching…' : 'Apply'}</button></span></label>

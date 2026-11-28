@@ -185,3 +185,33 @@ def test_mcp_and_cli_clip_vocal_to_midi_atoms(tmp_path, monkeypatch):
     stored = store.get(project.id)
     assert len(stored.metadata["vocal_midi_conversions"]) >= 2
     assert any(item.id == mcp_track_id for item in stored.tracks)
+
+
+def test_mcp_and_cli_manual_clip_bpm_atoms(tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir(parents=True)
+    sr = 24000
+    sf.write(uploads / "manual_bpm.wav", np.zeros(sr // 2, dtype=np.float32), sr)
+    monkeypatch.setattr(mcp_server, "DATA", tmp_path)
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(mcp_server, "store", store)
+    project = store.create("manual bpm atoms")
+    placed = json.loads(mcp_server.place_media(project.id, "manual_bpm.wav", start_ticks=0))
+    track_id = placed["track"]["id"]
+    clip_id = placed["clip"]["id"]
+    payload = json.loads(mcp_server.set_clip_bpm(project.id, track_id, clip_id, bpm=97.531))
+    assert payload["clip"]["analyzed_bpm"] == 97.531
+    assert store.get(project.id).tracks[-1].clips[0].analyzed_bpm == 97.531
+    try:
+        mcp_server.set_clip_bpm(project.id, track_id, clip_id, bpm=500)
+        raise AssertionError("invalid MCP BPM accepted")
+    except ValueError:
+        pass
+    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
+    cli = subprocess.run(
+        [sys.executable, "-m", "openace.cli", "set-clip-bpm", project.id, track_id, clip_id, "--clear"],
+        cwd="/home/ubuntu/repos/OpenACE", env=env, text=True, capture_output=True, timeout=30,
+    )
+    assert cli.returncode == 0, cli.stderr
+    assert json.loads(cli.stdout)["clip"]["analyzed_bpm"] is None
+    assert store.get(project.id).tracks[-1].clips[0].analyzed_bpm is None
