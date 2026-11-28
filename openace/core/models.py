@@ -146,6 +146,8 @@ class AudioClip(BaseModel):
     gain_db: float = 0.0
     label: str = ""
     transcribed_lyrics: List[TimedLyric] = Field(default_factory=list)
+    analyzed_bpm: Optional[float] = None
+    processing_history: List[dict] = Field(default_factory=list)
     created_by_job_id: Optional[str] = None
     updated_by_job_id: Optional[str] = None
 

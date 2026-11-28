@@ -60,6 +60,8 @@ export interface AudioClip {
   gain_db?: number
   label?: string
   transcribed_lyrics?: TimedLyric[]
+  analyzed_bpm?: number | null
+  processing_history?: Record<string, unknown>[]
   created_by_job_id?: string | null
   updated_by_job_id?: string | null
 }

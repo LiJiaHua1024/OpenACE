@@ -120,3 +120,43 @@ def test_media_organization_persists_validates_and_cleans_up(tmp_path, monkeypat
 
     assert client.delete(f"/api/media/{media_name}").status_code == 200
     assert media_name not in app_module.load_media_metadata()
+
+
+def test_audio_clip_process_endpoint_bakes_normalize_and_publishes_media(tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    monkeypatch.setattr(app_module, "UPLOADS", uploads)
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(app_module, "store", store)
+    project = store.create("Clip processing")
+    source = tmp_path / "quiet.wav"
+    sr = 24000
+    t = np.arange(sr // 2) / sr
+    sf.write(source, (0.1 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), sr)
+    track = project.add_track(__import__("openace.core.models", fromlist=["Track"]).Track(name="Audio", type="audio"))
+    from openace.core.models import AudioClip
+    clip = AudioClip(path=str(source), start_ticks=0, duration_ticks=480)
+    track.clips.append(clip)
+    store.save(project)
+    client = TestClient(app_module.app)
+
+    response = client.post(
+        f"/api/projects/{project.id}/tracks/{track.id}/clips/{clip.id}/process",
+        json={"operation": "normalize"},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["clip"]["path"] != str(source)
+    assert payload["clip"]["processing_history"][-1]["operation"] == "normalize"
+    assert payload["media"]["file_name"] in payload["clip"]["path"]
+    stored = store.get(project.id)
+    assert stored.tracks[-1].clips[0].path == payload["clip"]["path"]
+    data, out_sr = sf.read(payload["clip"]["path"], always_2d=True)
+    assert out_sr == sr
+    assert float(np.max(np.abs(data))) > 0.65
+
+    invalid = client.post(
+        f"/api/projects/{project.id}/tracks/{track.id}/clips/{clip.id}/process",
+        json={"operation": "pitch_shift", "pitch_semitones": 0},
+    )
+    assert invalid.status_code == 422

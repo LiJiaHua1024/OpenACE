@@ -304,7 +304,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 2px;
-  max-height: 128px;
+  max-height: 204px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -327,6 +327,23 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .arrangement-context-menu .clip-gain-control input {
   width: 48px;
 }
+
+
+.arrangement-context-menu .clip-audio-tools {
+  grid-column: 1 / -1;
+  border-top: 1px solid #30384f;
+  padding: 5px 6px 6px;
+  color: #aeb7d4;
+  font-size: 10px;
+}
+.clip-audio-heading { display: flex; justify-content: space-between; color: #dce5fa; margin-bottom: 4px; }
+.clip-audio-heading span { color: #8be5c7; }
+.clip-audio-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin-bottom: 4px; }
+.clip-audio-tools label { display: grid; grid-template-columns: 54px 1fr; align-items: center; gap: 4px; margin-top: 3px; }
+.clip-audio-tools label span { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.clip-audio-tools input { width: 48px; background: #0f1320; color: #e8eeff; border: 1px solid #47506f; border-radius: 4px; padding: 3px 4px; font-size: 10px; }
+.clip-audio-tools button { white-space: normal; line-height: 1.1; }
+.clip-tool-error { color: #ff8ba0; margin-top: 4px; line-height: 1.25; white-space: normal; }
 
 .arrangement-view canvas {
   display: block;

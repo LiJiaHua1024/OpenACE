@@ -104,3 +104,36 @@ def test_mcp_ripple_delete_range_roundtrip(tmp_path, monkeypatch):
         raise AssertionError("invalid range should fail")
     except ValueError as exc:
         assert "start_ticks" in str(exc)
+
+
+def test_mcp_and_cli_audio_clip_process_atoms(tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir(parents=True)
+    sr = 24000
+    t = np.arange(sr // 2) / sr
+    sf.write(uploads / "process_agent.wav", (0.1 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), sr)
+    monkeypatch.setattr(mcp_server, "DATA", tmp_path)
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(mcp_server, "store", store)
+    project = store.create("clip process atoms")
+    placed = json.loads(mcp_server.place_media(project.id, "process_agent.wav", start_ticks=0))
+    track_id = placed["track"]["id"]
+    clip_id = placed["clip"]["id"]
+
+    processed = json.loads(mcp_server.process_clip(project.id, track_id, clip_id, "normalize"))
+    assert processed["clip"]["processing_history"][-1]["operation"] == "normalize"
+    assert processed["media"]["file_name"].endswith("_normalize.wav")
+    assert store.get(project.id).tracks[-1].clips[0].path == processed["clip"]["path"]
+
+    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
+    cmd = [sys.executable, "-m", "openace.cli"]
+    cli = subprocess.run(
+        cmd + ["process-clip", project.id, track_id, clip_id, "reverse"],
+        cwd="/home/ubuntu/repos/OpenACE", env=env, text=True, capture_output=True,
+    )
+    assert cli.returncode == 0, cli.stderr
+    payload = json.loads(cli.stdout)
+    assert payload["clip"]["processing_history"][-1]["operation"] == "reverse"
+    assert payload["media"]["file_name"].endswith("_reverse.wav")
+    stored = store.get(project.id)
+    assert stored.tracks[-1].clips[0].path == payload["clip"]["path"]

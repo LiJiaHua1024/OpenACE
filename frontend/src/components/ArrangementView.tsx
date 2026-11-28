@@ -62,6 +62,10 @@ export default function ArrangementView(props: Props) {
   const [selectedClips, setSelectedClips] = useState<{ trackId: string; clipId: string }[]>([])
   const [marquee, setMarquee] = useState<{ startX: number; startY: number; currentX: number; currentY: number; additive: boolean } | null>(null)
   const [mediaDropTarget, setMediaDropTarget] = useState<{ x: number; y: number; height: number } | null>(null)
+  const [clipProcessing, setClipProcessing] = useState('')
+  const [clipToolError, setClipToolError] = useState('')
+  const pitchShiftInputRef = useRef<HTMLInputElement | null>(null)
+  const stretchInputRef = useRef<HTMLInputElement | null>(null)
   const mediaDropLeaveTimer = useRef<number | null>(null)
   const clipClipboardRef = useRef<{ trackId: string; clip: AudioClip; relativeStart: number }[]>([])
   const [, setClipClipboardVersion] = useState(0)
@@ -192,6 +196,12 @@ export default function ArrangementView(props: Props) {
           ctx.fillRect(x + 1, y + 8, 2, ROW_HEIGHT - 16)
           ctx.fillRect(x + w - 3, y + 8, 2, ROW_HEIGHT - 16)
           ctx.fillStyle = '#eafff8'; ctx.font = '9px Inter'; if (w > 40) ctx.fillText(clip.label || 'audio', x + 5, y + 21)
+          if (clip.analyzed_bpm && w > 92) {
+            ctx.fillStyle = '#8be5c7'; ctx.font = '8px Inter'; ctx.fillText(`${clip.analyzed_bpm.toFixed(1)} BPM`, x + Math.max(44, w - 43), y + 13)
+          }
+          if ((clip.processing_history || []).length && w > 116) {
+            ctx.fillStyle = '#d7b6ff'; ctx.font = '8px Inter'; ctx.fillText('FX', x + 5, y + 13)
+          }
           const waveform = waveforms[clip.path]
           if (waveform) {
             ctx.strokeStyle = '#eafff866'
@@ -937,6 +947,49 @@ export default function ArrangementView(props: Props) {
     setMenu(null)
   }
 
+  async function processClip(menuItem: { trackId: string; clipId: string }, operation: string, options: { pitchSemitones?: number; tempoFactor?: number } = {}) {
+    setClipToolError('')
+    setClipProcessing(operation)
+    props.beginTransaction()
+    try {
+      const result = await api.processClip(props.project.id, menuItem.trackId, menuItem.clipId, {
+        operation,
+        pitch_semitones: options.pitchSemitones || 0,
+        tempo_factor: options.tempoFactor,
+      })
+      props.updateProject(project => {
+        const track = project.tracks.find(item => item.id === menuItem.trackId)
+        const index = track?.clips.findIndex(item => item.id === menuItem.clipId) ?? -1
+        if (track && index >= 0) track.clips[index] = result.clip
+      }, true)
+    } catch (error: any) {
+      const raw = error?.message || String(error)
+      setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+    } finally {
+      props.endTransaction()
+      setClipProcessing('')
+    }
+  }
+
+  function pitchShiftFromInput(menuItem: { trackId: string; clipId: string }) {
+    const semitones = Number(pitchShiftInputRef.current?.value || 0)
+    if (!Number.isFinite(semitones) || !semitones) {
+      setClipToolError('Enter a nonzero pitch shift in semitones')
+      return
+    }
+    void processClip(menuItem, 'pitch_shift', { pitchSemitones: semitones })
+  }
+
+  function timeStretchFromInput(menuItem: { trackId: string; clipId: string }) {
+    const percent = Number(stretchInputRef.current?.value || 100)
+    const factor = percent / 100
+    if (!Number.isFinite(factor) || factor < 0.5 || factor > 2 || Math.abs(factor - 1) < 0.000001) {
+      setClipToolError('Speed must be 50–200% and differ from 100%')
+      return
+    }
+    void processClip(menuItem, 'time_stretch', { tempoFactor: factor })
+  }
+
   function updateClipGain(menuItem: { trackId: string; clipId: string }, gainDb: number) {
     props.updateProject(project => {
       const track = project.tracks.find(item => item.id === menuItem.trackId)
@@ -1007,7 +1060,7 @@ export default function ArrangementView(props: Props) {
   const arrangementContentHeight = Math.max(132, RULER_HEIGHT + props.project.tracks.length * ROW_HEIGHT + 6)
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
   const menuWidth = 204
-  const menuHeight = menu?.clipId ? 156 : 74
+  const menuHeight = menu?.clipId ? 204 : 74
   const menuMargin = menu?.clipId ? 1 : 4
   const menuLeft = menu ? Math.max(4, Math.min(menu.x, (canvasRef.current?.clientWidth || 640) - menuWidth - 4)) : 0
   const visibleMenuTop = arrangementScrollTop + menuMargin
@@ -1033,25 +1086,40 @@ export default function ArrangementView(props: Props) {
             const track = props.project.tracks.find(item => item.id === menu.trackId)
             const clip = track?.clips.find(item => item.id === menu.clipId)
             if (!clip) return null
+            const busy = Boolean(clipProcessing)
             return (
-              <label className="clip-gain-control">Clip gain
-                <span>
-                  <input
-                    key={`${clip.id}:${clip.gain_db || 0}`}
-                    type="number"
-                    min="-24"
-                    max="12"
-                    step="0.5"
-                    defaultValue={clip.gain_db || 0}
-                    onChange={event => {
-                      const raw = event.target.value
-                      if (raw === '' || raw === '-' || raw === '.' || raw === '-.') return
-                      updateClipGain(menu, Number(raw))
-                    }}
-                  />
-                  dB
-                </span>
-              </label>
+              <>
+                <label className="clip-gain-control">Clip gain
+                  <span>
+                    <input
+                      key={`${clip.id}:${clip.gain_db || 0}`}
+                      type="number"
+                      min="-24"
+                      max="12"
+                      step="0.5"
+                      defaultValue={clip.gain_db || 0}
+                      onChange={event => {
+                        const raw = event.target.value
+                        if (raw === '' || raw === '-' || raw === '.' || raw === '-.') return
+                        updateClipGain(menu, Number(raw))
+                      }}
+                    />
+                    dB
+                  </span>
+                </label>
+                <div className="clip-audio-tools">
+                  <div className="clip-audio-heading">Audio editor {clip.analyzed_bpm ? <span>{clip.analyzed_bpm.toFixed(1)} BPM</span> : <span>no BPM</span>}</div>
+                  <div className="clip-audio-grid">
+                    <button disabled={busy} onClick={() => { void processClip(menu, 'analyze_tempo') }}>{clipProcessing === 'analyze_tempo' ? 'Analyzing…' : 'Analyze BPM'}</button>
+                    <button disabled={busy} onClick={() => { void processClip(menu, 'normalize') }}>{clipProcessing === 'normalize' ? 'Normalizing…' : 'Normalize -3dB'}</button>
+                    <button disabled={busy} onClick={() => { void processClip(menu, 'reverse') }}>{clipProcessing === 'reverse' ? 'Reversing…' : 'Reverse'}</button>
+                    <button disabled={busy || !clip.analyzed_bpm} title={clip.analyzed_bpm ? 'Time-stretch visible audio to the project tempo' : 'Analyze BPM first'} onClick={() => { void processClip(menu, 'align_tempo') }}>{clipProcessing === 'align_tempo' ? 'Aligning…' : 'Align project BPM'}</button>
+                  </div>
+                  <label>Pitch ±st<span><input ref={pitchShiftInputRef} key={`pitch-${clip.id}`} type="number" min="-24" max="24" step="0.5" defaultValue="2" /><button disabled={busy} onClick={() => pitchShiftFromInput(menu)}>{clipProcessing === 'pitch_shift' ? 'Pitching…' : 'Apply'}</button></span></label>
+                  <label>Speed %<span><input ref={stretchInputRef} key={`stretch-${clip.id}`} type="number" min="50" max="200" step="1" defaultValue="125" /><button disabled={busy} onClick={() => timeStretchFromInput(menu)}>{clipProcessing === 'time_stretch' ? 'Stretching…' : 'Apply'}</button></span></label>
+                  {clipToolError && <div className="clip-tool-error">{clipToolError}</div>}
+                </div>
+              </>
             )
           })()}
         </div>

@@ -11,7 +11,8 @@ from openace.core import editing
 from openace.core.models import Note, RenderMode, Track, new_id
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
-from openace.core.media_library import delete_media_file, list_media, place_media_clip, rename_media as rename_media_entry
+from openace.core.media_library import delete_media_file, list_media, media_entry as core_media_entry, place_media_clip, rename_media as rename_media_entry
+from openace.core.audio_editing import process_audio_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -420,6 +421,29 @@ def upsert_audio_clip(project_id: str, track_id: str, clip: dict, clip_id: Optio
     return dumps(item.model_dump(mode="json"))
 
 
+def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, pitch_semitones: float = 0.0, tempo_factor: Optional[float] = None) -> str:
+    """Analyze, normalize, reverse, pitch-shift, time-stretch, or tempo-align the exact visible segment of an arrangement audio clip."""
+    project = store.get(project_id)
+    track = project.track(track_id)
+    clip = next((item for item in track.clips if item.id == clip_id), None)
+    if clip is None:
+        raise KeyError(f"clip not found: {clip_id}")
+    updated, output, analyzed_bpm = process_audio_clip(
+        project,
+        clip,
+        operation,
+        DATA / "uploads",
+        pitch_semitones=pitch_semitones,
+        tempo_factor=tempo_factor,
+    )
+    save_and_notify(project)
+    media = None
+    if output is not None:
+        media = core_media_entry(output)
+        notify_media(media, "created")
+    return dumps({"clip": updated.model_dump(mode="json"), "media": media, "analyzed_bpm": analyzed_bpm})
+
+
 def delete_audio_clip(project_id: str, track_id: str, clip_id: str) -> str:
     project = store.get(project_id)
     deleted = editing.delete_audio_clip(project, track_id, clip_id)
@@ -552,6 +576,7 @@ def build_mcp_server():
     mcp.tool()(upsert_breath)
     mcp.tool()(delete_breath)
     mcp.tool()(upsert_audio_clip)
+    mcp.tool()(process_clip)
     mcp.tool()(delete_audio_clip)
     mcp.tool()(set_tempo_map)
     mcp.tool()(list_voices)

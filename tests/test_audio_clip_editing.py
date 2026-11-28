@@ -1,0 +1,141 @@
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from openace.core.audio import read_audio, write_wav
+from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, visible_clip_audio
+from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType
+
+
+def write_input(path: Path, samples: np.ndarray, sr: int = 24000) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(str(path), samples.astype(np.float32), sr, subtype="PCM_24")
+
+
+def clip_project(tmp_path: Path, samples: np.ndarray, *, sr: int = 24000, duration_ticks: int = 960, offset_ticks: int = 0) -> tuple[Project, AudioClip]:
+    source = tmp_path / "source.wav"
+    write_input(source, samples, sr)
+    project = Project(title="clip edit", bpm=120.0)
+    track = project.add_track(Track(name="Audio", type=TrackType.AUDIO))
+    clip = AudioClip(path=str(source), start_ticks=960, duration_ticks=duration_ticks, offset_ticks=offset_ticks)
+    track.clips.append(clip)
+    return project, clip
+
+
+def test_visible_clip_audio_extracts_exact_offset_segment(tmp_path):
+    sr = 24000
+    samples = np.arange(sr * 2, dtype=np.float32)[:, None].repeat(2, axis=1) / sr
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=480, offset_ticks=240)
+    segment, out_sr, offset, visible = visible_clip_audio(project, clip)
+    assert out_sr == sr
+    assert offset == pytest.approx(0.25)
+    assert visible == pytest.approx(0.5)
+    assert len(segment) == sr // 2
+    np.testing.assert_allclose(segment[:8, 0], samples[int(.25 * sr):int(.25 * sr) + 8, 0], atol=2e-4)
+
+
+def test_normalize_bakes_minus_three_db_peak_without_touching_original(tmp_path):
+    sr = 24000
+    t = np.arange(sr) / sr
+    samples = (0.1 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
+    original_path = Path(clip.path)
+    before = original_path.read_bytes()
+    updated, output, _ = process_audio_clip(project, clip, "normalize", tmp_path / "uploads")
+    assert output is not None and output.exists()
+    assert original_path.read_bytes() == before
+    processed, out_sr = read_audio(output)
+    assert out_sr == sr
+    assert len(processed) == sr
+    assert float(np.max(np.abs(processed))) == pytest.approx(10 ** (-3 / 20), abs=2e-4)
+    assert updated.path == str(output)
+    assert updated.offset_ticks == 0
+    assert updated.duration_ticks == 960
+    assert updated.processing_history[-1]["operation"] == "normalize"
+    assert updated.processing_history[-1]["target_peak_dbfs"] == -3.0
+
+
+def test_reverse_bakes_visible_segment_and_retimes_fades_and_words(tmp_path):
+    sr = 24000
+    samples = np.linspace(-0.5, 0.5, sr, dtype=np.float32)[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
+    clip.fade_in_ticks = 120
+    clip.fade_out_ticks = 240
+    clip.transcribed_lyrics = [TimedLyric(text="hello", start=0.2, end=0.45)]
+    updated, output, _ = process_audio_clip(project, clip, "reverse", tmp_path / "uploads")
+    assert output is not None
+    processed, _ = read_audio(output)
+    np.testing.assert_allclose(processed[:, 0], samples[::-1, 0], atol=2e-4)
+    assert updated.fade_in_ticks == 240
+    assert updated.fade_out_ticks == 120
+    assert updated.transcribed_lyrics[0].start == pytest.approx(0.55, abs=0.001)
+    assert updated.transcribed_lyrics[0].end == pytest.approx(0.8, abs=0.001)
+
+
+def test_pitch_shift_uses_rubberband_and_preserves_duration(tmp_path):
+    sr = 24000
+    t = np.arange(sr) / sr
+    samples = (0.35 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
+    updated, output, _ = process_audio_clip(project, clip, "pitch_shift", tmp_path / "uploads", pitch_semitones=2.0)
+    assert output is not None
+    processed, _ = read_audio(output)
+    assert len(processed) == sr
+    assert updated.duration_ticks == 960
+    mono = processed[int(.1 * sr):int(.9 * sr), 0]
+    centered = mono - float(np.mean(mono))
+    autocorrelation = np.correlate(centered, centered, "full")[len(centered) - 1:]
+    lo, hi = int(sr / 300), int(sr / 200)
+    lag = lo + int(np.argmax(autocorrelation[lo:hi]))
+    peak_frequency = sr / lag
+    assert peak_frequency == pytest.approx(220 * 2 ** (2 / 12), abs=1.0)
+    assert peak_frequency > 235
+    assert updated.processing_history[-1]["formant"] == "preserved"
+
+
+def test_time_stretch_changes_real_duration_and_scales_words_and_fades(tmp_path):
+    sr = 24000
+    t = np.arange(sr) / sr
+    samples = (0.3 * np.sign(np.sin(2 * np.pi * 4 * t)))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
+    clip.fade_in_ticks = 240
+    clip.fade_out_ticks = 240
+    clip.transcribed_lyrics = [TimedLyric(text="la", start=0.2, end=0.4)]
+    updated, output, _ = process_audio_clip(project, clip, "time_stretch", tmp_path / "uploads", tempo_factor=1.5)
+    assert output is not None
+    processed, _ = read_audio(output)
+    assert len(processed) == int(round(sr / 1.5))
+    assert updated.duration_ticks == project.seconds_to_ticks_from(clip.start_ticks, len(processed) / sr)
+    assert updated.duration_ticks < 960
+    assert updated.transcribed_lyrics[0].start == pytest.approx(0.2 / 1.5, abs=0.002)
+    assert updated.transcribed_lyrics[0].end == pytest.approx(0.4 / 1.5, abs=0.002)
+    assert updated.fade_in_ticks == 160
+    assert updated.fade_out_ticks == 160
+
+
+def test_analyze_tempo_detects_click_rate_and_rejects_silence(tmp_path):
+    sr = 24000
+    click = np.zeros(sr * 4, dtype=np.float32)
+    interval = 60 / 100
+    for index in range(int(4 / interval)):
+        start = int(index * interval * sr)
+        length = int(.02 * sr)
+        click[start:start + length] = np.hanning(length) * .8
+    project, clip = clip_project(tmp_path, click[:, None].repeat(2, axis=1), sr=sr, duration_ticks=1920)
+    bpm = analyze_clip_tempo(project, clip)
+    assert bpm == pytest.approx(100, abs=2.5)
+
+    silent_project, silent_clip = clip_project(tmp_path / "silent", np.zeros((sr * 2, 2), dtype=np.float32), sr=sr)
+    with pytest.raises(ValueError, match="rhythmic onsets"):
+        analyze_clip_tempo(silent_project, silent_clip)
+
+
+def test_audio_clip_processing_schema_roundtrips(tmp_path):
+    sr = 24000
+    samples = np.ones((sr // 2, 2), dtype=np.float32) * .1
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=480)
+    process_audio_clip(project, clip, "normalize", tmp_path / "uploads")
+    restored = Project.model_validate_json(project.dump_json())
+    assert restored.tracks[0].clips[0].processing_history[0]["operation"] == "normalize"
