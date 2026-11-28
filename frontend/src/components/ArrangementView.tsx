@@ -64,6 +64,7 @@ export default function ArrangementView(props: Props) {
   const [mediaDropTarget, setMediaDropTarget] = useState<{ x: number; y: number; height: number } | null>(null)
   const [clipProcessing, setClipProcessing] = useState('')
   const [clipToolError, setClipToolError] = useState('')
+  const [clipToolNotice, setClipToolNotice] = useState('')
   const pitchShiftInputRef = useRef<HTMLInputElement | null>(null)
   const stretchInputRef = useRef<HTMLInputElement | null>(null)
   const mediaDropLeaveTimer = useRef<number | null>(null)
@@ -949,6 +950,7 @@ export default function ArrangementView(props: Props) {
 
   async function processClip(menuItem: { trackId: string; clipId: string }, operation: string, options: { pitchSemitones?: number; tempoFactor?: number } = {}) {
     setClipToolError('')
+    setClipToolNotice('')
     setClipProcessing(operation)
     props.beginTransaction()
     try {
@@ -962,6 +964,31 @@ export default function ArrangementView(props: Props) {
         const index = track?.clips.findIndex(item => item.id === menuItem.clipId) ?? -1
         if (track && index >= 0) track.clips[index] = result.clip
       }, true)
+    } catch (error: any) {
+      const raw = error?.message || String(error)
+      setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+    } finally {
+      props.endTransaction()
+      setClipProcessing('')
+    }
+  }
+
+  async function vocalToMidi(menuItem: { trackId: string; clipId: string }) {
+    setClipToolError('')
+    setClipToolNotice('')
+    setClipProcessing('vocal_to_midi')
+    props.beginTransaction()
+    try {
+      const result = await api.clipVocalToMidi(props.project.id, menuItem.trackId, menuItem.clipId)
+      props.updateProject(project => {
+        project.metadata = result.project.metadata
+        const index = project.tracks.findIndex(item => item.id === result.track.id)
+        if (index >= 0) project.tracks[index] = result.track
+        else project.tracks.push(result.track)
+      }, true)
+      const noteCount = Number(result.provenance.note_count || result.track.notes.length)
+      const lyricError = String(result.provenance.lyric_error || '')
+      setClipToolNotice(lyricError ? `Created ${noteCount} notes; lyrics unavailable: ${lyricError}` : `Created ${noteCount} editable notes`)
     } catch (error: any) {
       const raw = error?.message || String(error)
       setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
@@ -1006,7 +1033,7 @@ export default function ArrangementView(props: Props) {
     if (!track || pos.x < LABEL_WIDTH) return
     const clip = clipAt(track, pos.x)
     if (clip && !selectionHas(track.id, clip.id)) setSelectedClips([{ trackId: track.id, clipId: clip.id }])
-    setMenu({ x: pos.x, y: pos.y, trackId: track.id, clipId: clip?.id || null, ticks: tickForX(pos.x) })
+    setMenu({ x: event.clientX, y: event.clientY, trackId: track.id, clipId: clip?.id || null, ticks: tickForX(pos.x) })
   }
 
   function mediaDropPosition(event: React.DragEvent) {
@@ -1060,12 +1087,10 @@ export default function ArrangementView(props: Props) {
   const arrangementContentHeight = Math.max(132, RULER_HEIGHT + props.project.tracks.length * ROW_HEIGHT + 6)
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
   const menuWidth = 204
-  const menuHeight = menu?.clipId ? 204 : 74
-  const menuMargin = menu?.clipId ? 1 : 4
-  const menuLeft = menu ? Math.max(4, Math.min(menu.x, (canvasRef.current?.clientWidth || 640) - menuWidth - 4)) : 0
-  const visibleMenuTop = arrangementScrollTop + menuMargin
-  const visibleMenuBottom = arrangementScrollTop + arrangementViewportHeight - menuHeight - menuMargin
-  const menuTop = menu ? Math.max(visibleMenuTop, Math.min(menu.y, Math.max(visibleMenuTop, visibleMenuBottom))) : 0
+  const menuHeight = menu?.clipId ? 430 : 74
+  const menuMargin = 4
+  const menuLeft = menu ? Math.max(menuMargin, Math.min(menu.x, window.innerWidth - menuWidth - menuMargin)) : 0
+  const menuTop = menu ? Math.max(menuMargin, Math.min(menu.y, window.innerHeight - menuHeight - menuMargin)) : 0
 
   return (
     <div ref={arrangementRef} className="arrangement-view" style={{ height: arrangementViewportHeight }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
@@ -1114,10 +1139,12 @@ export default function ArrangementView(props: Props) {
                     <button disabled={busy} onClick={() => { void processClip(menu, 'normalize') }}>{clipProcessing === 'normalize' ? 'Normalizing…' : 'Normalize -3dB'}</button>
                     <button disabled={busy} onClick={() => { void processClip(menu, 'reverse') }}>{clipProcessing === 'reverse' ? 'Reversing…' : 'Reverse'}</button>
                     <button disabled={busy || !clip.analyzed_bpm} title={clip.analyzed_bpm ? 'Time-stretch visible audio to the project tempo' : 'Analyze BPM first'} onClick={() => { void processClip(menu, 'align_tempo') }}>{clipProcessing === 'align_tempo' ? 'Aligning…' : 'Align project BPM'}</button>
+                    <button className="wide-menu-action" disabled={busy} title="Extract editable monophonic notes and real ASR lyrics from this exact visible audio segment" onClick={() => { void vocalToMidi(menu) }}>{clipProcessing === 'vocal_to_midi' ? 'Converting…' : 'Vocal to MIDI'}</button>
                   </div>
                   <label>Pitch ±st<span><input ref={pitchShiftInputRef} key={`pitch-${clip.id}`} type="number" min="-24" max="24" step="0.5" defaultValue="2" /><button disabled={busy} onClick={() => pitchShiftFromInput(menu)}>{clipProcessing === 'pitch_shift' ? 'Pitching…' : 'Apply'}</button></span></label>
                   <label>Speed %<span><input ref={stretchInputRef} key={`stretch-${clip.id}`} type="number" min="50" max="200" step="1" defaultValue="125" /><button disabled={busy} onClick={() => timeStretchFromInput(menu)}>{clipProcessing === 'time_stretch' ? 'Stretching…' : 'Apply'}</button></span></label>
                   {clipToolError && <div className="clip-tool-error">{clipToolError}</div>}
+                  {clipToolNotice && <div className="clip-tool-notice">{clipToolNotice}</div>}
                 </div>
               </>
             )

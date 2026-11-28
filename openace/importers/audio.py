@@ -123,13 +123,33 @@ def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> Tuple[Li
         word_timestamps=True,
     )
     words: List[Dict[str, float | str]] = []
+    rejected_low_confidence = 0
+    max_no_speech = float(os.environ.get("OPENACE_ASR_MAX_NO_SPEECH", "0.6"))
+    min_word_probability = float(os.environ.get("OPENACE_ASR_MIN_WORD_PROBABILITY", "0.2"))
     for segment in list(segments):
+        no_speech = float(getattr(segment, "no_speech_prob", 0.0) or 0.0)
+        segment_rejected = no_speech > max_no_speech
         for word in segment.words or []:
             text = str(word.word).strip()
+            probability = getattr(word, "probability", None)
+            low_confidence = probability is not None and float(probability) < min_word_probability
+            if segment_rejected or low_confidence:
+                if text:
+                    rejected_low_confidence += 1
+                continue
             if not text or word.start is None or word.end is None or word.end <= word.start:
                 continue
-            words.append({"text": text, "start": float(word.start), "end": float(word.end)})
+            words.append({
+                "text": text,
+                "start": float(word.start),
+                "end": float(word.end),
+                "probability": float(probability) if probability is not None else 1.0,
+                "no_speech_probability": no_speech,
+                "avg_logprob": float(getattr(segment, "avg_logprob", 0.0) or 0.0),
+            })
     if not words:
+        if rejected_low_confidence:
+            raise RuntimeError("ASR produced only low-confidence lyric hypotheses; refusing unreliable lyric assignment")
         raise RuntimeError("ASR produced no timestamped lyrics; refusing placeholder substitution")
     return words, str(getattr(info, "language", language) or language)
 

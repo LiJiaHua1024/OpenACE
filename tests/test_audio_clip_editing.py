@@ -139,3 +139,77 @@ def test_audio_clip_processing_schema_roundtrips(tmp_path):
     process_audio_clip(project, clip, "normalize", tmp_path / "uploads")
     restored = Project.model_validate_json(project.dump_json())
     assert restored.tracks[0].clips[0].processing_history[0]["operation"] == "normalize"
+
+
+def test_vocal_midi_conversion_extracts_aligned_notes_without_fake_lyrics(tmp_path, monkeypatch):
+    import openace.importers.audio as audio_importer
+    monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: (_ for _ in ()).throw(RuntimeError("no test asr")))
+    sr = 24000
+    t = np.arange(sr) / sr
+    frequency = np.where(t < 0.5, 220.0, 261.63)
+    phase = np.cumsum(frequency) / sr
+    samples = (0.35 * np.sin(2 * np.pi * phase))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
+    clip.start_ticks = 960
+    before_tracks = len(project.tracks)
+    from openace.core.audio_editing import vocal_midi_track_from_clip
+    track, provenance = vocal_midi_track_from_clip(project, clip)
+    assert len(project.tracks) == before_tracks + 1
+    assert track.type == "vocal"
+    assert len(track.notes) >= 1
+    assert min(note.start_ticks for note in track.notes) >= 960
+    assert all(note.lyric == "" for note in track.notes)
+    assert provenance["lyric_error"] == "no test asr"
+    assert provenance["note_count"] == len(track.notes)
+    assert project.metadata["vocal_midi_conversions"][-1]["track_id"] == track.id
+
+
+def test_vocal_midi_conversion_aligns_project_time_words(tmp_path, monkeypatch):
+    import openace.importers.audio as audio_importer
+    monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: ([{"text": "ah", "start": 0.0, "end": 0.9}], "en"))
+    sr = 24000
+    t = np.arange(sr) / sr
+    samples = (0.35 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
+    clip.start_ticks = 480
+    from openace.core.audio_editing import vocal_midi_track_from_clip
+    track, provenance = vocal_midi_track_from_clip(project, clip)
+    assert provenance["assigned_word_count"] == 1
+    assert any(note.lyric for note in track.notes)
+    assert min(note.start_ticks for note in track.notes) >= 480
+
+
+def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    import openace.importers.audio as audio_importer
+    audio_path = tmp_path / "tone.wav"
+    audio_path.write_bytes(b"not decoded by mocked model")
+
+    low_segment = SimpleNamespace(
+        no_speech_prob=0.75,
+        avg_logprob=-0.92,
+        words=[SimpleNamespace(word=" You", start=0.0, end=0.5, probability=0.03)],
+    )
+    class LowModel:
+        def transcribe(self, *args, **kwargs):
+            return iter([low_segment]), SimpleNamespace(language="en")
+    monkeypatch.setattr(audio_importer, "_whisper_model", lambda *args: LowModel())
+    try:
+        audio_importer.transcribe_lyric_words(audio_path)
+        raise AssertionError("low-confidence non-speech lyrics should be rejected")
+    except RuntimeError as exc:
+        assert "low-confidence" in str(exc)
+
+    high_segment = SimpleNamespace(
+        no_speech_prob=0.2,
+        avg_logprob=-0.2,
+        words=[SimpleNamespace(word=" hello", start=0.0, end=0.5, probability=0.8)],
+    )
+    class HighModel:
+        def transcribe(self, *args, **kwargs):
+            return iter([high_segment]), SimpleNamespace(language="en")
+    monkeypatch.setattr(audio_importer, "_whisper_model", lambda *args: HighModel())
+    words, language = audio_importer.transcribe_lyric_words(audio_path)
+    assert language == "en"
+    assert words[0]["text"] == "hello"
+    assert words[0]["probability"] == 0.8

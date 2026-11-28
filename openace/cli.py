@@ -13,7 +13,7 @@ from openace.core.models import Note, RenderMode, Track, new_id
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, list_media, media_entry as core_media_entry, place_media_clip, rename_media
-from openace.core.audio_editing import process_audio_clip
+from openace.core.audio_editing import process_audio_clip, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -518,6 +518,21 @@ def cmd_process_clip(args) -> None:
     emit({"clip": updated.model_dump(mode="json"), "media": media, "analyzed_bpm": analyzed_bpm})
 
 
+def cmd_clip_vocal_to_midi(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    source_track = project.track(args.track)
+    clip = next((item for item in source_track.clips if item.id == args.clip), None)
+    if clip is None:
+        raise SystemExit("clip not found")
+    try:
+        track, provenance = vocal_midi_track_from_clip(project, clip)
+    except (ValueError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit({"track": track.model_dump(mode="json"), "provenance": provenance})
+
+
 def cmd_delete_clip(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -806,6 +821,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pitch-semitones", type=float, default=0.0)
     p.add_argument("--tempo-factor", type=float)
     p.set_defaults(func=cmd_process_clip)
+
+    p = sub.add_parser("clip-vocal-to-midi")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
+    p.set_defaults(func=cmd_clip_vocal_to_midi)
 
     p = sub.add_parser("delete-clip")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")

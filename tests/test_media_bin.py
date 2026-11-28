@@ -160,3 +160,32 @@ def test_audio_clip_process_endpoint_bakes_normalize_and_publishes_media(tmp_pat
         json={"operation": "pitch_shift", "pitch_semitones": 0},
     )
     assert invalid.status_code == 422
+
+
+def test_vocal_clip_to_midi_endpoint_creates_aligned_vocal_track(tmp_path, monkeypatch):
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(app_module, "store", store)
+    project = store.create("Vocal midi endpoint")
+    track = project.add_track(__import__("openace.core.models", fromlist=["Track"]).Track(name="Audio", type="audio"))
+    from openace.core.models import AudioClip, Note, Track
+    clip = AudioClip(path="/tmp/source.wav", start_ticks=960, duration_ticks=480)
+    track.clips.append(clip)
+    store.save(project)
+
+    def fake_convert(project_arg, clip_arg):
+        assert clip_arg.id == clip.id
+        converted = project_arg.add_track(Track(name="Vocal MIDI — source", type="vocal", language="en"))
+        converted.notes.append(Note(start_ticks=960, duration_ticks=240, pitch=69, lyric="ah"))
+        project_arg.metadata["vocal_midi_conversions"] = [{"track_id": converted.id, "note_count": 1}]
+        return converted, {"track_id": converted.id, "note_count": 1, "lyric_error": None}
+
+    monkeypatch.setattr(app_module, "vocal_midi_track_from_clip", fake_convert)
+    client = TestClient(app_module.app)
+    response = client.post(f"/api/projects/{project.id}/tracks/{track.id}/clips/{clip.id}/vocal-to-midi")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["track"]["type"] == "vocal"
+    assert payload["track"]["notes"][0]["start_ticks"] == 960
+    stored = store.get(project.id)
+    assert any(item.id == payload["track"]["id"] for item in stored.tracks)
+    assert stored.metadata["vocal_midi_conversions"][0]["note_count"] == 1

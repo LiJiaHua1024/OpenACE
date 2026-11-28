@@ -10,7 +10,7 @@ import numpy as np
 import soundfile as sf
 
 from openace.core.audio import read_audio
-from openace.core.models import AudioClip, Project, TimedLyric, new_id
+from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, new_id
 
 AUDIO_CLIP_OPERATIONS = {"analyze_tempo", "normalize", "reverse", "pitch_shift", "time_stretch", "align_tempo"}
 
@@ -251,3 +251,79 @@ def process_audio_clip(
 
     clip.transcribed_lyrics = _shifted_visible_lyrics(clip, source_offset, visible_seconds, transform, time_scale)
     return clip, output, clip.analyzed_bpm
+
+
+def vocal_midi_track_from_clip(project: Project, clip: AudioClip) -> tuple[Track, dict]:
+    """Convert the exact visible clip segment into aligned editable vocal notes.
+
+    Pitch extraction is mandatory and must come from the real audio. Lyric transcription
+    is best-effort evidence: words are shifted into project time before alignment, while
+    ASR failure leaves notes blank and is reported rather than inventing placeholders.
+    """
+    segment, sample_rate, _, _ = visible_clip_audio(project, clip)
+    if not len(segment) or not np.max(np.abs(segment)) > 1e-7:
+        raise ValueError("cannot convert a silent or empty visible clip segment to MIDI")
+    from openace.importers.audio import assign_lyrics_to_notes, audio_to_midi_notes, transcribe_lyric_words
+
+    with tempfile.TemporaryDirectory(prefix="openace-vocal-midi-") as raw:
+        excerpt = Path(raw) / "visible-vocal.wav"
+        _write_pcm24(excerpt, segment, sample_rate)
+        raw_notes = audio_to_midi_notes(excerpt, project)
+        if not raw_notes:
+            raise ValueError("no stable monophonic pitch contour found in the visible clip segment")
+        words = []
+        lyric_language = "en"
+        lyric_error = None
+        try:
+            words, lyric_language = transcribe_lyric_words(excerpt)
+        except Exception as exc:
+            lyric_error = str(exc)
+
+    clip_start_seconds = project.ticks_to_seconds(clip.start_ticks)
+    notes = []
+    for note in raw_notes:
+        # audio_to_midi_notes intentionally measured the excerpt from zero. Convert those
+        # relative seconds back through the tempo map, then re-anchor them at the clip's
+        # actual arrangement position so piecewise/linear tempo maps remain correct.
+        relative_start_seconds = project.ticks_to_seconds(note.start_ticks)
+        relative_end_seconds = project.ticks_to_seconds(note.start_ticks + note.duration_ticks)
+        start_ticks = clip.start_ticks + project.seconds_to_ticks_from(clip.start_ticks, relative_start_seconds)
+        end_ticks = clip.start_ticks + project.seconds_to_ticks_from(clip.start_ticks, relative_end_seconds)
+        note.start_ticks = start_ticks
+        note.duration_ticks = max(1, end_ticks - start_ticks)
+        notes.append(note)
+
+    assigned = 0
+    if words:
+        project_words = [
+            {"text": str(word["text"]), "start": float(word["start"]) + clip_start_seconds, "end": float(word["end"]) + clip_start_seconds}
+            for word in words
+        ]
+        assigned = assign_lyrics_to_notes(notes, project_words, project, lyric_language)
+        if not assigned:
+            lyric_error = "transcribed lyrics could not be aligned to the extracted melody"
+
+    source_name = clip.label or Path(clip.path).stem or "audio clip"
+    track = project.add_track(
+        Track(
+            name=f"Vocal MIDI — {source_name}",
+            type=TrackType.VOCAL,
+            color="#9fd7ff",
+            language=lyric_language,
+        )
+    )
+    track.notes = sorted(notes, key=lambda item: (item.start_ticks, item.pitch))
+    provenance = {
+        "clip_id": clip.id,
+        "source_path": str(_resolve(clip.path)),
+        "track_id": track.id,
+        "note_count": len(notes),
+        "lyric_language": lyric_language if words else None,
+        "lyric_word_count": len(words),
+        "assigned_word_count": assigned,
+        "lyric_error": lyric_error,
+    }
+    conversions = list(project.metadata.get("vocal_midi_conversions", []))
+    conversions.append(provenance)
+    project.metadata["vocal_midi_conversions"] = conversions
+    return track, provenance

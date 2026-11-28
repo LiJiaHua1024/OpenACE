@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import subprocess
@@ -137,3 +138,50 @@ def test_mcp_and_cli_audio_clip_process_atoms(tmp_path, monkeypatch):
     assert payload["media"]["file_name"].endswith("_reverse.wav")
     stored = store.get(project.id)
     assert stored.tracks[-1].clips[0].path == payload["clip"]["path"]
+
+
+def test_mcp_and_cli_clip_vocal_to_midi_atoms(tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir(parents=True)
+    sr = 24000
+    t = np.arange(sr) / sr
+    frequency = np.where(t < 0.5, 220.0, 261.63)
+    phase = np.cumsum(frequency) / sr
+    sf.write(uploads / "vocal_midi_agent.wav", (0.35 * np.sin(2 * np.pi * phase)).astype(np.float32), sr)
+    monkeypatch.setattr(mcp_server, "DATA", tmp_path)
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(mcp_server, "store", store)
+    project = store.create("vocal midi atoms")
+    placed = json.loads(mcp_server.place_media(project.id, "vocal_midi_agent.wav", start_ticks=480))
+    track_id = placed["track"]["id"]
+    clip_id = placed["clip"]["id"]
+
+    # MCP exercises the real extraction path but monkeypatches ASR at the importer boundary.
+    import openace.importers.audio as audio_importer
+    monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: ([{"text": "ah", "start": 0.0, "end": 0.9}], "en"))
+    result = json.loads(asyncio.run(mcp_server.clip_vocal_to_midi(project.id, track_id, clip_id)))
+    assert result["track"]["type"] == "vocal"
+    assert result["track"]["notes"]
+    assert result["provenance"]["note_count"] == len(result["track"]["notes"])
+    assert result["provenance"]["lyric_error"] in (None, "")
+    assert min(note["start_ticks"] for note in result["track"]["notes"]) >= 480
+    mcp_track_id = result["track"]["id"]
+
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "sitecustomize.py").write_text(
+        "import openace.importers.audio as a\n"
+        "a.transcribe_lyric_words=lambda path: (_ for _ in ()).throw(RuntimeError('cli test asr'))\n"
+    )
+    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1", PYTHONPATH=str(shim) + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    cli = subprocess.run(
+        [sys.executable, "-m", "openace.cli", "clip-vocal-to-midi", project.id, track_id, clip_id],
+        cwd="/home/ubuntu/repos/OpenACE", env=env, text=True, capture_output=True, timeout=60,
+    )
+    assert cli.returncode == 0, cli.stderr
+    payload = json.loads(cli.stdout)
+    assert payload["track"]["type"] == "vocal"
+    assert payload["provenance"]["lyric_error"] == "cli test asr"
+    stored = store.get(project.id)
+    assert len(stored.metadata["vocal_midi_conversions"]) >= 2
+    assert any(item.id == mcp_track_id for item in stored.tracks)

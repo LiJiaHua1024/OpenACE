@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, new_id
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.editing import merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation
-from openace.core.audio_editing import process_audio_clip
+from openace.core.audio_editing import process_audio_clip, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.diagnostics import extract_f0, write_f0_json
@@ -961,6 +961,26 @@ def process_clip(project_id: str, track_id: str, clip_id: str, request: AudioCli
         "media": media,
         "analyzed_bpm": analyzed_bpm,
     }
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/clips/{clip_id}/vocal-to-midi")
+async def vocal_clip_to_midi(project_id: str, track_id: str, clip_id: str):
+    project = get_project(project_id)
+    try:
+        source_track = project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    clip = next((item for item in source_track.clips if item.id == clip_id), None)
+    if clip is None:
+        raise HTTPException(404, f"audio clip not found: {clip_id}")
+    try:
+        track, provenance = await asyncio.to_thread(vocal_midi_track_from_clip, project, clip)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    validate_project_editing_invariants(project)
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "provenance": provenance}
 
 
 @app.post("/api/projects/{project_id}/clips/import")
