@@ -219,6 +219,15 @@ def _render_piecewise_warp(segment: np.ndarray, sample_rate: int, markers: list[
     return np.asarray(_fit_length(output, max(1, int(round(markers[-1].target_seconds * sample_rate)))), dtype=np.float32)
 
 
+def _warp_output_crop_offset_ticks(clip: AudioClip) -> int:
+    """Return the output-graph crop offset, excluding unwarped media trim before first proxy render."""
+    offset = int(clip.offset_ticks or 0)
+    snapshot = clip.warp_source or {}
+    if clip.warp_active and snapshot and str(clip.path) == str(snapshot.get("path")):
+        return offset - int(snapshot.get("offset_ticks") or 0)
+    return offset
+
+
 def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[WarpMarker], uploads_dir: Path, previous_markers: Optional[list[WarpMarker]] = None) -> tuple[AudioClip, Path]:
     """Render a non-destructive piecewise warp proxy from editable markers.
 
@@ -238,12 +247,14 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
             previous_output_end = float(previous_active[-1].target_seconds)
         except ValueError:
             previous_output_end = project.tick_duration_seconds(clip.start_ticks, _clip_duration(project, clip))
-        crop_start_seconds = project.seconds_between_ticks(clip.start_ticks - int(clip.offset_ticks or 0), clip.start_ticks)
+        crop_offset_ticks = _warp_output_crop_offset_ticks(clip)
+        crop_start_seconds = project.seconds_between_ticks(clip.start_ticks - crop_offset_ticks, clip.start_ticks)
         crop_duration_seconds = project.tick_duration_seconds(clip.start_ticks, _clip_duration(project, clip))
         crop_end_seconds = crop_start_seconds + crop_duration_seconds
         preserved_output_crop = {
             "start": crop_start_seconds,
             "end": crop_end_seconds,
+            "offset_ticks": crop_offset_ticks,
             "follows_end": abs(crop_end_seconds - previous_output_end) <= 0.002,
         }
     slide = float(clip.warp_slide_seconds or 0.0)
@@ -286,8 +297,9 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
         crop_start = max(0.0, min(float(preserved_output_crop["start"]), max(0.0, output_seconds - 0.02)))
         desired_end = output_seconds if preserved_output_crop["follows_end"] else min(float(preserved_output_crop["end"]), output_seconds)
         crop_end = max(crop_start + 0.02, desired_end)
-        # Start/offset already encode the independent output crop start; only the end
-        # needs reconciliation with the newly rendered warp graph boundary.
+        # The first proxy render must drop any unwarped media-trim component from
+        # offset_ticks: proxy offsets are purely output-graph crop offsets thereafter.
+        clip.offset_ticks = int(preserved_output_crop["offset_ticks"])
         clip.duration_ticks = project.seconds_to_ticks_from(clip.start_ticks, crop_end - crop_start)
     else:
         clip.offset_ticks = 0

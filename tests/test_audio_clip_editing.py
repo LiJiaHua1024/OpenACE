@@ -263,6 +263,22 @@ def test_identity_warp_snapshot_allows_trim_before_first_render(tmp_path):
     assert updated.warp_source["duration_ticks"] == 7680
 
 
+def test_first_proxy_rebases_output_crop_off_nonzero_unwarped_offset(tmp_path):
+    sr = 24000
+    samples = np.ones((sr * 10, 2), dtype=np.float32) * 0.08
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=7680, offset_ticks=289)
+    enabled, _ = set_clip_warp_enabled(project, clip, True, tmp_path / "uploads")
+    enabled.start_ticks += 250
+    enabled.offset_ticks += 250  # 289 unwarped trim + 250 output crop before proxy
+    enabled.duration_ticks = 7000
+    markers = [WarpMarker(source_seconds=0.0, target_seconds=0.0), WarpMarker(source_seconds=2.0, target_seconds=2.0), WarpMarker(source_seconds=8.0, target_seconds=8.0)]
+    updated, output = update_clip_warp_markers(project, enabled, markers, tmp_path / "uploads")
+    assert output is not None
+    assert updated.offset_ticks == 250
+    assert updated.start_ticks == 1210
+    assert updated.duration_ticks == 7000
+
+
 def test_warp_output_trim_survives_marker_rerender(tmp_path):
     sr = 24000
     samples = np.ones((sr * 5, 2), dtype=np.float32) * 0.08

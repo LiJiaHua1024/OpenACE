@@ -69,6 +69,7 @@ export default function ArrangementView(props: Props) {
   const [clipToolError, setClipToolError] = useState('')
   const [clipToolNotice, setClipToolNotice] = useState('')
   const [warpDragPreview, setWarpDragPreview] = useState<{ clipId: string; markerId: string; targetSeconds: number } | null>(null)
+  const [warpMarkerSelection, setWarpMarkerSelection] = useState<{ clipId: string; ids: string[]; anchorId?: string } | null>(null)
   const [clipEditorMenu, setClipEditorMenu] = useState<{ x: number; y: number; trackId: string; clipId: string; targetSeconds: number; markerId?: string } | null>(null)
   const [clipExtractTrack, setClipExtractTrack] = useState('vocals')
   const [clipEditorViews, setClipEditorViews] = useState<Record<string, { start: number; zoom: number }>>({})
@@ -93,6 +94,24 @@ export default function ArrangementView(props: Props) {
     window.addEventListener('pointerdown', close)
     return () => window.removeEventListener('pointerdown', close)
   }, [clipEditorMenu])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return
+      const targetElement = event.target as HTMLElement | null
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (!clipEditorTarget || !warpMarkerSelection || warpMarkerSelection.clipId !== clipEditorTarget.clipId || !warpMarkerSelection.ids.length) return
+      const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
+      const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
+      if (!clip) return
+      event.preventDefault()
+      event.stopPropagation()
+      const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0)
+      deleteSelectedWarpMarkers(clipEditorTarget, clip, visibleSeconds)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [clipEditorTarget, warpMarkerSelection, props.project])
 
   useEffect(() => {
     const element = clipEditorRef.current
@@ -1125,6 +1144,12 @@ export default function ArrangementView(props: Props) {
     window.addEventListener('pointerup', up, { once: true })
   }
 
+  function outputCropOffsetTicks(clip: AudioClip): number {
+    const snapshot = clip.warp_source as { path?: string; offset_ticks?: number } | undefined
+    if (clip.warp_active && snapshot && clip.path === snapshot.path) return (clip.offset_ticks || 0) - ((snapshot.offset_ticks as number | undefined) || 0)
+    return clip.offset_ticks || 0
+  }
+
   function warpInputSeconds(clip: AudioClip, outputSeconds: number): number {
     const sourceDurationTicks = clip.warp_source?.duration_ticks as number | undefined
     return clip.warp_active && sourceDurationTicks ? tickDurationSeconds(props.project, clip.start_ticks, sourceDurationTicks) : outputSeconds
@@ -1163,6 +1188,51 @@ export default function ArrangementView(props: Props) {
 
   function displayWarpTarget(clip: AudioClip, marker: WarpMarker, index: number, markerCount: number): number {
     return index === 0 && markerCount === 2 ? (clip.warp_slide_seconds || 0) : marker.target_seconds
+  }
+
+  function snapWarpTargetToProjectGrid(clip: AudioClip, targetSeconds: number, snappingDisabled: boolean): number {
+    if (snappingDisabled) return targetSeconds
+    const graphOriginTicks = clip.start_ticks - outputCropOffsetTicks(clip)
+    const graphOriginSeconds = ticksToSeconds(props.project, graphOriginTicks)
+    const absoluteTicks = secondsToTicks(props.project, graphOriginSeconds + targetSeconds)
+    const snappedTicks = Math.max(0, Math.round((absoluteTicks + 0.000001) / snapGrid) * snapGrid)
+    return ticksToSeconds(props.project, snappedTicks) - graphOriginSeconds
+  }
+
+  function selectWarpMarker(event: React.MouseEvent, clip: AudioClip, marker: WarpMarker, visibleSeconds: number) {
+    event.preventDefault()
+    event.stopPropagation()
+    const ordered = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
+    const index = ordered.findIndex(item => item.id === marker.id)
+    if (index < 0) return
+    setWarpMarkerSelection(previous => {
+      const existing = previous?.clipId === clip.id ? previous : null
+      if (event.ctrlKey || event.metaKey) {
+        const ids = new Set(existing?.ids || [])
+        if (ids.has(marker.id)) ids.delete(marker.id)
+        else ids.add(marker.id)
+        return { clipId: clip.id, ids: Array.from(ids), anchorId: marker.id }
+      }
+      if (event.shiftKey && existing?.anchorId) {
+        const anchorIndex = ordered.findIndex(item => item.id === existing.anchorId)
+        if (anchorIndex >= 0) {
+          const [from, to] = anchorIndex <= index ? [anchorIndex, index] : [index, anchorIndex]
+          return { clipId: clip.id, ids: ordered.slice(from, to + 1).map(item => item.id), anchorId: existing.anchorId }
+        }
+      }
+      return { clipId: clip.id, ids: [marker.id], anchorId: marker.id }
+    })
+  }
+
+  function deleteSelectedWarpMarkers(targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number) {
+    if (!warpMarkerSelection || warpMarkerSelection.clipId !== clip.id || !warpMarkerSelection.ids.length) return
+    const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
+    const selected = new Set(warpMarkerSelection.ids)
+    const removable = new Set(markers.filter((item, index) => index > 0 && index < markers.length - 1 && selected.has(item.id)).map(item => item.id))
+    if (!removable.size) return
+    const next = markers.filter(item => !removable.has(item.id))
+    setWarpMarkerSelection({ clipId: clip.id, ids: warpMarkerSelection.ids.filter(id => !removable.has(id)) })
+    void applyWarp(targetItem, { markers: warpPayloadPreservingOutsideMarkers(clip, visibleSeconds, next) }, 'warp_render')
   }
 
   function inverseWarpTarget(targetAt: number, markers: WarpMarker[]): number {
@@ -1254,7 +1324,7 @@ export default function ArrangementView(props: Props) {
     let latest = singleMarkerSlide ? (clip.warp_slide_seconds || 0) : marker.target_seconds
     let dragging = false
     const initialClientX = event.clientX
-    const update = (clientX: number) => {
+    const update = (clientX: number, nativeEvent?: PointerEvent) => {
       if (!dragging && Math.abs(clientX - initialClientX) < 3) return
       dragging = true
       const editorBounds = clipEditorBounds(clip, visibleSeconds)
@@ -1263,10 +1333,12 @@ export default function ArrangementView(props: Props) {
       const lower = singleMarkerSlide ? -visibleSeconds * 0.95 : markers[index - 1].target_seconds + 0.021
       const upper = singleMarkerSlide ? visibleSeconds * 0.95 : (isEndMarker ? Math.max(visibleSeconds * 2, markers[markers.length - 1].source_seconds * 4, 20) : markers[index + 1].target_seconds - 0.021)
       const initialTarget = singleMarkerSlide ? (clip.warp_slide_seconds || 0) : marker.target_seconds
-      latest = Math.max(lower, Math.min(upper, initialTarget + deltaSeconds))
+      const rawTarget = Math.max(lower, Math.min(upper, initialTarget + deltaSeconds))
+      const snappedTarget = snapWarpTargetToProjectGrid(clip, rawTarget, Boolean(nativeEvent?.ctrlKey || nativeEvent?.metaKey))
+      latest = Math.max(lower, Math.min(upper, snappedTarget))
       setWarpDragPreview({ clipId: clip.id, markerId: marker.id, targetSeconds: latest })
     }
-    const move = (native: PointerEvent) => update(native.clientX)
+    const move = (native: PointerEvent) => update(native.clientX, native)
     const up = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
@@ -1310,7 +1382,8 @@ export default function ArrangementView(props: Props) {
     const bounds = clipEditorBounds(clip, editorTotalSeconds)
     const originalStart = clip.start_ticks
     const originalDuration = clip.duration_ticks || 0
-    const originalOffset = clip.offset_ticks || 0
+    const originalOffset = clip.warp_active ? outputCropOffsetTicks(clip) : (clip.offset_ticks || 0)
+    const unwarpedBaseOffset = clip.warp_active && clip.warp_source && clip.path === (clip.warp_source as { path?: string }).path ? (((clip.warp_source as { offset_ticks?: number }).offset_ticks as number | undefined) || 0) : 0
     const sourceOriginTicks = originalStart - originalOffset
     const originalOffsetSeconds = Math.max(0, secondsBetweenTicks(props.project, sourceOriginTicks, originalStart))
     const originalVisibleSeconds = Math.max(0.001, tickDurationSeconds(props.project, originalStart, originalDuration))
@@ -1331,7 +1404,7 @@ export default function ArrangementView(props: Props) {
           const newOffset = Math.max(0, Math.round(secondsToTicksFrom(project, sourceOriginTicks, boundedTime)))
           const delta = Math.max(-originalOffset, Math.min(originalDuration - minimumTicks, newOffset - originalOffset))
           targetClip.start_ticks = originalStart + delta
-          targetClip.offset_ticks = originalOffset + delta
+          targetClip.offset_ticks = unwarpedBaseOffset + originalOffset + delta
           targetClip.duration_ticks = originalDuration - delta
         } else {
           const boundedTime = Math.max(originalOffsetSeconds + 0.02, Math.min(waveform.durationSeconds, editorTime))
@@ -1643,7 +1716,7 @@ export default function ArrangementView(props: Props) {
                 const index = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds).findIndex(item => item.id === marker.id)
                 const isEnd = index === warpMarkersFor(clip, visibleSeconds).length - 1
                 const keepSlideHandleVisible = markerIndexForDisplay === 0 && activeWarpMarkers.length === 2
-                return keepSlideHandleVisible || (rawX >= -1 && rawX <= 101) ? <span key={marker.id} className={`warp-marker${isEnd ? ' warp-marker-end' : ''}`} title={`Warp marker source ${marker.source_seconds.toFixed(3)}s → target ${preview.toFixed(3)}s; drag the single start marker to slide audio, or drag interior/end markers, double-click interior markers to delete`} style={{ left: `${x}%` }} onPointerDown={event => beginWarpMarkerDrag(event, target, clip, marker, visibleSeconds)} onDoubleClick={event => deleteWarpMarker(event, target, clip, marker, visibleSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, marker)} /> : null
+                return keepSlideHandleVisible || (rawX >= -1 && rawX <= 101) ? <span key={marker.id} className={`warp-marker${isEnd ? ' warp-marker-end' : ''}${warpMarkerSelection?.clipId === clip.id && warpMarkerSelection.ids.includes(marker.id) ? ' selected' : ''}`} title={`Warp marker source ${marker.source_seconds.toFixed(3)}s → target ${preview.toFixed(3)}s; drag the single start marker to slide audio, or drag interior/end markers, double-click interior markers to delete`} style={{ left: `${x}%` }} onPointerDown={event => beginWarpMarkerDrag(event, target, clip, marker, visibleSeconds)} onClick={event => selectWarpMarker(event, clip, marker, visibleSeconds)} onDoubleClick={event => deleteWarpMarker(event, target, clip, marker, visibleSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, marker)} /> : null
               })}
               <em style={{ left: `${trimStartX}%`, width: `${Math.min(50, ((clip.fade_in_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
               <b style={{ left: `${trimEndX - Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%`, width: `${Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
@@ -1668,7 +1741,7 @@ export default function ArrangementView(props: Props) {
               }}>{clipProcessing === 'warp_sync' ? 'Syncing…' : 'Sync to Project'}</button>
               <label>Stem<select className="clip-extract-stem-select" value={clipExtractTrack} onChange={event => setClipExtractTrack(event.target.value)}>{ACESTEP_STEM_TRACKS.map(name => <option key={name} value={name}>{name.replace('_', ' ')}</option>)}</select><button disabled={busy} onClick={() => { void extractStemFromClip(target, clip) }}>{clipProcessing === 'extract_stem' ? 'Queueing…' : 'Extract'}</button></label>
             </div>
-            <div className="audio-clip-editor-note">Warp is non-destructive proxy warping: use the ruler to pan/zoom, double-click the waveform to add markers, drag them horizontally, drag a lone start marker to slide the whole unwarped audio without stretching, drag the end marker to change the rendered clip boundary, and double-click an interior marker to delete. Other bake operations are blocked while warp is active. Double-click creation is exact; click a beat suggestion above the waveform or use the right-click menu to insert/delete/reset markers or set the clicked position as clip start. Sync to Project maps analyzed downbeats onto project bars inside the visible clip boundaries. Warp mode selects real Rubber Band crisp/mixed/smooth transient handling (not a claim of proprietary ACE algorithm parity). Stem extraction sends the exact currently audible clip segment to the ACE-Step extract job and creates a separate aligned lane.</div>
+            <div className="audio-clip-editor-note">Warp is non-destructive proxy warping: use the ruler to pan/zoom, double-click the waveform to add markers, drag them horizontally, drag a lone start marker to slide the whole unwarped audio without stretching, drag the end marker to change the rendered clip boundary, and double-click an interior marker to delete. Other bake operations are blocked while warp is active. Double-click creation is exact; click a beat suggestion above the waveform or use the right-click menu to insert/delete/reset markers or set the clicked position as clip start. Marker drags snap to the project grid; hold Ctrl/⌘ while dragging to disable snapping, click/Ctrl-click/Shift-click to select markers, and press Delete/Backspace to delete selected interior markers. Sync to Project maps analyzed downbeats onto project bars inside the visible clip boundaries. Warp mode selects real Rubber Band crisp/mixed/smooth transient handling (not a claim of proprietary ACE algorithm parity). Stem extraction sends the exact currently audible clip segment to the ACE-Step extract job and creates a separate aligned lane.</div>
             {clipEditorMenu && clipEditorMenu.clipId === clip.id && clipEditorMenu.trackId === track.id ? <div className="warp-context-menu" style={{ left: clipEditorMenu.x, top: clipEditorMenu.y }} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
               <button type="button" onClick={() => { insertWarpMarker(target, clip, visibleSeconds, clipEditorMenu.targetSeconds); setClipEditorMenu(null) }}>Insert warp marker</button>
               {clipEditorMenu.markerId && (() => {
