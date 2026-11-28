@@ -158,43 +158,31 @@ def _render_piecewise_warp(segment: np.ndarray, sample_rate: int, markers: list[
     for left, right in zip(markers, markers[1:]):
         source_len = right.source_seconds - left.source_seconds
         target_len = right.target_seconds - left.target_seconds
-        start = int(round(left.source_seconds * sample_rate))
-        end = min(len(segment), int(round(right.source_seconds * sample_rate)))
+        tempo = source_len / target_len
         expected = max(1, int(round(target_len * sample_rate)))
-        piece = segment[start:max(start, end)]
+
+        # Rubber Band has real analysis-edge behavior. Processing each musical
+        # segment with surrounding context keeps marker-position transients (often
+        # exactly the downbeats being aligned) away from the transform boundary;
+        # the context is then trimmed at the same constant time scale.
+        pad_seconds = min(0.12, max(0.01, source_len * 0.25))
+        left_pad = min(pad_seconds, left.source_seconds)
+        right_pad = min(pad_seconds, max(0.0, (len(segment) / sample_rate) - right.source_seconds))
+        input_start = int(round((left.source_seconds - left_pad) * sample_rate))
+        input_end = min(len(segment), int(round((right.source_seconds + right_pad) * sample_rate)))
+        piece = segment[max(0, input_start):max(0, input_end)]
         if len(piece) < max(2, int(0.01 * sample_rate)):
             piece = np.zeros((max(2, int(0.01 * sample_rate)), channels), dtype=np.float32)
-        processed = _rubberband(piece, sample_rate, tempo=source_len / target_len)
-        pieces.append(_fit_length(processed, expected))
+        processed = _rubberband(piece, sample_rate, tempo=tempo)
+        trim = min(len(processed), int(round((left_pad / tempo) * sample_rate)))
+        main = processed[trim:trim + expected]
+        pieces.append(_fit_length(main, expected))
     if not pieces:
         return np.asarray(segment, dtype=np.float32)
     output = np.concatenate(pieces, axis=0)
     # Per-segment sample rounding may otherwise drift the fixed boundary by a few
     # samples; pin the complete proxy to the exact endpoint target duration.
-    output = _fit_length(output, max(1, int(round(markers[-1].target_seconds * sample_rate))))
-    # Ruberband segment boundaries are deterministic but can expose a discontinuity.
-    # Smooth only a tiny 3ms neighborhood without changing total length or timing.
-    boundary = 0
-    width = max(1, int(0.003 * sample_rate))
-    for piece in pieces[:-1]:
-        boundary += len(piece)
-        lo = max(0, boundary - width)
-        hi = min(len(output), boundary + width)
-        center = min(max(boundary, lo), hi)
-        left_len = center - lo
-        right_len = hi - center
-        if left_len and right_len:
-            fade_out = np.linspace(1.0, 0.0, left_len + right_len, endpoint=True)[:, None]
-            fade_in = 1.0 - fade_out
-            region = output[lo:hi].copy()
-            left_half = region[:left_len]
-            right_half = region[left_len:]
-            blended = region.copy()
-            # Crossfade the immediate boundary neighborhood toward the following piece.
-            blended[:left_len] = left_half * (0.75 + 0.25 * fade_in[:left_len]) + right_half[:left_len] * (0.25 * fade_in[:left_len])
-            blended[left_len:] = right_half * (0.75 + 0.25 * fade_out[left_len:]) + left_half[-right_len:] * (0.25 * fade_out[left_len:])
-            output[lo:hi] = blended
-    return np.asarray(output, dtype=np.float32)
+    return np.asarray(_fit_length(output, max(1, int(round(markers[-1].target_seconds * sample_rate)))), dtype=np.float32)
 
 
 def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[WarpMarker], uploads_dir: Path) -> tuple[AudioClip, Path]:
@@ -255,6 +243,51 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
     clip.downbeat_times = mapped_times(list(snapshot.get("downbeat_times") or []))
     return clip, output
 
+
+
+def _unwarped_timing_reference(project: Project, clip: AudioClip) -> tuple[dict, float, float]:
+    snapshot = dict(clip.warp_source or _warp_snapshot(project, clip))
+    source_offset = project.seconds_between_ticks(clip.start_ticks - int(snapshot.get("offset_ticks") or 0), clip.start_ticks)
+    visible_seconds = project.tick_duration_seconds(clip.start_ticks, int(snapshot.get("duration_ticks") or _clip_duration(project, clip)))
+    return snapshot, source_offset, visible_seconds
+
+
+def project_sync_warp_markers(project: Project, clip: AudioClip) -> list[WarpMarker]:
+    """Build fixed-boundary markers aligning analyzed downbeats to project bar lines."""
+    snapshot, source_offset, visible_seconds = _unwarped_timing_reference(project, clip)
+    downbeats = list(snapshot.get("downbeat_times") or [])
+    if not downbeats:
+        raise ValueError("sync to project requires analyzed downbeats; run Analyze BPM first")
+    numerator = max(1, int(project.time_signature.numerator))
+    denominator = max(1, int(project.time_signature.denominator))
+    bar_ticks = max(1, int(round(project.ppq * 4 / denominator * numerator)))
+    clip_start_seconds = project.ticks_to_seconds(clip.start_ticks)
+    interior: list[WarpMarker] = []
+    edge = 0.021
+    for downbeat in sorted(float(item) for item in downbeats):
+        source_relative = downbeat - source_offset
+        if source_relative <= edge or source_relative >= visible_seconds - edge:
+            continue
+        nominal_seconds = clip_start_seconds + source_relative
+        nominal_ticks = project.seconds_to_ticks_float(nominal_seconds)
+        nearest_bar_tick = max(0, int(round(nominal_ticks / bar_ticks)) * bar_ticks)
+        target_relative = project.ticks_to_seconds(nearest_bar_tick) - clip_start_seconds
+        if target_relative <= edge or target_relative >= visible_seconds - edge:
+            continue
+        if interior and (source_relative - interior[-1].source_seconds < 0.02 or target_relative - interior[-1].target_seconds < 0.02):
+            continue
+        interior.append(WarpMarker(source_seconds=round(source_relative, 6), target_seconds=round(target_relative, 6)))
+    if not interior:
+        raise ValueError("no analyzed downbeat can map inside the fixed visible clip boundaries")
+    markers = default_warp_markers(visible_seconds)
+    markers[1:1] = interior
+    return _validate_warp_markers(markers, visible_seconds)
+
+
+def sync_clip_warp_to_project(project: Project, clip: AudioClip, uploads_dir: Path) -> tuple[AudioClip, Path]:
+    """Overwrite markers with project-bar-aligned downbeats and render the truthful warp proxy."""
+    markers = project_sync_warp_markers(project, clip)
+    return update_clip_warp_markers(project, clip, markers, uploads_dir)
 
 def set_clip_warp_enabled(project: Project, clip: AudioClip, enabled: bool, uploads_dir: Path) -> tuple[AudioClip, Optional[Path]]:
     visible_seconds = _warp_visible_seconds(project, clip)

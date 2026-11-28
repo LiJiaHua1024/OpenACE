@@ -13,7 +13,7 @@ from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, list_media, media_entry as core_media_entry, place_media_clip, rename_media
-from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, set_clip_analyzed_bpm, set_clip_warp_enabled, update_clip_warp_markers, vocal_midi_track_from_clip
+from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, set_clip_analyzed_bpm, set_clip_warp_enabled, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -530,13 +530,15 @@ def cmd_warp_clip(args) -> None:
         output = None
         if args.reset:
             updated, output = reset_clip_warp_markers(project, clip, DATA / "uploads")
+        elif args.sync_project:
+            updated, output = sync_clip_warp_to_project(project, clip, DATA / "uploads")
         elif args.markers_json:
             markers = [WarpMarker.model_validate(item) for item in json_payload(args.markers_json)]
             updated, output = update_clip_warp_markers(project, clip, markers, DATA / "uploads")
         elif args.enabled is not None or args.disabled:
             updated, output = set_clip_warp_enabled(project, clip, bool(args.enabled) and not args.disabled, DATA / "uploads")
         else:
-            raise SystemExit("provide --enabled/--disabled, --markers-json, or --reset")
+            raise SystemExit("provide --enabled/--disabled, --markers-json, --sync-project, or --reset")
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     save_and_notify(store, project)
@@ -881,6 +883,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--enabled", action="store_true", default=None)
     p.add_argument("--disabled", action="store_true")
     p.add_argument("--markers-json")
+    p.add_argument("--sync-project", action="store_true")
     p.add_argument("--reset", action="store_true")
     p.set_defaults(func=cmd_warp_clip)
 

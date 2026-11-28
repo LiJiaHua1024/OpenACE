@@ -1002,7 +1002,7 @@ export default function ArrangementView(props: Props) {
   }
 
 
-  async function applyWarp(targetItem: { trackId: string; clipId: string }, payload: { enabled?: boolean; markers?: WarpMarker[]; reset?: boolean }, label = 'warp') {
+  async function applyWarp(targetItem: { trackId: string; clipId: string }, payload: { enabled?: boolean; markers?: WarpMarker[]; reset?: boolean; sync_project?: boolean }, label = 'warp') {
     setClipToolError('')
     setClipToolNotice('')
     setClipProcessing(label)
@@ -1040,10 +1040,26 @@ export default function ArrangementView(props: Props) {
     event.stopPropagation()
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)))
-    const at = ratio * visibleSeconds
-    const markers = warpMarkersFor(clip, visibleSeconds)
+    const targetAt = ratio * visibleSeconds
+    const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
+    let at = targetAt
+    for (let index = 0; index < markers.length - 1; index++) {
+      const left = markers[index]
+      const right = markers[index + 1]
+      if (targetAt >= left.target_seconds && targetAt <= right.target_seconds) {
+        const span = right.target_seconds - left.target_seconds
+        const ratioInSegment = span > 0 ? (targetAt - left.target_seconds) / span : 0
+        at = left.source_seconds + ratioInSegment * (right.source_seconds - left.source_seconds)
+        break
+      }
+    }
+    const unwarpedBeats = ((clip.warp_source?.beat_times as number[] | undefined) || clip.beat_times || [])
+      .map(time => time - Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - ((clip.warp_source?.offset_ticks as number | undefined) ?? (clip.offset_ticks || 0)), clip.start_ticks)))
+      .filter(time => time >= 0 && time <= visibleSeconds)
+    const nearestBeat = unwarpedBeats.reduce<number | null>((best, time) => best === null || Math.abs(time - at) < Math.abs(best - at) ? time : best, null)
+    if (nearestBeat !== null && Math.abs(nearestBeat - at) <= 0.08) at = nearestBeat
     if (markers.some(item => Math.abs(item.source_seconds - at) < 0.025)) return
-    markers.push({ id: (crypto.randomUUID ? crypto.randomUUID() : `warp-${Date.now()}`), source_seconds: at, target_seconds: at })
+    markers.push({ id: (crypto.randomUUID ? crypto.randomUUID() : `warp-${Date.now()}`), source_seconds: at, target_seconds: targetAt })
     markers.sort((a, b) => a.source_seconds - b.source_seconds)
     void applyWarp(targetItem, { markers }, 'warp_render')
   }
@@ -1342,8 +1358,12 @@ export default function ArrangementView(props: Props) {
               <label>Speed %<input key={`panel-speed-${clip.id}`} ref={stretchInputRef} type="number" min="50" max="200" step="1" defaultValue="125" /><button disabled={busy} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? 'Stretching…' : 'Apply'}</button></label>
               <button disabled={busy} onClick={() => { void applyWarp(target, { enabled: !clip.warp_active }, 'warp_toggle') }}>{clipProcessing === 'warp_toggle' ? 'Warping…' : (clip.warp_active ? 'Warp on' : 'Warp off')}</button>
               <button disabled={busy || !(clip.warp_markers || []).length} onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset') }}>{clipProcessing === 'warp_reset' ? 'Resetting…' : 'Reset warp'}</button>
+              <button disabled={busy || !(clip.downbeat_times || []).length} onClick={() => {
+                const custom = (clip.warp_markers || []).some(item => Math.abs(item.source_seconds - item.target_seconds) > 0.0005)
+                if (!custom || window.confirm('Sync to Project overwrites existing warp marker positions. Continue?')) void applyWarp(target, { sync_project: true }, 'warp_sync')
+              }}>{clipProcessing === 'warp_sync' ? 'Syncing…' : 'Sync to Project'}</button>
             </div>
-            <div className="audio-clip-editor-note">Warp is fixed-boundary non-destructive proxy warping: double-click the waveform to add markers, drag them horizontally, double-click a marker to delete. Other bake operations are blocked while warp is active.</div>
+            <div className="audio-clip-editor-note">Warp is fixed-boundary non-destructive proxy warping: double-click the waveform to add markers, drag them horizontally, double-click a marker to delete. Other bake operations are blocked while warp is active. Double-click creation snaps within 80ms to analyzed beats; Sync to Project maps analyzed downbeats onto project bars inside fixed clip boundaries.</div>
             {clipToolError && <div className="clip-tool-error">{clipToolError}</div>}
             {clipToolNotice && <div className="clip-tool-notice">{clipToolNotice}</div>}
           </div>

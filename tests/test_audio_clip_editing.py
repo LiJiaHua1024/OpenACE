@@ -5,7 +5,7 @@ import pytest
 import soundfile as sf
 
 from openace.core.audio import read_audio, write_wav
-from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_warp_enabled, update_clip_warp_markers, visible_clip_audio
+from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_warp_enabled, sync_clip_warp_to_project, update_clip_warp_markers, visible_clip_audio
 from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, WarpMarker
 
 
@@ -170,6 +170,7 @@ def test_fixed_boundary_warp_retimes_audio_words_and_restores_original(tmp_path)
     # The first segment is slowed by 0.7/1.2, moving the 0.2s click later;
     # the final segment is compressed by 1.3/0.8, pulling the 1.5s click earlier.
     assert envelope_peak(0.343) > 0.2
+    assert envelope_peak(1.2) > 0.2  # boundary-position downbeat transient survives processing
     assert envelope_peak(1.692) > 0.2
     assert updated.transcribed_lyrics[0].start == pytest.approx(0.343, abs=0.004)
     assert updated.transcribed_lyrics[0].end == pytest.approx(0.686, abs=0.004)
@@ -194,6 +195,37 @@ def test_fixed_boundary_warp_retimes_audio_words_and_restores_original(tmp_path)
     reenabled, proxy = set_clip_warp_enabled(project, restored, True, tmp_path / "uploads")
     assert proxy is None
     assert reenabled.warp_active is True
+
+
+def test_sync_to_project_aligns_analyzed_downbeats_inside_fixed_bounds(tmp_path):
+    sr = 24000
+    duration_ticks = 3840  # 4s at 120 BPM / 480 PPQ
+    samples = np.zeros((sr * 4, 2), dtype=np.float32)
+    for at in (1.1, 3.1):
+        center = int(at * sr)
+        samples[center:center + 48] = 0.7 * np.sin(2 * np.pi * 850 * np.arange(48) / sr)[:, None]
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=duration_ticks)
+    clip.start_ticks = 960  # clip begins at 1s; project 4/4 bars are at 0s/2s/4s/6s
+    clip.downbeat_times = [1.1, 3.1]
+    updated, output = sync_clip_warp_to_project(project, clip, tmp_path / "uploads")
+    assert output is not None and output.exists()
+    assert updated.warp_active is True
+    targets = [(item.source_seconds, item.target_seconds) for item in updated.warp_markers]
+    assert targets[0] == (0.0, 0.0)
+    assert targets[-1] == (4.0, 4.0)
+    assert targets[1][0] == pytest.approx(1.1)
+    assert targets[1][1] == pytest.approx(1.0, abs=0.002)
+    assert targets[2][0] == pytest.approx(3.1)
+    assert targets[2][1] == pytest.approx(3.0, abs=0.002)
+    processed, _ = read_audio(output)
+    assert len(processed) == sr * 4
+
+
+def test_sync_to_project_rejects_missing_downbeats(tmp_path):
+    sr = 24000
+    project, clip = clip_project(tmp_path, np.ones((sr, 2), dtype=np.float32) * 0.1, sr=sr, duration_ticks=960)
+    with pytest.raises(ValueError, match="Analyze BPM"):
+        sync_clip_warp_to_project(project, clip, tmp_path / "uploads")
 
 
 def test_warp_marker_validation_rejects_crossing_and_unpinned_bounds(tmp_path):

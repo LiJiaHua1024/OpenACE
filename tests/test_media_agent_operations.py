@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+import pytest
 
 import openace.mcp_server as mcp_server
 from openace.core.project_store import ProjectStore
@@ -180,6 +181,42 @@ def test_mcp_and_cli_clip_warp_atoms(tmp_path, monkeypatch):
     assert restored["warp_active"] is False
     assert restored["path"] == original_path
     assert len(restored["warp_markers"]) == 3
+
+
+def test_mcp_and_cli_clip_sync_project_warp_atoms(tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir(parents=True)
+    sr = 24000
+    samples = np.zeros(sr * 4, dtype=np.float32)
+    for at in (1.1, 3.1):
+        center = int(at * sr)
+        samples[center:center + 48] = 0.7 * np.sin(2 * np.pi * 820 * np.arange(48) / sr)
+    sf.write(uploads / "warp_sync_agent.wav", samples, sr)
+    monkeypatch.setattr(mcp_server, "DATA", tmp_path)
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(mcp_server, "store", store)
+    project = store.create("warp sync atoms")
+    placed = json.loads(mcp_server.place_media(project.id, "warp_sync_agent.wav", start_ticks=960))
+    track_id = placed["track"]["id"]
+    clip_id = placed["clip"]["id"]
+    editable = store.get(project.id)
+    stored_clip = editable.tracks[-1].clips[0]
+    stored_clip.downbeat_times = [1.1, 3.1]
+    store.save(editable)
+
+    payload = json.loads(mcp_server.warp_clip(project.id, track_id, clip_id, sync_project=True))
+    markers = payload["clip"]["warp_markers"]
+    assert markers[1]["source_seconds"] == pytest.approx(1.1)
+    assert markers[1]["target_seconds"] == pytest.approx(1.0, abs=0.002)
+    assert markers[2]["source_seconds"] == pytest.approx(3.1)
+    assert markers[2]["target_seconds"] == pytest.approx(3.0, abs=0.002)
+    assert payload["clip"]["warp_active"] is True
+
+    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
+    cmd = [sys.executable, "-m", "openace.cli"]
+    cli = subprocess.run(cmd + ["warp-clip", project.id, track_id, clip_id, "--sync-project"], cwd="/home/ubuntu/repos/OpenACE", env=env, text=True, capture_output=True)
+    assert cli.returncode == 0, cli.stderr
+    assert json.loads(cli.stdout)["clip"]["warp_markers"][1]["target_seconds"] == pytest.approx(1.0, abs=0.002)
 
 
 def test_mcp_and_cli_clip_vocal_to_midi_atoms(tmp_path, monkeypatch):
