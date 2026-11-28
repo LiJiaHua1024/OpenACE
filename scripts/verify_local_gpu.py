@@ -322,6 +322,7 @@ def main() -> int:
             duration=vocal_info.frames / float(vocal_info.samplerate),
             bpm=120,
             progress=ace_progress,
+            track_classes=["drums", "bass", "strings"],
         )
     finally:
         ace_memory = ace_telemetry.stop()
@@ -331,6 +332,7 @@ def main() -> int:
         "acestep_real_render": str(bgm_out),
         "adapter": "ACEStepEngine.vocal_to_bgm",
         "task_type": "complete",
+        "music_track_classes": ["drums", "bass", "strings"],
         "progress_events": ace_progress_events,
         "memory": ace_memory,
     })

@@ -256,7 +256,7 @@ def cmd_render_vocal(args) -> None:
 
 def cmd_vocal2bgm(args) -> None:
     store, service = services()
-    job = service.create_job(args.project, RenderMode.VOCAL2BGM, args.track, source_audio=args.source_audio, caption=args.caption, clip_id=args.clip_id)
+    job = service.create_job(args.project, RenderMode.VOCAL2BGM, args.track, source_audio=args.source_audio, caption=args.caption, clip_id=args.clip_id, music_track_classes=args.tracks.split(",") if args.tracks is not None else None)
     result = asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption))
     notify_web(store.get(args.project))
     emit(result.model_dump(mode="json"))
@@ -616,6 +616,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--track", default=None, help="rendered vocal track to use as project-aware input")
     p.add_argument("--clip-id", default=None, help="arrangement clip whose visible segment is the input")
     p.add_argument("--caption", default="professional instrumental accompaniment")
+    p.add_argument("--tracks", default=None, help="comma-separated ACE-Step accompaniment tracks (drums,bass,keyboard,guitar,strings,synth,...)")
     p.set_defaults(func=cmd_vocal2bgm)
 
     p = sub.add_parser("text2music")

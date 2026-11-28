@@ -175,6 +175,7 @@ export interface RenderJob {
   source_end_s?: number | null
   arrangement_start_ticks?: number | null
   duration_seconds?: number | null
+  music_track_classes?: string[]
   pitch_shift?: number
   auto_shift?: boolean
 }

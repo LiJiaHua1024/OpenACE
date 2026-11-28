@@ -16,7 +16,7 @@ from openace.core.expression import apply_air_envelope, apply_dynamic_envelope, 
 from openace.core.models import AudioClip, Project, RenderJob, RenderJobStatus, RenderMode, TimedLyric, Track, TrackType
 from openace.core.project_store import ProjectStore
 from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.engines.acestep import ACEStepEngine
+from openace.engines.acestep import ACEStepEngine, normalize_complete_track_classes
 from openace.engines.base import EngineUnavailable
 from openace.engines.fixture import FixtureMusicEngine, FixtureVocalEngine, fixture_enabled, fixture_separate_stems
 from openace.engines.processes import CancellationToken, JobCancelled
@@ -446,6 +446,7 @@ class RenderService:
         auto_shift: bool = False,
         duration_seconds: Optional[float] = None,
         arrangement_start_ticks: Optional[int] = None,
+        music_track_classes: Optional[List[str]] = None,
     ) -> RenderJob:
         source_start_s = None
         source_end_s = None
@@ -458,6 +459,9 @@ class RenderService:
             raise ValueError("SVC pitch_shift must be between -24 and +24 semitones")
         if auto_shift and pitch_shift != 0:
             raise ValueError("choose either automatic SVC key matching or a nonzero manual pitch shift, not both")
+        normalized_music_tracks: List[str] = []
+        if music_track_classes is not None and mode != RenderMode.VOCAL2BGM:
+            raise ValueError("music_track_classes apply only to Vocal2BGM complete jobs")
         if mode == RenderMode.REPAINT:
             project = self.store.get(project_id)
             _, target_clip, source_start_s, source_end_s, _, _ = resolve_repaint_target(
@@ -477,6 +481,7 @@ class RenderService:
                 track_id,
                 clip_id,
             )
+            normalized_music_tracks = normalize_complete_track_classes(music_track_classes)
         elif mode == RenderMode.SVC:
             project = self.store.get(project_id)
             source_audio, arrangement_start_ticks, source_start_s, source_end_s, clip_id = resolve_svc_source(
@@ -514,6 +519,7 @@ class RenderService:
             source_end_s=source_end_s,
             arrangement_start_ticks=arrangement_start_ticks,
             duration_seconds=float(duration_seconds) if mode == RenderMode.TEXT2MUSIC and duration_seconds is not None else None,
+            music_track_classes=normalized_music_tracks,
             pitch_shift=pitch_shift if mode == RenderMode.SVC else 0,
             auto_shift=bool(auto_shift) if mode == RenderMode.SVC else False,
         )
@@ -669,7 +675,7 @@ class RenderService:
                     job.source_start_s,
                     job.source_end_s,
                 )
-                await asyncio.to_thread(self.music_engine.vocal_to_bgm, engine_source, wav, caption, source_duration_s, project.bpm, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                await asyncio.to_thread(self.music_engine.vocal_to_bgm, engine_source, wav, caption, source_duration_s, project.bpm, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id), track_classes=job.music_track_classes or None)
                 self.raise_if_cancelled(job_id)
             audio, sr = await asyncio.to_thread(read_audio, wav)
             self._report_job_progress(job_id, 0.84, "integrating accompaniment into arrangement")

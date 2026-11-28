@@ -45,6 +45,9 @@ function overlappingRepaintClip(project: Project, startS: number, endS: number, 
   return best?.clip || null
 }
 
+const ACESTEP_TRACK_NAMES = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
+const DEFAULT_BGM_TRACKS = ['drums', 'bass', 'keyboard', 'guitar']
+
 export default function RenderPanel(props: Props) {
   const sourceAudio = props.sourceAudio
   const [caption, setCaption] = useState('lush modern pop accompaniment, tight drums, warm bass, cinematic polish')
@@ -67,6 +70,7 @@ export default function RenderPanel(props: Props) {
   const [svcTransposeMode, setSvcTransposeMode] = useState<'preserve' | 'auto' | 'manual'>('preserve')
   const [svcPitchShift, setSvcPitchShift] = useState('0')
   const [instrumentalDuration, setInstrumentalDuration] = useState('8')
+  const [selectedBgmTracks, setSelectedBgmTracks] = useState<string[]>(DEFAULT_BGM_TRACKS)
   const autoRenderAttempts = useRef<Record<string, string>>({})
   const referenceInput = useRef<HTMLInputElement | null>(null)
   const lyricListRef = useRef<HTMLDivElement | null>(null)
@@ -248,6 +252,10 @@ export default function RenderPanel(props: Props) {
       })
       setMediaFiles(current => current.map(candidate => candidate.file_name === item.file_name ? updated : candidate))
     } catch (e: any) { setError(readableError(e)) }
+  }
+
+  function toggleBgmTrack(name: string) {
+    setSelectedBgmTracks(current => current.includes(name) ? current.filter(item => item !== name) : [...current, name])
   }
 
   function readableError(error: unknown): string {
@@ -572,7 +580,18 @@ export default function RenderPanel(props: Props) {
         <label className="field-label">Style caption
           <textarea value={caption} onChange={e => setCaption(e.target.value)} rows={3} />
         </label>
-        <button disabled={!effectiveSourceAudio || (usesSelectedVocalRender && staleRender) || busy === 'bgm'} className="wide-action" title={usesSelectedVocalRender && staleRender ? 'Selected vocal render is stale; render it first' : usesSelectedVocalRender ? 'Use the selected vocal track render as input' : (vocal2bgmClip ? 'Use the matching arrangement clip segment as input' : 'Use the uploaded source file as input')} onClick={() => run('bgm', () => api.vocal2bgm(props.project.id, effectiveSourceAudio, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}>Vocal2BGM</button>
+        <div className="bgm-track-picker" aria-label="Vocal2BGM accompaniment instruments">
+          {ACESTEP_TRACK_NAMES.map(name => (
+            <button
+              key={name}
+              type="button"
+              className={`bgm-track-chip ${selectedBgmTracks.includes(name) ? 'active' : ''}`}
+              title={`${selectedBgmTracks.includes(name) ? 'Remove' : 'Add'} ${name.replace('_', ' ')} in the ACE-Step complete accompaniment`}
+              onClick={() => toggleBgmTrack(name)}
+            >{name.replace('_', ' ')}</button>
+          ))}
+        </div>
+        <button disabled={!effectiveSourceAudio || !selectedBgmTracks.length || (usesSelectedVocalRender && staleRender) || busy === 'bgm'} className="wide-action" title={!selectedBgmTracks.length ? 'Choose at least one accompaniment instrument' : usesSelectedVocalRender && staleRender ? 'Selected vocal render is stale; render it first' : usesSelectedVocalRender ? 'Use the selected vocal track render as input' : (vocal2bgmClip ? 'Use the matching arrangement clip segment as input' : 'Use the uploaded source file as input')} onClick={() => run('bgm', () => api.vocal2bgm(props.project.id, effectiveSourceAudio, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id, selectedBgmTracks))}>Vocal2BGM</button>
         {usesSelectedVocalRender && <div className="hint vocal2bgm-source">input: selected vocal render</div>}
         {vocal2bgmClip && <div className="hint vocal2bgm-source">Vocal2BGM/SVC/separation input: visible clip segment · aligned to clip start</div>}
         <div className="repaint-grid instrumental-grid">
@@ -658,6 +677,7 @@ export default function RenderPanel(props: Props) {
             <div className="progress"><div style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
             <div className="job-message">{job.error || job.message}</div>
             {job.mode === 'svc' && <div className="job-message svc-key-mode">key: {job.auto_shift ? 'auto-match reference' : ((job.pitch_shift || 0) === 0 ? 'preserve source' : `${(job.pitch_shift || 0) > 0 ? '+' : ''}${job.pitch_shift} semitones`)}</div>}
+            {job.mode === 'vocal2bgm' && !!job.music_track_classes?.length && <div className="job-message bgm-job-tracks">tracks: {job.music_track_classes.join(', ')}</div>}
             <div className="job-timing">{jobTiming(job)}</div>
             {(job.status === 'queued' || job.status === 'running') && <button className="job-cancel danger" onClick={() => void cancelRenderJob(job)}>{job.status === 'queued' ? 'Cancel queued job' : 'Cancel running job'}</button>}
             {job.output_path && renderFileUrl(job.output_path) && <audio controls src={renderFileUrl(job.output_path)!} />}

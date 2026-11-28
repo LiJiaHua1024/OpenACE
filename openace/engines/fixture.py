@@ -144,7 +144,7 @@ class FixtureVocalEngine:
 
 
 class FixtureMusicEngine:
-    def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation=None, progress=None) -> Path:
+    def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation=None, progress=None, track_classes=None) -> Path:
         require_fixture_enabled()
         sr = 24000
         n = int(max(1.0, duration) * sr)

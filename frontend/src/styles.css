@@ -770,3 +770,28 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .svc-transpose-row .field-label { margin: 0; }
 .svc-transpose-row select, .svc-transpose-row input { width: 100%; box-sizing: border-box; min-height: 28px; border-radius: 6px; border: 1px solid #39415b; background: #151a27; color: #dbe4ff; padding: 4px 7px; }
 .svc-semitone-field { width: 86px; font-size: 10px; }
+
+
+.bgm-track-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0;
+}
+
+.bgm-track-chip {
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid #334155;
+  background: #111827;
+  color: #94a3b8;
+  font-size: 10px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.bgm-track-chip.active {
+  border-color: #38bdf8;
+  color: #e0f2fe;
+  background: #0c4a6e;
+}

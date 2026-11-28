@@ -424,6 +424,7 @@ class RenderJob(BaseModel):
     source_end_s: Optional[float] = None
     arrangement_start_ticks: Optional[int] = None
     duration_seconds: Optional[float] = None
+    music_track_classes: List[str] = Field(default_factory=list)
     pitch_shift: int = 0
     auto_shift: bool = False
 

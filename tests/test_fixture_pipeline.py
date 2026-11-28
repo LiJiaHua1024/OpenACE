@@ -80,6 +80,22 @@ def test_acestep_vocal2bgm_uses_complete_task_not_cover():
     vocal_fn = source.split("def vocal_to_bgm", 1)[1].split("def repaint", 1)[0]
     assert '"task_type": "complete"' in vocal_fn
     assert '"task_type": "cover"' not in vocal_fn
+    assert '"complete_tracks": ",".join(tracks)' in vocal_fn
+    assert 'normalize_complete_track_classes(track_classes)' in vocal_fn
+
+
+def test_acestep_complete_track_class_normalization_contract():
+    from openace.engines.acestep import normalize_complete_track_classes
+
+    assert normalize_complete_track_classes(None) == ["drums", "bass", "keyboard", "guitar"]
+    assert normalize_complete_track_classes(" Drums, strings,drums ") == ["drums", "strings"]
+    assert normalize_complete_track_classes(["backing_vocals", "synth"]) == ["backing_vocals", "synth"]
+    with pytest.raises(ValueError, match="unsupported ACE-Step accompaniment track"):
+        normalize_complete_track_classes(["drums", "kazoo"])
+    with pytest.raises(ValueError, match="at least one"):
+        normalize_complete_track_classes([""])
+    with pytest.raises(ValueError, match="at least one"):
+        normalize_complete_track_classes("")
 
 
 def test_render_jobs_persist_and_interrupted_vocal_job_requeues(tmp_path, monkeypatch):
@@ -482,9 +498,9 @@ class RecordingMusicEngine(FixtureMusicEngine):
     def __init__(self):
         self.vocal_calls = []
 
-    def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation=None, progress=None) -> Path:
-        self.vocal_calls.append({"source": Path(vocal_audio), "duration": duration, "bpm": bpm})
-        return super().vocal_to_bgm(vocal_audio, output_path, caption, duration, bpm, cancellation=cancellation, progress=progress)
+    def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation=None, progress=None, track_classes=None) -> Path:
+        self.vocal_calls.append({"source": Path(vocal_audio), "duration": duration, "bpm": bpm, "track_classes": list(track_classes or [])})
+        return super().vocal_to_bgm(vocal_audio, output_path, caption, duration, bpm, cancellation=cancellation, progress=progress, track_classes=track_classes)
 
 
 def test_vocal2bgm_uses_selected_vocal_render_and_measured_source_duration(tmp_path, monkeypatch):
@@ -501,13 +517,15 @@ def test_vocal2bgm_uses_selected_vocal_render_and_measured_source_duration(tmp_p
     service = RenderService(store, tmp_path / "renders")
     recorder = RecordingMusicEngine()
     service.music_engine = recorder
-    job = service.create_job(project.id, RenderMode.VOCAL2BGM, track.id, caption="test backing")
+    job = service.create_job(project.id, RenderMode.VOCAL2BGM, track.id, caption="test backing", music_track_classes=["strings", "drums", "backing_vocals"])
     assert job.source_audio == str(render)
     assert job.arrangement_start_ticks == 0
     result = asyncio.run(service.run_music_generation(job.id, None, "test backing"))
 
     assert result.status == "completed"
     assert recorder.vocal_calls[0]["duration"] == pytest.approx(3.0)
+    assert recorder.vocal_calls[0]["track_classes"] == ["strings", "drums", "backing_vocals"]
+    assert result.music_track_classes == ["strings", "drums", "backing_vocals"]
     generated = store.get(project.id).tracks[-1].clips[0]
     assert generated.start_ticks == 0
     assert generated.duration_ticks == 2880
@@ -526,11 +544,11 @@ def test_vocal2bgm_extracts_trimmed_clip_segment_and_follows_clip_position(tmp_p
     store.save(project)
 
     class MovingRecordingEngine(RecordingMusicEngine):
-        def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation=None, progress=None) -> Path:
+        def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation=None, progress=None, track_classes=None) -> Path:
             current = store.get(project.id)
             current.tracks[-1].clips[0].start_ticks = 1440
             store.save(current)
-            return super().vocal_to_bgm(vocal_audio, output_path, caption, duration, bpm, cancellation=cancellation, progress=progress)
+            return super().vocal_to_bgm(vocal_audio, output_path, caption, duration, bpm, cancellation=cancellation, progress=progress, track_classes=track_classes)
 
     service = RenderService(store, tmp_path / "renders")
     recorder = MovingRecordingEngine()

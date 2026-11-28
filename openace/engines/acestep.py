@@ -14,6 +14,35 @@ from .downloader import external_dir
 from .vram import VRAMManager
 
 
+ACESTEP_TRACK_NAMES = (
+    "woodwinds", "brass", "fx", "synth", "strings", "percussion",
+    "keyboard", "guitar", "bass", "drums", "backing_vocals", "vocals",
+)
+DEFAULT_COMPLETE_TRACK_CLASSES = ("drums", "bass", "keyboard", "guitar")
+
+
+def normalize_complete_track_classes(track_classes: Optional[list[str] | tuple[str, ...] | str]) -> list[str]:
+    """Validate and normalize ACE-Step complete accompaniment track classes."""
+    if track_classes is None:
+        return list(DEFAULT_COMPLETE_TRACK_CLASSES)
+    raw = track_classes.split(",") if isinstance(track_classes, str) else list(track_classes)
+    normalized: list[str] = []
+    invalid: list[str] = []
+    for item in raw:
+        name = str(item).strip().lower()
+        if not name:
+            continue
+        if name not in ACESTEP_TRACK_NAMES:
+            invalid.append(name)
+        elif name not in normalized:
+            normalized.append(name)
+    if invalid:
+        raise ValueError("unsupported ACE-Step accompaniment track(s): " + ", ".join(invalid) + "; supported: " + ", ".join(ACESTEP_TRACK_NAMES))
+    if not normalized:
+        raise ValueError("choose at least one ACE-Step accompaniment track")
+    return normalized
+
+
 def acestep_repo_path() -> Path:
     return Path(os.environ.get("OPENACE_ACESTEP_REPO", external_dir() / "ACE-Step-1.5")).resolve()
 
@@ -103,16 +132,19 @@ class ACEStepEngine:
             shutil.copyfile(candidates[0], output_path)
         return output_path
 
-    def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+    def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation: Optional[CancellationToken] = None, progress=None, track_classes: Optional[list[str] | tuple[str, ...] | str] = None) -> Path:
         if not vocal_audio.exists():
             raise FileNotFoundError(vocal_audio)
+        tracks = normalize_complete_track_classes(track_classes)
+        track_instruction = "Complete the input track with " + " | ".join(name.upper() for name in tracks) + ":"
         return self._run_generation(
             {
                 # ACE-Step's vocal-to-BGM workflow is the base-model `complete` task:
                 # the source vocal is the partial track and the model adds mixed accompaniment.
                 "task_type": "complete",
                 "src_audio": str(vocal_audio),
-                "instruction": "Complete the input track with drums, bass, keyboard, guitar:",
+                "instruction": track_instruction,
+                "complete_tracks": ",".join(tracks),
                 "caption": caption or "professional accompaniment matching the vocal melody",
                 "lyrics": "",
                 "duration": round(duration, 2),

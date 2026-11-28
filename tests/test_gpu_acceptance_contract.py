@@ -111,6 +111,12 @@ def test_gpu_acceptance_validates_timing_contracts_and_separation_stems():
     assert "stem_report" in source
     assert "Demucs vocal stem is silent" in source or 'Demucs {stem_name} stem is silent' in source
 
+def test_gpu_acceptance_vocal2bgm_exercises_explicit_complete_tracks():
+    source = Path("scripts/verify_local_gpu.py").read_text()
+    assert 'track_classes=["drums", "bass", "strings"]' in source
+    assert '"music_track_classes": ["drums", "bass", "strings"]' in source
+
+
 def test_gpu_acceptance_exercises_production_text2music_adapter():
     source = Path("scripts/verify_local_gpu.py").read_text()
     assert "ACEStepEngine(device=\"auto\").text_to_music" in source

@@ -122,6 +122,13 @@ def test_vocal2bgm_input_validation_returns_actionable_422(tmp_path, monkeypatch
     assert response.status_code == 422
     assert "stale" in response.json()["detail"]
 
+    response = client.post(f"/api/projects/{project.id}/render/vocal2bgm", json={"source_audio": "/tmp/shared.wav", "clip_id": audio.clips[0].id, "music_track_classes": ["drums", "kazoo"]})
+    assert response.status_code == 422
+    assert "unsupported ACE-Step accompaniment track" in response.json()["detail"]
+
+    response = client.post(f"/api/projects/{project.id}/render/vocal2bgm", json={"source_audio": "/tmp/shared.wav", "clip_id": audio.clips[0].id, "music_track_classes": ["drums", "strings"]})
+    assert response.status_code == 200
+
 
     response = client.post(f"/api/projects/{project.id}/render/svc", json={"source_audio": "/tmp/shared.wav", "reference_voice": "/tmp/ref.wav"})
     assert response.status_code == 422
