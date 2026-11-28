@@ -17,7 +17,7 @@ interface Props {
   onSeek(ticks: number): void
   beginTransaction(): void
   endTransaction(): void
-  updateProject(mutator: (project: Project) => void, transient?: boolean): void
+  updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean): void
   timeline: TimelineState
   onTimelineChange(timeline: TimelineState): void
   repaintRange: { start: number; end: number }
@@ -29,7 +29,7 @@ interface Props {
 }
 
 interface DragState {
-  kind: 'clip' | 'notes' | 'trim-left' | 'trim-right' | 'fade-in' | 'fade-out' | 'slip'
+  kind: 'clip' | 'notes' | 'trim-left' | 'trim-right' | 'stretch-right' | 'fade-in' | 'fade-out' | 'slip'
   trackId: string
   startX: number
   startY: number
@@ -508,7 +508,7 @@ export default function ArrangementView(props: Props) {
       props.onSelectClip?.(edgeHit.clip)
       props.beginTransaction()
       dragRef.current = {
-        kind: edgeHit.edge === 'left' ? 'trim-left' : 'trim-right',
+        kind: edgeHit.edge === 'left' ? 'trim-left' : (event.shiftKey ? 'stretch-right' : 'trim-right'),
         trackId: track.id,
         startX: pos.x,
         startY: pos.y,
@@ -666,7 +666,7 @@ export default function ArrangementView(props: Props) {
         const sourceEndTicks = waveform ? Math.round(secondsToTicksFrom(props.project, drag.originalStart - drag.originalOffset, waveform.durationSeconds)) : Infinity
         const maxOffset = Math.max(0, sourceEndTicks - drag.originalDuration)
         clip.offset_ticks = Math.max(0, Math.min(maxOffset, drag.originalOffset + deltaTicks))
-      } else if (drag.kind === 'trim-left' || drag.kind === 'trim-right') {
+      } else if (drag.kind === 'trim-left' || drag.kind === 'trim-right' || drag.kind === 'stretch-right') {
         const clip = track.clips.find(item => item.id === drag.clipId)
         if (!clip || drag.originalDuration === undefined || drag.originalOffset === undefined) return
         const minimum = snapGrid
@@ -677,6 +677,10 @@ export default function ArrangementView(props: Props) {
           clip.start_ticks = drag.originalStart + appliedDelta
           clip.offset_ticks = Math.max(0, drag.originalOffset + appliedDelta)
           clip.duration_ticks = drag.originalDuration - appliedDelta
+        } else if (drag.kind === 'stretch-right') {
+          const minDuration = Math.max(minimum, Math.ceil(drag.originalDuration / 2))
+          const maxDuration = Math.max(minDuration, drag.originalDuration * 2)
+          clip.duration_ticks = Math.max(minDuration, Math.min(maxDuration, drag.originalDuration + deltaTicks))
         } else {
           const waveform = waveforms[clip.path]
           const sourceEndTicks = waveform ? Math.round(secondsToTicksFrom(props.project, clip.start_ticks - (clip.offset_ticks || 0), waveform.durationSeconds)) : Infinity
@@ -691,7 +695,7 @@ export default function ArrangementView(props: Props) {
           if (original !== undefined) note.start_ticks = original + allowedDelta
         }
       }
-    }, true)
+    }, true, drag.kind === 'stretch-right')
   }
 
   function onPointerUp(event: React.PointerEvent) {
@@ -726,7 +730,26 @@ export default function ArrangementView(props: Props) {
     }
     repaintDragRef.current = null
     if (dragRef.current) {
-      const assignments = dragRef.current.clipAssignments
+      const drag = dragRef.current
+      if (drag.kind === 'stretch-right' && drag.clipId && drag.originalDuration) {
+        const track = props.project.tracks.find(item => item.id === drag.trackId)
+        const clip = track?.clips.find(item => item.id === drag.clipId)
+        const finalDuration = Math.max(1, clip?.duration_ticks || drag.originalDuration)
+        const factor = drag.originalDuration / finalDuration
+        props.updateProject(project => {
+          const restoreTrack = project.tracks.find(item => item.id === drag.trackId)
+          const restoreClip = restoreTrack?.clips.find(item => item.id === drag.clipId)
+          if (restoreClip) restoreClip.duration_ticks = drag.originalDuration!
+        }, true, true)
+        dragRef.current = null
+        props.endTransaction()
+        if (Math.abs(factor - 1) > 0.000001) {
+          void processClip({ trackId: drag.trackId, clipId: drag.clipId }, 'time_stretch', { tempoFactor: factor })
+        }
+        canvasRef.current?.releasePointerCapture(event.pointerId)
+        return
+      }
+      const assignments = drag.clipAssignments
       if (assignments) {
         setSelectedClips(current => current.map(item => assignments[item.clipId] ? { trackId: assignments[item.clipId], clipId: item.clipId } : item))
       }
@@ -1061,7 +1084,6 @@ export default function ArrangementView(props: Props) {
 
   function openClipEditor(target: { trackId: string; clipId: string }) {
     setMenu(null)
-    setClipToolError('')
     setClipToolNotice('')
     setClipEditorTarget(target)
   }
@@ -1178,6 +1200,7 @@ export default function ArrangementView(props: Props) {
           {menu.clipId && <button className="wide-menu-action" onClick={() => openClipEditor({ trackId: menu.trackId, clipId: menu.clipId! })}>Open audio editor</button>}
         </div>
       )}
+      {clipToolError && !clipEditorTarget && <div className="audio-tool-toast">{clipToolError}</div>}
       {clipEditorTarget && (() => {
         const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
         const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)

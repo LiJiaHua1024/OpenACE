@@ -443,12 +443,12 @@ export default function App() {
     return () => window.clearInterval(timer)
   }, [])
 
-  const updateProject = useCallback((mutator: (next: Project) => void, transient = true) => {
+  const updateProject = useCallback((mutator: (next: Project) => void, transient = true, skipSave = false) => {
     const current = projectRef.current
     if (!current) return
     const next = clone(current)
     mutator(next)
-    next.updated_at = Date.now() / 1000
+    next.updated_at = skipSave ? current.updated_at : Date.now() / 1000
     if (!transient) {
       const now = performance.now()
       const key = mutator.toString()
@@ -460,7 +460,7 @@ export default function App() {
       rememberUndoSignature(next)
     }
     setProjectRef(next)
-    scheduleSave(next)
+    if (!skipSave) scheduleSave(next)
   }, [scheduleSave, setProjectRef, rememberUndoSignature])
 
   const persistLoopState = useCallback((range: { start: number; end: number } | null, enabled: boolean) => {
