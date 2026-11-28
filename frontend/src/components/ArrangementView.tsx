@@ -8,6 +8,7 @@ import { zoomTimelineAt } from '../timelineZoom'
 const LABEL_WIDTH = 64
 const RULER_HEIGHT = 24
 const ROW_HEIGHT = 34
+const ACESTEP_STEM_TRACKS = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 
 interface Props {
   project: Project
@@ -67,6 +68,7 @@ export default function ArrangementView(props: Props) {
   const [clipToolError, setClipToolError] = useState('')
   const [clipToolNotice, setClipToolNotice] = useState('')
   const [warpDragPreview, setWarpDragPreview] = useState<{ clipId: string; markerId: string; targetSeconds: number } | null>(null)
+  const [clipExtractTrack, setClipExtractTrack] = useState('vocals')
   const pitchShiftInputRef = useRef<HTMLInputElement | null>(null)
   const formantShiftInputRef = useRef<HTMLInputElement | null>(null)
   const stretchInputRef = useRef<HTMLInputElement | null>(null)
@@ -1110,6 +1112,21 @@ export default function ArrangementView(props: Props) {
     void applyWarp(targetItem, { markers: markers.filter(item => item.id !== marker.id) }, 'warp_render')
   }
 
+  async function extractStemFromClip(targetItem: { trackId: string; clipId: string }, clip: AudioClip) {
+    setClipToolError('')
+    setClipToolNotice('')
+    setClipProcessing('extract_stem')
+    try {
+      const job = await api.extractStem(props.project.id, clip.path, clipExtractTrack, undefined, targetItem.clipId)
+      setClipToolNotice(`Queued ${clipExtractTrack.replace('_', ' ')} stem extraction (${job.status}); output will appear as an aligned audio lane`)
+    } catch (error: any) {
+      const raw = error?.message || String(error)
+      setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+    } finally {
+      setClipProcessing('')
+    }
+  }
+
   function applyManualClipBpm(menuItem: { trackId: string; clipId: string }, clear = false) {
     setClipToolError('')
     setClipToolNotice('')
@@ -1362,8 +1379,9 @@ export default function ArrangementView(props: Props) {
                 const custom = (clip.warp_markers || []).some(item => Math.abs(item.source_seconds - item.target_seconds) > 0.0005)
                 if (!custom || window.confirm('Sync to Project overwrites existing warp marker positions. Continue?')) void applyWarp(target, { sync_project: true }, 'warp_sync')
               }}>{clipProcessing === 'warp_sync' ? 'Syncing…' : 'Sync to Project'}</button>
+              <label>Stem<select className="clip-extract-stem-select" value={clipExtractTrack} onChange={event => setClipExtractTrack(event.target.value)}>{ACESTEP_STEM_TRACKS.map(name => <option key={name} value={name}>{name.replace('_', ' ')}</option>)}</select><button disabled={busy} onClick={() => { void extractStemFromClip(target, clip) }}>{clipProcessing === 'extract_stem' ? 'Queueing…' : 'Extract'}</button></label>
             </div>
-            <div className="audio-clip-editor-note">Warp is fixed-boundary non-destructive proxy warping: double-click the waveform to add markers, drag them horizontally, double-click a marker to delete. Other bake operations are blocked while warp is active. Double-click creation snaps within 80ms to analyzed beats; Sync to Project maps analyzed downbeats onto project bars inside fixed clip boundaries.</div>
+            <div className="audio-clip-editor-note">Warp is fixed-boundary non-destructive proxy warping: double-click the waveform to add markers, drag them horizontally, double-click a marker to delete. Other bake operations are blocked while warp is active. Double-click creation snaps within 80ms to analyzed beats; Sync to Project maps analyzed downbeats onto project bars inside fixed clip boundaries. Stem extraction sends the exact currently audible clip segment to the ACE-Step extract job and creates a separate aligned lane.</div>
             {clipToolError && <div className="clip-tool-error">{clipToolError}</div>}
             {clipToolNotice && <div className="clip-tool-notice">{clipToolNotice}</div>}
           </div>
