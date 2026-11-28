@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, new_id
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.editing import merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation
-from openace.core.audio_editing import process_audio_clip, vocal_midi_track_from_clip
+from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.diagnostics import extract_f0, write_f0_json
@@ -919,6 +919,7 @@ def place_media_clip(project_id: str, request: PlaceMediaClipRequest):
         track = project.add_track(Track(name=f"Audio — {Path(media_entry(path)['name']).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
     duration_ticks = project.seconds_to_ticks(info.frames / info.samplerate)
     clip = AudioClip(path=str(path), start_ticks=max(0, request.start_ticks), duration_ticks=duration_ticks, label=Path(media_entry(path)["name"]).stem)
+    auto_analyze_long_clip_tempo(project, clip)
     track.clips.append(clip)
     track.clips.sort(key=lambda item: item.start_ticks)
     store.save(project)

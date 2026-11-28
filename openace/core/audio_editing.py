@@ -254,6 +254,23 @@ def process_audio_clip(
 
 
 
+
+def auto_analyze_long_clip_tempo(project: Project, clip: AudioClip) -> None:
+    """Analyze reference BPM automatically for clips at least one minute long.
+
+    Failure is intentionally silent because the commercial-host contract treats this as
+    best-effort reference metadata; users can still run Analyze Tempo manually and see
+    the actionable error there.
+    """
+    if clip.analyzed_bpm is not None:
+        return
+    try:
+        duration_seconds = project.tick_duration_seconds(clip.start_ticks, clip.duration_ticks or 0)
+        if duration_seconds >= 60.0:
+            clip.analyzed_bpm = analyze_clip_tempo(project, clip)
+    except Exception:
+        return
+
 def set_clip_analyzed_bpm(clip: AudioClip, bpm: Optional[float]) -> None:
     """Set or clear the clip's reference-only analyzed BPM.
 

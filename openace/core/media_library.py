@@ -6,6 +6,7 @@ from typing import Any, Optional
 
 import soundfile as sf
 
+from .audio_editing import auto_analyze_long_clip_tempo
 from .models import AudioClip, Project, Track, TrackType
 from .project_store import ProjectStore
 
@@ -118,6 +119,7 @@ def place_media_clip(store: ProjectStore, project: Project, root: Path, media_na
         track = project.add_track(Track(name=f"Audio — {Path(media_entry(path)['name']).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
     duration_ticks = project.seconds_to_ticks(info.frames / info.samplerate)
     clip = AudioClip(path=str(path), start_ticks=max(0, int(start_ticks)), duration_ticks=duration_ticks, label=Path(media_entry(path)["name"]).stem)
+    auto_analyze_long_clip_tempo(project, clip)
     track.clips.append(clip)
     track.clips.sort(key=lambda item: item.start_ticks)
     store.save(project)

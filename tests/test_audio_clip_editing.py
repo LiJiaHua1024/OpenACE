@@ -231,3 +231,25 @@ def test_manual_clip_bpm_validation_and_clear(tmp_path):
     assert clip.analyzed_bpm == 123.456
     set_clip_analyzed_bpm(clip, None)
     assert clip.analyzed_bpm is None
+
+
+def test_long_media_placement_auto_analyzes_bpm_threshold(tmp_path, monkeypatch):
+    import openace.core.media_library as media_library
+    from openace.core.project_store import ProjectStore
+    calls = []
+    def fake_auto(project_arg, clip):
+        if clip.duration_ticks >= 57600:
+            calls.append(clip.duration_ticks)
+            clip.analyzed_bpm = 120.0
+    monkeypatch.setattr(media_library, "auto_analyze_long_clip_tempo", fake_auto)
+    uploads = tmp_path / "uploads"; uploads.mkdir()
+    sr = 8000
+    sf.write(uploads / "long.wav", np.zeros(sr * 60, dtype=np.float32), sr)
+    sf.write(uploads / "short.wav", np.zeros(sr * 59, dtype=np.float32), sr)
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("auto bpm")
+    _, long_clip = media_library.place_media_clip(store, project, uploads, "long.wav", 0)
+    assert long_clip.analyzed_bpm == 120.0
+    _, short_clip = media_library.place_media_clip(store, project, uploads, "short.wav", 0)
+    assert short_clip.analyzed_bpm is None
+    assert calls == [57600]
