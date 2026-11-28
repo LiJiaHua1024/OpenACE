@@ -59,6 +59,7 @@ export default function ArrangementView(props: Props) {
   const loopDragRef = useRef<{ anchorTicks: number; startX: number; moved: boolean } | null>(null)
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({})
   const [menu, setMenu] = useState<{ x: number; y: number; trackId: string; clipId: string | null; ticks: number } | null>(null)
+  const [clipEditorTarget, setClipEditorTarget] = useState<{ trackId: string; clipId: string } | null>(null)
   const [selectedClips, setSelectedClips] = useState<{ trackId: string; clipId: string }[]>([])
   const [marquee, setMarquee] = useState<{ startX: number; startY: number; currentX: number; currentY: number; additive: boolean } | null>(null)
   const [mediaDropTarget, setMediaDropTarget] = useState<{ x: number; y: number; height: number } | null>(null)
@@ -1047,6 +1048,40 @@ export default function ArrangementView(props: Props) {
     }, false)
   }
 
+  function openClipEditor(target: { trackId: string; clipId: string }) {
+    setMenu(null)
+    setClipToolError('')
+    setClipToolNotice('')
+    setClipEditorTarget(target)
+  }
+
+  function onDoubleClick(event: React.MouseEvent) {
+    const rect = canvasRef.current!.getBoundingClientRect()
+    const pos = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    const track = trackAt(pos.y)
+    if (!track || pos.x < LABEL_WIDTH) return
+    const clip = clipAt(track, pos.x)
+    if (clip) openClipEditor({ trackId: track.id, clipId: clip.id })
+  }
+
+  function editorVisiblePeaks(clip: AudioClip, count = 120) {
+    const waveform = waveforms[clip.path]
+    if (!waveform || !waveform.durationSeconds) return [] as number[]
+    const sourceOffset = Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - (clip.offset_ticks || 0), clip.start_ticks))
+    const visibleSeconds = Math.max(0.001, tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0))
+    const first = Math.max(0, Math.floor((sourceOffset / waveform.durationSeconds) * waveform.peaks.length))
+    const last = Math.min(waveform.peaks.length, Math.max(first + 1, Math.ceil(((sourceOffset + visibleSeconds) / waveform.durationSeconds) * waveform.peaks.length)))
+    const values: number[] = []
+    for (let index = 0; index < count; index++) {
+      const start = first + Math.floor((index / count) * (last - first))
+      const end = Math.max(start + 1, first + Math.floor(((index + 1) / count) * (last - first)))
+      let peak = 0
+      for (let bin = start; bin < Math.min(last, end); bin++) peak = Math.max(peak, waveform.peaks[bin] || 0)
+      values.push(peak)
+    }
+    return values
+  }
+
   function onContextMenu(event: React.MouseEvent) {
     event.preventDefault()
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -1109,7 +1144,7 @@ export default function ArrangementView(props: Props) {
   const arrangementContentHeight = Math.max(132, RULER_HEIGHT + props.project.tracks.length * ROW_HEIGHT + 6)
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
   const menuWidth = 204
-  const menuHeight = menu?.clipId ? 430 : 74
+  const menuHeight = menu?.clipId ? 190 : 74
   const menuMargin = 4
   const menuLeft = menu ? Math.max(menuMargin, Math.min(menu.x, window.innerWidth - menuWidth - menuMargin)) : 0
   const menuTop = menu ? Math.max(menuMargin, Math.min(menu.y, window.innerHeight - menuHeight - menuMargin)) : 0
@@ -1117,7 +1152,7 @@ export default function ArrangementView(props: Props) {
   return (
     <div ref={arrangementRef} className="arrangement-view" style={{ height: arrangementViewportHeight }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
       <div className="arrangement-content" style={{ height: arrangementContentHeight }} onDragOver={onMediaDragOver} onDrop={event => { void onMediaDrop(event) }} onDragLeave={onMediaDragLeave}>
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onContextMenu={onContextMenu} />
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
         {mediaDropTarget && <div className="media-drop-indicator" style={{ left: mediaDropTarget.x, top: mediaDropTarget.y, height: mediaDropTarget.height }} />}
       {menu && (
         <div className="piano-context-menu arrangement-context-menu" style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>
@@ -1129,57 +1164,45 @@ export default function ArrangementView(props: Props) {
           {menu.clipId && <button onClick={() => deleteClip(menu)}>Delete</button>}
           {menu.clipId && <button onClick={() => rippleDeleteClip(menu)}>Ripple delete</button>}
           {menu.clipId && <button className="wide-menu-action" onClick={() => rippleDeleteAcrossTracks(menu)}>Ripple delete across tracks</button>}
-          {menu.clipId && (() => {
-            const track = props.project.tracks.find(item => item.id === menu.trackId)
-            const clip = track?.clips.find(item => item.id === menu.clipId)
-            if (!clip) return null
-            const busy = Boolean(clipProcessing)
-            return (
-              <>
-                <label className="clip-gain-control">Clip gain
-                  <span>
-                    <input
-                      key={`${clip.id}:${clip.gain_db || 0}`}
-                      type="number"
-                      min="-24"
-                      max="12"
-                      step="0.5"
-                      defaultValue={clip.gain_db || 0}
-                      onChange={event => {
-                        const raw = event.target.value
-                        if (raw === '' || raw === '-' || raw === '.' || raw === '-.') return
-                        updateClipGain(menu, Number(raw))
-                      }}
-                    />
-                    dB
-                  </span>
-                </label>
-                <div className="clip-audio-tools">
-                  <div className="clip-audio-heading">Audio editor {clip.analyzed_bpm ? <span>{clip.analyzed_bpm.toFixed(1)} BPM</span> : <span>no BPM</span>}</div>
-                  <div className="clip-audio-grid">
-                    <button disabled={busy} onClick={() => { void processClip(menu, 'analyze_tempo') }}>{clipProcessing === 'analyze_tempo' ? 'Analyzing…' : 'Analyze BPM'}</button>
-                    <button disabled={busy} onClick={() => { void processClip(menu, 'normalize') }}>{clipProcessing === 'normalize' ? 'Normalizing…' : 'Normalize -3dB'}</button>
-                    <button disabled={busy} onClick={() => { void processClip(menu, 'reverse') }}>{clipProcessing === 'reverse' ? 'Reversing…' : 'Reverse'}</button>
-                    <button disabled={busy || !clip.analyzed_bpm} title={clip.analyzed_bpm ? 'Time-stretch visible audio to the project tempo' : 'Analyze BPM first'} onClick={() => { void processClip(menu, 'align_tempo') }}>{clipProcessing === 'align_tempo' ? 'Aligning…' : 'Align project BPM'}</button>
-                    <button className="wide-menu-action" disabled={busy} title="Extract editable monophonic notes and real ASR lyrics from this exact visible audio segment" onClick={() => { void vocalToMidi(menu) }}>{clipProcessing === 'vocal_to_midi' ? 'Converting…' : 'Vocal to MIDI'}</button>
-                    <label>BPM
-                      <span>
-                        <input key={`${clip.id}:bpm:${clip.analyzed_bpm ?? 'blank'}`} ref={bpmInputRef} type="number" min="30" max="300" step="0.001" defaultValue={clip.analyzed_bpm ?? ''} placeholder="—" />
-                        <button type="button" onClick={() => applyManualClipBpm(menu)}>Set</button>
-                        <button type="button" disabled={clip.analyzed_bpm == null} onClick={() => applyManualClipBpm(menu, true)}>Clear</button>
-                      </span>
-                    </label>
-                  </div>
-                  <label>Pitch ±st<span><input ref={pitchShiftInputRef} key={`pitch-${clip.id}`} type="number" min="-24" max="24" step="0.5" defaultValue="2" /><button disabled={busy} onClick={() => pitchShiftFromInput(menu)}>{clipProcessing === 'pitch_shift' ? 'Pitching…' : 'Apply'}</button></span></label>
-                  <label>Speed %<span><input ref={stretchInputRef} key={`stretch-${clip.id}`} type="number" min="50" max="200" step="1" defaultValue="125" /><button disabled={busy} onClick={() => timeStretchFromInput(menu)}>{clipProcessing === 'time_stretch' ? 'Stretching…' : 'Apply'}</button></span></label>
-                  {clipToolError && <div className="clip-tool-error">{clipToolError}</div>}
-                  {clipToolNotice && <div className="clip-tool-notice">{clipToolNotice}</div>}
-                </div>
-              </>
-            )
-          })()}
+          {menu.clipId && <button className="wide-menu-action" onClick={() => openClipEditor({ trackId: menu.trackId, clipId: menu.clipId! })}>Open audio editor</button>}
         </div>
       )}
+      {clipEditorTarget && (() => {
+        const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
+        const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
+        if (!track || !clip) return null
+        const target = { trackId: track.id, clipId: clip.id }
+        const busy = Boolean(clipProcessing)
+        const peaks = editorVisiblePeaks(clip)
+        const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0)
+        return (
+          <div className="audio-clip-editor" onClick={event => event.stopPropagation()}>
+            <div className="audio-clip-editor-header">
+              <div><strong>{clip.label || 'Audio clip'}</strong><span>{track.name} · {visibleSeconds.toFixed(3)}s · offset {(clip.offset_ticks || 0)} ticks</span></div>
+              <div className="audio-clip-editor-meta">{clip.analyzed_bpm ? `${clip.analyzed_bpm.toFixed(3)} BPM` : 'no BPM'}<button onClick={() => setClipEditorTarget(null)}>Close</button></div>
+            </div>
+            <div className="audio-clip-waveform" title="Exact visible clip segment">
+              {peaks.length ? peaks.map((peak, index) => <i key={index} style={{ height: `${Math.max(4, Math.min(100, peak * 100))}%` }} />) : <span>Loading waveform…</span>}
+              <em style={{ width: `${Math.min(50, ((clip.fade_in_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * 100)}%` }} />
+              <b style={{ width: `${Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * 100)}%` }} />
+            </div>
+            <div className="audio-clip-editor-controls">
+              <label>Gain<input key={`panel-gain-${clip.id}:${clip.gain_db || 0}`} type="number" min="-24" max="12" step="0.5" defaultValue={clip.gain_db || 0} onChange={event => { const raw = event.target.value; if (raw !== '' && raw !== '-') updateClipGain(target, Number(raw)) }} />dB</label>
+              <button disabled={busy} onClick={() => { void processClip(target, 'analyze_tempo') }}>{clipProcessing === 'analyze_tempo' ? 'Analyzing…' : 'Analyze BPM'}</button>
+              <button disabled={busy} onClick={() => { void processClip(target, 'normalize') }}>{clipProcessing === 'normalize' ? 'Normalizing…' : 'Normalize -3dB'}</button>
+              <button disabled={busy} onClick={() => { void processClip(target, 'reverse') }}>{clipProcessing === 'reverse' ? 'Reversing…' : 'Reverse'}</button>
+              <button disabled={busy || !clip.analyzed_bpm} onClick={() => { void processClip(target, 'align_tempo') }}>{clipProcessing === 'align_tempo' ? 'Aligning…' : 'Align project BPM'}</button>
+              <button disabled={busy} onClick={() => { void vocalToMidi(target) }}>{clipProcessing === 'vocal_to_midi' ? 'Converting…' : 'Vocal to MIDI'}</button>
+              <label>BPM<input key={`panel-bpm-${clip.id}:${clip.analyzed_bpm ?? 'blank'}`} ref={bpmInputRef} type="number" min="30" max="300" step="0.001" defaultValue={clip.analyzed_bpm ?? ''} placeholder="—" /><button type="button" onClick={() => applyManualClipBpm(target)}>Set</button><button type="button" disabled={clip.analyzed_bpm == null} onClick={() => applyManualClipBpm(target, true)}>Clear</button></label>
+              <label>Pitch ±st<input key={`panel-pitch-${clip.id}`} ref={pitchShiftInputRef} type="number" min="-24" max="24" step="0.5" defaultValue="2" /><button disabled={busy} onClick={() => pitchShiftFromInput(target)}>{clipProcessing === 'pitch_shift' ? 'Pitching…' : 'Apply'}</button></label>
+              <label>Speed %<input key={`panel-speed-${clip.id}`} ref={stretchInputRef} type="number" min="50" max="200" step="1" defaultValue="125" /><button disabled={busy} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? 'Stretching…' : 'Apply'}</button></label>
+            </div>
+            <div className="audio-clip-editor-note">Formant shift and non-destructive warp markers are not yet implemented; operations bake the exact visible segment while preserving source media.</div>
+            {clipToolError && <div className="clip-tool-error">{clipToolError}</div>}
+            {clipToolNotice && <div className="clip-tool-notice">{clipToolNotice}</div>}
+          </div>
+        )
+      })()}
       </div>
     </div>
   )

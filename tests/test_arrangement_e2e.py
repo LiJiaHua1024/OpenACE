@@ -150,12 +150,14 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.wait_for_timeout(450)
 
             page.mouse.click(box["x"] + 220, box["y"] + 75, button="right")
-            page.locator(".clip-gain-control input").fill("-6")
+            page.get_by_role("button", name="Open audio editor").click()
+            gain_input = page.locator(".audio-clip-editor-controls input").first
+            gain_input.fill("-6")
             page.wait_for_timeout(500)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert saved["tracks"][1]["clips"][0]["gain_db"] == -6
-            page.locator(".clip-gain-control input").fill("0")
-            page.keyboard.press("Escape")
+            gain_input.fill("0")
+            page.get_by_role("button", name="Close").click()
             page.mouse.click(box["x"] + 40, box["y"] + 75)
 
             page.locator('button[title="Stop"]').click()

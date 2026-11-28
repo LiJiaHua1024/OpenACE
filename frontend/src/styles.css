@@ -305,7 +305,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   grid-template-columns: 1fr 1fr;
   gap: 2px;
   position: fixed;
-  max-height: min(430px, calc(100vh - 12px));
+  max-height: min(240px, calc(100vh - 12px));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -814,3 +814,34 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   color: #e0f2fe;
   background: #0c4a6e;
 }
+
+.audio-clip-editor {
+  position: fixed;
+  left: 230px;
+  right: 330px;
+  bottom: 12px;
+  z-index: 55;
+  min-height: 190px;
+  padding: 10px 12px;
+  border: 1px solid #47506f;
+  border-radius: 10px;
+  background: #141928f5;
+  box-shadow: 0 12px 38px #000a;
+  color: #dce5fa;
+  font-size: 11px;
+}
+.audio-clip-editor-header { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+.audio-clip-editor-header span { display: block; color: #8f9bb8; margin-top: 2px; }
+.audio-clip-editor-meta { color: #8be5c7; display: flex; align-items: center; gap: 8px; }
+.audio-clip-waveform { position: relative; height: 72px; margin: 8px 0; border: 1px solid #30384f; border-radius: 6px; background: #0a0d15; display: flex; align-items: center; gap: 1px; padding: 4px; overflow: hidden; }
+.audio-clip-waveform i { flex: 1; min-width: 1px; background: linear-gradient(#9fd7ff, #5277ff); border-radius: 1px; }
+.audio-clip-waveform em, .audio-clip-waveform b { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.audio-clip-waveform em { left: 0; background: linear-gradient(90deg, #000a, transparent); }
+.audio-clip-waveform b { right: 0; background: linear-gradient(270deg, #000a, transparent); }
+.audio-clip-waveform span { color: #8f9bb8; margin: auto; }
+.audio-clip-editor-controls { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.audio-clip-editor-controls button, .audio-clip-editor-header button { background: #202840; color: #e8eeff; border: 1px solid #47506f; border-radius: 5px; padding: 4px 7px; }
+.audio-clip-editor-controls button:disabled { opacity: .45; }
+.audio-clip-editor-controls label { display: flex; align-items: center; gap: 3px; color: #aeb7d4; }
+.audio-clip-editor-controls input { width: 52px; background: #0f1320; color: #e8eeff; border: 1px solid #47506f; border-radius: 4px; padding: 3px 4px; font-size: 10px; }
+.audio-clip-editor-note { color: #8f9bb8; margin-top: 5px; }
