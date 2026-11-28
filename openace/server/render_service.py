@@ -569,6 +569,57 @@ class RenderService:
             outdir = self.output_dir(project.id, job.id)
             wav = outdir / "vocal.wav"
             diagnostic = outdir / "diagnostic.png"
+            if wav.exists():
+                latest_project = self.store.get(project.id)
+                try:
+                    latest_track = latest_project.track(job.track_id)
+                except KeyError:
+                    latest_track = None
+                if (
+                    latest_track is not None
+                    and latest_track.render_path == str(wav)
+                    and latest_track.render_fingerprint == vocal_render_input_hash(latest_project, latest_track)
+                ):
+                    # Vocal integration is a single atomic project save. A matching render
+                    # path plus fresh input fingerprint proves this exact output was already
+                    # adopted for unchanged input, so recovery must not rerun SoulX.
+                    self.raise_if_cancelled(job_id)
+                    acoustic_metrics_path = outdir / "acoustic_metrics.json"
+                    acoustic_metrics = None
+                    if acoustic_metrics_path.exists():
+                        acoustic_metrics = json.loads(acoustic_metrics_path.read_text(encoding="utf-8"))
+                    if not diagnostic.exists() or acoustic_metrics is None:
+                        audio, sr = await asyncio.to_thread(read_audio, wav)
+                        actual_f0 = None
+                        try:
+                            actual_f0 = await asyncio.to_thread(extract_f0, wav)
+                        except RuntimeError:
+                            actual_f0 = None
+                        if actual_f0 is not None and acoustic_metrics is None:
+                            acoustic_metrics = await asyncio.to_thread(
+                                rendered_vocal_acoustic_metrics,
+                                latest_project,
+                                latest_track.sorted_notes(),
+                                actual_f0[0],
+                                actual_f0[1],
+                                latest_track.automation.pitch_cents,
+                            )
+                            await asyncio.to_thread(write_acoustic_metrics, acoustic_metrics_path, acoustic_metrics)
+                        if not diagnostic.exists():
+                            provenance = "OPENACE_CI_SYNTH_FIXTURE=1 — ORCHESTRATION TEST AUDIO, NOT MODEL OUTPUT" if self.fixture_mode else self.vocal_engine_name
+                            await asyncio.to_thread(write_diagnostic, diagnostic, latest_project, latest_track.sorted_notes(), audio, sr, actual_f0, provenance, latest_track.automation.pitch_cents)
+                    self._report_job_progress(job_id, 0.92, "adopting existing recovered vocal render")
+                    job.output_path = str(wav)
+                    job.diagnostic_path = str(diagnostic)
+                    job.acoustic_metrics_path = str(acoustic_metrics_path) if acoustic_metrics_path.exists() else None
+                    job.acoustic_metrics = acoustic_metrics
+                    job.status = RenderJobStatus.COMPLETED
+                    job.progress = 1.0
+                    job.message = "completed; adopted existing recovered vocal render"
+                    job.finished_at = time.time()
+                    self._publish_job(job)
+                    event_bus.publish("project_updated", {"project_id": job.project_id})
+                    return job
             await asyncio.to_thread(self.vocal_engine.render_score, project, track, wav, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
             self.raise_if_cancelled(job_id)
             audio, sr = await asyncio.to_thread(read_audio, wav)

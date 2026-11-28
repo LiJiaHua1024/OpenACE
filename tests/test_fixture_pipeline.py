@@ -54,6 +54,25 @@ def test_explicit_ci_fixture_renders_wav_and_diagnostic(monkeypatch, tmp_path):
     stored_track = stored.track(track.id)
     assert stored_track.render_fingerprint == vocal_render_input_hash(stored, stored_track)
 
+    calls = 0
+    original_render = service.vocal_engine.render_score
+    def counting_render(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original_render(*args, **kwargs)
+    service.vocal_engine.render_score = counting_render
+    recovered = asyncio.run(service.run_vocal_render(job.id))
+    assert recovered.status == RenderJobStatus.COMPLETED
+    assert "adopted existing recovered vocal render" in recovered.message
+    assert calls == 0
+
+    stored = store.get(project.id)
+    stored.track(track.id).notes[0].lyric = "好"
+    store.save(stored)
+    changed = asyncio.run(service.run_vocal_render(job.id))
+    assert changed.status == RenderJobStatus.COMPLETED
+    assert calls == 1
+
 
 def test_acoustic_metrics_truthfully_marks_same_pitch_contiguous_onset_ambiguous():
     from openace.core.diagnostics import measure_note_onsets_from_f0
