@@ -60,8 +60,6 @@ class FixtureVocalEngine:
         total = max(1, int(project.ticks_to_seconds(project.duration_ticks() + project.ppq) * sr))
         out = np.zeros(total, dtype=np.float32)
         automation_points = sorted(track.automation.pitch_cents, key=lambda point: point.ticks)
-        automation_x = np.array([point.ticks for point in automation_points], dtype=np.float64)
-        automation_y = np.array([point.value for point in automation_points], dtype=np.float64)
         for note in track.sorted_notes():
             start = int(project.ticks_to_seconds(note.start_ticks) * sr)
             end = min(total, int(project.ticks_to_seconds(note.end_ticks) * sr))
@@ -84,11 +82,11 @@ class FixtureVocalEngine:
                 envelope = np.array([vibrato_envelope(note, float(value), duration_ms) for value in offset_ms], dtype=np.float64)
                 cents = cents + max(0.0, min(2.0, note.pitch_modulation)) * envelope * note.vibrato.depth_cents * np.sin(2.0 * np.pi * note.vibrato.frequency_hz * offset_ms / 1000.0 + note.vibrato.phase)
             voiced_mask = np.ones(len(t), dtype=np.float64)
-            if len(automation_x):
+            if len(automation_points):
                 ticks = np.array([project.seconds_to_ticks_float(float(value)) for value in absolute_seconds], dtype=np.float64)
-                cents = cents + np.interp(ticks, automation_x, automation_y)
-                states = [pitch_envelope_state(automation_points, float(tick))[1] for tick in ticks]
-                voiced_mask = np.array(states, dtype=np.float64)
+                automation_states = [pitch_envelope_state(automation_points, float(tick), note.pitch) for tick in ticks]
+                cents = cents + np.array([state[0] for state in automation_states], dtype=np.float64)
+                voiced_mask = np.array([state[1] for state in automation_states], dtype=np.float64)
             instantaneous_f0 = midi_to_hz(note.pitch) * np.power(2.0, cents / 1200.0)
             phase = 2.0 * np.pi * np.cumsum(instantaneous_f0) / sr
             # Harmonic fixture intentionally sounds artificial; it validates control flow only.

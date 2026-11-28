@@ -173,7 +173,7 @@ export default function PianoRoll(props: Props) {
   const anchorMarqueeRef = useRef<{ startX: number; startY: number; additive: boolean } | null>(null)
   const [anchorMarquee, setAnchorMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
   const [selectedPitchAnchors, setSelectedPitchAnchors] = useState<string[]>([])
-  const pitchStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string; voiced?: boolean }[]; minTick: number; maxTick: number } | null>(null)
+  const pitchStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string; voiced?: boolean; absolute_pitch?: number | null; drawn_pitch?: number }[]; minTick: number; maxTick: number } | null>(null)
   const pitchEraseRef = useRef<{ minTick: number; maxTick: number } | null>(null)
   const fixedStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string }[]; minTick: number; maxTick: number } | null>(null)
   const fixedSourceF0Ref = useRef<RenderedF0Curve | null>(null)
@@ -549,7 +549,7 @@ export default function PianoRoll(props: Props) {
               let previousUserPoint: { x: number; y: number; voiced: boolean } | null = null
               for (let sx = startX; sx <= endX; sx += sampleStep) {
                 const tick = tickForX(sx)
-                const cents = pitchAutomationCentsAt(props.track.automation.pitch_cents, tick)
+                const cents = pitchAutomationCentsAt(props.track.automation.pitch_cents, tick, note.pitch)
                 const voiced = pitchAutomationVoicedAt(props.track.automation.pitch_cents, tick)
                 const py = yForPitch(note.pitch + cents / 100) + view.rowHeight / 2
                 if (previousUserPoint) {
@@ -579,6 +579,33 @@ export default function PianoRoll(props: Props) {
             ctx.fillText(String(note.velocity), bx + 2, laneBottom - barHeight - 2)
           }
         }
+      }
+
+      if ((tool === 'pitch' || tool === 'pitchBrush' || tool === 'pitchEraser') && props.track.automation?.pitch_cents?.some(point => point.absolute_pitch != null)) {
+        ctx.strokeStyle = '#f2f6ff99'
+        ctx.lineWidth = 1.2
+        let previousAbsolute: { x: number; y: number; voiced: boolean } | null = null
+        for (let sx = KEY_WIDTH; sx <= width; sx += 4) {
+          const tick = tickForX(sx)
+          const hasWrittenNote = props.track.notes.some(item => tick >= item.start_ticks && tick < item.start_ticks + item.duration_ticks)
+          const absolute = hasWrittenNote ? null : absolutePitchAutomationAt(props.track.automation.pitch_cents, tick)
+          if (absolute == null) {
+            previousAbsolute = null
+            continue
+          }
+          const voiced = pitchAutomationVoicedAt(props.track.automation.pitch_cents, tick)
+          const py = yForPitch(absolute) + view.rowHeight / 2
+          if (previousAbsolute) {
+            const segmentVoiced = previousAbsolute.voiced && voiced
+            ctx.setLineDash(segmentVoiced ? [] : [5, 4])
+            ctx.beginPath()
+            ctx.moveTo(previousAbsolute.x, previousAbsolute.y)
+            ctx.lineTo(sx, py)
+            ctx.stroke()
+          }
+          previousAbsolute = { x: sx, y: py, voiced }
+        }
+        ctx.setLineDash([])
       }
 
       const activeMarquee = marquee || anchorMarquee || vibratoMarquee
@@ -647,20 +674,39 @@ export default function PianoRoll(props: Props) {
     return () => observer.disconnect()
   }, [props.playheadTicks, xForTick])
 
-  function pitchAutomationCentsAt(points: { ticks: number; value: number }[], ticks: number): number {
+  function pitchAutomationCentsAt(points: { ticks: number; value: number; absolute_pitch?: number | null }[], ticks: number, referencePitch?: number): number {
     if (!points.length) return 0
     const ordered = [...points].sort((a, b) => a.ticks - b.ticks)
-    if (ticks <= ordered[0].ticks) return ordered[0].value
-    if (ticks >= ordered[ordered.length - 1].ticks) return ordered[ordered.length - 1].value
-    for (let index = 0; index < ordered.length - 1; index++) {
-      const left = ordered[index]
-      const right = ordered[index + 1]
-      if (left.ticks <= ticks && ticks <= right.ticks) {
-        const ratio = (ticks - left.ticks) / Math.max(1, right.ticks - left.ticks)
-        return left.value + (right.value - left.value) * ratio
+    const legacyValue = () => {
+      if (ticks <= ordered[0].ticks) return ordered[0].value
+      if (ticks >= ordered[ordered.length - 1].ticks) return ordered[ordered.length - 1].value
+      for (let index = 0; index < ordered.length - 1; index++) {
+        const left = ordered[index]
+        const right = ordered[index + 1]
+        if (left.ticks <= ticks && ticks <= right.ticks) {
+          const ratio = (ticks - left.ticks) / Math.max(1, right.ticks - left.ticks)
+          return left.value + (right.value - left.value) * ratio
+        }
+      }
+      return 0
+    }
+    if (referencePitch == null || !ordered.some(point => point.absolute_pitch != null)) return legacyValue()
+    const absoluteValue = (point: { value: number; absolute_pitch?: number | null }) => point.absolute_pitch != null ? point.absolute_pitch : referencePitch + point.value / 100
+    let absolute = referencePitch
+    if (ticks <= ordered[0].ticks) absolute = absoluteValue(ordered[0])
+    else if (ticks >= ordered[ordered.length - 1].ticks) absolute = absoluteValue(ordered[ordered.length - 1])
+    else {
+      for (let index = 0; index < ordered.length - 1; index++) {
+        const left = ordered[index]
+        const right = ordered[index + 1]
+        if (left.ticks <= ticks && ticks <= right.ticks) {
+          const ratio = (ticks - left.ticks) / Math.max(1, right.ticks - left.ticks)
+          absolute = absoluteValue(left) + (absoluteValue(right) - absoluteValue(left)) * ratio
+          break
+        }
       }
     }
-    return 0
+    return (absolute - referencePitch) * 100
   }
 
   function pitchAutomationVoicedAt(points: { ticks: number; voiced?: boolean | null }[], ticks: number): boolean {
@@ -672,6 +718,22 @@ export default function PianoRoll(props: Props) {
       voiced = point.voiced == null ? true : point.voiced
     }
     return voiced
+  }
+
+  function absolutePitchAutomationAt(points: { ticks: number; absolute_pitch?: number | null }[], ticks: number): number | null {
+    const ordered = points.filter(point => point.absolute_pitch != null).sort((a, b) => a.ticks - b.ticks)
+    if (!ordered.length) return null
+    if (ticks <= ordered[0].ticks) return ordered[0].absolute_pitch ?? null
+    if (ticks >= ordered[ordered.length - 1].ticks) return ordered[ordered.length - 1].absolute_pitch ?? null
+    for (let index = 0; index < ordered.length - 1; index++) {
+      const left = ordered[index]
+      const right = ordered[index + 1]
+      if (left.ticks <= ticks && ticks <= right.ticks) {
+        const ratio = (ticks - left.ticks) / Math.max(1, right.ticks - left.ticks)
+        return (left.absolute_pitch ?? 0) + ((right.absolute_pitch ?? 0) - (left.absolute_pitch ?? 0)) * ratio
+      }
+    }
+    return null
   }
 
   function isVoicelessConsonantAt(note: Note, ticks: number) {
@@ -689,25 +751,38 @@ export default function PianoRoll(props: Props) {
     if (!stroke || !props.track) return
     const rawTick = tickForX(x)
     const note = props.track.notes.find(item => rawTick >= item.start_ticks && rawTick < item.start_ticks + item.duration_ticks)
-    if (!note) return
     const ticks = Math.max(0, Math.round(rawTick))
-    const cents = Math.max(-600, Math.min(600, Math.round((continuousPitchForY(y) - note.pitch) * 100)))
+    const drawnPitch = Math.max(0, Math.min(127, continuousPitchForY(y)))
+    const cents = note ? Math.max(-600, Math.min(600, Math.round((drawnPitch - note.pitch) * 100))) : 0
     stroke.minTick = Math.min(stroke.minTick, ticks)
     stroke.maxTick = Math.max(stroke.maxTick, ticks)
     const last = stroke.points[stroke.points.length - 1]
-    const voiced = altKey ? shiftKey : !isVoicelessConsonantAt(note, ticks)
-    if (last && last.ticks === ticks) {
-      last.value = cents
-      last.voiced = voiced
+    const voiced = altKey ? shiftKey : (note ? !isVoicelessConsonantAt(note, ticks) : true)
+    const point = {
+      ticks,
+      value: cents,
+      curve: 'linear',
+      voiced,
+      absolute_pitch: note ? null : drawnPitch,
+      drawn_pitch: drawnPitch,
     }
-    else if (!last || Math.abs(ticks - last.ticks) >= 6 || Math.abs(cents - last.value) >= 3 || last.voiced !== voiced) stroke.points.push({ ticks, value: cents, curve: 'linear', voiced })
+    if (last && last.ticks === ticks) {
+      last.value = point.value
+      last.voiced = point.voiced
+      last.absolute_pitch = point.absolute_pitch
+      last.drawn_pitch = point.drawn_pitch
+    }
+    else if (!last || Math.abs(ticks - last.ticks) >= 6 || Math.abs(drawnPitch - (last.drawn_pitch ?? drawnPitch)) * 100 >= 3 || last.voiced !== voiced) stroke.points.push(point)
     else return
     mutateTrack(track => {
       const outside = track.automation.pitch_cents.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
-      const rewritten = new Map(stroke.points.map(point => [point.ticks, point]))
+      const rewritten = new Map(stroke.points.map(point => {
+        const { drawn_pitch, ...automationPoint } = point
+        return [point.ticks, automationPoint] as const
+      }))
       track.automation.pitch_cents = [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks)
     }, true)
-    setPitchReadout(`${ticks} ticks · ${cents > 0 ? '+' : ''}${cents}¢ ${voiced ? 'voiced' : 'voiceless'} pitch`)
+    setPitchReadout(note ? `${ticks} ticks · ${cents > 0 ? '+' : ''}${cents}¢ ${voiced ? 'voiced' : 'voiceless'} pitch` : `${ticks} ticks · absolute ${drawnPitch.toFixed(2)} ${voiced ? 'voiced' : 'voiceless'} pitch`)
   }
 
   function finalizePitchStrokeVoicing() {

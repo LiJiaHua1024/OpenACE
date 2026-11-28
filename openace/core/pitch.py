@@ -164,27 +164,57 @@ def note_expression_cents(note: Note, offset_ms: float, duration_ms: float) -> f
     return float(cents)
 
 
-def pitch_envelope_state(points: Sequence, tick: float) -> Tuple[float, bool]:
+def pitch_envelope_state(points: Sequence, tick: float, reference_pitch: float | None = None) -> Tuple[float, bool]:
     """Return interpolated pitch cents plus the forward-held user voicing state.
 
-    Missing `voiced` metadata means default voiced behavior; a later legacy/unknown
-    point therefore resets an earlier explicit voiceless segment instead of leaking it.
+    Points with `absolute_pitch` are authored in MIDI space so blank-area strokes do not
+    borrow a nearby note as their reference. When `reference_pitch` is supplied, mixed
+    absolute/legacy-relative endpoints are interpolated in absolute MIDI space and then
+    converted back to cents relative to that note. Missing `voiced` metadata means
+    default voiced behavior; a later legacy/unknown point resets an earlier explicit
+    voiceless segment instead of leaking it.
     """
     if not points:
         return 0.0, True
     ordered = sorted(points, key=lambda point: point.ticks)
-    if tick <= ordered[0].ticks:
-        cents = float(ordered[0].value)
-    elif tick >= ordered[-1].ticks:
-        cents = float(ordered[-1].value)
-    else:
-        cents = 0.0
+
+    def legacy_cents() -> float:
+        if tick <= ordered[0].ticks:
+            return float(ordered[0].value)
+        if tick >= ordered[-1].ticks:
+            return float(ordered[-1].value)
         for left, right in zip(ordered, ordered[1:]):
             if left.ticks <= tick <= right.ticks:
                 span = max(1e-9, right.ticks - left.ticks)
                 ratio = (tick - left.ticks) / span
-                cents = float(left.value + (right.value - left.value) * ratio)
-                break
+                return float(left.value + (right.value - left.value) * ratio)
+        return 0.0
+
+    if reference_pitch is None or not any(getattr(point, "absolute_pitch", None) is not None for point in ordered):
+        cents = legacy_cents()
+    else:
+        def absolute_value(point) -> float:
+            absolute = getattr(point, "absolute_pitch", None)
+            if absolute is not None:
+                return float(absolute)
+            return float(reference_pitch) + float(point.value) / 100.0
+
+        if tick <= ordered[0].ticks:
+            absolute = absolute_value(ordered[0])
+        elif tick >= ordered[-1].ticks:
+            absolute = absolute_value(ordered[-1])
+        else:
+            absolute = None
+            for left, right in zip(ordered, ordered[1:]):
+                if left.ticks <= tick <= right.ticks:
+                    span = max(1e-9, right.ticks - left.ticks)
+                    ratio = (tick - left.ticks) / span
+                    absolute = absolute_value(left) + (absolute_value(right) - absolute_value(left)) * ratio
+                    break
+            if absolute is None:
+                absolute = float(reference_pitch)
+        cents = (float(absolute) - float(reference_pitch)) * 100.0
+
     voiced = True
     for point in ordered:
         if point.ticks > tick:
@@ -214,7 +244,7 @@ def pitch_curve_for_notes(project: Project, notes: Sequence[Note], frame_ms: flo
             voiced = True
             if pitch_automation is not None:
                 absolute_ticks = project.seconds_to_ticks_float(absolute_ms / 1000.0)
-                automation_cents, voiced = pitch_envelope_state(pitch_automation, absolute_ticks)
+                automation_cents, voiced = pitch_envelope_state(pitch_automation, absolute_ticks, note.pitch)
                 cents += automation_cents
             if voiced:
                 f0[frame] = base * (2.0 ** (cents / 1200.0))

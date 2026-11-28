@@ -28,6 +28,7 @@ export interface EnvelopePoint {
   value: number
   curve: string
   voiced?: boolean | null
+  absolute_pitch?: number | null
 }
 
 export interface VocalAutomation {

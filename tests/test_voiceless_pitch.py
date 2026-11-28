@@ -71,3 +71,36 @@ def test_fixture_voiceless_segments_remove_harmonic_output(tmp_path, monkeypatch
     assert rms(0.08, 0.20) > 0.01
     assert rms(0.28, 0.45) == pytest.approx(0.0, abs=1e-8)
     assert rms(0.55, 0.80) > 0.01
+
+
+def test_absolute_pitch_automation_interpolates_relative_to_written_note():
+    points = [
+        EnvelopePoint(ticks=0, value=0, absolute_pitch=62),
+        EnvelopePoint(ticks=480, value=0, absolute_pitch=64),
+    ]
+    assert pitch_envelope_state(points, 0, 60)[0] == pytest.approx(200)
+    assert pitch_envelope_state(points, 240, 60)[0] == pytest.approx(300)
+    assert pitch_envelope_state(points, 480, 60)[0] == pytest.approx(400)
+
+
+def test_mixed_absolute_and_legacy_pitch_automation_interpolates_in_midi_space():
+    points = [
+        EnvelopePoint(ticks=0, value=0, absolute_pitch=62),
+        EnvelopePoint(ticks=480, value=100),
+    ]
+    assert pitch_envelope_state(points, 240, 60)[0] == pytest.approx(150)
+
+
+def test_legacy_pitch_automation_without_absolute_points_is_unchanged():
+    points = [EnvelopePoint(ticks=0, value=0), EnvelopePoint(ticks=480, value=100)]
+    assert pitch_envelope_state(points, 240, 60)[0] == pytest.approx(50)
+
+
+def test_invalid_absolute_pitch_project_validation_rejects_loudly():
+    from openace.core.editing import validate_project
+
+    project = Project(bpm=120)
+    track = project.add_track(Track(name="Lead"))
+    track.automation.pitch_cents.append(EnvelopePoint(ticks=0, value=0, absolute_pitch=128))
+    with pytest.raises(ValueError, match="absolute_pitch"):
+        validate_project(project)

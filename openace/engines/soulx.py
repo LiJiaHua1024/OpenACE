@@ -414,7 +414,7 @@ def _f0_for_notes(project: Project, notes: Sequence[Note], end_ms: int, pitch_au
             if pitch_automation is not None:
                 project_ms = max(0.0, absolute_ms - leading_ms)
                 absolute_ticks = project.seconds_to_ticks_float(project_ms / 1000.0)
-                automation_cents, voiced = pitch_envelope_state(pitch_automation, absolute_ticks)
+                automation_cents, voiced = pitch_envelope_state(pitch_automation, absolute_ticks, note.pitch)
                 cents += automation_cents
             if voiced:
                 f0[frame] = base * (2.0 ** (cents / 1200.0))

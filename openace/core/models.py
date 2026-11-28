@@ -97,8 +97,11 @@ class EnvelopePoint(BaseModel):
     ticks: int
     value: float
     curve: str = "linear"
-    # Only pitch_cents uses this; None means default voiced behavior.
+    # Only pitch_cents uses these. `voiced=None` means default voiced behavior.
+    # `absolute_pitch` is an explicit MIDI-space reference for strokes authored outside
+    # a written note; legacy relative points leave it null and remain note-relative.
     voiced: Optional[bool] = None
+    absolute_pitch: Optional[float] = None
 
 
 class VocalAutomation(BaseModel):

@@ -151,6 +151,12 @@ def get_project(project_id: str) -> Project:
 
 def validate_project_editing_invariants(project: Project) -> None:
     try:
+        for track in project.tracks:
+            for point in track.automation.pitch_cents:
+                if point.value < -600 or point.value > 600:
+                    raise ValueError("pitch_cents values must be within ±600 cents")
+                if point.absolute_pitch is not None and not 0.0 <= point.absolute_pitch <= 127.0:
+                    raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
         for track in project.vocal_tracks():
             ordered = sorted(track.notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
             for previous, following in zip(ordered, ordered[1:]):

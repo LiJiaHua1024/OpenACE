@@ -14,6 +14,12 @@ AUTOMATION_KEYS = {"pitch_cents", "dynamic", "air", "falsetto", "tension", "ener
 
 
 def validate_project(project: Project) -> None:
+    for track in project.tracks:
+        for point in track.automation.pitch_cents:
+            if point.value < -600 or point.value > 600:
+                raise ValueError("pitch_cents values must be within ±600 cents")
+            if point.absolute_pitch is not None and not 0.0 <= point.absolute_pitch <= 127.0:
+                raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
     for track in project.vocal_tracks():
         ordered = sorted(track.notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
         for previous, following in zip(ordered, ordered[1:]):
@@ -516,6 +522,8 @@ def set_automation_lane(project: Project, track_id: str, lane: str, points: List
     if lane == "pitch_cents":
         if any(point.value < -600 or point.value > 600 for point in parsed):
             raise ValueError("pitch_cents values must be within ±600 cents")
+        if any(point.absolute_pitch is not None and not 0.0 <= point.absolute_pitch <= 127.0 for point in parsed):
+            raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
     elif lane == "pan":
         if any(point.value < -1 or point.value > 1 for point in parsed):
             raise ValueError("pan values must be normalized in [-1, 1]")
