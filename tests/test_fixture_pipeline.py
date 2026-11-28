@@ -321,6 +321,23 @@ def test_svc_conversion_is_added_to_arrangement_with_provenance(monkeypatch, tmp
     assert provenance["lyric_transcription_error"] is None
     assert Path(result.diagnostic_path).exists()
 
+    recovered = asyncio.run(service.run_svc(job.id, str(source), str(reference)))
+    assert recovered.status == RenderJobStatus.COMPLETED
+    assert "adopted existing recovered arrangement" in recovered.message
+    recovered_project = store.get(project.id)
+    assert len([track for track in recovered_project.tracks if track.name == "SVC — take_one"]) == 1
+    assert len([track for track in recovered_project.tracks if track.name == "SVC score — take_one"]) <= 1
+    assert sum(1 for track in recovered_project.tracks for item in track.clips if item.created_by_job_id == job.id) == 1
+    assert len([item for item in recovered_project.metadata["svc_conversions"] if item["job_id"] == job.id]) == 1
+
+    Path(recovered.output_path).unlink()
+    regenerated = asyncio.run(service.run_svc(job.id, str(source), str(reference)))
+    assert regenerated.status == RenderJobStatus.COMPLETED
+    regenerated_project = store.get(project.id)
+    assert len([track for track in regenerated_project.tracks if track.name == "SVC — take_one"]) == 1
+    assert sum(1 for track in regenerated_project.tracks for item in track.clips if item.created_by_job_id == job.id) == 1
+    assert len([item for item in regenerated_project.metadata["svc_conversions"] if item["job_id"] == job.id]) == 1
+
     second = service.create_job(
         project.id,
         RenderMode.SVC,
@@ -393,6 +410,25 @@ def test_fixture_stem_separation_adds_dry_wet_tracks_with_provenance(monkeypatch
     assert provenance["accompaniment_track_id"] == instrumental_tracks[0].id
     assert provenance["engine"] == "explicit CI separation fixture"
     assert Path(result.diagnostic_path).exists()
+
+    recovered = asyncio.run(service.run_separation(job.id, str(source)))
+    assert recovered.status == RenderJobStatus.COMPLETED
+    assert "adopted existing recovered separated tracks" in recovered.message
+    recovered_project = store.get(project.id)
+    assert len([track for track in recovered_project.tracks if track.name == "Separated vocal — mixed_song"]) == 1
+    assert len([track for track in recovered_project.tracks if track.name == "Separated instrumental — mixed_song"]) == 1
+    assert sum(1 for track in recovered_project.tracks for item in track.clips if item.created_by_job_id == job.id) == 2
+    assert len([item for item in recovered_project.metadata["stem_separations"] if item["job_id"] == job.id]) == 1
+
+    Path(recovered.output_path).unlink(missing_ok=True)
+    Path(instrumental_clip.path).unlink(missing_ok=True)
+    regenerated = asyncio.run(service.run_separation(job.id, str(source)))
+    assert regenerated.status == RenderJobStatus.COMPLETED
+    regenerated_project = store.get(project.id)
+    assert len([track for track in regenerated_project.tracks if track.name == "Separated vocal — mixed_song"]) == 1
+    assert len([track for track in regenerated_project.tracks if track.name == "Separated instrumental — mixed_song"]) == 1
+    assert sum(1 for track in regenerated_project.tracks for item in track.clips if item.created_by_job_id == job.id) == 2
+    assert len([item for item in regenerated_project.metadata["stem_separations"] if item["job_id"] == job.id]) == 1
 
     vocal_audio, vocal_sr = read_audio(Path(vocal_clip.path))
     instrumental_audio, instrumental_sr = read_audio(Path(instrumental_clip.path))
@@ -569,6 +605,16 @@ def test_instrument_layer_generates_isolated_project_aligned_track(tmp_path, mon
     recovered_project = store.get(project.id)
     assert sum(1 for track in recovered_project.tracks if track.name == "ACE-Step Strings") == 1
     assert sum(1 for track in recovered_project.tracks for item in track.clips if item.created_by_job_id == job.id) == 1
+    assert len(recorder.layer_calls) == 1
+    assert "adopted existing recovered output" in recovered.message
+
+    Path(recovered.output_path).unlink()
+    regenerated = asyncio.run(service.run_music_generation(job.id, str(source), "bright strings"))
+    assert regenerated.status == "completed"
+    assert len(recorder.layer_calls) == 2
+    regenerated_project = store.get(project.id)
+    assert sum(1 for track in regenerated_project.tracks if track.name == "ACE-Step Strings") == 1
+    assert sum(1 for track in regenerated_project.tracks for item in track.clips if item.created_by_job_id == job.id) == 1
 
 
 def test_vocal2bgm_uses_selected_vocal_render_and_measured_source_duration(tmp_path, monkeypatch):

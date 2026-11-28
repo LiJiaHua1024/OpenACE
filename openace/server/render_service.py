@@ -71,6 +71,16 @@ def find_clip(project: Project, clip_id: str) -> tuple[Track, AudioClip] | tuple
     return None, None
 
 
+def job_created_clips(project: Project, job_id: str) -> list[tuple[Track, AudioClip]]:
+    """Return arrangement clips already integrated by a durable render job."""
+    return [
+        (track, clip)
+        for track in project.tracks
+        for clip in track.clips
+        if clip.created_by_job_id == job_id
+    ]
+
+
 def resolve_vocal2bgm_source(project: Project, source_audio: Optional[str], track_id: Optional[str], clip_id: Optional[str]) -> tuple[str, int, Optional[float], Optional[float], Optional[str]]:
     """Resolve Vocal2BGM input and arrangement anchoring without inventing timeline context."""
     if track_id:
@@ -668,6 +678,26 @@ class RenderService:
             project = self.store.get(job.project_id)
             outdir = self.output_dir(project.id, job.id)
             wav = outdir / "accompaniment.wav"
+            if job.mode != RenderMode.REPAINT and wav.exists():
+                latest_project = self.store.get(project.id)
+                if job_created_clips(latest_project, job.id):
+                    # Integration is atomic with project save. If a job-created clip already
+                    # exists, the engine output was necessarily complete enough to integrate;
+                    # recovery can adopt it instead of paying for another neural generation.
+                    self.raise_if_cancelled(job_id)
+                    audio, sr = await asyncio.to_thread(read_audio, wav)
+                    diagnostic = outdir / "diagnostic.png"
+                    self._report_job_progress(job_id, 0.92, "adopting existing recovered output")
+                    await asyncio.to_thread(write_diagnostic, diagnostic, project, first_vocal_notes(project), audio, sr)
+                    job.output_path = str(wav)
+                    job.diagnostic_path = str(diagnostic)
+                    job.status = RenderJobStatus.COMPLETED
+                    job.progress = 1.0
+                    job.message = "completed; adopted existing recovered output"
+                    job.finished_at = time.time()
+                    self._publish_job(job)
+                    event_bus.publish("project_updated", {"project_id": job.project_id})
+                    return job
             if job.mode == RenderMode.REPAINT:
                 if not source_audio:
                     raise ValueError("repaint requires source_audio")
@@ -797,6 +827,28 @@ class RenderService:
             source_audio = job.source_audio or source_audio
             project = self.store.get(job.project_id)
             outdir = self.output_dir(project.id, job.id)
+            vocals = outdir / "separated_vocal.wav"
+            accompaniment = outdir / "separated_accompaniment.wav"
+            if vocals.exists() and accompaniment.exists():
+                latest_project = self.store.get(project.id)
+                integrated = job_created_clips(latest_project, job.id)
+                integrated_labels = {clip.label for _track, clip in integrated}
+                if "Separated vocal" in integrated_labels and "Separated instrumental" in integrated_labels:
+                    self.raise_if_cancelled(job_id)
+                    vocal_audio, vocal_sr = await asyncio.to_thread(read_audio, vocals)
+                    diagnostic = outdir / "diagnostic.png"
+                    provenance = "OPENACE_CI_SYNTH_FIXTURE=1 — ORCHESTRATION TEST AUDIO, NOT DEMUCS OUTPUT" if self.fixture_mode else "Demucs htdemucs local stem separation"
+                    self._report_job_progress(job_id, 0.92, "adopting existing recovered stems")
+                    await asyncio.to_thread(write_diagnostic, diagnostic, project, first_vocal_notes(project), vocal_audio, vocal_sr, None, provenance)
+                    job.output_path = str(vocals)
+                    job.diagnostic_path = str(diagnostic)
+                    job.status = RenderJobStatus.COMPLETED
+                    job.progress = 1.0
+                    job.message = "completed; adopted existing recovered separated tracks"
+                    job.finished_at = time.time()
+                    self._publish_job(job)
+                    event_bus.publish("project_updated", {"project_id": job.project_id})
+                    return job
             engine_source, _ = await asyncio.to_thread(
                 prepare_source_segment_input,
                 Path(source_audio),
@@ -805,8 +857,6 @@ class RenderService:
                 job.source_end_s,
             )
             if self.fixture_mode:
-                vocals = outdir / "separated_vocal.wav"
-                accompaniment = outdir / "separated_accompaniment.wav"
                 await asyncio.to_thread(fixture_separate_stems, engine_source, vocals, accompaniment, progress=self._progress_callback(job_id))
             else:
                 vocals, accompaniment = await asyncio.to_thread(self.stem_separator.separate, engine_source, outdir, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
@@ -822,15 +872,24 @@ class RenderService:
                 _, source_clip = find_clip(completion_project, job.clip_id)
                 if source_clip is not None:
                     arrangement_start_ticks = source_clip.start_ticks
-            vocal_track = completion_project.add_track(Track(name=f"Separated vocal — {source_name}", type=TrackType.AUDIO, color="#ff7b9c", created_by_job_id=job.id))
-            vocal_track.clips.append(AudioClip(path=str(vocals), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks(len(vocal_audio) / vocal_sr), label="Separated vocal", created_by_job_id=job.id))
+            integrated = job_created_clips(completion_project, job.id)
+            existing_vocal = next(((track, clip) for track, clip in integrated if clip.label == "Separated vocal"), None)
+            existing_accompaniment = next(((track, clip) for track, clip in integrated if clip.label == "Separated instrumental"), None)
+            if existing_vocal is not None:
+                vocal_track = existing_vocal[0]
+            else:
+                vocal_track = completion_project.add_track(Track(name=f"Separated vocal — {source_name}", type=TrackType.AUDIO, color="#ff7b9c", created_by_job_id=job.id))
+                vocal_track.clips.append(AudioClip(path=str(vocals), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks(len(vocal_audio) / vocal_sr), label="Separated vocal", created_by_job_id=job.id))
             vocal_track.render_path = str(vocals)
             vocal_track.render_revision += 1
-            accompaniment_track = completion_project.add_track(Track(name=f"Separated instrumental — {source_name}", type=TrackType.AUDIO, color="#42c6a8", created_by_job_id=job.id))
-            accompaniment_track.clips.append(AudioClip(path=str(accompaniment), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks(len(accompaniment_audio) / accompaniment_sr), label="Separated instrumental", created_by_job_id=job.id))
+            if existing_accompaniment is not None:
+                accompaniment_track = existing_accompaniment[0]
+            else:
+                accompaniment_track = completion_project.add_track(Track(name=f"Separated instrumental — {source_name}", type=TrackType.AUDIO, color="#42c6a8", created_by_job_id=job.id))
+                accompaniment_track.clips.append(AudioClip(path=str(accompaniment), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks(len(accompaniment_audio) / accompaniment_sr), label="Separated instrumental", created_by_job_id=job.id))
             accompaniment_track.render_path = str(accompaniment)
             accompaniment_track.render_revision += 1
-            separations = list(completion_project.metadata.get("stem_separations", []))
+            separations = [item for item in completion_project.metadata.get("stem_separations", []) if item.get("job_id") != job.id]
             separations.append({
                 "job_id": job.id,
                 "source_audio": str(source_audio),
@@ -876,6 +935,26 @@ class RenderService:
             project = self.store.get(job.project_id)
             outdir = self.output_dir(project.id, job.id)
             wav = outdir / "svc.wav"
+            if wav.exists():
+                latest_project = self.store.get(project.id)
+                integrated = job_created_clips(latest_project, job.id)
+                if integrated:
+                    conversion_track = integrated[0][0]
+                    self.raise_if_cancelled(job_id)
+                    audio, sr = await asyncio.to_thread(read_audio, wav)
+                    diagnostic = outdir / "diagnostic.png"
+                    provenance = "OPENACE_CI_SYNTH_FIXTURE=1 — ORCHESTRATION TEST AUDIO, NOT MODEL OUTPUT" if self.fixture_mode else f"{self.vocal_engine_name} SVC"
+                    self._report_job_progress(job_id, 0.92, "adopting existing recovered output")
+                    await asyncio.to_thread(write_diagnostic, diagnostic, project, first_vocal_notes(project), audio, sr, None, provenance)
+                    job.output_path = str(wav)
+                    job.diagnostic_path = str(diagnostic)
+                    job.status = RenderJobStatus.COMPLETED
+                    job.progress = 1.0
+                    job.message = f"completed; adopted existing recovered arrangement as {conversion_track.name}"
+                    job.finished_at = time.time()
+                    self._publish_job(job)
+                    event_bus.publish("project_updated", {"project_id": job.project_id})
+                    return job
             engine_source, _ = await asyncio.to_thread(
                 prepare_source_segment_input,
                 Path(source_audio),
@@ -936,38 +1015,47 @@ class RenderService:
                 has_han = any("\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" for char in lyric_text)
                 has_latin = any(("a" <= char.lower() <= "z") for char in lyric_text)
                 editable_language = "mixed" if has_han and has_latin else (lyric_language or "en")
-                editable_track = completion_project.add_track(
-                    Track(
-                        name=f"SVC score — {source_name}",
-                        type=TrackType.VOCAL,
-                        color="#c78bff",
-                        language=editable_language,
-                        reference_voice_path=str(reference_voice),
-                        created_by_job_id=job.id,
-                    )
+                editable_track = next(
+                    (track for track in completion_project.tracks if track.created_by_job_id == job.id and track.type == TrackType.VOCAL),
+                    None,
                 )
-                editable_track.notes = editable_notes
+                if editable_track is None:
+                    editable_track = completion_project.add_track(
+                        Track(
+                            name=f"SVC score — {source_name}",
+                            type=TrackType.VOCAL,
+                            color="#c78bff",
+                            language=editable_language,
+                            reference_voice_path=str(reference_voice),
+                            created_by_job_id=job.id,
+                        )
+                    )
+                    editable_track.notes = editable_notes
             except Exception as exc:
                 # The converted audio remains truthful and usable; editable-score extraction
                 # is reported explicitly rather than replaced with fabricated notes/lyrics.
                 editable_error = str(exc)
             duration_ticks = completion_project.seconds_to_ticks(len(audio) / sr) if sr else None
-            conversion_track = completion_project.add_track(
-                Track(name=f"SVC — {source_name}", type=TrackType.AUDIO, color="#ff8f5a", created_by_job_id=job.id)
-            )
-            conversion_track.clips.append(
-                AudioClip(
-                    path=str(wav),
-                    start_ticks=arrangement_start_ticks,
-                    duration_ticks=duration_ticks,
-                    label=f"SVC: {source_name}",
-                    transcribed_lyrics=transcribed_lyrics,
-                    created_by_job_id=job.id,
+            existing_conversion = next((pair for pair in job_created_clips(completion_project, job.id) if pair[1].label.startswith("SVC: ")), None)
+            if existing_conversion is not None:
+                conversion_track = existing_conversion[0]
+            else:
+                conversion_track = completion_project.add_track(
+                    Track(name=f"SVC — {source_name}", type=TrackType.AUDIO, color="#ff8f5a", created_by_job_id=job.id)
                 )
-            )
+                conversion_track.clips.append(
+                    AudioClip(
+                        path=str(wav),
+                        start_ticks=arrangement_start_ticks,
+                        duration_ticks=duration_ticks,
+                        label=f"SVC: {source_name}",
+                        transcribed_lyrics=transcribed_lyrics,
+                        created_by_job_id=job.id,
+                    )
+                )
             conversion_track.render_path = str(wav)
             conversion_track.render_revision += 1
-            conversions = list(completion_project.metadata.get("svc_conversions", []))
+            conversions = [item for item in completion_project.metadata.get("svc_conversions", []) if item.get("job_id") != job.id]
             conversions.append(
                 {
                     "job_id": job.id,
