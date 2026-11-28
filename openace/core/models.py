@@ -158,6 +158,7 @@ class AudioClip(BaseModel):
     downbeat_times: List[float] = Field(default_factory=list)
     processing_history: List[dict] = Field(default_factory=list)
     warp_active: bool = False
+    warp_mode: str = "crisp"
     warp_markers: List[WarpMarker] = Field(default_factory=list)
     # Snapshot of the unwarped clip reference used to re-render proxy audio truthfully.
     warp_source: Optional[dict] = None

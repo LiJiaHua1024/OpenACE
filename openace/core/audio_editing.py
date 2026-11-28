@@ -59,7 +59,7 @@ def _fit_length(data: np.ndarray, expected_len: int) -> np.ndarray:
     return np.concatenate([np.asarray(data, dtype=np.float32), padding], axis=0)
 
 
-def _rubberband(segment: np.ndarray, sample_rate: int, *, tempo: float = 1.0, pitch: float = 1.0) -> np.ndarray:
+def _rubberband(segment: np.ndarray, sample_rate: int, *, tempo: float = 1.0, pitch: float = 1.0, transients: str = "crisp") -> np.ndarray:
     """Process audio with ffmpeg's Rubber Band filter while preserving formants for pitch shifts."""
     expected_len = max(1, int(round(len(segment) / tempo)))
     with tempfile.TemporaryDirectory(prefix="openace-rubberband-") as raw:
@@ -68,8 +68,8 @@ def _rubberband(segment: np.ndarray, sample_rate: int, *, tempo: float = 1.0, pi
         output = tmp / "output.wav"
         _write_pcm24(source, segment, sample_rate)
         af = (
-            f"rubberband=tempo={tempo:.9f}:pitch={pitch:.9f}:"
-            "formant=preserved:pitchq=quality:transients=crisp:channels=together"
+            f"rubberband=tempo={tempo:.9f}:pitch={pitch:.9f}:transients={transients}:"
+            "formant=preserved:pitchq=quality:channels=together"
         )
         cmd = [
             "ffmpeg", "-hide_banner", "-v", "error", "-y", "-i", str(source),
@@ -152,7 +152,7 @@ def _warp_map_time(relative_seconds: float, markers: list[WarpMarker]) -> float:
     return markers[-1].target_seconds
 
 
-def _render_piecewise_warp(segment: np.ndarray, sample_rate: int, markers: list[WarpMarker]) -> np.ndarray:
+def _render_piecewise_warp(segment: np.ndarray, sample_rate: int, markers: list[WarpMarker], transients: str = "crisp") -> np.ndarray:
     pieces: list[np.ndarray] = []
     channels = segment.shape[1]
     for left, right in zip(markers, markers[1:]):
@@ -173,7 +173,7 @@ def _render_piecewise_warp(segment: np.ndarray, sample_rate: int, markers: list[
         piece = segment[max(0, input_start):max(0, input_end)]
         if len(piece) < max(2, int(0.01 * sample_rate)):
             piece = np.zeros((max(2, int(0.01 * sample_rate)), channels), dtype=np.float32)
-        processed = _rubberband(piece, sample_rate, tempo=tempo)
+        processed = _rubberband(piece, sample_rate, tempo=tempo, transients=transients)
         trim = min(len(processed), int(round((left_pad / tempo) * sample_rate)))
         main = processed[trim:trim + expected]
         pieces.append(_fit_length(main, expected))
@@ -192,11 +192,13 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
     use the rendered proxy, so no unwarped-but-marked metadata is faked; disabling warp
     restores the original reference while markers remain available.
     """
+    if clip.warp_mode not in {"crisp", "mixed", "smooth"}:
+        raise ValueError("warp mode must be crisp, mixed, or smooth")
     segment, sample_rate, source_offset, visible_seconds, snapshot = _unwarped_input(project, clip)
     ordered = _validate_warp_markers(markers, visible_seconds)
     if not np.max(np.abs(segment)) > 1e-7:
         raise ValueError("cannot warp a silent or empty visible clip segment")
-    output_audio = _render_piecewise_warp(segment, sample_rate, ordered)
+    output_audio = _render_piecewise_warp(segment, sample_rate, ordered, clip.warp_mode)
     output = uploads_dir / f"{new_id('clipproc')}_warp.wav"
     _write_pcm24(output, output_audio, sample_rate)
 
@@ -210,6 +212,7 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
         "visible_seconds": round(visible_seconds, 6),
         "markers": [item.model_dump(mode="json") for item in ordered],
         "mode": "fixed-boundary-piecewise-rubberband",
+        "transients": clip.warp_mode,
     })
     clip.processing_history = history
     clip.path = str(output)
@@ -319,6 +322,17 @@ def set_clip_warp_enabled(project: Project, clip: AudioClip, enabled: bool, uplo
         history.append({"operation": "warp_off", "restored_source_path": str(_resolve(clip.path))})
         clip.processing_history = history
     clip.warp_active = False
+    return clip, None
+
+
+def set_clip_warp_mode(project: Project, clip: AudioClip, mode: str, uploads_dir: Path) -> tuple[AudioClip, Optional[Path]]:
+    """Select truthful Rubber Band transient handling and re-render active warp."""
+    normalized = str(mode or "").strip().lower()
+    if normalized not in {"crisp", "mixed", "smooth"}:
+        raise ValueError("warp mode must be crisp, mixed, or smooth")
+    clip.warp_mode = normalized
+    if clip.warp_active and clip.warp_markers:
+        return update_clip_warp_markers(project, clip, clip.warp_markers, uploads_dir)
     return clip, None
 
 

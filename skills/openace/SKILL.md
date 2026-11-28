@@ -48,6 +48,7 @@ openace-tool upsert-clip <project-id> <track-id> '{"path":"/path/audio.wav","sta
 openace-tool process-clip <project-id> <track-id> <clip-id> analyze_tempo|normalize|reverse|pitch_shift|formant_shift|time_stretch|align_tempo [--pitch-semitones 2] [--formant-semitones 3] [--tempo-factor 1.25]
 openace-tool clip-vocal-to-midi <project-id> <track-id> <clip-id>
 openace-tool set-clip-bpm <project-id> <track-id> <clip-id> --bpm 123.456   # or --clear
+openace-tool warp-clip <project-id> <track-id> <clip-id> --mode smooth   # crisp/mixed/smooth Rubber Band transient handling
 openace-tool warp-clip <project-id> <track-id> <clip-id> --sync-project   # align analyzed downbeats to project bars
 openace-tool warp-clip <project-id> <track-id> <clip-id> --markers-json '[{"source_seconds":0,"target_seconds":0},{"source_seconds":1,"target_seconds":1.5},{"source_seconds":2,"target_seconds":2}]'   # or --enabled/--disabled/--reset
 openace-tool set-tempo <project-id> --bpm 120 --points-json '[{"ticks":960,"bpm":60}]'

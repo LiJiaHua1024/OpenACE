@@ -1004,7 +1004,7 @@ export default function ArrangementView(props: Props) {
   }
 
 
-  async function applyWarp(targetItem: { trackId: string; clipId: string }, payload: { enabled?: boolean; markers?: WarpMarker[]; reset?: boolean; sync_project?: boolean }, label = 'warp') {
+  async function applyWarp(targetItem: { trackId: string; clipId: string }, payload: { enabled?: boolean; markers?: WarpMarker[]; reset?: boolean; sync_project?: boolean; mode?: string }, label = 'warp') {
     setClipToolError('')
     setClipToolNotice('')
     setClipProcessing(label)
@@ -1375,13 +1375,14 @@ export default function ArrangementView(props: Props) {
               <label>Speed %<input key={`panel-speed-${clip.id}`} ref={stretchInputRef} type="number" min="50" max="200" step="1" defaultValue="125" /><button disabled={busy} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? 'Stretching…' : 'Apply'}</button></label>
               <button disabled={busy} onClick={() => { void applyWarp(target, { enabled: !clip.warp_active }, 'warp_toggle') }}>{clipProcessing === 'warp_toggle' ? 'Warping…' : (clip.warp_active ? 'Warp on' : 'Warp off')}</button>
               <button disabled={busy || !(clip.warp_markers || []).length} onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset') }}>{clipProcessing === 'warp_reset' ? 'Resetting…' : 'Reset warp'}</button>
+              <label>Warp mode<select className="clip-warp-mode-select" value={clip.warp_mode || 'crisp'} onChange={event => { void applyWarp(target, { mode: event.target.value }, 'warp_mode') }}><option value="crisp">crisp</option><option value="mixed">mixed</option><option value="smooth">smooth</option></select></label>
               <button disabled={busy || !(clip.downbeat_times || []).length} onClick={() => {
                 const custom = (clip.warp_markers || []).some(item => Math.abs(item.source_seconds - item.target_seconds) > 0.0005)
                 if (!custom || window.confirm('Sync to Project overwrites existing warp marker positions. Continue?')) void applyWarp(target, { sync_project: true }, 'warp_sync')
               }}>{clipProcessing === 'warp_sync' ? 'Syncing…' : 'Sync to Project'}</button>
               <label>Stem<select className="clip-extract-stem-select" value={clipExtractTrack} onChange={event => setClipExtractTrack(event.target.value)}>{ACESTEP_STEM_TRACKS.map(name => <option key={name} value={name}>{name.replace('_', ' ')}</option>)}</select><button disabled={busy} onClick={() => { void extractStemFromClip(target, clip) }}>{clipProcessing === 'extract_stem' ? 'Queueing…' : 'Extract'}</button></label>
             </div>
-            <div className="audio-clip-editor-note">Warp is fixed-boundary non-destructive proxy warping: double-click the waveform to add markers, drag them horizontally, double-click a marker to delete. Other bake operations are blocked while warp is active. Double-click creation snaps within 80ms to analyzed beats; Sync to Project maps analyzed downbeats onto project bars inside fixed clip boundaries. Stem extraction sends the exact currently audible clip segment to the ACE-Step extract job and creates a separate aligned lane.</div>
+            <div className="audio-clip-editor-note">Warp is fixed-boundary non-destructive proxy warping: double-click the waveform to add markers, drag them horizontally, double-click a marker to delete. Other bake operations are blocked while warp is active. Double-click creation snaps within 80ms to analyzed beats; Sync to Project maps analyzed downbeats onto project bars inside fixed clip boundaries. Warp mode selects real Rubber Band crisp/mixed/smooth transient handling (not a claim of proprietary ACE algorithm parity). Stem extraction sends the exact currently audible clip segment to the ACE-Step extract job and creates a separate aligned lane.</div>
             {clipToolError && <div className="clip-tool-error">{clipToolError}</div>}
             {clipToolNotice && <div className="clip-tool-notice">{clipToolNotice}</div>}
           </div>

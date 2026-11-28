@@ -5,7 +5,7 @@ import pytest
 import soundfile as sf
 
 from openace.core.audio import read_audio, write_wav
-from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_warp_enabled, sync_clip_warp_to_project, update_clip_warp_markers, visible_clip_audio
+from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, visible_clip_audio
 from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, WarpMarker
 
 
@@ -152,11 +152,13 @@ def test_fixed_boundary_warp_retimes_audio_words_and_restores_original(tmp_path)
         WarpMarker(source_seconds=0.7, target_seconds=1.2),
         WarpMarker(source_seconds=2.0, target_seconds=2.0),
     ]
+    clip.warp_mode = "smooth"
     updated, output = update_clip_warp_markers(project, clip, markers, tmp_path / "uploads")
     assert output is not None and output.exists()
     assert updated.warp_active is True
     assert updated.path != original_path
     assert updated.warp_source is not None
+    assert updated.processing_history[-1]["transients"] == "smooth"
     assert updated.duration_ticks == duration_ticks
     processed, out_sr = read_audio(output)
     assert out_sr == sr
@@ -243,6 +245,8 @@ def test_warp_marker_validation_rejects_crossing_and_unpinned_bounds(tmp_path):
             WarpMarker(source_seconds=0.6, target_seconds=0.9),
             WarpMarker(source_seconds=1.0, target_seconds=1.0),
         ], tmp_path / "uploads")
+    with pytest.raises(ValueError, match="warp mode"):
+        set_clip_warp_mode(project, clip, "invented", tmp_path / "uploads")
 
 
 def test_audio_clip_processing_schema_roundtrips(tmp_path):
