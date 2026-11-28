@@ -64,6 +64,26 @@ def test_cli_media_list_place_and_delete(tmp_path):
     assert json.loads(deleted.stdout)["ok"] is True
 
 
+def test_mcp_and_cli_media_rename_alias_roundtrip(tmp_path, monkeypatch):
+    media = make_media(tmp_path / "uploads" / "clip_alias.wav")
+    monkeypatch.setattr(mcp_server, "DATA", tmp_path)
+    renamed = json.loads(mcp_server.rename_media(media.name, "Agent vocal take"))
+    assert renamed["name"] == "Agent vocal take"
+    assert renamed["file_name"] == media.name
+    assert json.loads(mcp_server.list_media_files())[0]["name"] == "Agent vocal take"
+
+    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
+    cmd = [sys.executable, "-m", "openace.cli"]
+    cli_renamed = subprocess.run(cmd + ["rename-media", media.name, "CLI take"], cwd="/home/ubuntu/repos/OpenACE", env=env, text=True, capture_output=True)
+    assert cli_renamed.returncode == 0, cli_renamed.stderr
+    assert json.loads(cli_renamed.stdout)["name"] == "CLI take"
+    listing = subprocess.run(cmd + ["list-media"], cwd="/home/ubuntu/repos/OpenACE", env=env, text=True, capture_output=True)
+    assert json.loads(listing.stdout)[0]["name"] == "CLI take"
+    cleared = subprocess.run(cmd + ["rename-media", media.name], cwd="/home/ubuntu/repos/OpenACE", env=env, text=True, capture_output=True)
+    assert cleared.returncode == 0, cleared.stderr
+    assert json.loads(cleared.stdout)["name"] == media.name
+
+
 def test_mcp_ripple_delete_range_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_server, "DATA", tmp_path)
     store = ProjectStore(tmp_path / "projects")

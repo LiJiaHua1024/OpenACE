@@ -11,7 +11,7 @@ from openace.core import editing
 from openace.core.models import Note, RenderMode, Track, new_id
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
-from openace.core.media_library import delete_media_file, list_media, place_media_clip
+from openace.core.media_library import delete_media_file, list_media, place_media_clip, rename_media as rename_media_entry
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -143,6 +143,13 @@ def place_media(project_id: str, media_name: str, start_ticks: int = 0, track_id
     track, clip = place_media_clip(store, project, DATA / "uploads", media_name, start_ticks, track_id)
     notify_web(project)
     return dumps({"track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")})
+
+
+def rename_media(media_name: str, display_name: str = "") -> str:
+    """Set or clear a stable media-bin display alias without renaming the source audio file."""
+    entry = rename_media_entry(DATA / "uploads", media_name, display_name)
+    notify_media(entry, "updated")
+    return dumps(entry)
 
 
 def delete_media(media_name: str) -> str:
@@ -515,6 +522,7 @@ def build_mcp_server():
     mcp.tool()(delete_project)
     mcp.tool()(list_media_files)
     mcp.tool()(place_media)
+    mcp.tool()(rename_media)
     mcp.tool()(delete_media)
     mcp.tool()(add_track)
     mcp.tool()(update_track)

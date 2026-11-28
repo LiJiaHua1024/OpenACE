@@ -660,6 +660,7 @@ class VoiceTrimRequest(BaseModel):
 class MediaOrganizationRequest(BaseModel):
     tags: Optional[List[str]] = None
     folders: Optional[List[str]] = None
+    display_name: Optional[str] = None
 
 
 @app.get("/api/voices")
@@ -811,6 +812,9 @@ def media_entry(path: Path) -> Dict[str, Any]:
     organization = load_media_metadata().get(path.name) or {}
     entry["tags"] = list(organization.get("tags") or [])
     entry["folders"] = list(organization.get("folders") or [])
+    if organization.get("display_name"):
+        entry["name"] = str(organization["display_name"])
+        entry["display_name"] = entry["name"]
     return entry
 
 
@@ -854,7 +858,15 @@ def update_media_organization(media_name: str, request: MediaOrganizationRequest
         current["tags"] = tags
     if folders is not None:
         current["folders"] = folders
-    if current.get("tags") or current.get("folders"):
+    if request.display_name is not None:
+        display = request.display_name.strip()
+        if len(display) > 120:
+            raise HTTPException(422, "media display name must be 120 characters or fewer")
+        if display:
+            current["display_name"] = display
+        else:
+            current.pop("display_name", None)
+    if current.get("tags") or current.get("folders") or current.get("display_name"):
         metadata[path.name] = current
     else:
         metadata.pop(path.name, None)

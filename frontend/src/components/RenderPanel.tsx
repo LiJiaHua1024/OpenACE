@@ -243,6 +243,16 @@ export default function RenderPanel(props: Props) {
     return matchesFolder && (!query || item.name.toLowerCase().includes(query) || item.file_name.toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query)) || (item.folders || []).some(folder => folder.toLowerCase().includes(query)))
   })
 
+  async function renameMedia(item: MediaFile) {
+    const name = window.prompt('Media display name (blank restores file name)', item.name)
+    if (name === null) return
+    setError('')
+    try {
+      const updated = await api.updateMediaOrganization(item.file_name, { display_name: name.trim() })
+      setMediaFiles(current => current.map(candidate => candidate.file_name === item.file_name ? updated : candidate))
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
   async function editMediaOrganization(item: MediaFile) {
     const tags = window.prompt('Comma-separated media tags', (item.tags || []).join(', '))
     if (tags === null) return
@@ -697,7 +707,7 @@ export default function RenderPanel(props: Props) {
                 {(!!item.tags?.length || !!item.folders?.length) && <div className="media-labels">{(item.folders || []).map(folder => <span key={`f${folder}`} className="media-folder">▸{folder}</span>)}{(item.tags || []).map(tag => <span key={`t${tag}`} className="media-tag">#{tag}</span>)}</div>}
                 {url && <audio controls preload="none" src={url} />}
                 <div className="media-actions">
-                  <button onClick={() => void editMediaOrganization(item)}>Tags</button>
+                  <button onClick={() => void renameMedia(item)}>Rename</button><button onClick={() => void editMediaOrganization(item)}>Tags</button>
                   <button disabled={!item.valid} onClick={() => void placeMedia(item)}>Add at playhead</button>
                   <button className="danger" onClick={() => void deleteMedia(item)}>Delete</button>
                 </div>

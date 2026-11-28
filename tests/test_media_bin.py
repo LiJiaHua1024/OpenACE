@@ -100,15 +100,22 @@ def test_media_organization_persists_validates_and_cleans_up(tmp_path, monkeypat
     assert row["tags"] == ["lead", "hook"]
     assert row["folders"] == ["demos", "2026"]
 
+    renamed = client.patch(f"/api/media/{media_name}/organization", json={"display_name": "Lead take 03"})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "Lead take 03"
+    assert renamed.json()["file_name"] == media_name
+    assert client.patch(f"/api/media/{media_name}/organization", json={"display_name": "x" * 121}).status_code == 422
+
     partial = client.patch(f"/api/media/{media_name}/organization", json={"tags": ["alt"]})
     assert partial.status_code == 200
     assert partial.json()["tags"] == ["alt"]
     assert partial.json()["folders"] == ["demos", "2026"]
     assert client.patch(f"/api/media/{media_name}/organization", json={"tags": ["x" * 41]}).status_code == 422
 
-    cleared = client.patch(f"/api/media/{media_name}/organization", json={"tags": [], "folders": []})
+    cleared = client.patch(f"/api/media/{media_name}/organization", json={"tags": [], "folders": [], "display_name": ""})
     assert cleared.status_code == 200
     assert cleared.json()["tags"] == [] and cleared.json()["folders"] == []
+    assert cleared.json()["name"] == "take.wav"
     assert media_name not in app_module.load_media_metadata()
 
     assert client.delete(f"/api/media/{media_name}").status_code == 200

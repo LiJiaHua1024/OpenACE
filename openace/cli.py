@@ -12,7 +12,7 @@ from openace.core import editing
 from openace.core.models import Note, RenderMode, Track, new_id
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
-from openace.core.media_library import delete_media_file, list_media, place_media_clip
+from openace.core.media_library import delete_media_file, list_media, place_media_clip, rename_media
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -470,6 +470,12 @@ def cmd_place_media_clip(args) -> None:
     emit({"track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")})
 
 
+def cmd_rename_media(args) -> None:
+    entry = rename_media(DATA / "uploads", args.media_name, args.display_name or "")
+    notify_media(entry, "updated")
+    emit(entry)
+
+
 def cmd_delete_media(args) -> None:
     store, _ = services()
     entry = delete_media_file(store, DATA / "uploads", args.media_name)
@@ -724,6 +730,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--start-ticks", type=int, default=0)
     p.add_argument("--track-id")
     p.set_defaults(func=cmd_place_media_clip)
+
+    p = sub.add_parser("rename-media")
+    p.add_argument("media_name")
+    p.add_argument("display_name", nargs="?", default="")
+    p.set_defaults(func=cmd_rename_media)
 
     p = sub.add_parser("delete-media")
     p.add_argument("media_name")

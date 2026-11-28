@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+import json
+from typing import Any, Optional
 
 import soundfile as sf
 
@@ -16,6 +17,48 @@ def resolve_media(root: Path, media_name: str) -> Path:
     if path.parent != root.resolve() or not path.exists() or not path.is_file():
         raise KeyError("media file not found")
     return path
+
+
+def media_metadata_path(root: Path) -> Path:
+    return root / "media_metadata.json"
+
+
+def load_media_metadata(root: Path) -> dict[str, Any]:
+    path = media_metadata_path(root)
+    if not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_media_metadata(root: Path, metadata: dict[str, Any]) -> None:
+    path = media_metadata_path(root)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def rename_media(root: Path, media_name: str, display_name: str) -> dict[str, Any]:
+    """Set or clear a stable media-bin display alias without renaming the source file."""
+    path = resolve_media(root, media_name)
+    display = str(display_name).strip()
+    if len(display) > 120:
+        raise ValueError("media display name must be 120 characters or fewer")
+    metadata = load_media_metadata(root)
+    current = dict(metadata.get(path.name) or {})
+    if display:
+        current["display_name"] = display
+    else:
+        current.pop("display_name", None)
+    if current:
+        metadata[path.name] = current
+    else:
+        metadata.pop(path.name, None)
+    save_media_metadata(root, metadata)
+    return media_entry(path)
 
 
 def media_entry(path: Path) -> dict[str, Any]:
@@ -34,6 +77,12 @@ def media_entry(path: Path) -> dict[str, Any]:
         entry.update(valid=bool(info.frames and info.samplerate > 0), duration_seconds=info.frames / info.samplerate if info.samplerate else 0.0, sample_rate=info.samplerate, channels=info.channels)
     except Exception as exc:
         entry["error"] = str(exc)
+    organization = load_media_metadata(path.parent).get(path.name) or {}
+    entry["tags"] = list(organization.get("tags") or [])
+    entry["folders"] = list(organization.get("folders") or [])
+    if organization.get("display_name"):
+        entry["name"] = str(organization["display_name"])
+        entry["display_name"] = entry["name"]
     return entry
 
 
@@ -82,4 +131,7 @@ def delete_media_file(store: ProjectStore, root: Path, media_name: str) -> dict[
         raise ValueError(f"media file is used by arrangement clips in {len(users)} project(s); remove those clips before deleting it")
     entry = media_entry(path)
     path.unlink()
+    metadata = load_media_metadata(root)
+    if metadata.pop(path.name, None) is not None:
+        save_media_metadata(root, metadata)
     return entry

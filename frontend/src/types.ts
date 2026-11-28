@@ -154,6 +154,7 @@ export interface MediaFile {
   error?: string
   tags?: string[]
   folders?: string[]
+  display_name?: string
 }
 
 export interface RenderJob {
