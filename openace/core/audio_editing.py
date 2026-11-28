@@ -219,7 +219,7 @@ def _render_piecewise_warp(segment: np.ndarray, sample_rate: int, markers: list[
     return np.asarray(_fit_length(output, max(1, int(round(markers[-1].target_seconds * sample_rate)))), dtype=np.float32)
 
 
-def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[WarpMarker], uploads_dir: Path) -> tuple[AudioClip, Path]:
+def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[WarpMarker], uploads_dir: Path, previous_markers: Optional[list[WarpMarker]] = None) -> tuple[AudioClip, Path]:
     """Render a non-destructive piecewise warp proxy from editable markers.
 
     Marker source positions are relative to the unwarped input span; target positions
@@ -231,6 +231,21 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
     if clip.warp_mode not in {"crisp", "mixed", "smooth"}:
         raise ValueError("warp mode must be crisp, mixed, or smooth")
     segment, sample_rate, source_offset, input_seconds, snapshot = _unwarped_input(project, clip)
+    preserved_output_crop = None
+    if clip.warp_active and clip.warp_source is not None:
+        try:
+            previous_active = _active_warp_chain(_validate_warp_markers(previous_markers or clip.warp_markers, input_seconds), input_seconds)
+            previous_output_end = float(previous_active[-1].target_seconds)
+        except ValueError:
+            previous_output_end = project.tick_duration_seconds(clip.start_ticks, _clip_duration(project, clip))
+        crop_start_seconds = project.seconds_between_ticks(clip.start_ticks - int(clip.offset_ticks or 0), clip.start_ticks)
+        crop_duration_seconds = project.tick_duration_seconds(clip.start_ticks, _clip_duration(project, clip))
+        crop_end_seconds = crop_start_seconds + crop_duration_seconds
+        preserved_output_crop = {
+            "start": crop_start_seconds,
+            "end": crop_end_seconds,
+            "follows_end": abs(crop_end_seconds - previous_output_end) <= 0.002,
+        }
     slide = float(clip.warp_slide_seconds or 0.0)
     if abs(slide) > 1e-9:
         ordered_input = sorted(markers, key=lambda item: item.source_seconds)
@@ -267,8 +282,16 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
     })
     clip.processing_history = history
     clip.path = str(output)
-    clip.offset_ticks = 0
-    clip.duration_ticks = project.seconds_to_ticks_from(clip.start_ticks, output_seconds)
+    if preserved_output_crop is not None:
+        crop_start = max(0.0, min(float(preserved_output_crop["start"]), max(0.0, output_seconds - 0.02)))
+        desired_end = output_seconds if preserved_output_crop["follows_end"] else min(float(preserved_output_crop["end"]), output_seconds)
+        crop_end = max(crop_start + 0.02, desired_end)
+        # Start/offset already encode the independent output crop start; only the end
+        # needs reconciliation with the newly rendered warp graph boundary.
+        clip.duration_ticks = project.seconds_to_ticks_from(clip.start_ticks, crop_end - crop_start)
+    else:
+        clip.offset_ticks = 0
+        clip.duration_ticks = project.seconds_to_ticks_from(clip.start_ticks, output_seconds)
     clip.warp_markers = ordered
     clip.warp_active = True
 
@@ -440,12 +463,23 @@ def set_clip_warp_enabled(project: Project, clip: AudioClip, enabled: bool, uplo
     if enabled:
         if not clip.warp_markers:
             clip.warp_markers = default_warp_markers(visible_seconds)
+        if clip.warp_source is None:
+            # Even an identity warp needs the pre-warp reference pinned immediately:
+            # trim flags operate on the independent output crop while warp is on and
+            # must not be mistaken for a change to the unwarped input domain.
+            clip.warp_source = _warp_snapshot(project, clip)
         if clip.warp_source is not None:
             snapshot = clip.warp_source
             if int(snapshot.get("offset_ticks") or 0) != int(clip.offset_ticks or 0) or int(snapshot.get("duration_ticks") or 0) != _clip_duration(project, clip):
                 raise ValueError("the visible clip trim changed while warp was off; reset warp markers before re-enabling")
         identity = all(abs(item.source_seconds - item.target_seconds) < 0.0005 for item in clip.warp_markers)
-        if identity and clip.warp_source is None:
+        snapshot = clip.warp_source or {}
+        reference_unchanged = (
+            str(clip.path) == str(snapshot.get("path"))
+            and int(snapshot.get("offset_ticks") or 0) == int(clip.offset_ticks or 0)
+            and int(snapshot.get("duration_ticks") or 0) == _clip_duration(project, clip)
+        )
+        if identity and reference_unchanged:
             clip.warp_active = True
             return clip, None
         return update_clip_warp_markers(project, clip, clip.warp_markers, uploads_dir)
@@ -480,11 +514,12 @@ def set_clip_warp_mode(project: Project, clip: AudioClip, mode: str, uploads_dir
 
 
 def reset_clip_warp_markers(project: Project, clip: AudioClip, uploads_dir: Path) -> tuple[AudioClip, Optional[Path]]:
+    previous_markers = [item.model_copy(deep=True) for item in clip.warp_markers]
     markers = default_warp_markers(_warp_input_seconds(project, clip))
     clip.warp_markers = markers
     clip.warp_slide_seconds = 0.0
     if clip.warp_active:
-        return update_clip_warp_markers(project, clip, markers, uploads_dir)
+        return update_clip_warp_markers(project, clip, markers, uploads_dir, previous_markers=previous_markers)
     # While warp is off the visible original clip may have been trimmed/moved.
     # Resetting is the explicit recovery action: forget the stale pre-warp snapshot
     # so the next enable cleanly rebases onto the current unwarped reference.

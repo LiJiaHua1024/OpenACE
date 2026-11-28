@@ -239,6 +239,66 @@ def test_boundary_changing_warp_end_marker_updates_clip_duration_and_reset_resto
     assert reset.warp_markers[-1].target_seconds == pytest.approx(2.0)
 
 
+def test_identity_warp_snapshot_allows_trim_before_first_render(tmp_path):
+    sr = 24000
+    samples = np.ones((sr * 9, 2), dtype=np.float32) * 0.08
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=7680)
+    enabled, output = set_clip_warp_enabled(project, clip, True, tmp_path / "uploads")
+    assert output is None  # identity warp still avoids a redundant render
+    assert enabled.warp_source is not None
+    # Trim the independent output crop before any proxy exists.
+    enabled.start_ticks += 240
+    enabled.offset_ticks += 240
+    enabled.duration_ticks = 7200
+    markers = [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=2.0, target_seconds=2.0),
+        WarpMarker(source_seconds=8.0, target_seconds=8.0),
+    ]
+    updated, rendered = update_clip_warp_markers(project, enabled, markers, tmp_path / "uploads")
+    assert rendered is not None
+    assert updated.start_ticks == 1200
+    assert updated.offset_ticks == 240
+    assert updated.duration_ticks == 7200
+    assert updated.warp_source["duration_ticks"] == 7680
+
+
+def test_warp_output_trim_survives_marker_rerender(tmp_path):
+    sr = 24000
+    samples = np.ones((sr * 5, 2), dtype=np.float32) * 0.08
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=3840)
+    markers = [WarpMarker(source_seconds=0.0, target_seconds=0.0), WarpMarker(source_seconds=4.0, target_seconds=4.0)]
+    warped, _ = update_clip_warp_markers(project, clip, markers, tmp_path / "uploads")
+    # Crop the rendered output graph independently: start at graph 1s, end at graph 2s.
+    warped.start_ticks += 960
+    warped.offset_ticks += 960
+    warped.duration_ticks = 960
+    next_markers = [item.model_copy(deep=True) for item in warped.warp_markers]
+    next_markers.insert(1, WarpMarker(source_seconds=2.0, target_seconds=2.4))
+    updated, output = update_clip_warp_markers(project, warped, next_markers, tmp_path / "uploads")
+    assert output is not None
+    assert updated.start_ticks == 1920
+    assert updated.offset_ticks == 960
+    assert updated.duration_ticks == 960
+
+
+def test_following_output_trim_extends_with_boundary_warp(tmp_path):
+    sr = 24000
+    samples = np.ones((sr * 6, 2), dtype=np.float32) * 0.08
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=3840)
+    markers = [WarpMarker(source_seconds=0.0, target_seconds=0.0), WarpMarker(source_seconds=4.0, target_seconds=4.0)]
+    warped, _ = update_clip_warp_markers(project, clip, markers, tmp_path / "uploads")
+    # Start-cropped at 1s but still following the graph end at 4s.
+    warped.start_ticks += 960
+    warped.offset_ticks += 960
+    warped.duration_ticks = 2880
+    extended = [item.model_copy(update={"target_seconds": 5.0}) if item.source_seconds == 4.0 else item for item in warped.warp_markers]
+    updated, _ = update_clip_warp_markers(project, warped, extended, tmp_path / "uploads")
+    assert updated.start_ticks == 1920
+    assert updated.offset_ticks == 960
+    assert updated.duration_ticks == 3840  # new 5s graph end minus the 1s independent start crop
+
+
 def test_single_marker_slide_translates_audio_without_stretching_or_boundary_change(tmp_path):
     sr = 24000
     duration_ticks = 1920  # 2s at 120 BPM
