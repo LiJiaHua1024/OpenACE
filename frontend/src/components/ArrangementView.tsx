@@ -1040,6 +1040,12 @@ export default function ArrangementView(props: Props) {
     }
   }
 
+  function elementPositionRatio(element: HTMLElement, clientX: number): number {
+    const rect = element.getBoundingClientRect()
+    const left = rect.left + element.clientLeft
+    return Math.max(0, Math.min(1, (clientX - left) / Math.max(1, element.clientWidth)))
+  }
+
   function clipEditorBounds(clip: AudioClip, totalSeconds: number): { start: number; span: number; zoom: number } {
     const stored = clipEditorViews[clip.id] || { start: 0, zoom: 1 }
     const zoom = Math.max(1, Math.min(64, stored.zoom || 1))
@@ -1065,15 +1071,14 @@ export default function ArrangementView(props: Props) {
 
   function clipEditorWheel(event: React.WheelEvent, clip: AudioClip, totalSeconds: number) {
     if (!event.ctrlKey && !event.metaKey) return
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)))
+    const ratio = elementPositionRatio(event.currentTarget as HTMLElement, event.clientX)
     zoomClipEditorAt(clip, totalSeconds, ratio, Math.exp(-event.deltaY * 0.002))
   }
 
   function beginClipEditorRulerDrag(event: React.PointerEvent, clip: AudioClip, totalSeconds: number) {
     if (event.button !== 0) return
     event.preventDefault()
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    const element = event.currentTarget as HTMLElement
     const initial = clipEditorBounds(clip, totalSeconds)
     const initialX = event.clientX
     const initialY = event.clientY
@@ -1085,7 +1090,7 @@ export default function ArrangementView(props: Props) {
         const zoom = Math.max(1, Math.min(64, initial.zoom * Math.exp(-dy * 0.012)))
         updateClipEditorView(clip, totalSeconds, center - totalSeconds / zoom / 2, zoom)
       } else {
-        updateClipEditorView(clip, totalSeconds, initial.start - (dx / Math.max(1, rect.width)) * initial.span, initial.zoom)
+        updateClipEditorView(clip, totalSeconds, initial.start - (dx / Math.max(1, element.clientWidth)) * initial.span, initial.zoom)
       }
     }
     const up = () => {
@@ -1100,10 +1105,10 @@ export default function ArrangementView(props: Props) {
     if (event.button !== 1) return
     event.preventDefault()
     event.stopPropagation()
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    const element = event.currentTarget as HTMLElement
     const initial = clipEditorBounds(clip, totalSeconds)
     const initialX = event.clientX
-    const move = (native: PointerEvent) => updateClipEditorView(clip, totalSeconds, initial.start - ((native.clientX - initialX) / Math.max(1, rect.width)) * initial.span, initial.zoom)
+    const move = (native: PointerEvent) => updateClipEditorView(clip, totalSeconds, initial.start - ((native.clientX - initialX) / Math.max(1, element.clientWidth)) * initial.span, initial.zoom)
     const up = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
@@ -1132,7 +1137,7 @@ export default function ArrangementView(props: Props) {
     event.preventDefault()
     event.stopPropagation()
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)))
+    const ratio = elementPositionRatio(event.currentTarget as HTMLElement, event.clientX)
     const editorBounds = clipEditorBounds(clip, visibleSeconds)
     const targetAt = editorBounds.start + ratio * editorBounds.span
     const inputSeconds = warpInputSeconds(clip, visibleSeconds)
@@ -1176,7 +1181,7 @@ export default function ArrangementView(props: Props) {
       if (!dragging && Math.abs(clientX - initialClientX) < 3) return
       dragging = true
       const editorBounds = clipEditorBounds(clip, visibleSeconds)
-      const deltaSeconds = ((clientX - initialClientX) / Math.max(1, rect.width)) * editorBounds.span
+      const deltaSeconds = ((clientX - initialClientX) / Math.max(1, waveform?.clientWidth || rect.width)) * editorBounds.span
       const lower = markers[index - 1].target_seconds + 0.021
       const isEndMarker = index === markers.length - 1
       const upper = isEndMarker ? Math.max(visibleSeconds * 2, markers[markers.length - 1].source_seconds * 4, 20) : markers[index + 1].target_seconds - 0.021
@@ -1205,6 +1210,64 @@ export default function ArrangementView(props: Props) {
     event.preventDefault()
     event.stopPropagation()
     void applyWarp(targetItem, { markers: markers.filter(item => item.id !== marker.id) }, 'warp_render')
+  }
+
+  function beginClipEditorTrimDrag(event: React.PointerEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, edge: 'start' | 'end', editorTotalSeconds: number) {
+    if (event.button !== 0 || clip.warp_active) return
+    event.preventDefault()
+    event.stopPropagation()
+    const ruler = (event.currentTarget as HTMLElement).closest('.audio-clip-ruler') as HTMLElement | null
+    const waveform = waveforms[clip.path]
+    if (!ruler || !waveform) return
+    const rect = ruler.getBoundingClientRect()
+    const bounds = clipEditorBounds(clip, editorTotalSeconds)
+    const originalStart = clip.start_ticks
+    const originalDuration = clip.duration_ticks || 0
+    const originalOffset = clip.offset_ticks || 0
+    const sourceOriginTicks = originalStart - originalOffset
+    const originalOffsetSeconds = Math.max(0, secondsBetweenTicks(props.project, sourceOriginTicks, originalStart))
+    const originalVisibleSeconds = Math.max(0.001, tickDurationSeconds(props.project, originalStart, originalDuration))
+    const originalEndSeconds = originalOffsetSeconds + originalVisibleSeconds
+    const initialEdgeSeconds = edge === 'start' ? originalOffsetSeconds : originalEndSeconds
+    const initialClientX = event.clientX
+    props.beginTransaction()
+    const applyAt = (clientX: number) => {
+      const deltaSeconds = ((clientX - initialClientX) / Math.max(1, ruler.clientWidth)) * bounds.span
+      const editorTime = initialEdgeSeconds + deltaSeconds
+      props.updateProject(project => {
+        const track = project.tracks.find(item => item.id === targetItem.trackId)
+        const targetClip = track?.clips.find(item => item.id === targetItem.clipId)
+        if (!targetClip) return
+        const minimumTicks = Math.max(1, Math.round(secondsToTicksFrom(project, originalStart, 0.02)))
+        if (edge === 'start') {
+          const boundedTime = Math.max(0, Math.min(originalEndSeconds - 0.02, editorTime))
+          const newOffset = Math.max(0, Math.round(secondsToTicksFrom(project, sourceOriginTicks, boundedTime)))
+          const delta = Math.max(-originalOffset, Math.min(originalDuration - minimumTicks, newOffset - originalOffset))
+          targetClip.start_ticks = originalStart + delta
+          targetClip.offset_ticks = originalOffset + delta
+          targetClip.duration_ticks = originalDuration - delta
+        } else {
+          const boundedTime = Math.max(originalOffsetSeconds + 0.02, Math.min(waveform.durationSeconds, editorTime))
+          const visibleTarget = boundedTime - originalOffsetSeconds
+          const maximumTicks = Math.max(minimumTicks, Math.round(secondsToTicksFrom(project, originalStart, Math.max(0.02, waveform.durationSeconds - originalOffsetSeconds))))
+          targetClip.duration_ticks = Math.max(minimumTicks, Math.min(maximumTicks, Math.round(secondsToTicksFrom(project, originalStart, visibleTarget))))
+        }
+      }, true, true)
+    }
+    let dragging = false
+    const move = (native: PointerEvent) => {
+      if (!dragging && Math.abs(native.clientX - initialClientX) < 3) return
+      dragging = true
+      applyAt(native.clientX)
+    }
+    const up = (native: PointerEvent) => {
+      if (dragging) applyAt(native.clientX)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      props.endTransaction()
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up, { once: true })
   }
 
   async function extractStemFromClip(targetItem: { trackId: string; clipId: string }, clip: AudioClip) {
@@ -1429,42 +1492,59 @@ export default function ArrangementView(props: Props) {
         if (!track || !clip) return null
         const target = { trackId: track.id, clipId: clip.id }
         const busy = Boolean(clipProcessing)
-        const peaks = editorVisiblePeaks(clip)
         const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0)
-        const editorBounds = clipEditorBounds(clip, visibleSeconds)
-        const peakStart = Math.max(0, Math.floor((editorBounds.start / Math.max(0.001, visibleSeconds)) * peaks.length))
-        const peakEnd = Math.min(peaks.length, Math.ceil(((editorBounds.start + editorBounds.span) / Math.max(0.001, visibleSeconds)) * peaks.length))
-        const viewPeaks = peaks.slice(peakStart, Math.max(peakStart + 1, peakEnd))
-        const xForOutputTime = (time: number) => ((time - editorBounds.start) / Math.max(0.001, editorBounds.span)) * 100
+        const sourceOffsetSeconds = Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - (clip.offset_ticks || 0), clip.start_ticks))
+        const sourceEndSeconds = sourceOffsetSeconds + visibleSeconds
+        const waveform = waveforms[clip.path]
+        const editorTotalSeconds = Math.max(0.001, waveform?.durationSeconds || sourceEndSeconds)
+        const editorBounds = clipEditorBounds(clip, editorTotalSeconds)
+        const viewPeaks: number[] = []
+        if (waveform) {
+          const first = Math.max(0, Math.floor((editorBounds.start / editorTotalSeconds) * waveform.peaks.length))
+          const last = Math.min(waveform.peaks.length, Math.max(first + 1, Math.ceil(((editorBounds.start + editorBounds.span) / editorTotalSeconds) * waveform.peaks.length)))
+          const count = 180
+          for (let index = 0; index < count; index++) {
+            const start = first + Math.floor((index / count) * (last - first))
+            const end = Math.max(start + 1, first + Math.floor(((index + 1) / count) * (last - first)))
+            let peak = 0
+            for (let bin = start; bin < Math.min(last, end); bin++) peak = Math.max(peak, waveform.peaks[bin] || 0)
+            viewPeaks.push(peak)
+          }
+        }
+        const xForEditorTime = (time: number) => ((time - editorBounds.start) / Math.max(0.001, editorBounds.span)) * 100
+        const trimStartX = xForEditorTime(sourceOffsetSeconds)
+        const trimEndX = xForEditorTime(sourceEndSeconds)
         return (
           <div ref={clipEditorRef} className="audio-clip-editor" onClick={event => event.stopPropagation()}>
             <div className="audio-clip-editor-header">
               <div><strong>{clip.label || 'Audio clip'}</strong><span>{track.name} · {visibleSeconds.toFixed(3)}s · offset {(clip.offset_ticks || 0)} ticks</span></div>
               <div className="audio-clip-editor-meta">{clip.analyzed_bpm ? `${clip.analyzed_bpm.toFixed(3)} BPM` : 'no BPM'}<button onClick={() => setClipEditorTarget(null)}>Close</button></div>
             </div>
-            <div className="audio-clip-ruler" title="Drag horizontally to pan, vertically to zoom, or Ctrl/⌘+wheel to zoom" onPointerDown={event => beginClipEditorRulerDrag(event, clip, visibleSeconds)} onWheel={event => clipEditorWheel(event, clip, visibleSeconds)}><span>{editorBounds.start.toFixed(2)}s</span><span>{(editorBounds.start + editorBounds.span).toFixed(2)}s · {editorBounds.zoom.toFixed(1)}×</span></div>
-            <div className="audio-clip-waveform" title="Exact visible clip segment; double-click to add a warp marker; middle-drag to pan" onDoubleClick={event => addWarpMarkerAt(event, target, clip, visibleSeconds)} onPointerDown={event => beginClipEditorMiddlePan(event, clip, visibleSeconds)} onWheel={event => clipEditorWheel(event, clip, visibleSeconds)}>
+            <div className="audio-clip-ruler" title="Drag horizontally to pan, vertically to zoom, or Ctrl/⌘+wheel to zoom" onPointerDown={event => beginClipEditorRulerDrag(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}><span>{editorBounds.start.toFixed(2)}s</span><span>{(editorBounds.start + editorBounds.span).toFixed(2)}s · {editorBounds.zoom.toFixed(1)}×</span>{!clip.warp_active && trimStartX >= -1 && trimStartX <= 101 ? <i className="clip-trim-flag clip-trim-start" title="Drag to trim or re-extend clip start" style={{ left: `${Math.max(0, Math.min(100, trimStartX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'start', editorTotalSeconds)} /> : null}{!clip.warp_active && trimEndX >= -1 && trimEndX <= 101 ? <i className="clip-trim-flag clip-trim-end" title="Drag to trim or re-extend clip end" style={{ left: `${Math.max(0, Math.min(100, trimEndX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'end', editorTotalSeconds)} /> : null}</div>
+            <div className="audio-clip-waveform" title="Full source waveform with the audible trim range; double-click to add a warp marker; middle-drag to pan" onDoubleClick={event => addWarpMarkerAt(event, target, clip, visibleSeconds)} onPointerDown={event => beginClipEditorMiddlePan(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
+              {!clip.warp_active && trimStartX > 0 ? <div className="clip-editor-outside-trim clip-editor-outside-left" style={{ width: `${Math.min(100, trimStartX)}%` }} /> : null}
+              {!clip.warp_active && trimEndX < 100 ? <div className="clip-editor-outside-trim clip-editor-outside-right" style={{ left: `${Math.max(0, trimEndX)}%` }} /> : null}
               {viewPeaks.length ? viewPeaks.map((peak, index) => <i key={index} style={{ height: `${Math.max(4, Math.min(100, peak * 100))}%` }} />) : <span>Loading waveform…</span>}
               {(clip.beat_times || []).map((time, index) => {
                 const sourceOffset = Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - (clip.offset_ticks || 0), clip.start_ticks))
-                const x = xForOutputTime(time - sourceOffset)
+                const x = xForEditorTime(time)
                 return x >= 0 && x <= 100 ? <u key={`b${index}`} style={{ left: `${x}%` }} /> : null
               })}
               {(clip.downbeat_times || []).map((time, index) => {
                 const sourceOffset = Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - (clip.offset_ticks || 0), clip.start_ticks))
-                const x = xForOutputTime(time - sourceOffset)
+                const x = xForEditorTime(time)
                 return x >= 0 && x <= 100 ? <s key={`d${index}`} style={{ left: `${x}%` }} /> : null
               })}
               {clip.warp_active && warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds).map(marker => {
                 const preview = warpDragPreview?.clipId === clip.id && warpDragPreview.markerId === marker.id ? warpDragPreview.targetSeconds : marker.target_seconds
-                const rawX = xForOutputTime(preview)
+                const rawX = xForEditorTime(preview)
                 const x = Math.max(0, Math.min(100, rawX))
                 const index = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds).findIndex(item => item.id === marker.id)
                 const isEnd = index === warpMarkersFor(clip, visibleSeconds).length - 1
                 return rawX >= -1 && rawX <= 101 ? <span key={marker.id} className={`warp-marker${isEnd ? ' warp-marker-end' : ''}`} title={`Warp marker source ${marker.source_seconds.toFixed(3)}s → target ${preview.toFixed(3)}s; drag interior or end markers, double-click interior markers to delete`} style={{ left: `${x}%` }} onPointerDown={event => beginWarpMarkerDrag(event, target, clip, marker, visibleSeconds)} onDoubleClick={event => deleteWarpMarker(event, target, clip, marker, visibleSeconds)} /> : null
               })}
-              <em style={{ width: `${Math.min(50, ((clip.fade_in_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * 100)}%` }} />
-              <b style={{ width: `${Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * 100)}%` }} />
+              <em style={{ left: `${trimStartX}%`, width: `${Math.min(50, ((clip.fade_in_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
+              <b style={{ left: `${trimEndX - Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%`, width: `${Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
             </div>
             <div className="audio-clip-editor-controls">
               <label>Gain<input key={`panel-gain-${clip.id}:${clip.gain_db || 0}`} type="number" min="-24" max="12" step="0.5" defaultValue={clip.gain_db || 0} onChange={event => { const raw = event.target.value; if (raw !== '' && raw !== '-') updateClipGain(target, Number(raw)) }} />dB</label>

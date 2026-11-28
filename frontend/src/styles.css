@@ -930,3 +930,42 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   touch-action: none;
 }
 .audio-clip-ruler:active { cursor: grabbing; }
+.audio-clip-ruler { position: relative; }
+.clip-trim-flag {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 12px;
+  margin-left: -6px;
+  cursor: ew-resize;
+  z-index: 5;
+  pointer-events: auto;
+}
+.clip-trim-flag::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 2px;
+  background: #ffd166;
+}
+.clip-trim-flag::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  left: 2px;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 6px solid #ffd166;
+}
+.clip-editor-outside-trim {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: #02040acc;
+  z-index: 2;
+  pointer-events: none;
+}
+.clip-editor-outside-right { right: 0; left: auto; }
