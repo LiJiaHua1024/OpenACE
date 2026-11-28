@@ -137,9 +137,11 @@ class TimedLyric(BaseModel):
 
 class WarpMarker(BaseModel):
     id: str = Field(default_factory=lambda: new_id("warp"))
-    # Seconds relative to the unwarped visible clip segment and to the clip's fixed timeline span.
-    source_seconds: float = Field(ge=0.0)
-    target_seconds: float = Field(ge=0.0)
+    # Seconds relative to the unwarped input crop and rendered output clip start.
+    # Values outside the active crop/range may be negative after Set-as-clip-start;
+    # they are preserved for editing continuity but ignored by playback rendering.
+    source_seconds: float
+    target_seconds: float
 
 
 class AudioClip(BaseModel):

@@ -5,7 +5,7 @@ import pytest
 import soundfile as sf
 
 from openace.core.audio import read_audio, write_wav
-from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, visible_clip_audio
+from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_start_at_warp_position, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, visible_clip_audio
 from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, WarpMarker
 
 
@@ -237,6 +237,43 @@ def test_boundary_changing_warp_end_marker_updates_clip_duration_and_reset_resto
     assert reset.duration_ticks == duration_ticks
     assert reset.warp_markers[-1].source_seconds == pytest.approx(2.0)
     assert reset.warp_markers[-1].target_seconds == pytest.approx(2.0)
+
+
+def test_set_as_clip_start_rebases_crop_and_preserves_out_of_range_markers(tmp_path):
+    sr = 24000
+    duration_ticks = 3840  # 4s at 120 BPM / 480 PPQ
+    samples = np.zeros((sr * 4, 2), dtype=np.float32)
+    for at in (0.5, 1.5, 3.0):
+        center = int(at * sr)
+        samples[center:center + 48] = 0.7 * np.sin(2 * np.pi * 900 * np.arange(48) / sr)[:, None]
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=duration_ticks)
+    original_path = str(clip.path)
+    markers = [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=1.0, target_seconds=1.5),
+        WarpMarker(source_seconds=4.0, target_seconds=4.0),
+    ]
+    warped, _ = update_clip_warp_markers(project, clip, markers, tmp_path / "uploads")
+    updated, output = set_clip_start_at_warp_position(project, warped, 1.0, tmp_path / "uploads")
+    assert output is not None and output.exists()
+    assert updated.start_ticks == 960
+    assert updated.duration_ticks == 2880  # old 4s output end minus the 1s cut target
+    assert len(read_audio(output)[0]) == sr * 3
+    assert updated.warp_source is not None
+    assert updated.warp_source["offset_ticks"] == 640
+    assert updated.warp_source["duration_ticks"] == 3200
+    assert any(item.source_seconds < 0 and item.target_seconds < 0 for item in updated.warp_markers)
+    active = [item for item in sorted(updated.warp_markers, key=lambda marker: marker.source_seconds) if item.source_seconds >= -0.0005]
+    assert active[0].source_seconds == pytest.approx(0.0)
+    assert active[0].target_seconds == pytest.approx(0.0)
+    assert active[-1].source_seconds == pytest.approx(3.333333, abs=0.00001)
+    assert active[-1].target_seconds == pytest.approx(3.0, abs=0.00001)
+    assert any(item.get("operation") == "set_clip_start" for item in updated.processing_history if isinstance(item, dict))
+
+    disabled, _ = set_clip_warp_enabled(project, updated, False, tmp_path / "uploads")
+    assert disabled.path == original_path
+    assert disabled.offset_ticks == 640
+    assert disabled.duration_ticks == 3200
 
 
 def test_sync_to_project_aligns_analyzed_downbeats_inside_fixed_bounds(tmp_path):

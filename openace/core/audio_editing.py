@@ -111,19 +111,28 @@ def default_warp_markers(input_seconds: float, target_seconds: Optional[float] =
     ]
 
 
+def _active_warp_chain(markers: list[WarpMarker], input_seconds: float) -> list[WarpMarker]:
+    """Return the renderable marker chain inside the current unwarped crop."""
+    ordered = sorted(markers, key=lambda item: item.source_seconds)
+    tolerance = 0.0005
+    start_index = next((index for index, item in enumerate(ordered) if abs(item.source_seconds) <= tolerance and abs(item.target_seconds) <= tolerance), None)
+    end_index = next((index for index, item in enumerate(ordered) if abs(item.source_seconds - input_seconds) <= tolerance), None)
+    if start_index is None:
+        raise ValueError("the first warp marker must pin source 0s to target 0s")
+    if end_index is None or end_index <= start_index:
+        raise ValueError("the last warp marker must consume the complete unwarped visible source segment")
+    return ordered[start_index:end_index + 1]
+
+
 def _validate_warp_markers(markers: list[WarpMarker], input_seconds: float) -> list[WarpMarker]:
     if len(markers) < 2:
         raise ValueError("warp requires start and end markers")
     ordered = sorted(markers, key=lambda item: item.source_seconds)
-    first, last = ordered[0], ordered[-1]
-    tolerance = 0.0005
-    if abs(first.source_seconds) > tolerance or abs(first.target_seconds) > tolerance:
-        raise ValueError("the first warp marker must pin source 0s to target 0s")
-    if abs(last.source_seconds - input_seconds) > tolerance:
-        raise ValueError("the last warp marker must consume the complete unwarped visible source segment")
+    active = _active_warp_chain(ordered, input_seconds)
+    first, last = active[0], active[-1]
     if last.target_seconds < 0.02:
         raise ValueError("the warped clip end must be at least 20ms after the clip start")
-    for left, right in zip(ordered, ordered[1:]):
+    for left, right in zip(active, active[1:]):
         if right.source_seconds - left.source_seconds < 0.02 or right.target_seconds - left.target_seconds < 0.02:
             raise ValueError("warp markers cannot cross or create segments shorter than 20ms")
     return ordered
@@ -209,10 +218,11 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
         raise ValueError("warp mode must be crisp, mixed, or smooth")
     segment, sample_rate, source_offset, input_seconds, snapshot = _unwarped_input(project, clip)
     ordered = _validate_warp_markers(markers, input_seconds)
-    output_seconds = ordered[-1].target_seconds
+    active = _active_warp_chain(ordered, input_seconds)
+    output_seconds = active[-1].target_seconds
     if not np.max(np.abs(segment)) > 1e-7:
         raise ValueError("cannot warp a silent or empty visible clip segment")
-    output_audio = _render_piecewise_warp(segment, sample_rate, ordered, clip.warp_mode)
+    output_audio = _render_piecewise_warp(segment, sample_rate, active, clip.warp_mode)
     output = uploads_dir / f"{new_id('clipproc')}_warp.wav"
     _write_pcm24(output, output_audio, sample_rate)
 
@@ -244,8 +254,8 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
         start_rel = max(source_offset, float(word.start)) - source_offset
         end_rel = min(end_limit, float(word.end)) - source_offset
         mapped_words.append(word.model_copy(update={
-            "start": round(_warp_map_time(start_rel, ordered), 6),
-            "end": round(_warp_map_time(end_rel, ordered), 6),
+            "start": round(_warp_map_time(start_rel, active), 6),
+            "end": round(_warp_map_time(end_rel, active), 6),
         }))
     clip.transcribed_lyrics = mapped_words
 
@@ -254,7 +264,7 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
         for source_time in times:
             if source_time < source_offset or source_time > end_limit:
                 continue
-            values.append(round(_warp_map_time(float(source_time) - source_offset, ordered), 6))
+            values.append(round(_warp_map_time(float(source_time) - source_offset, active), 6))
         return sorted(values)
     clip.beat_times = mapped_times(list(snapshot.get("beat_times") or []))
     clip.downbeat_times = mapped_times(list(snapshot.get("downbeat_times") or []))
@@ -267,6 +277,78 @@ def _unwarped_timing_reference(project: Project, clip: AudioClip) -> tuple[dict,
     source_offset = project.seconds_between_ticks(clip.start_ticks - int(snapshot.get("offset_ticks") or 0), clip.start_ticks)
     visible_seconds = project.tick_duration_seconds(clip.start_ticks, int(snapshot.get("duration_ticks") or _clip_duration(project, clip)))
     return snapshot, source_offset, visible_seconds
+
+
+def _inverse_warp_map_time(target_seconds: float, markers: list[WarpMarker]) -> float:
+    value = min(max(0.0, float(target_seconds)), markers[-1].target_seconds)
+    for left, right in zip(markers, markers[1:]):
+        if value <= right.target_seconds + 1e-9:
+            span = right.target_seconds - left.target_seconds
+            ratio = 0.0 if span <= 0 else (value - left.target_seconds) / span
+            return left.source_seconds + ratio * (right.source_seconds - left.source_seconds)
+    return markers[-1].source_seconds
+
+
+def set_clip_start_at_warp_position(project: Project, clip: AudioClip, target_seconds: float, uploads_dir: Path) -> tuple[AudioClip, Path]:
+    """Make an output-timeline position the cropped unwarped clip start and re-render warp.
+
+    This follows ACE's warp-domain contract: the arrangement start stays fixed, audio
+    before the chosen source position no longer plays, a marker is placed at the new
+    start, and pre-existing markers are preserved even when rebased outside the crop.
+    """
+    if not clip.warp_active:
+        raise ValueError("enable warp before using Set as clip start")
+    segment, sample_rate, source_offset, input_seconds, snapshot = _unwarped_input(project, clip)
+    del segment, sample_rate, source_offset
+    ordered = _validate_warp_markers(clip.warp_markers, input_seconds)
+    active = _active_warp_chain(ordered, input_seconds)
+    output_seconds = active[-1].target_seconds
+    target = float(target_seconds)
+    if not 0.02 < target < output_seconds - 0.02:
+        raise ValueError("Set as clip start requires a position inside the warped clip boundaries")
+    cut_source = _inverse_warp_map_time(target, active)
+    if not 0.001 < cut_source < input_seconds - 0.001:
+        raise ValueError("Set as clip start must leave audible unwarped source audio")
+    cut_target = _warp_map_time(cut_source, active)
+    new_input = input_seconds - cut_source
+    if new_input < 0.02:
+        raise ValueError("Set as clip start must leave at least 20ms of source audio")
+
+    rebased: list[WarpMarker] = []
+    for item in ordered:
+        rebased.append(item.model_copy(update={
+            "source_seconds": round(float(item.source_seconds) - cut_source, 6),
+            "target_seconds": round(float(item.target_seconds) - cut_target, 6),
+        }))
+    start_existing = next((item for item in rebased if abs(item.source_seconds) < 0.0005 and abs(item.target_seconds) < 0.0005), None)
+    if start_existing is not None:
+        start_existing.source_seconds = 0.0
+        start_existing.target_seconds = 0.0
+    else:
+        rebased.append(WarpMarker(source_seconds=0.0, target_seconds=0.0))
+    rebased.sort(key=lambda item: item.source_seconds)
+
+    if clip.warp_source is None:
+        clip.warp_source = snapshot
+    source_snapshot = clip.warp_source
+    old_offset_ticks = int(source_snapshot.get("offset_ticks") or 0)
+    source_origin_ticks = clip.start_ticks - old_offset_ticks
+    old_offset_seconds = project.seconds_between_ticks(source_origin_ticks, clip.start_ticks)
+    new_offset_ticks = int(round(project.seconds_to_ticks_from(source_origin_ticks, old_offset_seconds + cut_source)))
+    new_duration_ticks = int(round(project.seconds_to_ticks_from(clip.start_ticks, new_input)))
+    source_snapshot["offset_ticks"] = max(0, new_offset_ticks)
+    source_snapshot["duration_ticks"] = max(1, new_duration_ticks)
+    clip.warp_source = source_snapshot
+    history = list(clip.processing_history or [])
+    history.append({
+        "operation": "set_clip_start",
+        "target_seconds": round(target, 6),
+        "cut_source_seconds": round(cut_source, 6),
+        "cut_target_seconds": round(cut_target, 6),
+        "preserved_marker_count": len(rebased),
+    })
+    clip.processing_history = history
+    return update_clip_warp_markers(project, clip, rebased, uploads_dir)
 
 
 def project_sync_warp_markers(project: Project, clip: AudioClip) -> list[WarpMarker]:

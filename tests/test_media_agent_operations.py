@@ -173,6 +173,12 @@ def test_mcp_and_cli_clip_warp_atoms(tmp_path, monkeypatch):
     stored = store.get(project.id)
     assert stored.tracks[-1].clips[0].warp_active is True
 
+    set_start = json.loads(mcp_server.warp_clip(project.id, track_id, clip_id, set_clip_start=0.1))
+    assert set_start["clip"]["warp_active"] is True
+    assert any(item["source_seconds"] < 0 and item["target_seconds"] < 0 for item in set_start["clip"]["warp_markers"])
+    assert set_start["clip"]["warp_source"]["offset_ticks"] > 0
+    assert any(item.get("operation") == "set_clip_start" for item in set_start["clip"]["processing_history"])
+
     env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
     cmd = [sys.executable, "-m", "openace.cli"]
     cli = subprocess.run(cmd + ["warp-clip", project.id, track_id, clip_id, "--disabled"], cwd="/home/ubuntu/repos/OpenACE", env=env, text=True, capture_output=True)
@@ -180,7 +186,7 @@ def test_mcp_and_cli_clip_warp_atoms(tmp_path, monkeypatch):
     restored = json.loads(cli.stdout)["clip"]
     assert restored["warp_active"] is False
     assert restored["path"] == original_path
-    assert len(restored["warp_markers"]) == 3
+    assert len(restored["warp_markers"]) == 4
 
 
 def test_mcp_and_cli_clip_sync_project_warp_atoms(tmp_path, monkeypatch):

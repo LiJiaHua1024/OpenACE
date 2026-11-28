@@ -50,6 +50,7 @@ openace-tool clip-vocal-to-midi <project-id> <track-id> <clip-id>
 openace-tool set-clip-bpm <project-id> <track-id> <clip-id> --bpm 123.456   # or --clear
 openace-tool warp-clip <project-id> <track-id> <clip-id> --mode smooth   # crisp/mixed/smooth Rubber Band transient handling
 openace-tool warp-clip <project-id> <track-id> <clip-id> --sync-project   # align analyzed downbeats to project bars
+openace-tool warp-clip <project-id> <track-id> <clip-id> --set-clip-start 1.25   # crop/rebase unwarped warp start, preserving out-of-range markers
 openace-tool warp-clip <project-id> <track-id> <clip-id> --markers-json '[{"source_seconds":0,"target_seconds":0},{"source_seconds":1,"target_seconds":1.5},{"source_seconds":2,"target_seconds":2}]'   # or --enabled/--disabled/--reset
 openace-tool set-tempo <project-id> --bpm 120 --points-json '[{"ticks":960,"bpm":60}]'
 openace-tool import-voice /path/reference.wav --name "Lead reference"
