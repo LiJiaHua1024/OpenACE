@@ -1061,6 +1061,7 @@ async def import_audio_clip(project_id: str, file: UploadFile = File(...), start
         track = project.add_track(Track(name=f"Audio — {Path(safe).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
     duration_ticks = project.seconds_to_ticks(info.frames / info.samplerate)
     clip = AudioClip(path=str(destination), start_ticks=max(0, start_ticks), duration_ticks=duration_ticks, label=Path(safe).stem)
+    auto_analyze_long_clip_tempo(project, clip)
     track.clips.append(clip)
     track.clips.sort(key=lambda item: item.start_ticks)
     store.save(project)

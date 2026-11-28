@@ -390,6 +390,25 @@ def test_manual_clip_bpm_validation_and_clear(tmp_path):
     assert clip.analyzed_bpm is None
 
 
+def test_short_clip_placement_analysis_keeps_beats_but_not_reference_bpm(tmp_path):
+    sr = 24000
+    seconds = 4
+    samples = np.zeros((sr * seconds, 2), dtype=np.float32)
+    for index in range(8):
+        start = int(index * 0.5 * sr)
+        length = int(0.03 * sr)
+        t = np.arange(length) / sr
+        amp = 0.7 if index % 4 == 0 else 0.3
+        samples[start:start + length, 0] = amp * np.sin(2 * np.pi * 1600 * t) * np.exp(-t * 90)
+        samples[start:start + length, 1] = samples[start:start + length, 0]
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960 * seconds)
+    from openace.core.audio_editing import auto_analyze_clip_on_placement
+    auto_analyze_clip_on_placement(project, clip)
+    assert clip.analyzed_bpm is None
+    assert len(clip.beat_times or []) >= 4
+    assert len(clip.downbeat_times or []) >= 1
+
+
 def test_long_media_placement_auto_analyzes_bpm_threshold(tmp_path, monkeypatch):
     import openace.core.media_library as media_library
     from openace.core.project_store import ProjectStore

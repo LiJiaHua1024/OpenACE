@@ -10,6 +10,7 @@ import numpy as np
 import soundfile as sf
 
 from openace.core.audio import read_audio
+from openace.core.audio_editing import auto_analyze_clip_on_placement
 from openace.core.breath import apply_breath_events, load_reference_audio
 from openace.core.diagnostics import extract_f0, rendered_vocal_acoustic_metrics, write_acoustic_metrics, write_diagnostic, write_f0_json
 from openace.core.expression import apply_air_envelope, apply_dynamic_envelope, apply_energy_envelope, apply_falsetto_envelope, apply_note_velocity, apply_tension_envelope
@@ -886,15 +887,15 @@ class RenderService:
                         clip_label = "ACE-Step cover"
                     else:
                         clip_label = "Vocal2BGM"
-                    accompaniment.clips.append(
-                        AudioClip(
-                            path=str(wav),
-                            start_ticks=arrangement_start_ticks,
-                            duration_ticks=duration_ticks,
-                            label=clip_label,
-                            created_by_job_id=job.id,
-                        )
+                    generated_clip = AudioClip(
+                        path=str(wav),
+                        start_ticks=arrangement_start_ticks,
+                        duration_ticks=duration_ticks,
+                        label=clip_label,
+                        created_by_job_id=job.id,
                     )
+                    auto_analyze_clip_on_placement(completion_project, generated_clip)
+                    accompaniment.clips.append(generated_clip)
                 # If the clip already exists, leave its timing/trim/user edits untouched;
                 # the deterministic output path has simply been regenerated underneath it.
                 accompaniment.render_path = str(wav)
@@ -981,14 +982,18 @@ class RenderService:
                 vocal_track = existing_vocal[0]
             else:
                 vocal_track = completion_project.add_track(Track(name=f"Separated vocal — {source_name}", type=TrackType.AUDIO, color="#ff7b9c", created_by_job_id=job.id))
-                vocal_track.clips.append(AudioClip(path=str(vocals), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks(len(vocal_audio) / vocal_sr), label="Separated vocal", created_by_job_id=job.id))
+                separated_vocal_clip = AudioClip(path=str(vocals), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks(len(vocal_audio) / vocal_sr), label="Separated vocal", created_by_job_id=job.id)
+                auto_analyze_clip_on_placement(completion_project, separated_vocal_clip)
+                vocal_track.clips.append(separated_vocal_clip)
             vocal_track.render_path = str(vocals)
             vocal_track.render_revision += 1
             if existing_accompaniment is not None:
                 accompaniment_track = existing_accompaniment[0]
             else:
                 accompaniment_track = completion_project.add_track(Track(name=f"Separated instrumental — {source_name}", type=TrackType.AUDIO, color="#42c6a8", created_by_job_id=job.id))
-                accompaniment_track.clips.append(AudioClip(path=str(accompaniment), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks(len(accompaniment_audio) / accompaniment_sr), label="Separated instrumental", created_by_job_id=job.id))
+                separated_accompaniment_clip = AudioClip(path=str(accompaniment), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks(len(accompaniment_audio) / accompaniment_sr), label="Separated instrumental", created_by_job_id=job.id)
+                auto_analyze_clip_on_placement(completion_project, separated_accompaniment_clip)
+                accompaniment_track.clips.append(separated_accompaniment_clip)
             accompaniment_track.render_path = str(accompaniment)
             accompaniment_track.render_revision += 1
             separations = [item for item in completion_project.metadata.get("stem_separations", []) if item.get("job_id") != job.id]
@@ -1145,16 +1150,16 @@ class RenderService:
                 conversion_track = completion_project.add_track(
                     Track(name=f"SVC — {source_name}", type=TrackType.AUDIO, color="#ff8f5a", created_by_job_id=job.id)
                 )
-                conversion_track.clips.append(
-                    AudioClip(
-                        path=str(wav),
-                        start_ticks=arrangement_start_ticks,
-                        duration_ticks=duration_ticks,
-                        label=f"SVC: {source_name}",
-                        transcribed_lyrics=transcribed_lyrics,
-                        created_by_job_id=job.id,
-                    )
+                conversion_clip = AudioClip(
+                    path=str(wav),
+                    start_ticks=arrangement_start_ticks,
+                    duration_ticks=duration_ticks,
+                    label=f"SVC: {source_name}",
+                    transcribed_lyrics=transcribed_lyrics,
+                    created_by_job_id=job.id,
                 )
+                auto_analyze_clip_on_placement(completion_project, conversion_clip)
+                conversion_track.clips.append(conversion_clip)
             conversion_track.render_path = str(wav)
             conversion_track.render_revision += 1
             conversions = [item for item in completion_project.metadata.get("svc_conversions", []) if item.get("job_id") != job.id]

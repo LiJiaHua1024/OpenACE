@@ -603,21 +603,27 @@ def process_audio_clip(
 
 
 
-def auto_analyze_long_clip_tempo(project: Project, clip: AudioClip) -> None:
-    """Analyze reference BPM automatically for clips at least one minute long.
+def auto_analyze_clip_on_placement(project: Project, clip: AudioClip) -> None:
+    """Best-effort placement analysis for imported/generated audio clips.
 
-    Failure is intentionally silent because the commercial-host contract treats this as
-    best-effort reference metadata; users can still run Analyze Tempo manually and see
-    the actionable error there.
+    ACE exposes detected beats/downbeats for ordinary clips while automatic BPM is only
+    reference metadata for clips at least one minute long. Analysis failure is silent;
+    users can run Analyze Tempo manually for an actionable error.
     """
-    if clip.analyzed_bpm is not None:
+    if clip.beat_times and clip.downbeat_times and clip.analyzed_bpm is not None:
         return
+    previous_bpm = clip.analyzed_bpm
     try:
         duration_seconds = project.tick_duration_seconds(clip.start_ticks, clip.duration_ticks or 0)
-        if duration_seconds >= 60.0:
-            clip.analyzed_bpm = analyze_clip_tempo(project, clip)
+        analyzed = analyze_clip_tempo(project, clip)
+        clip.analyzed_bpm = analyzed if duration_seconds >= 60.0 and previous_bpm is None else previous_bpm
     except Exception:
-        return
+        clip.analyzed_bpm = previous_bpm
+
+
+def auto_analyze_long_clip_tempo(project: Project, clip: AudioClip) -> None:
+    """Backward-compatible internal alias for placement-time clip analysis."""
+    auto_analyze_clip_on_placement(project, clip)
 
 def set_clip_analyzed_bpm(clip: AudioClip, bpm: Optional[float]) -> None:
     """Set or clear the clip's reference-only analyzed BPM.

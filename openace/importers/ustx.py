@@ -5,6 +5,7 @@ from pathlib import Path
 
 import yaml
 
+from openace.core.audio_editing import auto_analyze_clip_on_placement
 from openace.core.models import (
     AudioClip,
     EnvelopePoint,
@@ -186,7 +187,7 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
             source = _resolve_wave_path(path, part.get("relative_path"))
             if not source:
                 raise RuntimeError(f"USTX wave part {part.get('name') or '<unnamed>'} has no audio source path")
-            track.clips.append(AudioClip(
+            imported_clip = AudioClip(
                 path=source,
                 start_ticks=position,
                 duration_ticks=duration,
@@ -194,6 +195,8 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
                 fade_in_ticks=max(0, int(part.get("fadein", 0))),
                 fade_out_ticks=max(0, int(part.get("fadeout", 0))),
                 label=str(part.get("name") or Path(source).name),
-            ))
+            )
+            auto_analyze_clip_on_placement(project, imported_clip)
+            track.clips.append(imported_clip)
         project.add_track(track)
     return project
