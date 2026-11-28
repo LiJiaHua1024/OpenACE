@@ -135,6 +135,13 @@ class TimedLyric(BaseModel):
     end: float = Field(gt=0)
 
 
+class WarpMarker(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("warp"))
+    # Seconds relative to the unwarped visible clip segment and to the clip's fixed timeline span.
+    source_seconds: float = Field(ge=0.0)
+    target_seconds: float = Field(ge=0.0)
+
+
 class AudioClip(BaseModel):
     id: str = Field(default_factory=lambda: new_id("clip"))
     path: str
@@ -150,6 +157,10 @@ class AudioClip(BaseModel):
     beat_times: List[float] = Field(default_factory=list)
     downbeat_times: List[float] = Field(default_factory=list)
     processing_history: List[dict] = Field(default_factory=list)
+    warp_active: bool = False
+    warp_markers: List[WarpMarker] = Field(default_factory=list)
+    # Snapshot of the unwarped clip reference used to re-render proxy audio truthfully.
+    warp_source: Optional[dict] = None
     created_by_job_id: Optional[str] = None
     updated_by_job_id: Optional[str] = None
 

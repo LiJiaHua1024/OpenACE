@@ -5,8 +5,8 @@ import pytest
 import soundfile as sf
 
 from openace.core.audio import read_audio, write_wav
-from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, visible_clip_audio
-from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType
+from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_warp_enabled, update_clip_warp_markers, visible_clip_audio
+from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, WarpMarker
 
 
 def write_input(path: Path, samples: np.ndarray, sr: int = 24000) -> None:
@@ -130,6 +130,87 @@ def test_analyze_tempo_detects_click_rate_and_rejects_silence(tmp_path):
     silent_project, silent_clip = clip_project(tmp_path / "silent", np.zeros((sr * 2, 2), dtype=np.float32), sr=sr)
     with pytest.raises(ValueError, match="rhythmic onsets"):
         analyze_clip_tempo(silent_project, silent_clip)
+
+
+
+
+def test_fixed_boundary_warp_retimes_audio_words_and_restores_original(tmp_path):
+    sr = 24000
+    duration_ticks = 1920  # 2s at 120 BPM / 480 PPQ
+    samples = np.zeros((sr * 2, 2), dtype=np.float32)
+    for at in (0.2, 0.7, 1.5):
+        center = int(at * sr)
+        for index in range(center, min(len(samples), center + 50)):
+            samples[index] = 0.8 * np.sin(2 * np.pi * 900 * (index - center) / sr)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=duration_ticks)
+    original_path = str(clip.path)
+    clip.transcribed_lyrics = [TimedLyric(text="hey", start=0.2, end=0.4)]
+    clip.beat_times = [0.2, 0.7, 1.5]
+    clip.downbeat_times = [0.2]
+    markers = [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=0.7, target_seconds=1.2),
+        WarpMarker(source_seconds=2.0, target_seconds=2.0),
+    ]
+    updated, output = update_clip_warp_markers(project, clip, markers, tmp_path / "uploads")
+    assert output is not None and output.exists()
+    assert updated.warp_active is True
+    assert updated.path != original_path
+    assert updated.warp_source is not None
+    assert updated.duration_ticks == duration_ticks
+    processed, out_sr = read_audio(output)
+    assert out_sr == sr
+    assert len(processed) == sr * 2
+    mono = np.max(np.abs(processed), axis=1)
+
+    def envelope_peak(center_seconds: float) -> float:
+        center = int(center_seconds * sr)
+        return float(np.max(mono[max(0, center - int(.035 * sr)):min(len(mono), center + int(.08 * sr))]))
+
+    # The first segment is slowed by 0.7/1.2, moving the 0.2s click later;
+    # the final segment is compressed by 1.3/0.8, pulling the 1.5s click earlier.
+    assert envelope_peak(0.343) > 0.2
+    assert envelope_peak(1.692) > 0.2
+    assert updated.transcribed_lyrics[0].start == pytest.approx(0.343, abs=0.004)
+    assert updated.transcribed_lyrics[0].end == pytest.approx(0.686, abs=0.004)
+    assert updated.beat_times[0] == pytest.approx(0.343, abs=0.004)
+    assert updated.beat_times[1] == pytest.approx(1.2, abs=0.004)
+
+    restored, proxy = set_clip_warp_enabled(project, updated, False, tmp_path / "uploads")
+    assert proxy is None
+    assert restored.warp_active is False
+    assert restored.path == original_path
+    assert restored.offset_ticks == 0
+    assert restored.duration_ticks == duration_ticks
+    assert restored.transcribed_lyrics[0].start == pytest.approx(0.2)
+    assert restored.warp_markers[1].target_seconds == pytest.approx(1.2)
+
+    # Reset while warp is off is the explicit recovery path after a trim: it
+    # rebases marker endpoints and drops the stale pre-warp snapshot.
+    restored.duration_ticks = 960
+    reset_clip_warp_markers(project, restored, tmp_path / "uploads")
+    assert restored.warp_source is None
+    assert restored.warp_markers[-1].source_seconds == pytest.approx(1.0)
+    reenabled, proxy = set_clip_warp_enabled(project, restored, True, tmp_path / "uploads")
+    assert proxy is None
+    assert reenabled.warp_active is True
+
+
+def test_warp_marker_validation_rejects_crossing_and_unpinned_bounds(tmp_path):
+    sr = 24000
+    project, clip = clip_project(tmp_path, np.ones((sr, 2), dtype=np.float32) * 0.1, sr=sr, duration_ticks=960)
+    with pytest.raises(ValueError, match="first warp marker"):
+        update_clip_warp_markers(project, clip, [
+            WarpMarker(source_seconds=0.1, target_seconds=0.0),
+            WarpMarker(source_seconds=1.0, target_seconds=1.0),
+        ], tmp_path / "uploads")
+    with pytest.raises(ValueError, match="cannot cross"):
+        update_clip_warp_markers(project, clip, [
+            WarpMarker(source_seconds=0.0, target_seconds=0.0),
+            WarpMarker(source_seconds=0.7, target_seconds=0.8),
+            WarpMarker(source_seconds=0.6, target_seconds=0.9),
+            WarpMarker(source_seconds=1.0, target_seconds=1.0),
+        ], tmp_path / "uploads")
 
 
 def test_audio_clip_processing_schema_roundtrips(tmp_path):

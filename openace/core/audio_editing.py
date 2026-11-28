@@ -10,7 +10,7 @@ import numpy as np
 import soundfile as sf
 
 from openace.core.audio import read_audio
-from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, new_id
+from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, WarpMarker, new_id
 
 AUDIO_CLIP_OPERATIONS = {"analyze_tempo", "normalize", "reverse", "pitch_shift", "formant_shift", "time_stretch", "align_tempo"}
 
@@ -89,6 +89,216 @@ def _rubberband(segment: np.ndarray, sample_rate: int, *, tempo: float = 1.0, pi
         processed = processed[:, None]
     return _fit_length(processed, expected_len)
 
+
+
+def _warp_visible_seconds(project: Project, clip: AudioClip) -> float:
+    return project.tick_duration_seconds(clip.start_ticks, _clip_duration(project, clip))
+
+
+def default_warp_markers(visible_seconds: float) -> list[WarpMarker]:
+    return [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=round(float(visible_seconds), 6), target_seconds=round(float(visible_seconds), 6)),
+    ]
+
+
+def _validate_warp_markers(markers: list[WarpMarker], visible_seconds: float) -> list[WarpMarker]:
+    if len(markers) < 2:
+        raise ValueError("warp requires start and end markers")
+    ordered = sorted(markers, key=lambda item: item.source_seconds)
+    first, last = ordered[0], ordered[-1]
+    tolerance = 0.0005
+    if abs(first.source_seconds) > tolerance or abs(first.target_seconds) > tolerance:
+        raise ValueError("the first warp marker must pin source 0s to target 0s")
+    if abs(last.source_seconds - visible_seconds) > tolerance or abs(last.target_seconds - visible_seconds) > tolerance:
+        raise ValueError("the last warp marker must pin the clip end to the fixed visible clip end")
+    for left, right in zip(ordered, ordered[1:]):
+        if right.source_seconds - left.source_seconds < 0.02 or right.target_seconds - left.target_seconds < 0.02:
+            raise ValueError("warp markers cannot cross or create segments shorter than 20ms")
+    return ordered
+
+
+def _warp_snapshot(project: Project, clip: AudioClip) -> dict:
+    return {
+        "path": clip.path,
+        "offset_ticks": int(clip.offset_ticks or 0),
+        "duration_ticks": _clip_duration(project, clip),
+        "fade_in_ticks": int(clip.fade_in_ticks or 0),
+        "fade_out_ticks": int(clip.fade_out_ticks or 0),
+        "analyzed_bpm": clip.analyzed_bpm,
+        "beat_times": list(clip.beat_times or []),
+        "downbeat_times": list(clip.downbeat_times or []),
+        "transcribed_lyrics": [item.model_dump(mode="json") for item in clip.transcribed_lyrics],
+    }
+
+
+def _unwarped_input(project: Project, clip: AudioClip) -> tuple[np.ndarray, int, float, float, dict]:
+    snapshot = dict(clip.warp_source or _warp_snapshot(project, clip))
+    source_clip = clip.model_copy(deep=True)
+    source_clip.path = str(snapshot["path"])
+    source_clip.offset_ticks = int(snapshot.get("offset_ticks") or 0)
+    source_clip.duration_ticks = int(snapshot.get("duration_ticks") or _clip_duration(project, clip))
+    segment, sample_rate, source_offset, visible_seconds = visible_clip_audio(project, source_clip)
+    return segment, sample_rate, source_offset, visible_seconds, snapshot
+
+
+def _warp_map_time(relative_seconds: float, markers: list[WarpMarker]) -> float:
+    value = min(max(0.0, float(relative_seconds)), markers[-1].source_seconds)
+    for left, right in zip(markers, markers[1:]):
+        if value <= right.source_seconds + 1e-9:
+            span = right.source_seconds - left.source_seconds
+            ratio = 0.0 if span <= 0 else (value - left.source_seconds) / span
+            return left.target_seconds + ratio * (right.target_seconds - left.target_seconds)
+    return markers[-1].target_seconds
+
+
+def _render_piecewise_warp(segment: np.ndarray, sample_rate: int, markers: list[WarpMarker]) -> np.ndarray:
+    pieces: list[np.ndarray] = []
+    channels = segment.shape[1]
+    for left, right in zip(markers, markers[1:]):
+        source_len = right.source_seconds - left.source_seconds
+        target_len = right.target_seconds - left.target_seconds
+        start = int(round(left.source_seconds * sample_rate))
+        end = min(len(segment), int(round(right.source_seconds * sample_rate)))
+        expected = max(1, int(round(target_len * sample_rate)))
+        piece = segment[start:max(start, end)]
+        if len(piece) < max(2, int(0.01 * sample_rate)):
+            piece = np.zeros((max(2, int(0.01 * sample_rate)), channels), dtype=np.float32)
+        processed = _rubberband(piece, sample_rate, tempo=source_len / target_len)
+        pieces.append(_fit_length(processed, expected))
+    if not pieces:
+        return np.asarray(segment, dtype=np.float32)
+    output = np.concatenate(pieces, axis=0)
+    # Per-segment sample rounding may otherwise drift the fixed boundary by a few
+    # samples; pin the complete proxy to the exact endpoint target duration.
+    output = _fit_length(output, max(1, int(round(markers[-1].target_seconds * sample_rate))))
+    # Ruberband segment boundaries are deterministic but can expose a discontinuity.
+    # Smooth only a tiny 3ms neighborhood without changing total length or timing.
+    boundary = 0
+    width = max(1, int(0.003 * sample_rate))
+    for piece in pieces[:-1]:
+        boundary += len(piece)
+        lo = max(0, boundary - width)
+        hi = min(len(output), boundary + width)
+        center = min(max(boundary, lo), hi)
+        left_len = center - lo
+        right_len = hi - center
+        if left_len and right_len:
+            fade_out = np.linspace(1.0, 0.0, left_len + right_len, endpoint=True)[:, None]
+            fade_in = 1.0 - fade_out
+            region = output[lo:hi].copy()
+            left_half = region[:left_len]
+            right_half = region[left_len:]
+            blended = region.copy()
+            # Crossfade the immediate boundary neighborhood toward the following piece.
+            blended[:left_len] = left_half * (0.75 + 0.25 * fade_in[:left_len]) + right_half[:left_len] * (0.25 * fade_in[:left_len])
+            blended[left_len:] = right_half * (0.75 + 0.25 * fade_out[left_len:]) + left_half[-right_len:] * (0.25 * fade_out[left_len:])
+            output[lo:hi] = blended
+    return np.asarray(output, dtype=np.float32)
+
+
+def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[WarpMarker], uploads_dir: Path) -> tuple[AudioClip, Path]:
+    """Render a non-destructive fixed-boundary warp proxy from editable markers.
+
+    The original unwarped media/reference is snapshotted and retained. Playback/export
+    use the rendered proxy, so no unwarped-but-marked metadata is faked; disabling warp
+    restores the original reference while markers remain available.
+    """
+    segment, sample_rate, source_offset, visible_seconds, snapshot = _unwarped_input(project, clip)
+    ordered = _validate_warp_markers(markers, visible_seconds)
+    if not np.max(np.abs(segment)) > 1e-7:
+        raise ValueError("cannot warp a silent or empty visible clip segment")
+    output_audio = _render_piecewise_warp(segment, sample_rate, ordered)
+    output = uploads_dir / f"{new_id('clipproc')}_warp.wav"
+    _write_pcm24(output, output_audio, sample_rate)
+
+    if clip.warp_source is None:
+        clip.warp_source = snapshot
+    history = list(clip.processing_history or [])
+    history.append({
+        "operation": "warp",
+        "source_path": str(_resolve(str(snapshot["path"]))),
+        "source_offset_seconds": round(source_offset, 6),
+        "visible_seconds": round(visible_seconds, 6),
+        "markers": [item.model_dump(mode="json") for item in ordered],
+        "mode": "fixed-boundary-piecewise-rubberband",
+    })
+    clip.processing_history = history
+    clip.path = str(output)
+    clip.offset_ticks = 0
+    clip.duration_ticks = int(snapshot.get("duration_ticks") or _clip_duration(project, clip))
+    clip.warp_markers = ordered
+    clip.warp_active = True
+
+    original_words = [TimedLyric.model_validate(item) for item in snapshot.get("transcribed_lyrics", [])]
+    mapped_words: list[TimedLyric] = []
+    end_limit = source_offset + visible_seconds
+    for word in original_words:
+        if word.end < source_offset or word.start > end_limit:
+            continue
+        start_rel = max(source_offset, float(word.start)) - source_offset
+        end_rel = min(end_limit, float(word.end)) - source_offset
+        mapped_words.append(word.model_copy(update={
+            "start": round(_warp_map_time(start_rel, ordered), 6),
+            "end": round(_warp_map_time(end_rel, ordered), 6),
+        }))
+    clip.transcribed_lyrics = mapped_words
+
+    def mapped_times(times: list[float]) -> list[float]:
+        values = []
+        for source_time in times:
+            if source_time < source_offset or source_time > end_limit:
+                continue
+            values.append(round(_warp_map_time(float(source_time) - source_offset, ordered), 6))
+        return sorted(values)
+    clip.beat_times = mapped_times(list(snapshot.get("beat_times") or []))
+    clip.downbeat_times = mapped_times(list(snapshot.get("downbeat_times") or []))
+    return clip, output
+
+
+def set_clip_warp_enabled(project: Project, clip: AudioClip, enabled: bool, uploads_dir: Path) -> tuple[AudioClip, Optional[Path]]:
+    visible_seconds = _warp_visible_seconds(project, clip)
+    if enabled:
+        if not clip.warp_markers:
+            clip.warp_markers = default_warp_markers(visible_seconds)
+        if clip.warp_source is not None:
+            snapshot = clip.warp_source
+            if int(snapshot.get("offset_ticks") or 0) != int(clip.offset_ticks or 0) or int(snapshot.get("duration_ticks") or 0) != _clip_duration(project, clip):
+                raise ValueError("the visible clip trim changed while warp was off; reset warp markers before re-enabling")
+        identity = all(abs(item.source_seconds - item.target_seconds) < 0.0005 for item in clip.warp_markers)
+        if identity and clip.warp_source is None:
+            clip.warp_active = True
+            return clip, None
+        return update_clip_warp_markers(project, clip, clip.warp_markers, uploads_dir)
+
+    if clip.warp_active and clip.warp_source:
+        snapshot = clip.warp_source
+        clip.path = str(snapshot["path"])
+        clip.offset_ticks = int(snapshot.get("offset_ticks") or 0)
+        clip.duration_ticks = int(snapshot.get("duration_ticks") or _clip_duration(project, clip))
+        clip.fade_in_ticks = int(snapshot.get("fade_in_ticks") or 0)
+        clip.fade_out_ticks = int(snapshot.get("fade_out_ticks") or 0)
+        clip.analyzed_bpm = snapshot.get("analyzed_bpm")
+        clip.beat_times = list(snapshot.get("beat_times") or [])
+        clip.downbeat_times = list(snapshot.get("downbeat_times") or [])
+        clip.transcribed_lyrics = [TimedLyric.model_validate(item) for item in snapshot.get("transcribed_lyrics", [])]
+        history = list(clip.processing_history or [])
+        history.append({"operation": "warp_off", "restored_source_path": str(_resolve(clip.path))})
+        clip.processing_history = history
+    clip.warp_active = False
+    return clip, None
+
+
+def reset_clip_warp_markers(project: Project, clip: AudioClip, uploads_dir: Path) -> tuple[AudioClip, Optional[Path]]:
+    markers = default_warp_markers(_warp_visible_seconds(project, clip))
+    clip.warp_markers = markers
+    if clip.warp_active:
+        return update_clip_warp_markers(project, clip, markers, uploads_dir)
+    # While warp is off the visible original clip may have been trimmed/moved.
+    # Resetting is the explicit recovery action: forget the stale pre-warp snapshot
+    # so the next enable cleanly rebases onto the current unwarped reference.
+    clip.warp_source = None
+    return clip, None
 
 def analyze_clip_tempo(project: Project, clip: AudioClip) -> float:
     """Estimate a constant BPM from the exact visible clip segment using local onset analysis."""
@@ -226,6 +436,8 @@ def process_audio_clip(
         bpm = analyze_clip_tempo(project, clip)
         clip.analyzed_bpm = bpm
         return clip, None, bpm
+    if clip.warp_active:
+        raise ValueError("disable or reset non-destructive warp before baking another audio transform")
 
     segment, sample_rate, source_offset, visible_seconds = visible_clip_audio(project, clip)
     if not np.max(np.abs(segment)) > 1e-7:

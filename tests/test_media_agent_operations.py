@@ -141,6 +141,47 @@ def test_mcp_and_cli_audio_clip_process_atoms(tmp_path, monkeypatch):
     assert stored.tracks[-1].clips[0].path == payload["clip"]["path"]
 
 
+def test_mcp_and_cli_clip_warp_atoms(tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir(parents=True)
+    sr = 24000
+    samples = np.zeros(sr // 2, dtype=np.float32)
+    center = int(0.2 * sr)
+    samples[center:center + 48] = 0.7 * np.sin(2 * np.pi * 800 * np.arange(48) / sr)
+    sf.write(uploads / "warp_agent.wav", samples, sr)
+    monkeypatch.setattr(mcp_server, "DATA", tmp_path)
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(mcp_server, "store", store)
+    project = store.create("warp atoms")
+    placed = json.loads(mcp_server.place_media(project.id, "warp_agent.wav", start_ticks=0))
+    track_id = placed["track"]["id"]
+    clip_id = placed["clip"]["id"]
+    original_path = placed["clip"]["path"]
+    duration_seconds = placed["clip"]["duration_ticks"] / project.ppq / (project.bpm / 60)
+    markers = [
+        {"source_seconds": 0.0, "target_seconds": 0.0},
+        {"source_seconds": 0.2, "target_seconds": min(duration_seconds - 0.02, 0.3)},
+        {"source_seconds": duration_seconds, "target_seconds": duration_seconds},
+    ]
+    payload = json.loads(mcp_server.warp_clip(project.id, track_id, clip_id, markers=markers))
+    assert payload["clip"]["warp_active"] is True
+    assert payload["clip"]["path"] != original_path
+    assert payload["clip"]["warp_source"]["path"] == original_path
+    assert payload["clip"]["warp_markers"][1]["target_seconds"] == min(duration_seconds - 0.02, 0.3)
+    assert payload["media"]["file_name"].endswith("_warp.wav")
+    stored = store.get(project.id)
+    assert stored.tracks[-1].clips[0].warp_active is True
+
+    env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
+    cmd = [sys.executable, "-m", "openace.cli"]
+    cli = subprocess.run(cmd + ["warp-clip", project.id, track_id, clip_id, "--disabled"], cwd="/home/ubuntu/repos/OpenACE", env=env, text=True, capture_output=True)
+    assert cli.returncode == 0, cli.stderr
+    restored = json.loads(cli.stdout)["clip"]
+    assert restored["warp_active"] is False
+    assert restored["path"] == original_path
+    assert len(restored["warp_markers"]) == 3
+
+
 def test_mcp_and_cli_clip_vocal_to_midi_atoms(tmp_path, monkeypatch):
     uploads = tmp_path / "uploads"
     uploads.mkdir(parents=True)

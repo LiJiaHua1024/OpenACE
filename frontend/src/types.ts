@@ -49,6 +49,12 @@ export interface TimedLyric {
   end: number
 }
 
+export interface WarpMarker {
+  id: string
+  source_seconds: number
+  target_seconds: number
+}
+
 export interface AudioClip {
   id: string
   path: string
@@ -64,6 +70,9 @@ export interface AudioClip {
   beat_times?: number[]
   downbeat_times?: number[]
   processing_history?: Record<string, unknown>[]
+  warp_active?: boolean
+  warp_markers?: WarpMarker[]
+  warp_source?: Record<string, unknown> | null
   created_by_job_id?: string | null
   updated_by_job_id?: string | null
 }

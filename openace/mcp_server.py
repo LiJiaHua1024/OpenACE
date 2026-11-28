@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import List, Optional
 
 from openace.core import editing
-from openace.core.models import Note, RenderMode, Track, new_id
+from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, list_media, media_entry as core_media_entry, place_media_clip, rename_media as rename_media_entry
-from openace.core.audio_editing import process_audio_clip, set_clip_analyzed_bpm, vocal_midi_track_from_clip
+from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, set_clip_analyzed_bpm, set_clip_warp_enabled, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -445,6 +445,30 @@ def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, p
     return dumps({"clip": updated.model_dump(mode="json"), "media": media, "analyzed_bpm": analyzed_bpm})
 
 
+def warp_clip(project_id: str, track_id: str, clip_id: str, enabled: bool | None = None, markers: Optional[list[dict]] = None, reset: bool = False) -> str:
+    """Edit fixed-boundary non-destructive warp markers, toggle warp, or reset markers; playback/export use the truthfully rendered proxy."""
+    project = store.get(project_id)
+    track = project.track(track_id)
+    clip = next((item for item in track.clips if item.id == clip_id), None)
+    if clip is None:
+        raise KeyError(f"clip not found: {clip_id}")
+    output = None
+    if reset:
+        updated, output = reset_clip_warp_markers(project, clip, DATA / "uploads")
+    elif markers is not None:
+        updated, output = update_clip_warp_markers(project, clip, [WarpMarker.model_validate(item) for item in markers], DATA / "uploads")
+    elif enabled is not None:
+        updated, output = set_clip_warp_enabled(project, clip, enabled, DATA / "uploads")
+    else:
+        raise ValueError("provide enabled, markers, or reset")
+    save_and_notify(project)
+    media = None
+    if output is not None:
+        media = core_media_entry(output)
+        notify_media(media, "created")
+    return dumps({"clip": updated.model_dump(mode="json"), "media": media})
+
+
 def set_clip_bpm(project_id: str, track_id: str, clip_id: str, bpm: float | None = None, clear: bool = False) -> str:
     """Manually set or clear a clip's reference-only analyzed BPM without affecting playback or warping."""
     if clear and bpm is not None:
@@ -606,6 +630,7 @@ def build_mcp_server():
     mcp.tool()(delete_breath)
     mcp.tool()(upsert_audio_clip)
     mcp.tool()(process_clip)
+    mcp.tool()(warp_clip)
     mcp.tool()(clip_vocal_to_midi)
     mcp.tool()(set_clip_bpm)
     mcp.tool()(delete_audio_clip)

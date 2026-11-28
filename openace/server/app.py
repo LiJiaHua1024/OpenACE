@@ -18,10 +18,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, new_id
+from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, new_id
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.editing import merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation
-from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, vocal_midi_track_from_clip
+from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_warp_enabled, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.diagnostics import extract_f0, write_f0_json
@@ -117,6 +117,12 @@ class AudioClipProcessRequest(BaseModel):
     pitch_semitones: float = 0.0
     formant_semitones: float = 0.0
     tempo_factor: Optional[float] = None
+
+
+class AudioClipWarpRequest(BaseModel):
+    enabled: Optional[bool] = None
+    markers: Optional[List[WarpMarker]] = None
+    reset: bool = False
 
 
 class PhonemeTimingRequest(BaseModel):
@@ -963,6 +969,43 @@ def process_clip(project_id: str, track_id: str, clip_id: str, request: AudioCli
         "clip": updated.model_dump(mode="json"),
         "media": media,
         "analyzed_bpm": analyzed_bpm,
+    }
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/clips/{clip_id}/warp")
+def warp_clip(project_id: str, track_id: str, clip_id: str, request: AudioClipWarpRequest):
+    project = get_project(project_id)
+    try:
+        track = project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    clip = next((item for item in track.clips if item.id == clip_id), None)
+    if clip is None:
+        raise HTTPException(404, f"audio clip not found: {clip_id}")
+    output = None
+    try:
+        if request.reset:
+            updated, output = reset_clip_warp_markers(project, clip, UPLOADS)
+        elif request.markers is not None:
+            updated, output = update_clip_warp_markers(project, clip, request.markers, UPLOADS)
+        elif request.enabled is not None:
+            updated, output = set_clip_warp_enabled(project, clip, bool(request.enabled), UPLOADS)
+        else:
+            raise ValueError("warp request requires enabled, markers, or reset")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    validate_project_editing_invariants(project)
+    store.save(project)
+    publish_project(project)
+    media = None
+    if output is not None:
+        media = media_entry(output)
+        publish_media_library("created", media)
+    return {
+        "project": project.model_dump(mode="json"),
+        "track": track.model_dump(mode="json"),
+        "clip": updated.model_dump(mode="json"),
+        "media": media,
     }
 
 
