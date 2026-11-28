@@ -117,7 +117,7 @@ def test_dynamic_automation_postprocesses_fixture_render(monkeypatch, tmp_path):
 
 def test_acestep_vocal2bgm_uses_complete_task_not_cover():
     source = Path("openace/engines/acestep.py").read_text()
-    vocal_fn = source.split("def vocal_to_bgm", 1)[1].split("def repaint", 1)[0]
+    vocal_fn = source.split("def vocal_to_bgm", 1)[1].split("def instrument_layer", 1)[0]
     assert '"task_type": "complete"' in vocal_fn
     assert '"task_type": "cover"' not in vocal_fn
     assert '"complete_tracks": ",".join(tracks)' in vocal_fn
@@ -309,7 +309,7 @@ def test_breath_event_postprocesses_fixture_render_with_real_reference_donor(mon
 
 def test_acestep_extract_stem_contract():
     source = Path("openace/engines/acestep.py").read_text()
-    extract_fn = source.split("def extract_stem", 1)[1].split("def repaint", 1)[0]
+    extract_fn = source.split("def extract_stem", 1)[1].split("def cover_generate", 1)[0]
     assert '"task_type": "extract"' in extract_fn
     assert '"extract_track": track' in extract_fn
     assert '"caption"' not in extract_fn
