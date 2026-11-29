@@ -71,7 +71,7 @@ function decodePlaybackBuffer(ctx: BaseAudioContext, url: string): Promise<Audio
   return cached
 }
 
-function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: EffectInstance[], nodes?: AudioNode[]): AudioNode {
+function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: EffectInstance[], nodes?: AudioNode[], meterOwner?: object): AudioNode {
   let tail = input
   for (const effect of effects || []) {
     if (!effect.active || effect.bypassed) continue
@@ -104,9 +104,13 @@ function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: Effe
       compressor.knee.value = settings.knee_db
       const makeup = ctx.createGain()
       makeup.gain.value = Math.pow(10, settings.makeup_db / 20)
+      const inputAnalyser = ctx.createAnalyser()
+      inputAnalyser.fftSize = 256
+      tail.connect(inputAnalyser)
       tail.connect(compressor)
       compressor.connect(makeup)
-      nodes?.push(compressor, makeup)
+      nodes?.push(compressor, makeup, inputAnalyser)
+      if (meterOwner) registerCompressorMeter(effect.id, meterOwner, { input: inputAnalyser, compressor })
       tail = makeup
     }
   }
@@ -153,6 +157,7 @@ interface PlaybackGraph {
   loudnessFeed?: GainNode
   startTicks: number
   startContextTime: number
+  meterOwner?: object
 }
 
 interface PlaybackState {
@@ -174,10 +179,41 @@ interface PlaybackState {
   loudness: LoudnessReading
   pendingGraph?: PlaybackGraph
   timingProject?: Project
+  meterOwner?: object
 }
 
 function emptyLoudnessReading(): LoudnessReading {
   return { available: false, exact48k: false, sampleRate: 0, momentary: -120, shortTerm: -120, maxMomentary: -120, maxShortTerm: -120, history: [] }
+}
+
+interface CompressorMeterNodes {
+  input: AnalyserNode
+  compressor: DynamicsCompressorNode
+}
+
+interface CompressorMeterReading {
+  active: boolean
+  inputDb: number
+  gainReductionDb: number
+}
+
+const compressorMeterRegistry = new Map<string, Map<object, CompressorMeterNodes>>()
+
+function registerCompressorMeter(effectId: string, owner: object, nodes: CompressorMeterNodes) {
+  let owners = compressorMeterRegistry.get(effectId)
+  if (!owners) {
+    owners = new Map()
+    compressorMeterRegistry.set(effectId, owners)
+  }
+  owners.set(owner, nodes)
+}
+
+function unregisterCompressorMeters(owner?: object) {
+  if (!owner) return
+  for (const [effectId, owners] of compressorMeterRegistry.entries()) {
+    owners.delete(owner)
+    if (!owners.size) compressorMeterRegistry.delete(effectId)
+  }
 }
 
 function analyserPeakLevel(analyser?: AnalyserNode): number {
@@ -341,7 +377,7 @@ export default function App() {
   const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('openace_mixer_open') === 'on')
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
   const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
-  const inputMonitorGraphsRef = useRef<Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string }>>(new Map())
+  const inputMonitorGraphsRef = useRef<Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; meterOwner: object }>>(new Map())
   const inputMonitorRequestsRef = useRef<Map<string, number>>(new Map())
   const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number }[] } | null>(null)
   const virtualKeysDownRef = useRef<Map<string, number>>(new Map())
@@ -776,6 +812,7 @@ export default function App() {
     const graph = inputMonitorGraphsRef.current.get(trackId)
     if (graph) {
       inputMonitorGraphsRef.current.delete(trackId)
+      unregisterCompressorMeters(graph.meterOwner)
       graph.stream.getTracks().forEach(track => track.stop())
       try { graph.source.disconnect() } catch {}
       graph.effectNodes.forEach(node => { try { node.disconnect() } catch {} })
@@ -828,10 +865,11 @@ export default function App() {
         const audible = !track.mute && (!soloed || track.solo)
         gain.gain.value = audible && currentProject ? track.volume * projectMasterVolume(currentProject) : 0
         const effectNodes: AudioNode[] = []
-        effectChainTail(ctx, source, track.effects, effectNodes).connect(gain)
+        const meterOwner = {}
+        effectChainTail(ctx, source, track.effects, effectNodes, meterOwner).connect(gain)
         gain.connect(panner).connect(analyser)
         analyser.connect(ctx.destination)
-        inputMonitorGraphsRef.current.set(trackId, { stream, source, gain, panner, analyser, effectNodes, effectSignature: JSON.stringify(track.effects || []) })
+        inputMonitorGraphsRef.current.set(trackId, { stream, source, gain, panner, analyser, effectNodes, effectSignature: JSON.stringify(track.effects || []), meterOwner })
         stream.getAudioTracks().forEach(item => item.addEventListener('ended', () => stopInputMonitor(trackId)))
         setInputMonitorStates(current => ({ ...current, [trackId]: { active: true, error: '' } }))
       } catch (error: any) {
@@ -854,10 +892,11 @@ export default function App() {
       if (ctx) {
         const signature = JSON.stringify(track.effects || [])
         if (signature !== graph.effectSignature) {
+          unregisterCompressorMeters(graph.meterOwner)
           try { graph.source.disconnect() } catch {}
           graph.effectNodes.forEach(node => { try { node.disconnect() } catch {} })
           const effectNodes: AudioNode[] = []
-          effectChainTail(ctx, graph.source, track.effects, effectNodes).connect(graph.gain)
+          effectChainTail(ctx, graph.source, track.effects, effectNodes, graph.meterOwner).connect(graph.gain)
           graph.effectNodes = effectNodes
           graph.effectSignature = signature
         }
@@ -1138,6 +1177,7 @@ export default function App() {
       if (pending.loudnessFeed && playback.current.loudnessNode) {
         try { pending.loudnessFeed.disconnect(playback.current.loudnessNode) } catch {}
       }
+      unregisterCompressorMeters(pending.meterOwner)
     }
     playback.current.pendingGraph = undefined
     pendingLoopRestart.current = null
@@ -1155,6 +1195,7 @@ export default function App() {
     if (!pending || !meta) return false
     const oldMasterAnalyser = playback.current.masterAnalyser
     const oldLoudnessFeed = playback.current.loudnessFeed
+    const oldMeterOwner = playback.current.meterOwner
     const loudnessNode = playback.current.loudnessNode
     playback.current.sources.forEach(source => { try { source.stop() } catch {} })
     playback.current.sources = pending.sources
@@ -1166,10 +1207,12 @@ export default function App() {
     playback.current.startTicks = meta.startTicks
     playback.current.startContextTime = meta.boundaryClock
     playback.current.timingProject = pending.project
+    playback.current.meterOwner = pending.meterOwner
     playback.current.startMs = performance.now() - Math.max(0, ((playback.current.ctx?.currentTime || meta.boundaryClock) - meta.boundaryClock) * 1000)
     playback.current.pendingGraph = undefined
     pendingLoopRestart.current = null
     window.setTimeout(() => {
+      unregisterCompressorMeters(oldMeterOwner)
       try { oldMasterAnalyser?.disconnect() } catch {}
       if (oldLoudnessFeed && loudnessNode) {
         try { oldLoudnessFeed.disconnect(loudnessNode) } catch {}
@@ -1182,6 +1225,8 @@ export default function App() {
     clearMetronome()
     discardPendingLoopGraph()
     playback.current.generation += 1
+    unregisterCompressorMeters(playback.current.meterOwner)
+    playback.current.meterOwner = undefined
     playback.current.sources.forEach(source => { try { source.stop() } catch {} })
     playback.current.sources = []
     playback.current.transitionGains = []
@@ -1212,6 +1257,19 @@ export default function App() {
 
   const getTrackLevel = useCallback((trackId: string) => analyserPeakLevel(playback.current.analysers[trackId]), [])
   const getMasterLevel = useCallback(() => analyserPeakLevel(playback.current.masterAnalyser), [])
+  const getCompressorMeter = useCallback((effectId: string): CompressorMeterReading => {
+    const owners = compressorMeterRegistry.get(effectId)
+    if (!owners?.size) return { active: false, inputDb: -60, gainReductionDb: 0 }
+    let inputLevel = 0
+    let reduction = 0
+    owners.forEach(nodes => {
+      inputLevel = Math.max(inputLevel, analyserPeakLevel(nodes.input))
+      const value = Number(nodes.compressor.reduction || 0)
+      reduction = Math.max(reduction, Math.abs(value))
+    })
+    const inputDb = inputLevel > 0.000001 ? Math.max(-60, Math.min(0, 20 * Math.log10(inputLevel))) : -60
+    return { active: true, inputDb, gainReductionDb: Math.min(60, reduction) }
+  }, [])
   const getLoudness = useCallback(() => playback.current.loudness, [])
   const resetLoudness = useCallback(() => {
     playback.current.loudnessNode?.port.postMessage({ type: 'reset' })
@@ -1342,10 +1400,11 @@ export default function App() {
     })))
     if (playback.current.generation !== generation) return false
     const nextAnalysers: Record<string, AnalyserNode> = {}
+    const meterOwner = {}
     const masterInput = ctx.createGain()
     masterInput.gain.value = projectMasterVolume(targetProject)
     const masterPreFader = ctx.createGain()
-    effectChainTail(ctx, masterPreFader, targetProject.master_effects).connect(masterInput)
+    effectChainTail(ctx, masterPreFader, targetProject.master_effects, undefined, meterOwner).connect(masterInput)
     const masterAnalyser = ctx.createAnalyser()
     masterAnalyser.fftSize = 512
     masterInput.connect(masterAnalyser)
@@ -1413,7 +1472,7 @@ export default function App() {
       scheduleTrackMixAutomation(panner.pan, ctx, targetProject, track, 'pan', track.pan, scheduleOffsetSeconds, baseClock)
       const analyser = ctx.createAnalyser()
       analyser.fftSize = 512
-      effectChainTail(ctx, input, track.effects).connect(volume)
+      effectChainTail(ctx, input, track.effects, undefined, meterOwner).connect(volume)
       volume.connect(panner).connect(analyser)
       analyser.connect(masterPreFader)
       nextAnalysers[track.id] = analyser
@@ -1494,6 +1553,7 @@ export default function App() {
       nextTransitionGains.push(transitionGain)
     }
     if (playback.current.generation !== generation) {
+      unregisterCompressorMeters(meterOwner)
       nextTransitionGains.forEach(node => { try { node.disconnect() } catch {} })
       Object.values(nextAnalysers).forEach(node => { try { node.disconnect() } catch {} })
       try { masterInput.disconnect() } catch {}
@@ -1510,11 +1570,13 @@ export default function App() {
       loudnessFeed: nextLoudnessFeed,
       startTicks,
       startContextTime: baseClock,
+      meterOwner,
     }
     if (deferred) {
       playback.current.pendingGraph = graph
       scheduleMetronome(targetProject, startTicks, baseClock, undefined, false)
     } else {
+      const oldMeterOwner = playback.current.meterOwner
       playback.current.sources = nextSources
       playback.current.transitionGains = nextTransitionGains
       playback.current.analysers = nextAnalysers
@@ -1522,6 +1584,8 @@ export default function App() {
       playback.current.masterInput = masterInput
       playback.current.loudnessFeed = nextLoudnessFeed
       playback.current.timingProject = targetProject
+      playback.current.meterOwner = meterOwner
+      if (oldMeterOwner && oldMeterOwner !== meterOwner) window.setTimeout(() => unregisterCompressorMeters(oldMeterOwner), 160)
       scheduleMetronome(targetProject)
     }
     // Commit the graph before starting sources. This makes cancellation race-safe:
@@ -2028,6 +2092,7 @@ export default function App() {
             onSoloTrack={soloTrackAce}
             getTrackLevel={getTrackLevel}
             getMasterLevel={getMasterLevel}
+            getCompressorMeter={getCompressorMeter}
             audioInputDevices={audioInputDevices}
             audioInputForTrack={audioInputForTrack}
             onAudioInputChange={setTrackAudioInput}

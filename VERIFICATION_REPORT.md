@@ -2156,3 +2156,12 @@ Validation: production frontend build passed; focused backend regression verifie
 - Interactive compressor input/gain-reduction monitoring and draggable threshold visualization remain intentionally absent; other ACE dynamics/reverb effects remain absent.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
 
+## Iteration 243 — Little Compressor input/gain-reduction monitor
+
+- Production frontend build passed after implementing per-compressor WebAudio input analyser taps, live `DynamicsCompressorNode.reduction` metering, draggable threshold mapping, playback/input-monitor registry lifecycle, and compact FX-drawer visualization.
+- Independent visible-Chrome QA passed inactive `-∞/0` state, `-1.9dB` input for a `-1.94dBFS` fixture, UI GR `-25.0dB` versus actual node `-25.038dB`, exact `-48/-24dB` threshold drags, rebuild/undo/redo/reload, bypass/deactivate/delete/re-add, stop/restart cleanup, fake-microphone monitoring, independent track/master chains, layouts, and zero console/network failures.
+- Initial QA found the threshold numeric label fully clipped (`0px²` visible). The in-lane fix retested with `177.1875px²` visible area at normal and narrow widths, zero GR-lane overlap, exact `-24→-30dB` drag, synchronized project JSON, and clean console/network.
+- Evidence: `artifacts/e2e_screenshots/compressor_monitor_qa/` and `artifacts/e2e_screenshots/compressor_monitor_label_retest/`; recordings `/home/ubuntu/screencasts/compressor-monitor-qa/compressor-monitor-qa-edited.mp4`, `/home/ubuntu/screencasts/compressor-label-retest/compressor-label-retest-edited.mp4`.
+- Remaining truth boundary: this is live peak input/gain-reduction metering, not a certified loudness meter or compressor-transfer-curve editor.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+

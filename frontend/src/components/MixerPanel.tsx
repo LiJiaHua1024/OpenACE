@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { EffectInstance, Project, Track } from '../types'
 import { projectMasterVolume } from '../types'
 import LevelMeter from './LevelMeter'
@@ -13,6 +13,7 @@ interface Props {
   onSoloTrack(trackId: string, additive: boolean): void
   getTrackLevel?(trackId: string): number
   getMasterLevel?(): number
+  getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }
   audioInputDevices?: MediaDeviceInfo[]
   audioInputForTrack?(trackId: string): string
   onAudioInputChange?(trackId: string, deviceId: string): void
@@ -50,7 +51,75 @@ function numberValue(value: string, min: number, max: number, fallback: number):
   return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback
 }
 
-function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void }) {
+function CompressorMonitor(props: {
+  effect: EffectInstance
+  getMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }
+  onThreshold(value: number): void
+}) {
+  const inputFill = useRef<HTMLDivElement | null>(null)
+  const reductionFill = useRef<HTMLDivElement | null>(null)
+  const inputText = useRef<HTMLElement | null>(null)
+  const reductionText = useRef<HTMLElement | null>(null)
+  const getMeterRef = useRef(props.getMeter)
+  getMeterRef.current = props.getMeter
+
+  useEffect(() => {
+    let raf = 0
+    const tick = () => {
+      const reading = getMeterRef.current?.(props.effect.id) || { active: false, inputDb: -60, gainReductionDb: 0 }
+      const inputRatio = Math.max(0, Math.min(1, (reading.inputDb + 60) / 60))
+      const reductionRatio = Math.max(0, Math.min(1, reading.gainReductionDb / 24))
+      if (inputFill.current) inputFill.current.style.transform = `scaleY(${inputRatio})`
+      if (reductionFill.current) reductionFill.current.style.transform = `scaleY(${reductionRatio})`
+      if (inputText.current) inputText.current.textContent = reading.inputDb <= -59.95 ? '-∞' : `${reading.inputDb.toFixed(1)}dB`
+      if (reductionText.current) reductionText.current.textContent = `-${reading.gainReductionDb.toFixed(1)}dB`
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [props.effect.id])
+
+  const threshold = props.effect.little_compressor?.threshold_db ?? -18
+  const thresholdRatio = Math.max(0, Math.min(1, (threshold + 60) / 60))
+  const updateFromPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    const lane = event.currentTarget.getBoundingClientRect()
+    const ratio = Math.max(0, Math.min(1, 1 - ((event.clientY - lane.top) / Math.max(1, lane.height))))
+    props.onThreshold(Math.round((-60 + ratio * 60) * 2) / 2)
+  }
+  return (
+    <div className="comp-monitor" aria-label="compressor input and gain reduction monitor">
+      <div className="comp-monitor-copy">
+        <span>In</span>
+        <em ref={inputText}>-∞</em>
+      </div>
+      <div
+        className="comp-meter-lane input"
+        title="Drag vertically to set compressor threshold"
+        onPointerDown={event => {
+          event.currentTarget.setPointerCapture(event.pointerId)
+          updateFromPointer(event)
+        }}
+        onPointerMove={event => {
+          if (event.buttons & 1) updateFromPointer(event)
+        }}
+      >
+        <div ref={inputFill} className="comp-meter-fill input" />
+        <div className="comp-threshold-line" style={{ bottom: `${thresholdRatio * 100}%` }}>
+          <span>{threshold.toFixed(1)}</span>
+        </div>
+      </div>
+      <div className="comp-meter-lane reduction" title="Gain reduction — live compressor reduction in dB">
+        <div ref={reductionFill} className="comp-meter-fill reduction" />
+      </div>
+      <div className="comp-monitor-copy">
+        <span>GR</span>
+        <em ref={reductionText}>-0.0dB</em>
+      </div>
+    </div>
+  )
+}
+
+function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number } }) {
   const patchEffect = (effectId: string, patch: Partial<EffectInstance>) => {
     props.onChange(props.effects.map(effect => effect.id === effectId ? { ...effect, ...patch } : effect))
   }
@@ -140,6 +209,11 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
             {effect.type === 'little_compressor' && effect.little_compressor && (
               <div className="fx-band compressor-band">
                 <span className="fx-band-name">Dynamics</span>
+                <CompressorMonitor
+                  effect={effect}
+                  getMeter={props.getCompressorMeter}
+                  onThreshold={value => patchCompressor(effect, 'threshold_db', value)}
+                />
                 {([
                   ['Threshold', 'threshold_db', -60, 0, 0.5, 'dB'],
                   ['Ratio', 'ratio', 1, 20, 0.1, ':1'],
@@ -171,7 +245,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultEq3()])}>+ EQ 3</button>
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultCompressor()])}>+ Little Comp</button>
       </div>
-      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q, interactive input/gain-reduction monitor, Vocal EQ, de-esser, limiter, reverb, and plug-ins are not faked yet.</div>
+      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q, Vocal EQ, de-esser, limiter, reverb, and plug-ins are not faked yet.</div>
     </div>
   )
 }
@@ -301,6 +375,7 @@ export default function MixerPanel(props: Props) {
           effects={fxEffects}
           onChange={changeFxEffects}
           onClose={() => setFxTarget(null)}
+          getCompressorMeter={props.getCompressorMeter}
         />
       )}
     </aside>
