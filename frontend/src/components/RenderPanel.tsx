@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
-import { barTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
+import { barForTick, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import type { MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, VoiceProfile } from '../types'
 import { vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 
@@ -690,7 +690,7 @@ export default function RenderPanel(props: Props) {
                 <div className="lyric-correction-window" style={{ transform: `translateY(${lyricStart * lyricRowHeight}px)` }}>
                   {visibleLyricNotes.map((note, visibleIndex) => {
                     const index = lyricStart + visibleIndex
-                    const bar = Math.floor(note.start_ticks / barTicks(props.project)) + 1
+                    const bar = barForTick(props.project, note.start_ticks) + 1
                     return (
                       <div key={`${note.id}:${note.lyric}`} className={`lyric-correction-row ${note.lyric.trim() ? '' : 'missing'}`}>
                         <span className="lyric-index">{index + 1}</span>

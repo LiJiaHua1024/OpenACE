@@ -7,10 +7,11 @@ import RenderPanel from './components/RenderPanel'
 import TrackList from './components/TrackList'
 import MixerPanel from './components/MixerPanel'
 import TempoLane from './components/TempoLane'
+import SignatureLane from './components/SignatureLane'
 import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals } from './crossfade'
 import { canonicalJson } from './renderFingerprint'
-import { barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from './tempo'
+import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
 import type { AudioClip, EffectInstance, LoudnessReading, Note, Project, RenderJob, TimelineState, Track } from './types'
 import { projectMasterVolume } from './types'
 
@@ -650,6 +651,7 @@ export default function App() {
   const [loopEnabled, setLoopEnabled] = useState(false)
   const [followPlayback, setFollowPlayback] = useState(() => window.localStorage.getItem('openace_follow_playback') !== 'off')
   const [followSuspended, setFollowSuspended] = useState(false)
+  const [globalTracksVisible, setGlobalTracksVisible] = useState(() => window.localStorage.getItem('openace_global_tracks') !== 'off')
   const [metronomeEnabled, setMetronomeEnabled] = useState(() => window.localStorage.getItem('openace_metronome') === 'on')
   const metronomeEnabledRef = useRef(false)
   const metronomeTimer = useRef<number | null>(null)
@@ -1048,8 +1050,8 @@ export default function App() {
     }
     const current = projectRef.current
     if (!current) return
-    const span = barTicks(current)
-    const start = Math.floor(playheadTicks / span) * span
+    const span = barTicks(current, playheadTicks)
+    const start = ticksForBar(current, barForTick(current, playheadTicks))
     const range = { start, end: start + span }
     setLoopRange(range)
     setLoopEnabled(true)
@@ -1431,24 +1433,26 @@ export default function App() {
       if (!metronomeEnabledRef.current || playback.current.ctx !== ctx) return
       const horizon = ctx.currentTime + 2.25
       for (const item of [...metronomeSessions.current]) {
-        const unit = beatUnitTicks(item.project)
-        const numerator = Math.max(1, item.project.time_signature.numerator)
         const transportStartSeconds = ticksToSeconds(item.project, item.startTicks)
         const elapsed = Math.max(0, ctx.currentTime - item.startContextTime)
         const nowTicks = ctx.currentTime < item.startContextTime
           ? item.startTicks
           : secondsToTicks(item.project, transportStartSeconds + elapsed)
-        let tick = Math.max(0, Math.floor(nowTicks / unit) * unit)
-        if (tick < nowTicks - 1) tick += unit
-        for (let count = 0; count < 96; count++, tick += unit) {
-          const at = item.startContextTime + ticksToSeconds(item.project, tick) - transportStartSeconds
+        const initialUnit = beatUnitTicks(item.project, nowTicks)
+        let tick = Math.max(0, Math.floor(nowTicks / initialUnit) * initialUnit)
+        if (tick < nowTicks - 1) tick += initialUnit
+        for (let count = 0; count < 96; count++) {
+          const unit = beatUnitTicks(item.project, tick)
+          const clickTick = tick
+          tick += unit
+          const at = item.startContextTime + ticksToSeconds(item.project, clickTick) - transportStartSeconds
           if (item.endContextTime !== undefined && at >= item.endContextTime - 0.0005) break
           if (at > horizon) break
-          if (at < ctx.currentTime + 0.01 || item.scheduled.has(tick)) continue
-          item.scheduled.add(tick)
+          if (at < ctx.currentTime + 0.01 || item.scheduled.has(clickTick)) continue
+          item.scheduled.add(clickTick)
           const osc = ctx.createOscillator()
           const gain = ctx.createGain()
-          const downbeat = Math.round(tick / unit) % numerator === 0
+          const downbeat = ticksForBar(item.project, barForTick(item.project, clickTick)) === clickTick
           osc.frequency.value = downbeat ? 1760 : 1175
           gain.gain.setValueAtTime(0.0001, at)
           gain.gain.exponentialRampToValueAtTime(downbeat ? 0.22 : 0.14, at + 0.003)
@@ -2444,7 +2448,18 @@ export default function App() {
           if (section) section.bpm = clamped
           else next.bpm = clamped
         }, false, false, 'transport-bpm-section')}
-        onTimeSignatureChange={(numerator, denominator) => updateProject(next => { next.time_signature = { numerator, denominator } }, false)}
+        onTimeSignatureChange={(numerator, denominator) => updateProject(next => {
+          const playhead = Math.max(0, Math.round(playheadTicks))
+          const bar = barForTick(next, playhead)
+          const positives = [...(next.signature_map || [])].sort((a, b) => a.bar - b.bar)
+          const section = positives.filter(point => point.bar <= bar).pop()
+          if (section) {
+            section.numerator = numerator
+            section.denominator = denominator
+          } else {
+            next.time_signature = { numerator, denominator }
+          }
+        }, false, false, 'transport-signature-section')}
         onUndo={undo}
         onRedo={redo}
         onOpenProject={openProject}
@@ -2518,6 +2533,8 @@ export default function App() {
           getLoudness={getLoudness}
           onResetLoudness={resetLoudness}
           onSoloTrack={soloTrackAce}
+          globalTracksVisible={globalTracksVisible}
+          onGlobalTracksToggle={() => setGlobalTracksVisible(value => { const next = !value; window.localStorage.setItem('openace_global_tracks', next ? 'on' : 'off'); return next })}
         />
         {mixerOpen && (
           <MixerPanel
@@ -2563,15 +2580,28 @@ export default function App() {
             onLoopToggle={toggleLoop}
             onSelectClip={clip => changeSourceAudio(clip.path, clip.id)}
           />
-          <TempoLane
-            project={project}
-            timeline={timeline}
-            playheadTicks={playheadTicks}
-            onTimelineChange={handleUserTimelineChange}
-            beginTransaction={beginTransaction}
-            endTransaction={endTransaction}
-            updateProject={updateProject}
-          />
+          {globalTracksVisible && (
+            <>
+              <SignatureLane
+                project={project}
+                timeline={timeline}
+                playheadTicks={playheadTicks}
+                onTimelineChange={handleUserTimelineChange}
+                beginTransaction={beginTransaction}
+                endTransaction={endTransaction}
+                updateProject={updateProject}
+              />
+              <TempoLane
+                project={project}
+                timeline={timeline}
+                playheadTicks={playheadTicks}
+                onTimelineChange={handleUserTimelineChange}
+                beginTransaction={beginTransaction}
+                endTransaction={endTransaction}
+                updateProject={updateProject}
+              />
+            </>
+          )}
           <PianoRoll
             project={project}
             track={selectedTrack}

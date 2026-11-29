@@ -49,6 +49,9 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.goto(base, wait_until="networkidle")
             page.locator(".new-project").click()
             page.wait_for_timeout(350)
+            # Keep this legacy fixed-coordinate piano-roll regression independent of the optional global tracks.
+            page.locator('button[title="Show/hide Tempo and Signature tracks"]').click()
+            page.wait_for_timeout(150)
             box = page.locator(".piano-roll-canvas").bounding_box()
             assert box
 

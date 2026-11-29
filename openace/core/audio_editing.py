@@ -527,9 +527,6 @@ def project_sync_warp_markers(project: Project, clip: AudioClip) -> list[WarpMar
     downbeats = list(snapshot.get("downbeat_times") or [])
     if not downbeats:
         raise ValueError("sync to project requires analyzed downbeats; run Analyze BPM first")
-    numerator = max(1, int(project.time_signature.numerator))
-    denominator = max(1, int(project.time_signature.denominator))
-    bar_ticks = max(1, int(round(project.ppq * 4 / denominator * numerator)))
     clip_start_seconds = project.ticks_to_seconds(clip.start_ticks)
     interior: list[WarpMarker] = []
     edge = 0.021
@@ -539,7 +536,9 @@ def project_sync_warp_markers(project: Project, clip: AudioClip) -> list[WarpMar
             continue
         nominal_seconds = clip_start_seconds + source_relative
         nominal_ticks = project.seconds_to_ticks_float(nominal_seconds)
-        nearest_bar_tick = max(0, int(round(nominal_ticks / bar_ticks)) * bar_ticks)
+        nominal_bar = project.bar_at_tick(nominal_ticks)
+        candidates = [project.ticks_for_bar(max(0, nominal_bar + offset)) for offset in (-1, 0, 1)]
+        nearest_bar_tick = min(candidates, key=lambda candidate: abs(candidate - nominal_ticks))
         target_relative = project.ticks_to_seconds(nearest_bar_tick) - clip_start_seconds
         if target_relative <= edge or target_relative >= output_seconds - edge:
             continue
@@ -665,7 +664,7 @@ def analyze_clip_tempo(project: Project, clip: AudioClip) -> float:
     # Estimate the most accented beat phase in the project meter. This is signal
     # evidence, not a fabricated assumption: the phase with the greatest mean onset
     # strength is treated as the downbeat phase.
-    numerator = max(1, int(project.time_signature.numerator))
+    numerator = max(1, int(project.signature_at_tick(clip.start_ticks).numerator))
     if len(beat_frames):
         scores = []
         for phase in range(numerator):

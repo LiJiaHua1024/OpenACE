@@ -70,7 +70,10 @@ def export_vpr(project: Project, output_path: Path) -> Path:
                 {"posTick": _vpr_ticks(project, ticks), "bpm": int(round(bpm * 100))}
                 for ticks, bpm in stepped_tempo_events(project)
             ]},
-            "timeSig": {"events": [{"posTick": 0, "numerator": project.time_signature.numerator, "denominator": project.time_signature.denominator}]},
+            "timeSig": {"events": [
+                {"posTick": _vpr_ticks(project, project.ticks_for_bar(point.bar)), "numerator": point.numerator, "denominator": point.denominator}
+                for point in project.normalized_signature_map()
+            ]},
             "volume": {"events": [{"posTick": 0, "value": 100}]},
         },
         "voices": voices,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { barTicks as musicalBarTicks, bpmAt, normalizedTempoMap } from '../tempo'
+import { barTicks as musicalBarTicks, bpmAt, isBeatStart, isMeasureStart, normalizedTempoMap } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import type { Project, TimelineState } from '../types'
 import { gridStepTicks, snapTicksToStep } from '../types'
@@ -99,10 +99,10 @@ export default function TempoLane(props: Props) {
       const width = rect.width
       ctx.fillStyle = '#0e111a'; ctx.fillRect(0, 0, width, HEIGHT)
       const visibleEnd = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq
-      const barTicks = musicalBarTicks(props.project)
+      const barTicks = musicalBarTicks(props.project, scrollTicks)
       for (let t = Math.floor(scrollTicks / grid) * grid; t < visibleEnd; t += grid) {
         const x = xForTick(t)
-        ctx.strokeStyle = t % barTicks === 0 ? '#3c4563' : t % ppq === 0 ? '#283046' : '#202638'
+        ctx.strokeStyle = isMeasureStart(props.project, t) ? '#3c4563' : isBeatStart(props.project, t) ? '#283046' : '#202638'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
       }
       ctx.strokeStyle = '#4b5575'

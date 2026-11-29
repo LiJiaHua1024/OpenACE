@@ -65,7 +65,7 @@ Transport tempo editing follows the documented ACE section semantics and exact 1
 
 ## Arrangement editing
 
-Timeline synchronization uses shared musical-tick state between arrangement, piano roll, automation, diagnostics, playback, and export. Transport time signatures are editable (including compound meters such as 6/8 and 12/8); grid and transport math are denominator-aware rather than hard-coded to four quarter notes per bar.
+Timeline synchronization uses shared musical-tick state between arrangement, piano roll, automation, diagnostics, playback, and export. Transport time signatures are editable (including compound meters such as 6/8 and 12/8); grid and transport math are denominator-aware rather than hard-coded to four quarter notes per bar. A dedicated Signature Track stores measure-addressed section markers rather than fragile absolute ticks: initial meter remains canonical, positive bars can be added/copied/moved/edited/deleted, transport editing applies to the section containing the playhead, and arrangement/piano/automation grids, bar readout, metronome accents, loop defaults, warp snapping, and MIDI/USTX/SVP/VPR serialization all derive positions through the piecewise variable-meter map. CLI `set-signature` and MCP `set_signature_map` expose the same validated section editing. Exact undocumented ACE transport signature-drag behavior is not invented.
 
 Audio clips are true timeline slices (`start/offset/duration`) with decoded waveforms, edge trimming, split-at-cursor, linear fade-in/out handles, and clip gain. Fade handles are dragged from the top corners; fades reshape the displayed waveform, schedule WebAudio gain ramps during monitor playback, and are rendered into master WAV exports. Overlapping faded clips therefore crossfade naturally.
 
@@ -156,7 +156,7 @@ openace-mcp --transport stdio
 openace-mcp --transport streamable-http --host 127.0.0.1 --port 8788
 ```
 
-The MCP tools mirror the atomic CLI: create/duplicate/delete projects, create tracks/notes, batch/edit notes, write expression lanes and breath events, edit/consolidate audio clips, tempo maps, and master volume, import/list/trim/rename/delete reference voices with explicit in-use unassignment, assign reference voices, transpose with interval conservation, render, generate text2music instrumentals, separate stems, repaint, convert voices, import real audio/MIDI projects, and export project formats. External project creation/import/deletion and render-produced arrangement changes issue best-effort loopback SSE notifications so an already-open workstation updates without reload. No hosted model or vendor API key is involved.
+The MCP tools mirror the atomic CLI: create/duplicate/delete projects, create tracks/notes, batch/edit notes, write expression lanes and breath events, edit/consolidate audio clips, tempo/signature maps, and master volume, import/list/trim/rename/delete reference voices with explicit in-use unassignment, assign reference voices, transpose with interval conservation, render, generate text2music instrumentals, separate stems, repaint, convert voices, import real audio/MIDI projects, and export project formats. External project creation/import/deletion and render-produced arrangement changes issue best-effort loopback SSE notifications so an already-open workstation updates without reload. No hosted model or vendor API key is involved.
 
 ## Repository layout
 

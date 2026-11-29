@@ -1,0 +1,343 @@
+import { useEffect, useRef, useState } from 'react'
+import { barForTick, normalizedSignatureMap, signatureAtBar, ticksForBar } from '../tempo'
+import { zoomTimelineAt } from '../timelineZoom'
+import type { Project, TimelineState } from '../types'
+
+const HEIGHT = 54
+const LABEL_WIDTH = 64
+const CARD_WIDTH = 46
+const CARD_HEIGHT = 24
+const CARD_TOP = 14
+
+interface Props {
+  project: Project
+  timeline: TimelineState
+  playheadTicks: number
+  onTimelineChange(timeline: TimelineState): void
+  beginTransaction(): void
+  endTransaction(): void
+  updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
+}
+
+interface DragState {
+  originalBar: number
+  currentBar: number
+  startX: number
+  moved: boolean
+}
+
+interface EditingState {
+  bar: number
+  numerator: string
+  denominator: string
+}
+
+function validDenominator(value: number) {
+  return value >= 1 && value <= 32 && (value & (value - 1)) === 0
+}
+
+function sortedPositive(project: Project) {
+  return [...(project.signature_map || [])].filter(point => point.bar > 0).sort((a, b) => a.bar - b.bar)
+}
+
+function writeMarker(project: Project, originalBar: number | null, target: { bar: number; numerator: number; denominator: number }) {
+  const points = sortedPositive(project).filter(point => point.bar !== originalBar && point.bar !== target.bar)
+  if (target.bar > 0) points.push({ bar: Math.round(target.bar), numerator: Math.round(target.numerator), denominator: Math.round(target.denominator) })
+  else project.time_signature = { numerator: Math.round(target.numerator), denominator: Math.round(target.denominator) }
+  project.signature_map = points.sort((a, b) => a.bar - b.bar)
+}
+
+export default function SignatureLane(props: Props) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const dragRef = useRef<DragState | null>(null)
+  const clipboardRef = useRef<{ numerator: number; denominator: number } | null>(null)
+  const [selectedBar, setSelectedBar] = useState<number | null>(null)
+  const [hoverBar, setHoverBar] = useState<number | null>(null)
+  const [editing, setEditing] = useState<EditingState | null>(null)
+  const [editError, setEditError] = useState('')
+  const ppq = props.project.ppq
+  const scrollTicks = props.timeline.scrollTicks
+  const pxPerBeat = props.timeline.pxPerBeat
+  const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
+  const tickForX = (x: number) => Math.max(0, scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
+  const markers = normalizedSignatureMap(props.project)
+  const markerBars = new Set(markers.map(point => point.bar))
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const parent = canvas.parentElement!
+    const draw = () => {
+      const rect = parent.getBoundingClientRect()
+      const dpr = window.devicePixelRatio || 1
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr))
+      canvas.height = Math.max(1, Math.floor(HEIGHT * dpr))
+      canvas.style.width = `${rect.width}px`
+      canvas.style.height = `${HEIGHT}px`
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.save(); ctx.scale(dpr, dpr)
+      const width = rect.width
+      ctx.fillStyle = '#0e111a'; ctx.fillRect(0, 0, width, HEIGHT)
+      const endTick = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
+      for (let bar = Math.max(0, barForTick(props.project, scrollTicks) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
+        const tick = ticksForBar(props.project, bar)
+        const x = xForTick(tick)
+        ctx.strokeStyle = '#414964'
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
+        ctx.fillStyle = '#7784aa'
+        ctx.font = '8px Inter'
+        ctx.fillText(String(bar + 1), x + 3, 10)
+      }
+      for (const point of markers) {
+        const x = xForTick(ticksForBar(props.project, point.bar))
+        if (x + CARD_WIDTH < LABEL_WIDTH || x > width + 8) continue
+        const selected = selectedBar === point.bar
+        ctx.fillStyle = point.bar === 0 ? '#23465c' : '#3b2d55'
+        ctx.strokeStyle = selected ? '#ffffff' : point.bar === 0 ? '#67d4ff' : '#9c78ff'
+        ctx.lineWidth = selected ? 1.7 : 1.2
+        ctx.beginPath()
+        ctx.roundRect(x + 1, CARD_TOP, CARD_WIDTH, CARD_HEIGHT, 4)
+        ctx.fill(); ctx.stroke()
+        ctx.fillStyle = selected ? '#ffffff' : '#dfe6ff'
+        ctx.font = 'bold 11px Inter'
+        ctx.fillText(`${point.numerator}/${point.denominator}`, x + 9, CARD_TOP + 16)
+        ctx.lineWidth = 1
+      }
+      if (hoverBar !== null && !markerBars.has(hoverBar)) {
+        const x = xForTick(ticksForBar(props.project, hoverBar))
+        if (x >= LABEL_WIDTH && x < width) {
+          ctx.fillStyle = '#ffffff28'
+          ctx.strokeStyle = '#ffffff66'
+          ctx.beginPath(); ctx.roundRect(x + 5, CARD_TOP + 1, 22, 22, 4); ctx.fill(); ctx.stroke()
+          ctx.fillStyle = '#dbe7ff'
+          ctx.font = 'bold 15px Inter'
+          ctx.fillText('+', x + 11, CARD_TOP + 17)
+        }
+      }
+      const playheadX = xForTick(props.playheadTicks)
+      if (playheadX >= LABEL_WIDTH && playheadX < width) {
+        ctx.strokeStyle = '#ff4f78'
+        ctx.lineWidth = 1.4
+        ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke()
+        ctx.lineWidth = 1
+      }
+      ctx.fillStyle = '#151927'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
+      ctx.strokeStyle = '#333b54'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
+      ctx.fillStyle = '#aeb7d4'; ctx.font = '10px Inter'; ctx.fillText('SIG', 11, 18)
+      ctx.fillStyle = '#6f7b9d'; ctx.font = '8px Inter'; ctx.fillText(`${props.project.time_signature.numerator}/${props.project.time_signature.denominator}`, 9, 34)
+      ctx.restore()
+    }
+    draw()
+    const observer = new ResizeObserver(draw)
+    observer.observe(parent)
+    return () => observer.disconnect()
+  }, [props.project, props.playheadTicks, scrollTicks, pxPerBeat, selectedBar, hoverBar, markers, markerBars, ppq])
+
+  function pointer(event: React.PointerEvent) {
+    const rect = canvasRef.current!.getBoundingClientRect()
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+  }
+
+  function markerHit(x: number, y: number) {
+    if (y < CARD_TOP - 4 || y > CARD_TOP + CARD_HEIGHT + 5) return null
+    let best: { bar: number; numerator: number; denominator: number; distance: number } | null = null
+    for (const point of normalizedSignatureMap(props.project)) {
+      const mx = xForTick(ticksForBar(props.project, point.bar)) + 1
+      if (x >= mx - 3 && x <= mx + CARD_WIDTH + 3) {
+        const distance = Math.abs(x - (mx + CARD_WIDTH / 2))
+        if (!best || distance < best.distance) best = { ...point, distance }
+      }
+    }
+    return best
+  }
+
+  function plusHit(x: number, y: number) {
+    if (x < LABEL_WIDTH || y < CARD_TOP || y > CARD_TOP + CARD_HEIGHT + 4) return null
+    const bar = barForTick(props.project, tickForX(x))
+    if (bar <= 0 || markerBars.has(bar)) return null
+    const measureX = xForTick(ticksForBar(props.project, bar))
+    return x >= measureX && x <= measureX + 30 ? bar : null
+  }
+
+  function commitEditing(state = editing) {
+    if (!state) return
+    const numerator = Math.round(Number(state.numerator))
+    const denominator = Math.round(Number(state.denominator))
+    if (!Number.isFinite(numerator) || numerator < 1 || numerator > 32 || !Number.isFinite(denominator) || !validDenominator(denominator)) {
+      setEditError('Numerator must be 1–32; denominator must be a power of two from 1–32')
+      return
+    }
+    props.updateProject(project => {
+      if (state.bar === 0) project.time_signature = { numerator, denominator }
+      else {
+        const existing = sortedPositive(project).find(point => point.bar === state.bar)
+        if (existing) {
+          existing.numerator = numerator
+          existing.denominator = denominator
+        }
+      }
+    }, false, undefined, `signature-value-${state.bar}`)
+    setEditing(null)
+    setEditError('')
+  }
+
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (selectedBar === null) return
+      const marker = normalizedSignatureMap(props.project).find(point => point.bar === selectedBar)
+      if (!marker) return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+        clipboardRef.current = { numerator: marker.numerator, denominator: marker.denominator }
+        event.preventDefault()
+        event.stopPropagation()
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v' && clipboardRef.current) {
+        const bar = Math.max(1, barForTick(props.project, props.playheadTicks))
+        const clip = clipboardRef.current
+        props.updateProject(project => writeMarker(project, null, { bar, ...clip }), false)
+        setSelectedBar(bar)
+        event.preventDefault()
+        event.stopPropagation()
+      } else if ((event.key === 'Delete' || event.key === 'Backspace') && selectedBar > 0) {
+        props.updateProject(project => {
+          project.signature_map = sortedPositive(project).filter(point => point.bar !== selectedBar)
+        }, false)
+        setSelectedBar(null)
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [selectedBar, props.project, props.playheadTicks, props.updateProject])
+
+  function onPointerDown(event: React.PointerEvent) {
+    const pos = pointer(event)
+    if (pos.x < LABEL_WIDTH) return
+    if (editing) commitEditing()
+    if (event.button !== 0) return
+    const hit = markerHit(pos.x, pos.y)
+    if (hit) {
+      setSelectedBar(hit.bar)
+      props.beginTransaction()
+      dragRef.current = { originalBar: hit.bar, currentBar: hit.bar, startX: pos.x, moved: false }
+      canvasRef.current?.setPointerCapture(event.pointerId)
+      return
+    }
+    const addBar = plusHit(pos.x, pos.y)
+    if (addBar !== null) {
+      const previous = signatureAtBar(props.project, addBar - 1)
+      props.updateProject(project => writeMarker(project, null, { bar: addBar, numerator: previous.numerator, denominator: previous.denominator }), false)
+      setSelectedBar(addBar)
+      return
+    }
+    setSelectedBar(null)
+  }
+
+  function onDoubleClick(event: React.MouseEvent) {
+    const rect = canvasRef.current!.getBoundingClientRect()
+    const pos = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    const hit = markerHit(pos.x, pos.y)
+    if (!hit) return
+    setSelectedBar(hit.bar)
+    setEditError('')
+    setEditing({ bar: hit.bar, numerator: String(hit.numerator), denominator: String(hit.denominator) })
+  }
+
+  function onPointerMove(event: React.PointerEvent) {
+    const pos = pointer(event)
+    const drag = dragRef.current
+    if (!drag) {
+      const hit = markerHit(pos.x, pos.y)
+      const addBar = plusHit(pos.x, pos.y)
+      setHoverBar(hit ? null : addBar)
+      if (canvasRef.current) canvasRef.current.style.cursor = hit ? 'grab' : addBar !== null ? 'copy' : 'default'
+      return
+    }
+    if (Math.abs(pos.x - drag.startX) > 3) drag.moved = true
+    if (!drag.moved || drag.originalBar === 0) return
+    const targetBar = Math.max(1, barForTick(props.project, tickForX(pos.x)))
+    const collision = markerBars.has(targetBar) && targetBar !== drag.currentBar
+    if (collision || targetBar === drag.currentBar) return
+    props.updateProject(project => {
+      const original = sortedPositive(project).find(point => point.bar === drag.currentBar)
+      if (!original) return
+      writeMarker(project, drag.currentBar, { ...original, bar: targetBar })
+    }, true)
+    drag.currentBar = targetBar
+    setSelectedBar(targetBar)
+  }
+
+  function onPointerUp(event: React.PointerEvent) {
+    if (dragRef.current) {
+      dragRef.current = null
+      props.endTransaction()
+    }
+    canvasRef.current?.releasePointerCapture(event.pointerId)
+  }
+
+  function onWheel(event: React.WheelEvent) {
+    if (event.ctrlKey || event.metaKey) {
+      const rect = event.currentTarget.getBoundingClientRect()
+      props.onTimelineChange(zoomTimelineAt(props.timeline, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
+    } else {
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
+    }
+  }
+
+  const editX = editing ? xForTick(ticksForBar(props.project, editing.bar)) + 1 : 0
+
+  return (
+    <div className="signature-lane">
+      <canvas
+        ref={canvasRef}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onDoubleClick={onDoubleClick}
+        onWheel={onWheel}
+      />
+      {editing && (
+        <div className="signature-editor" style={{ left: Math.max(LABEL_WIDTH + 2, editX), top: 8 }} onClick={event => event.stopPropagation()}>
+          <input
+            aria-label="Signature numerator"
+            autoFocus
+            type="number"
+            min="1"
+            max="32"
+            value={editing.numerator}
+            onChange={event => setEditing({ ...editing, numerator: event.target.value })}
+            onKeyDown={event => {
+              if (event.key === 'Enter') commitEditing()
+              if (event.key === 'Escape') { setEditing(null); setEditError('') }
+            }}
+            onBlur={event => {
+              if (!(event.relatedTarget as HTMLElement | null)?.closest('.signature-editor')) commitEditing()
+            }}
+          />
+          <span>/</span>
+          <input
+            aria-label="Signature denominator"
+            type="number"
+            min="1"
+            max="32"
+            step="1"
+            value={editing.denominator}
+            onChange={event => setEditing({ ...editing, denominator: event.target.value })}
+            onKeyDown={event => {
+              if (event.key === 'Enter') commitEditing()
+              if (event.key === 'Escape') { setEditing(null); setEditError('') }
+            }}
+            onBlur={event => {
+              if (!(event.relatedTarget as HTMLElement | null)?.closest('.signature-editor')) commitEditing()
+            }}
+          />
+          {editError && <em>{editError}</em>}
+        </div>
+      )}
+    </div>
+  )
+}

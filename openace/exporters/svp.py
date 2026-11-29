@@ -120,10 +120,11 @@ def export_svp(project: Project, output_path: Path) -> Path:
         "time": {
             "meter": [
                 {
-                    "index": 0,
-                    "numerator": project.time_signature.numerator,
-                    "denominator": project.time_signature.denominator,
+                    "index": point.bar,
+                    "numerator": point.numerator,
+                    "denominator": point.denominator,
                 }
+                for point in project.normalized_signature_map()
             ],
             "tempo": [
                 {"position": _units(project, ticks), "bpm": bpm}

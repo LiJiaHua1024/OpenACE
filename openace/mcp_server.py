@@ -650,6 +650,24 @@ def set_tempo_map(project_id: str, bpm: Optional[float] = None, points: Optional
     return dumps({"bpm": project.bpm, "tempo_map": [point.model_dump(mode="json") for point in tempo_map]})
 
 
+def set_signature_map(project_id: str, numerator: Optional[int] = None, denominator: Optional[int] = None, points: Optional[list[dict]] = None) -> str:
+    """Set the initial time signature and positive-bar measure-addressed section signature markers."""
+    project = store.get(project_id)
+    initial = None
+    if numerator is not None or denominator is not None:
+        initial = project.time_signature.model_dump()
+        if numerator is not None:
+            initial["numerator"] = numerator
+        if denominator is not None:
+            initial["denominator"] = denominator
+    signature_map = editing.set_signature_map(project, initial, points or [])
+    save_and_notify(project)
+    return dumps({
+        "time_signature": project.time_signature.model_dump(mode="json"),
+        "signature_map": [point.model_dump(mode="json") for point in signature_map],
+    })
+
+
 def voice_library() -> VoiceLibrary:
     return VoiceLibrary(DATA / "voices")
 
@@ -787,6 +805,7 @@ def build_mcp_server():
     mcp.tool()(set_clip_bpm)
     mcp.tool()(delete_audio_clip)
     mcp.tool()(set_tempo_map)
+    mcp.tool()(set_signature_map)
     mcp.tool()(set_master_volume)
     mcp.tool()(set_room_size)
     mcp.tool()(list_voices)

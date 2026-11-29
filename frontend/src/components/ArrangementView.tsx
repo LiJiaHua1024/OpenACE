@@ -3,7 +3,7 @@ import { api, renderFileUrl } from '../api'
 import { crossfadeGainAt, crossfadeIntervals } from '../crossfade'
 import type { AudioClip, Project, TimelineState, Track, WarpMarker } from '../types'
 import { gridStepTicks, snapTicksToStep, type GridSnapMode } from '../types'
-import { barTicks as musicalBarTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
+import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 
 const LABEL_WIDTH = 64
@@ -262,15 +262,13 @@ export default function ArrangementView(props: Props) {
       const width = rect.width
       const height = rect.height
       ctx.fillStyle = '#0f121c'; ctx.fillRect(0, 0, width, height)
-      const barTicks = musicalBarTicks(props.project)
+      const barTicks = musicalBarTicks(props.project, scrollTicks)
       const endTicks = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + barTicks
       for (let t = Math.floor(scrollTicks / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
         const x = xForTick(t)
-        ctx.strokeStyle = t % barTicks === 0 ? '#48516e' : t % ppq === 0 ? '#2c3349' : '#202638'
+        const measureStart = isMeasureStart(props.project, t)
+        ctx.strokeStyle = measureStart ? '#48516e' : isBeatStart(props.project, t) ? '#2c3349' : '#202638'
         ctx.beginPath(); ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, height); ctx.stroke()
-        if (t % barTicks === 0) {
-          ctx.fillStyle = '#9aa5c5'; ctx.font = '10px Inter'; ctx.fillText(String(Math.floor(t / barTicks) + 1), x + 4, arrangementScrollTop + 16)
-        }
       }
       ctx.fillStyle = '#151927'; ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
       ctx.fillStyle = '#151927'; ctx.fillRect(0, 0, LABEL_WIDTH, height)
@@ -443,8 +441,9 @@ export default function ArrangementView(props: Props) {
       ctx.beginPath(); ctx.moveTo(0, arrangementScrollTop + RULER_HEIGHT - .5); ctx.lineTo(width, arrangementScrollTop + RULER_HEIGHT - .5); ctx.stroke()
       ctx.fillStyle = '#9aa5c5'
       ctx.font = '10px Inter'
-      for (let t = Math.floor(scrollTicks / barTicks) * barTicks; t < endTicks; t += barTicks) {
-        ctx.fillText(String(Math.floor(t / barTicks) + 1), xForTick(t) + 4, arrangementScrollTop + 16)
+      for (let bar = barForTick(props.project, scrollTicks); ticksForBar(props.project, bar) < endTicks; bar++) {
+        const tick = ticksForBar(props.project, bar)
+        if (tick >= scrollTicks - barTicks) ctx.fillText(String(bar + 1), xForTick(tick) + 4, arrangementScrollTop + 16)
       }
       if (props.loopRange && props.loopRange.end > props.loopRange.start) {
         const sx = xForTick(props.loopRange.start)

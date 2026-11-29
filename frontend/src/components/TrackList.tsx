@@ -17,6 +17,8 @@ interface Props {
   getLoudness?(): LoudnessReading
   onResetLoudness?(): void
   onSoloTrack?(trackId: string, additive: boolean): void
+  globalTracksVisible?: boolean
+  onGlobalTracksToggle?(): void
 }
 
 interface MenuState {
@@ -242,6 +244,7 @@ export default function TrackList(props: Props) {
     <aside className="track-list">
       <div className="panel-title-row">
         <div className="panel-title">Tracks</div>
+        <button className={`tiny-button ${props.globalTracksVisible === false ? '' : 'active'}`} title="Show/hide Tempo and Signature tracks" onClick={props.onGlobalTracksToggle}>BPM/SIG</button>
         <button className="tiny-button" onClick={() => props.onAddTrack('vocal')}>+ Vocal</button>
         <button className="tiny-button" onClick={() => props.onAddTrack('accompaniment')}>+ BGM</button>
       </div>

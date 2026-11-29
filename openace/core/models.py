@@ -435,6 +435,27 @@ class TimeSignature(BaseModel):
         return value
 
 
+class TimeSignaturePoint(BaseModel):
+    """A signature marker addressed by measure index, not absolute ticks.
+
+    Measure addresses remain stable when an earlier marker's length changes;
+    absolute tick positions are derived through normalized_signature_map().
+    Bar zero is represented canonically by Project.time_signature, so stored
+    points are positive-bar section changes.
+    """
+
+    bar: int = Field(ge=1)
+    numerator: int = Field(ge=1, le=32)
+    denominator: int = Field(default=4, ge=1, le=32)
+
+    @field_validator("denominator")
+    @classmethod
+    def denominator_is_power_of_two(cls, value: int) -> int:
+        if value & (value - 1):
+            raise ValueError("time signature denominator must be a power of two")
+        return value
+
+
 class TempoPoint(BaseModel):
     ticks: int = Field(default=0, ge=0)
     bpm: float = Field(default=120.0, ge=1.0, le=360.0)
@@ -459,6 +480,7 @@ class Project(BaseModel):
     bpm: float = Field(default=120.0, ge=1.0, le=360.0)
     tempo_map: List[TempoPoint] = Field(default_factory=lambda: [TempoPoint()])
     time_signature: TimeSignature = Field(default_factory=TimeSignature)
+    signature_map: List[TimeSignaturePoint] = Field(default_factory=list)
     tracks: List[Track] = Field(default_factory=list)
     master_effects: List[EffectInstance] = Field(default_factory=list)
     room_size: Literal["studio_8", "choir_16", "church_30"] = "studio_8"
@@ -496,6 +518,88 @@ class Project(BaseModel):
 
     def ticks_to_beats(self, ticks: float) -> float:
         return ticks / self.ppq
+
+    def normalized_signature_map(self) -> List[TimeSignaturePoint]:
+        """Return sorted measure-addressed signature markers including bar zero."""
+        initial = TimeSignaturePoint.model_construct(
+            bar=0,
+            numerator=self.time_signature.numerator,
+            denominator=self.time_signature.denominator,
+        )
+        deduped: dict[int, TimeSignaturePoint] = {}
+        for point in self.signature_map or []:
+            if point.bar > 0:
+                deduped[int(point.bar)] = TimeSignaturePoint(bar=int(point.bar), numerator=point.numerator, denominator=point.denominator)
+        return [initial] + [deduped[bar] for bar in sorted(deduped)]
+
+    @staticmethod
+    def _signature_bar_ticks(ppq: int, signature: TimeSignaturePoint) -> int:
+        return max(1, int(round(ppq * 4 / signature.denominator * signature.numerator)))
+
+    def signature_at_bar(self, bar: int) -> TimeSignaturePoint:
+        active = self.normalized_signature_map()[0]
+        for point in self.normalized_signature_map()[1:]:
+            if bar < point.bar:
+                break
+            active = point
+        return active
+
+    def ticks_for_bar(self, bar: int) -> int:
+        """Return the absolute tick at the start of a measure through variable meters."""
+        bar = max(0, int(bar))
+        points = self.normalized_signature_map()
+        elapsed = 0
+        current_bar = 0
+        current = points[0]
+        for point in points[1:]:
+            if bar <= point.bar:
+                break
+            elapsed += (point.bar - current_bar) * self._signature_bar_ticks(self.ppq, current)
+            current_bar = point.bar
+            current = point
+        return int(round(elapsed + (bar - current_bar) * self._signature_bar_ticks(self.ppq, current)))
+
+    def bar_at_tick(self, ticks: float) -> int:
+        """Return the zero-based measure containing an absolute musical tick."""
+        if ticks <= 0:
+            return 0
+        points = self.normalized_signature_map()
+        elapsed = 0
+        current_bar = 0
+        current = points[0]
+        for point in points[1:]:
+            unit = self._signature_bar_ticks(self.ppq, current)
+            segment_ticks = (point.bar - current_bar) * unit
+            if ticks < elapsed + segment_ticks:
+                return int(current_bar + math.floor((ticks - elapsed) / unit))
+            elapsed += segment_ticks
+            current_bar = point.bar
+            current = point
+        unit = self._signature_bar_ticks(self.ppq, current)
+        return int(current_bar + math.floor((ticks - elapsed) / unit))
+
+    def signature_at_tick(self, ticks: float) -> TimeSignaturePoint:
+        return self.signature_at_bar(self.bar_at_tick(ticks))
+
+    def beat_unit_ticks_at(self, ticks: float) -> float:
+        signature = self.signature_at_tick(ticks)
+        return self.ppq * 4 / signature.denominator
+
+    def bar_ticks_at(self, ticks: float) -> int:
+        signature = self.signature_at_tick(ticks)
+        return self._signature_bar_ticks(self.ppq, signature)
+
+    def measure_position(self, ticks: float) -> tuple[int, int, int]:
+        """Return one-based bar/beat/subdivision position through variable meters."""
+        tick = max(0.0, float(ticks))
+        bar_index = self.bar_at_tick(tick)
+        signature = self.signature_at_bar(bar_index)
+        bar_start = self.ticks_for_bar(bar_index)
+        unit = self.ppq * 4 / signature.denominator
+        within = max(0.0, tick - bar_start)
+        beat_index = min(signature.numerator - 1, int(math.floor(within / unit)))
+        subdivision = int(math.floor((within - beat_index * unit) / max(1e-9, unit / 4))) + 1
+        return bar_index + 1, beat_index + 1, min(4, max(1, subdivision))
 
     def normalized_tempo_map(self) -> List[TempoPoint]:
         """Return sorted tempo points with a deterministic anchor at tick zero."""

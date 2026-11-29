@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { importAudioClip } from '../api'
 import type { Project } from '../types'
-import { beatUnitTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
+import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
 
 interface ProjectSummary { id: string; title: string; bpm?: number; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[] }
 interface Props {
@@ -118,11 +118,12 @@ function trimAudioBuffer(decoder: BaseAudioContext, buffer: AudioBuffer, trimSec
 function startCountIn(project: Project, playheadTicks: number, bars: number, onBeat: (beat: number, total: number) => void): { promise: Promise<boolean>; cancel(): void } {
   const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
   const ctx = new AudioContextClass() as AudioContext
-  const unit = beatUnitTicks(project)
-  const fallbackBeatSeconds = 60 / Math.max(30, project.bpm || 120) * (4 / Math.max(1, project.time_signature.denominator || 4))
+  const unit = beatUnitTicks(project, playheadTicks)
+  const activeSignature = measurePosition(project, playheadTicks).signature
+  const fallbackBeatSeconds = 60 / Math.max(30, project.bpm || 120) * (4 / Math.max(1, activeSignature.denominator || 4))
   const measured = tickDurationSeconds(project, Math.max(0, playheadTicks - unit), unit)
   const beatSeconds = Number.isFinite(measured) && measured > 0.05 ? measured : fallbackBeatSeconds
-  const numerator = Math.max(1, project.time_signature.numerator || 4)
+  const numerator = Math.max(1, activeSignature.numerator || 4)
   const total = Math.max(1, numerator * bars)
   const startAt = ctx.currentTime + 0.06
   const oscillators: OscillatorNode[] = []
@@ -200,6 +201,8 @@ export default function TransportBar(props: Props) {
   propsRef.current = props
   const tempoDragRef = useRef<{ pointerId: number; startY: number; startBpm: number; moved: boolean } | null>(null)
   const suppressTempoClickRef = useRef(false)
+  const [signatureEdit, setSignatureEdit] = useState<string | null>(null)
+  const [signatureEditError, setSignatureEditError] = useState('')
   const allFolders = Array.from(new Set(props.projects.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
   async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string) {
     setRecordBusy(true)
@@ -429,16 +432,33 @@ export default function TransportBar(props: Props) {
     const matchesFolder = !folderFilter || (item.folders || []).includes(folderFilter)
     return matchesFolder && (!query || item.title.toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query)) || (item.folders || []).some(folder => folder.toLowerCase().includes(query)))
   })
-  const unitTicks = beatUnitTicks(props.project)
-  const numerator = props.project.time_signature.numerator
-  const bars = Math.floor(props.playheadTicks / (unitTicks * numerator)) + 1
-  const beatIndex = Math.floor(props.playheadTicks / unitTicks)
-  const beats = beatIndex % numerator + 1
-  const subdivisions = Math.floor((props.playheadTicks % unitTicks) / (unitTicks / 4)) + 1
+  const position = measurePosition(props.project, props.playheadTicks)
+  const bars = position.bar
+  const beats = position.beat
+  const subdivisions = position.subdivision
+  const tempoPoints = normalizedTempoMap(props.project)
+  const activeTempoPoint = tempoPoints.filter(point => point.ticks <= Math.max(0, props.playheadTicks)).pop() || tempoPoints[0]
+  const activeBpm = activeTempoPoint.bpm
+  const activeSignatureText = `${position.signature.numerator}/${position.signature.denominator}`
+
+  function commitSignatureEdit() {
+    if (signatureEdit === null) return
+    const match = signatureEdit.match(/^\s*(\d{1,2})\s*\/\s*(\d{1,2})\s*$/)
+    const numerator = match ? Number(match[1]) : 0
+    const denominator = match ? Number(match[2]) : 0
+    const validDenominator = denominator >= 1 && denominator <= 32 && (denominator & (denominator - 1)) === 0
+    if (!match || numerator < 1 || numerator > 32 || !validDenominator) {
+      setSignatureEditError('Use numerator/denominator; numerator 1–32, denominator a power of two up to 32')
+      return
+    }
+    props.onTimeSignatureChange(numerator, denominator)
+    setSignatureEdit(null)
+    setSignatureEditError('')
+  }
 
   function onTempoPointerDown(event: React.PointerEvent<HTMLInputElement>) {
     if (event.button !== 0) return
-    tempoDragRef.current = { pointerId: event.pointerId, startY: event.clientY, startBpm: props.project.bpm, moved: false }
+    tempoDragRef.current = { pointerId: event.pointerId, startY: event.clientY, startBpm: activeBpm, moved: false }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
@@ -451,7 +471,7 @@ export default function TransportBar(props: Props) {
     suppressTempoClickRef.current = true
     event.preventDefault()
     const next = Math.max(1, Math.min(360, Math.round((drag.startBpm + deltaY * 0.25) * 10) / 10))
-    if (next !== props.project.bpm) props.onBpmChange(next)
+    if (next !== activeBpm) props.onBpmChange(next)
   }
 
   function finishTempoDrag(event: React.PointerEvent<HTMLInputElement>) {
@@ -626,7 +646,7 @@ export default function TransportBar(props: Props) {
           max="360"
           step="0.1"
           title="Drag vertically to adjust tempo; double-click to type an exact value"
-          value={props.project.bpm}
+          value={activeBpm}
           onPointerDown={onTempoPointerDown}
           onPointerMove={onTempoPointerMove}
           onPointerUp={finishTempoDrag}
@@ -641,17 +661,34 @@ export default function TransportBar(props: Props) {
           onChange={e => { const value = Number(e.target.value); if (Number.isFinite(value)) props.onBpmChange(value) }}
         />
       </label>
-      <select
-        className="time-signature-select"
-        title="Time signature"
-        value={`${props.project.time_signature.numerator}/${props.project.time_signature.denominator}`}
-        onChange={event => {
-          const [numerator, denominator] = event.target.value.split('/').map(Number)
-          props.onTimeSignatureChange(numerator, denominator)
+      <input
+        className={`time-signature-input ${signatureEditError ? 'error' : ''}`}
+        aria-label="Time signature"
+        title={signatureEditError || 'Time signature for the section at the playhead; double-click to type numerator/denominator'}
+        value={signatureEdit ?? activeSignatureText}
+        readOnly={signatureEdit === null}
+        onDoubleClick={event => {
+          const input = event.currentTarget
+          setSignatureEdit(activeSignatureText)
+          setSignatureEditError('')
+          window.requestAnimationFrame(() => input.select())
         }}
-      >
-        {['2/4', '3/4', '4/4', '5/4', '6/8', '7/8', '9/8', '12/8'].map(value => <option key={value} value={value}>{value}</option>)}
-      </select>
+        onChange={event => {
+          if (signatureEdit !== null) {
+            setSignatureEdit(event.target.value)
+            setSignatureEditError('')
+          }
+        }}
+        onBlur={commitSignatureEdit}
+        onKeyDown={event => {
+          if (signatureEdit === null) return
+          if (event.key === 'Enter') commitSignatureEdit()
+          if (event.key === 'Escape') {
+            setSignatureEdit(null)
+            setSignatureEditError('')
+          }
+        }}
+      />
       <label className="import-midi" data-short="MIDI" title="Import MIDI project">Import MIDI
         <input type="file" accept=".mid,.midi" onChange={e => e.target.files?.[0] && props.onImportMidi(e.target.files[0])} />
       </label>

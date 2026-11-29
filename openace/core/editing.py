@@ -6,7 +6,7 @@ import math
 import re
 from typing import Any, Dict, List, Optional
 
-from openace.core.models import AudioClip, Breath, EffectInstance, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, Track, Vibrato, new_id, effective_note_language
+from openace.core.models import AudioClip, Breath, EffectInstance, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, TimeSignature, TimeSignaturePoint, Track, Vibrato, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes, ensure_ordered_note_phonemes, phonemes_for_text
 from openace.core.timing import validate_absolute_beat_anchor
 
@@ -770,6 +770,25 @@ def set_tempo_map(project: Project, bpm: Optional[float], points: List[Dict[str,
     # Force conversion evaluation so malformed maps cannot be saved silently.
     project.ticks_to_seconds(project.duration_ticks())
     return project.tempo_map
+
+
+def set_signature_map(project: Project, time_signature: Optional[Dict[str, Any]], points: List[Dict[str, Any]]) -> List[TimeSignaturePoint]:
+    """Validated measure-addressed section signature editing shared by CLI/MCP."""
+    if time_signature is not None:
+        project.time_signature = TimeSignature.model_validate(time_signature)
+    parsed: List[TimeSignaturePoint] = []
+    for raw in points:
+        if int(raw.get("bar", 0)) <= 0:
+            raise ValueError("positive signature markers must use bar numbers greater than zero; edit the initial signature separately")
+        point = TimeSignaturePoint.model_validate(raw)
+        parsed.append(point)
+    deduped: dict[int, TimeSignaturePoint] = {}
+    for point in parsed:
+        deduped[int(point.bar)] = point
+    project.signature_map = [deduped[bar] for bar in sorted(deduped)]
+    # Force measure/tick conversion evaluation so malformed maps cannot be saved silently.
+    project.ticks_for_bar(max([point.bar for point in project.signature_map], default=0) + 1)
+    return project.signature_map
 
 
 def assign_voice(project: Project, track_id: str, voice_id: str, reference_voice_path: Optional[str]) -> Dict[str, Any]:

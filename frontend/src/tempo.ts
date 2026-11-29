@@ -4,11 +4,18 @@ export interface TempoPoint {
   curve?: 'step' | 'linear'
 }
 
+export interface SignaturePoint {
+  bar: number
+  numerator: number
+  denominator: number
+}
+
 interface TempoProject {
   ppq: number
   bpm: number
   tempo_map?: TempoPoint[]
   time_signature?: { numerator: number; denominator: number }
+  signature_map?: SignaturePoint[]
 }
 
 export function normalizedTempoMap(project: TempoProject): TempoPoint[] {
@@ -105,10 +112,103 @@ export function secondsToTicksFrom(project: TempoProject, startTicks: number, se
   return secondsToTicks(project, ticksToSeconds(project, startTicks) + seconds) - startTicks
 }
 
-export function beatUnitTicks(project: TempoProject): number {
-  return project.ppq * 4 / Math.max(1, project.time_signature?.denominator || 4)
+export function normalizedSignatureMap(project: TempoProject): SignaturePoint[] {
+  const initial = {
+    bar: 0,
+    numerator: Math.max(1, project.time_signature?.numerator || 4),
+    denominator: Math.max(1, project.time_signature?.denominator || 4),
+  }
+  const deduped = new Map<number, SignaturePoint>()
+  for (const point of project.signature_map || []) {
+    const bar = Math.round(point.bar)
+    if (bar > 0 && point.numerator > 0 && point.denominator > 0) {
+      deduped.set(bar, { bar, numerator: Math.round(point.numerator), denominator: Math.round(point.denominator) })
+    }
+  }
+  return [initial, ...Array.from(deduped.values()).sort((a, b) => a.bar - b.bar)]
 }
 
-export function barTicks(project: TempoProject): number {
-  return Math.max(1, project.time_signature?.numerator || 4) * beatUnitTicks(project)
+function signatureBarTicks(project: TempoProject, signature: SignaturePoint): number {
+  return Math.max(1, Math.round(project.ppq * 4 / Math.max(1, signature.denominator) * Math.max(1, signature.numerator)))
+}
+
+export function signatureAtBar(project: TempoProject, bar: number): SignaturePoint {
+  const points = normalizedSignatureMap(project)
+  let active = points[0]
+  for (const point of points.slice(1)) {
+    if (bar < point.bar) break
+    active = point
+  }
+  return active
+}
+
+export function ticksForBar(project: TempoProject, bar: number): number {
+  const targetBar = Math.max(0, Math.round(bar))
+  const points = normalizedSignatureMap(project)
+  let elapsed = 0
+  let currentBar = 0
+  let current = points[0]
+  for (const point of points.slice(1)) {
+    if (targetBar <= point.bar) break
+    elapsed += (point.bar - currentBar) * signatureBarTicks(project, current)
+    currentBar = point.bar
+    current = point
+  }
+  return Math.round(elapsed + (targetBar - currentBar) * signatureBarTicks(project, current))
+}
+
+export function barForTick(project: TempoProject, ticks: number): number {
+  if (ticks <= 0) return 0
+  const points = normalizedSignatureMap(project)
+  let elapsed = 0
+  let currentBar = 0
+  let current = points[0]
+  for (const point of points.slice(1)) {
+    const unit = signatureBarTicks(project, current)
+    const segmentTicks = (point.bar - currentBar) * unit
+    if (ticks < elapsed + segmentTicks) return currentBar + Math.floor((ticks - elapsed) / unit)
+    elapsed += segmentTicks
+    currentBar = point.bar
+    current = point
+  }
+  const unit = signatureBarTicks(project, current)
+  return currentBar + Math.floor((ticks - elapsed) / unit)
+}
+
+export function signatureAtTick(project: TempoProject, ticks: number): SignaturePoint {
+  return signatureAtBar(project, barForTick(project, ticks))
+}
+
+export function isMeasureStart(project: TempoProject, ticks: number): boolean {
+  if (ticks < 0) return false
+  return ticksForBar(project, barForTick(project, ticks)) === Math.round(ticks)
+}
+
+export function isBeatStart(project: TempoProject, ticks: number): boolean {
+  if (ticks < 0) return false
+  const bar = barForTick(project, ticks)
+  const signature = signatureAtBar(project, bar)
+  const unit = project.ppq * 4 / Math.max(1, signature.denominator)
+  const within = Math.round(ticks) - ticksForBar(project, bar)
+  return within >= 0 && Math.abs(within / unit - Math.round(within / unit)) < 1e-7
+}
+
+export function measurePosition(project: TempoProject, ticks: number): { bar: number; beat: number; subdivision: number; signature: SignaturePoint } {
+  const tick = Math.max(0, ticks)
+  const barIndex = barForTick(project, tick)
+  const signature = signatureAtBar(project, barIndex)
+  const unit = project.ppq * 4 / Math.max(1, signature.denominator)
+  const within = Math.max(0, tick - ticksForBar(project, barIndex))
+  const beatIndex = Math.min(signature.numerator - 1, Math.floor(within / unit))
+  const subdivision = Math.floor((within - beatIndex * unit) / Math.max(1e-9, unit / 4)) + 1
+  return { bar: barIndex + 1, beat: beatIndex + 1, subdivision: Math.max(1, Math.min(4, subdivision)), signature }
+}
+
+export function beatUnitTicks(project: TempoProject, ticks = 0): number {
+  return project.ppq * 4 / Math.max(1, signatureAtTick(project, ticks).denominator)
+}
+
+export function barTicks(project: TempoProject, ticks = 0): number {
+  const signature = signatureAtTick(project, ticks)
+  return Math.max(1, signature.numerator) * beatUnitTicks(project, ticks)
 }

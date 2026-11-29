@@ -62,13 +62,13 @@ def _track_volume_db(volume: float) -> float:
 
 def _part_duration(project: Project, max_end_tick: int) -> int:
     """Return the minimum beat-aligned UVoicePart duration in OpenUtau's fixed 480 PPQ."""
-    signature = project.time_signature
-    ticks_per_beat = 480 * 4 / signature.denominator
-    ticks_per_bar = ticks_per_beat * signature.numerator
     last_occupied_tick = max(0, max_end_tick - 1)
-    bar = int(last_occupied_tick // ticks_per_bar)
-    beat = int((last_occupied_tick % ticks_per_bar) // ticks_per_beat)
-    return int(round((bar * ticks_per_bar) + ((beat + 1) * ticks_per_beat)))
+    bar = project.bar_at_tick(last_occupied_tick)
+    signature = project.signature_at_bar(bar)
+    ticks_per_beat = 480 * 4 / signature.denominator
+    bar_start = project.ticks_for_bar(bar)
+    beat = int((last_occupied_tick - bar_start) // ticks_per_beat)
+    return int(round(bar_start + ((beat + 1) * ticks_per_beat)))
 
 
 def _pitch_data(note: Note, previous_note: Note | None = None) -> list[dict[str, float | str]]:
@@ -245,10 +245,11 @@ def export_ustx(project: Project, output_path: Path) -> Path:
         "key": 0,
         "time_signatures": [
             {
-                "bar_position": 0,
-                "beat_per_bar": project.time_signature.numerator,
-                "beat_unit": project.time_signature.denominator,
+                "bar_position": point.bar,
+                "beat_per_bar": point.numerator,
+                "beat_unit": point.denominator,
             }
+            for point in project.normalized_signature_map()
         ],
         "tempos": [
             {"position": int(round(ticks * tick_scale)), "bpm": bpm}

@@ -56,6 +56,12 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .position-readout span { font-size: 10px; color: #7f89aa; font-variant-numeric: tabular-nums; }
 .tempo-box { display: flex; align-items: center; gap: 7px; color: #98a3c2; font-size: 11px; font-weight: 700; }
 .tempo-box input { width: 67px; background: #0e111b; border: 1px solid #30364d; color: white; border-radius: 7px; padding: 7px; }
+.time-signature-input {
+  width: 58px; flex: none; background: #0e111b; border: 1px solid #30364d; color: white; border-radius: 7px; padding: 7px 6px;
+  text-align: center; font-variant-numeric: tabular-nums;
+}
+.time-signature-input[readonly] { cursor: default; }
+.time-signature-input.error { border-color: #ff5f7d; color: #ffb4c2; }
 .import-midi {
   margin-left: auto; border: 1px solid #37415c; padding: 7px 10px; border-radius: 7px; color: #bfc9e5; font-size: 12px;
   background: #171b29; cursor: pointer;
@@ -413,7 +419,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   .title-input { width: 126px; padding: 7px 7px; }
   .position-readout { min-width: 82px; padding: 5px 6px; }
   .tempo-box input { width: 56px; padding: 6px 4px; }
-  .time-signature-select { width: 50px; }
+  .time-signature-input { width: 50px; }
   .save-state { max-width: 50px; overflow: hidden; white-space: nowrap; }
   .import-midi {
     width: 42px; padding: 6px 0; text-align: center; font-size: 0;
@@ -441,7 +447,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   .record-toggle { max-width: 48px; min-width: 30px; padding: 0 3px; overflow: hidden; font-size: 9px; flex: none; }
   .record-prefs-toggle { width: 30px; min-width: 30px; padding: 0; overflow: hidden; font-size: 9px; flex: none; }
   .save-state { max-width: 44px; padding: 5px 4px; overflow: hidden; font-size: 9px; white-space: nowrap; flex: none; }
-  .time-signature-select { width: 48px; flex: none; }
+  .time-signature-input { width: 48px; flex: none; padding-left: 3px; padding-right: 3px; }
   .import-midi {
     width: 42px; padding: 6px 0; text-align: center; font-size: 0;
     white-space: nowrap; overflow: hidden; flex: none;
@@ -1372,4 +1378,53 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 
 .room-voice-marker:active {
   cursor: grabbing;
+}
+
+.signature-lane {
+  position: relative;
+  height: 54px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid #242b40;
+  background: #0e111a;
+}
+
+.signature-lane canvas {
+  display: block;
+  width: 100%;
+  height: 54px;
+}
+
+.signature-editor {
+  position: absolute;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 5px;
+  border: 1px solid #9c78ff;
+  border-radius: 5px;
+  background: #171b2a;
+  box-shadow: 0 8px 22px #0009;
+  color: #dfe6ff;
+  font-size: 11px;
+}
+
+.signature-editor input {
+  width: 38px;
+  border: 1px solid #46506e;
+  border-radius: 3px;
+  background: #0c0f18;
+  color: #f1f4ff;
+  padding: 2px 3px;
+  font: inherit;
+}
+
+.signature-editor em {
+  position: absolute;
+  top: 31px;
+  left: 0;
+  width: 260px;
+  color: #ff9aa8;
+  font-style: normal;
+  white-space: normal;
 }

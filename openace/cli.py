@@ -751,6 +751,23 @@ def cmd_set_tempo(args) -> None:
     emit({"bpm": project.bpm, "tempo_map": [point.model_dump(mode="json") for point in tempo_map]})
 
 
+def cmd_set_signature(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    initial = {"numerator": args.numerator, "denominator": args.denominator} if args.numerator is not None or args.denominator is not None else None
+    if initial:
+        current = project.time_signature.model_dump()
+        current.update({key: value for key, value in initial.items() if value is not None})
+        initial = current
+    points = json_payload(args.points_json) if args.points_json else []
+    signature_map = editing.set_signature_map(project, initial, points)
+    save_and_notify(store, project)
+    emit({
+        "time_signature": project.time_signature.model_dump(mode="json"),
+        "signature_map": [point.model_dump(mode="json") for point in signature_map],
+    })
+
+
 def voice_library() -> VoiceLibrary:
     return VoiceLibrary(DATA / "voices")
 
@@ -1123,6 +1140,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("set-tempo")
     p.add_argument("project"); p.add_argument("--bpm", type=float); p.add_argument("--points-json")
     p.set_defaults(func=cmd_set_tempo)
+
+    p = sub.add_parser("set-signature")
+    p.add_argument("project"); p.add_argument("--numerator", type=int); p.add_argument("--denominator", type=int); p.add_argument("--points-json")
+    p.set_defaults(func=cmd_set_signature)
 
     p = sub.add_parser("list-voices")
     p.set_defaults(func=cmd_list_voices)

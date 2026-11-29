@@ -226,6 +226,7 @@ export interface Project {
   bpm: number
   tempo_map?: { ticks: number; bpm: number; curve?: 'step' | 'linear' }[]
   time_signature: { numerator: number; denominator: number }
+  signature_map?: { bar: number; numerator: number; denominator: number }[]
   tracks: Track[]
   master_effects?: EffectInstance[]
   room_size?: 'studio_8' | 'choir_16' | 'church_30'

@@ -57,26 +57,20 @@ def export_midi(project: Project, output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     mid = mido.MidiFile(type=1, ticks_per_beat=project.ppq, charset="utf-8")
     tempo_track = mido.MidiTrack()
-    tempo_track.append(
-        mido.MetaMessage(
-            "time_signature",
-            numerator=project.time_signature.numerator,
-            denominator=project.time_signature.denominator,
-            time=0,
-        )
-    )
-    tempo_points = stepped_tempo_events(project)
-    last_tempo_tick = 0
-    for tick, bpm in tempo_points:
-        tick = max(0, int(round(tick)))
-        tempo_track.append(
-            mido.MetaMessage(
-                "set_tempo",
-                tempo=mido.bpm2tempo(bpm),
-                time=max(0, tick - last_tempo_tick),
-            )
-        )
-        last_tempo_tick = tick
+    master_events: list[tuple[int, str, object]] = []
+    for point in project.normalized_signature_map():
+        master_events.append((max(0, project.ticks_for_bar(point.bar)), "signature", point))
+    for tick, bpm in stepped_tempo_events(project):
+        master_events.append((max(0, int(round(tick))), "tempo", bpm))
+    last_master_tick = 0
+    for tick, kind, payload in sorted(master_events, key=lambda item: (item[0], item[1] != "signature")):
+        delta = max(0, tick - last_master_tick)
+        if kind == "signature":
+            point = payload
+            tempo_track.append(mido.MetaMessage("time_signature", numerator=point.numerator, denominator=point.denominator, time=delta))
+        else:
+            tempo_track.append(mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(float(payload)), time=delta))
+        last_master_tick = tick
     tempo_track.append(mido.MetaMessage("end_of_track", time=0))
     mid.tracks.append(tempo_track)
     melodic_track_index = 0

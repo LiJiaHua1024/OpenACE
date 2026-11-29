@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { Note, Project, TimelineState, Track } from '../types'
 import { effectiveGridDivision, snapTicksToStep, type GridSnapMode } from '../types'
-import { barTicks as musicalBarTicks, secondsToTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
+import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, secondsToTicks, tickDurationSeconds, ticksForBar, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { vocalRenderIsStale } from '../renderFingerprint'
 
@@ -310,14 +310,13 @@ export default function PianoRoll(props: Props) {
       }
 
       const step = Math.max(1, Math.round(ppq / gridDivision))
-      const beatTicks = ppq
-      const barTicks = musicalBarTicks(props.project)
+      const barTicks = musicalBarTicks(props.project, props.timeline.scrollTicks)
       const startTick = Math.floor(props.timeline.scrollTicks / step) * step
       const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq + ppq
       for (let tick = startTick; tick <= endTick; tick += step) {
         const x = xForTick(tick)
-        const isBar = tick % barTicks === 0
-        const isBeat = tick % beatTicks === 0
+        const isBar = isMeasureStart(props.project, tick)
+        const isBeat = isBeatStart(props.project, tick)
         ctx.strokeStyle = isBar ? '#59617f' : isBeat ? '#353b54' : '#232738'
         ctx.lineWidth = isBar ? 1.4 : 1
         ctx.beginPath()
@@ -327,7 +326,7 @@ export default function PianoRoll(props: Props) {
         if (isBar) {
           ctx.fillStyle = '#9aa5c5'
           ctx.font = '11px Inter, sans-serif'
-          ctx.fillText(String(Math.floor(tick / barTicks) + 1), x + 5, 18)
+          ctx.fillText(String(barForTick(props.project, tick) + 1), x + 5, 18)
         }
       }
       ctx.fillStyle = '#161927'
@@ -337,11 +336,11 @@ export default function PianoRoll(props: Props) {
       ctx.moveTo(0, RULER_HEIGHT - 0.5)
       ctx.lineTo(width, RULER_HEIGHT - 0.5)
       ctx.stroke()
-      for (let tick = startTick; tick <= endTick; tick += barTicks) {
-        const x = xForTick(tick)
+      for (let bar = barForTick(props.project, props.timeline.scrollTicks); ticksForBar(props.project, bar) <= endTick; bar++) {
+        const x = xForTick(ticksForBar(props.project, bar))
         ctx.fillStyle = '#aeb7d4'
         ctx.font = '11px Inter, sans-serif'
-        ctx.fillText(String(Math.floor(tick / barTicks) + 1), x + 5, 19)
+        ctx.fillText(String(bar + 1), x + 5, 19)
       }
 
       ctx.fillStyle = '#0c0f18'

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Breath, BreathTimbre, EnvelopePoint, Note, Phoneme, Project, TimelineState, Track } from '../types'
 import { gridStepTicks, snapTicksToStep } from '../types'
-import { barTicks as musicalBarTicks, tickDurationSeconds } from '../tempo'
+import { barTicks as musicalBarTicks, isBeatStart, isMeasureStart, tickDurationSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 
 const LANE_HEIGHT = 148
@@ -223,12 +223,12 @@ export default function AutomationLane(props: Props) {
       const height = rect.height
       ctx.fillStyle = '#11131d'
       ctx.fillRect(0, 0, width, height)
-      const barTicks = musicalBarTicks(props.project)
+      const barTicks = musicalBarTicks(props.project, props.timeline.scrollTicks)
       const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq + barTicks
       const firstTick = Math.floor(props.timeline.scrollTicks / snapGrid) * snapGrid
       for (let t = firstTick; t < endTick; t += snapGrid) {
         const x = xForTick(t)
-        ctx.strokeStyle = t % barTicks === 0 ? '#414964' : t % ppq === 0 ? '#2c3248' : '#202536'
+        ctx.strokeStyle = isMeasureStart(props.project, t) ? '#414964' : isBeatStart(props.project, t) ? '#2c3248' : '#202536'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
       }
       ctx.fillStyle = '#171a27'

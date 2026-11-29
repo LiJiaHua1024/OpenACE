@@ -15,6 +15,7 @@ from openace.core.models import (
     Project,
     TempoPoint,
     TimeSignature,
+    TimeSignaturePoint,
     Track,
     TrackType,
     Vibrato,
@@ -138,6 +139,15 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
             numerator=int(first.get("beat_per_bar", 4)),
             denominator=int(first.get("beat_unit", 4)),
         )
+        project.signature_map = [
+            TimeSignaturePoint(
+                bar=max(1, int(item.get("bar_position", 0))),
+                numerator=int(item.get("beat_per_bar", 4)),
+                denominator=int(item.get("beat_unit", 4)),
+            )
+            for item in signatures[1:]
+            if int(item.get("bar_position", 0)) > 0
+        ]
 
     voice_parts_by_track: dict[int, list[dict]] = {}
     for part in raw.get("voice_parts") or []:
