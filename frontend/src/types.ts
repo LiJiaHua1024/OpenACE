@@ -66,6 +66,7 @@ export interface AudioClip {
   fade_in_ticks?: number
   fade_out_ticks?: number
   gain_db?: number
+  disabled?: boolean
   label?: string
   transcribed_lyrics?: TimedLyric[]
   analyzed_bpm?: number | null

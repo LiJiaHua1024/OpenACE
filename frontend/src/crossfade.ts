@@ -8,11 +8,11 @@ export interface CrossfadeInterval {
 }
 
 function orderedClips(track: Track) {
-  return [...track.clips].sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+  return [...track.clips].filter(clip => !clip.disabled).sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
 }
 
 export function crossfadeIntervals(track: Track, clip: AudioClip): CrossfadeInterval[] {
-  if (!clip.duration_ticks || clip.duration_ticks <= 0) return []
+  if (clip.disabled || !clip.duration_ticks || clip.duration_ticks <= 0) return []
   const ordered = orderedClips(track)
   const positions = new Map(ordered.map((item, index) => [item.id, index]))
   const clipStart = clip.start_ticks

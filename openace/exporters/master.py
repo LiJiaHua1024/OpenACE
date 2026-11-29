@@ -234,7 +234,7 @@ def _track_audio_buffers(project: Project, track, sample_rate: int) -> List[Tupl
         render_path = _resolve(track.render_path)
         if str(render_path) not in clip_paths:
             sources.append((render_path, None))
-    sources.extend((_resolve(clip.path), clip) for clip in track.clips)
+    sources.extend((_resolve(clip.path), clip) for clip in track.clips if not clip.disabled)
     for path, clip in sources:
         if not path.exists():
             continue

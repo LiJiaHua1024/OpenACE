@@ -894,3 +894,46 @@ def test_karaoke_scene_motion_toggle_freezes_scene_layers(tmp_path):
       xs = np.where(mask)[1]
       return float(xs.mean()) if xs.size else 0.0
     assert abs(cyan_centroid(early) - cyan_centroid(late)) < 80
+
+
+def test_disabled_audio_clips_are_omitted_from_master_and_crossfades(tmp_path):
+    import soundfile as sf
+    from openace.core.crossfade import crossfade_gain_at
+    from openace.exporters.master import _track_audio_buffers
+
+    source = tmp_path / "constant.wav"
+    sr = 48000
+    t = np.arange(sr * 2) / sr
+    tone = np.sin(2 * np.pi * 440 * t).astype(np.float32) * 0.2
+    sf.write(source, np.column_stack([tone, tone]), sr, subtype="PCM_24")
+    project = Project(title="disabled clips", bpm=120)
+    track = project.add_track(Track(name="BGM", volume=1.0))
+    first = AudioClip(path=str(source), start_ticks=0, duration_ticks=480)
+    second = AudioClip(path=str(source), start_ticks=480, duration_ticks=480, disabled=True)
+    track.clips.extend([first, second])
+    buffers = _track_audio_buffers(project, track, sr)
+    assert len(buffers) == 1
+
+    overlap = AudioClip(path=str(source), start_ticks=240, duration_ticks=480, disabled=True)
+    track.clips.append(overlap)
+    assert crossfade_gain_at(track, first, 360) == pytest.approx(1.0)
+    assert crossfade_gain_at(track, overlap, 360) == pytest.approx(1.0)
+    track.clips.remove(overlap)
+
+    second.disabled = False
+    enabled = tmp_path / "enabled.wav"
+    export_master_wav(project, enabled, sample_rate=sr)
+    second.disabled = True
+    disabled = tmp_path / "disabled.wav"
+    export_master_wav(project, disabled, sample_rate=sr)
+    enabled_data, _ = sf.read(enabled, always_2d=True)
+    disabled_data, _ = sf.read(disabled, always_2d=True)
+    center = int(0.75 * sr)
+    width = int(0.012 * sr)
+    enabled_rms = float(np.sqrt(np.mean(enabled_data[center-width:center+width] ** 2)))
+    assert enabled_rms > 0.01
+    if len(disabled_data) > center + width:
+        disabled_rms = float(np.sqrt(np.mean(disabled_data[center-width:center+width] ** 2)))
+        assert disabled_rms == pytest.approx(0.0)
+    else:
+        assert len(disabled_data) <= int(0.55 * sr)

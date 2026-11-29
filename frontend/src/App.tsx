@@ -91,6 +91,7 @@ function playbackAudioSnapshot(project: Project): string {
         fade_in_ticks: clip.fade_in_ticks,
         fade_out_ticks: clip.fade_out_ticks,
         gain_db: clip.gain_db,
+        disabled: clip.disabled,
       })),
     })),
   })
@@ -905,7 +906,7 @@ export default function App() {
     const rendered = targetProject.tracks
       .map(track => {
         const clipPaths = new Set((track.clips || []).map(clip => clip.path))
-        const sources: { path: string; startTicks: number; offsetTicks: number; durationTicks: number | null; fadeInTicks: number; fadeOutTicks: number; gainDb: number; clip: AudioClip | null }[] = (track.clips || []).map(clip => ({
+        const sources: { path: string; startTicks: number; offsetTicks: number; durationTicks: number | null; fadeInTicks: number; fadeOutTicks: number; gainDb: number; clip: AudioClip | null }[] = (track.clips || []).filter(clip => !clip.disabled).map(clip => ({
           path: clip.path,
           startTicks: clip.start_ticks || 0,
           offsetTicks: clip.offset_ticks || 0,

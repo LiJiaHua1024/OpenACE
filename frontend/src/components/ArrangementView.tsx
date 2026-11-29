@@ -139,6 +139,19 @@ export default function ArrangementView(props: Props) {
   }, [clipEditorTarget, warpMarkerSelection, props.project, props.playheadTicks])
 
   useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const targetElement = event.target as HTMLElement | null
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (event.ctrlKey || event.metaKey || event.altKey || event.key !== '0') return
+      if (!selectedClips.length) return
+      event.preventDefault()
+      toggleSelectedClipsDisabled()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
+
+  useEffect(() => {
     const element = clipEditorRef.current
     if (!element) return
     const preventEditorWheelDefault = (event: WheelEvent) => {
@@ -257,10 +270,10 @@ export default function ArrangementView(props: Props) {
           const duration = clip.duration_ticks || ppq * 8
           const x = xForTick(clip.start_ticks)
           const w = Math.max(14, (duration / ppq) * pxPerBeat)
-          ctx.fillStyle = '#25b995aa'
+          ctx.fillStyle = clip.disabled ? '#32394988' : '#25b995aa'
           ctx.beginPath(); ctx.roundRect(x, y + 6, w, ROW_HEIGHT - 12, 4); ctx.fill()
           const clipSelected = selectedClips.some(item => item.trackId === track.id && item.clipId === clip.id)
-          ctx.strokeStyle = clipSelected ? '#ffffff' : '#55e7c5'
+          ctx.strokeStyle = clipSelected ? '#ffffff' : (clip.disabled ? '#667085' : '#55e7c5')
           ctx.lineWidth = clipSelected ? 2 : 1
           ctx.stroke()
           ctx.lineWidth = 1
@@ -276,7 +289,7 @@ export default function ArrangementView(props: Props) {
           }
           const waveform = waveforms[clip.path]
           if (waveform) {
-            ctx.strokeStyle = '#eafff866'
+            ctx.strokeStyle = clip.disabled ? '#8991a65a' : '#eafff866'
             ctx.lineWidth = 1
             const center = y + ROW_HEIGHT / 2 + 2
             const usable = Math.max(1, w - 10)
@@ -358,6 +371,15 @@ export default function ArrangementView(props: Props) {
               ctx.font = '7px Inter'
               ctx.fillText('XF', sx + 3, y + 11)
             }
+          }
+          if (clip.disabled) {
+            ctx.fillStyle = '#05070bb5'
+            ctx.beginPath(); ctx.roundRect(x, y + 6, w, ROW_HEIGHT - 12, 4); ctx.fill()
+            ctx.strokeStyle = clipSelected ? '#ffffffaa' : '#566074'
+            ctx.stroke()
+            ctx.fillStyle = '#aeb6c9'
+            ctx.font = '8px Inter'
+            if (w > 46) ctx.fillText('Disabled', x + 5, y + ROW_HEIGHT - 7)
           }
         }
       })
@@ -838,6 +860,23 @@ export default function ArrangementView(props: Props) {
     const track = props.project.tracks.find(item => item.id === menuItem.trackId)
     const clip = track?.clips.find(item => item.id === menuItem.clipId)
     return track && clip ? [{ trackId: track.id, clipId: clip.id, clip }] : []
+  }
+
+  function toggleClipsDisabled(items: { trackId: string; clipId: string; clip: AudioClip }[]) {
+    if (!items.length) return
+    const enable = items.every(item => item.clip.disabled)
+    props.updateProject(project => {
+      for (const item of items) {
+        const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
+        const clip = track?.clips.find(clipItem => clipItem.id === item.clipId)
+        if (clip) clip.disabled = !enable
+      }
+    }, false)
+    setMenu(null)
+  }
+
+  function toggleSelectedClipsDisabled() {
+    toggleClipsDisabled(clipSelectionItems())
   }
 
   function copyClip(menuItem: { trackId: string; clipId: string | null }) {
@@ -1720,7 +1759,7 @@ export default function ArrangementView(props: Props) {
   const arrangementContentHeight = Math.max(132, RULER_HEIGHT + props.project.tracks.length * ROW_HEIGHT + 6)
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
   const menuWidth = 204
-  const menuHeight = menu?.clipId ? 190 : 74
+  const menuHeight = menu?.clipId ? 218 : 74
   const menuMargin = 4
   const menuLeft = menu ? Math.max(menuMargin, Math.min(menu.x, window.innerWidth - menuWidth - menuMargin)) : 0
   const menuTop = menu ? Math.max(menuMargin, Math.min(menu.y, window.innerHeight - menuHeight - menuMargin)) : 0
@@ -1732,6 +1771,7 @@ export default function ArrangementView(props: Props) {
         {mediaDropTarget && <div className="media-drop-indicator" style={{ left: mediaDropTarget.x, top: mediaDropTarget.y, height: mediaDropTarget.height }} />}
       {menu && (
         <div className="piano-context-menu arrangement-context-menu" style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>
+          {menu.clipId && <button onClick={() => toggleClipsDisabled(operationClips(menu))}>{operationClips(menu).every(item => item.clip.disabled) ? 'Enable clip' : 'Disable clip'} <span className="shortcut-hint">0</span></button>}
           {menu.clipId && <button onClick={() => splitClip(menu)}>Split at cursor</button>}
           {menu.clipId && <button onClick={() => copyClip(menu)}>Copy</button>}
           <button disabled={!clipClipboardRef.current.length} onClick={() => pasteClip(menu)}>Paste at cursor</button>

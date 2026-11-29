@@ -20,12 +20,12 @@ class CrossfadeInterval:
 
 
 def _ordered_clips(track: Track) -> list[AudioClip]:
-    return sorted(track.clips, key=lambda clip: (clip.start_ticks, clip.id))
+    return sorted((clip for clip in track.clips if not clip.disabled), key=lambda clip: (clip.start_ticks, clip.id))
 
 
 def crossfade_intervals(track: Track, clip: AudioClip) -> List[CrossfadeInterval]:
     """Return automatic overlap intervals for a clip on its arrangement track."""
-    if clip.duration_ticks is None or clip.duration_ticks <= 0:
+    if clip.disabled or clip.duration_ticks is None or clip.duration_ticks <= 0:
         return []
     ordered = _ordered_clips(track)
     positions = {item.id: index for index, item in enumerate(ordered)}

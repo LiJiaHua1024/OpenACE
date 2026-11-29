@@ -162,6 +162,7 @@ class AudioClip(BaseModel):
     fade_in_ticks: int = 0
     fade_out_ticks: int = 0
     gain_db: float = 0.0
+    disabled: bool = False
     label: str = ""
     transcribed_lyrics: List[TimedLyric] = Field(default_factory=list)
     analyzed_bpm: Optional[float] = None
