@@ -64,6 +64,31 @@ def clip_timeline_span_seconds(project: Project, clip: AudioClip) -> tuple[float
     return start_s, start_s + duration_s
 
 
+def inherit_extracted_stem_timing(project: Project, source_clip: Optional[AudioClip], generated_clip: AudioClip, source_start_s: Optional[float], source_end_s: Optional[float]) -> None:
+    """Rebase source tempo/beat evidence into an extracted stem without copying warp state."""
+    if source_clip is None:
+        return
+    start = float(source_start_s) if source_start_s is not None else clip_source_offset_seconds(project, source_clip)
+    if source_end_s is not None:
+        end = float(source_end_s)
+    else:
+        end = start + project.tick_duration_seconds(source_clip.start_ticks, source_clip.duration_ticks or 0)
+
+    def rebased(times: list[float]) -> list[float]:
+        return [round(float(time) - start, 6) for time in times if start - 0.0005 <= float(time) <= end + 0.0005]
+
+    generated_clip.analyzed_bpm = source_clip.analyzed_bpm
+    beats = rebased(source_clip.beat_times or [])
+    downbeats = rebased(source_clip.downbeat_times or [])
+    if beats:
+        generated_clip.beat_times = beats
+    if downbeats:
+        generated_clip.downbeat_times = downbeats
+    generated_clip.warp_active = False
+    generated_clip.warp_markers = []
+    generated_clip.warp_source = None
+
+
 def find_clip(project: Project, clip_id: str) -> tuple[Track, AudioClip] | tuple[None, None]:
     for track in project.tracks:
         for clip in track.clips:
@@ -895,6 +920,9 @@ class RenderService:
                         created_by_job_id=job.id,
                     )
                     auto_analyze_clip_on_placement(completion_project, generated_clip)
+                    if job.mode == RenderMode.EXTRACT_STEM and job.clip_id:
+                        _, source_clip = find_clip(completion_project, job.clip_id)
+                        inherit_extracted_stem_timing(completion_project, source_clip, generated_clip, job.source_start_s, job.source_end_s)
                     accompaniment.clips.append(generated_clip)
                 # If the clip already exists, leave its timing/trim/user edits untouched;
                 # the deterministic output path has simply been regenerated underneath it.

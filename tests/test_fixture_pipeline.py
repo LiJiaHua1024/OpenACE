@@ -345,6 +345,36 @@ def test_extract_stem_generates_isolated_aligned_track(tmp_path, monkeypatch):
         service.create_job(project.id, RenderMode.EXTRACT_STEM, source_audio=str(source), music_track="kazoo")
 
 
+def test_extracted_stem_inherits_rebased_bpm_beats_but_not_warp(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    sr = 24000
+    t = np.arange(sr * 4) / sr
+    source = tmp_path / "song.wav"
+    sf.write(source, 0.1 * np.sin(2 * np.pi * 220 * t), sr)
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("extract-stem-inherit")
+    track = project.add_track(Track(name="Song", type=TrackType.AUDIO))
+    source_clip = AudioClip(path=str(source), start_ticks=960, duration_ticks=1920, offset_ticks=960)
+    source_clip.analyzed_bpm = 123.456
+    source_clip.beat_times = [0.2, 1.2, 2.2, 3.2]
+    source_clip.downbeat_times = [1.2, 3.2]
+    source_clip.warp_active = True
+    track.clips.append(source_clip)
+    store.save(project)
+    service = RenderService(store, tmp_path / "renders")
+    job = service.create_job(project.id, RenderMode.EXTRACT_STEM, source_audio=str(source), clip_id=source_clip.id, music_track="drums")
+    result = asyncio.run(service.run_music_generation(job.id, str(source), ""))
+    assert result.status == "completed"
+    updated = store.get(project.id)
+    generated = next(track.clips[0] for track in updated.tracks if track.name == "Extracted Drums")
+    assert generated.analyzed_bpm == 123.456
+    assert generated.beat_times == [0.2, 1.2]
+    assert generated.downbeat_times == [0.2]
+    assert generated.warp_active is False
+    assert generated.warp_markers == []
+    assert generated.warp_source is None
+
+
 def test_acestep_cover_contract():
     source = Path("openace/engines/acestep.py").read_text()
     cover_fn = source.split("def cover_generate", 1)[1].split("def repaint", 1)[0]
