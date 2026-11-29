@@ -5,7 +5,7 @@ import pytest
 import soundfile as sf
 
 from openace.core.effects import apply_effect_chain
-from openace.core.models import AudioClip, CompressorSettings, EQ3Band, ReverbSettings, EQ3Settings, EffectInstance, Project, Track, TrackType
+from openace.core.models import AudioClip, CompressorSettings, DeEsserSettings, EQ3Band, ReverbSettings, EQ3Settings, EffectInstance, Project, Track, TrackType
 from openace.exporters.master import export_master_wav, export_stems_zip
 
 
@@ -230,6 +230,73 @@ def test_little_reverb_is_exported_in_stem(tmp_path):
     assert np.max(np.abs(stem[100:])) < 0.5
 
 
+def _tone_amplitude(data: np.ndarray, frequency: float, sr: int) -> float:
+    segment = data[len(data) // 2:, 0].astype(np.float64)
+    t = np.arange(len(segment)) / sr
+    sine = np.sin(2 * np.pi * frequency * t)
+    cosine = np.cos(2 * np.pi * frequency * t)
+    return float(2 * np.hypot(np.dot(segment, sine), np.dot(segment, cosine)) / max(1, len(segment)))
+
+
+def test_little_deesser_compresses_only_sibilant_band_and_listen_solos_detector():
+    sr = 48000
+    t = np.arange(sr) / sr
+    low_tone = 0.25 * np.sin(2 * np.pi * 500 * t)
+    high_tone = 0.25 * np.sin(2 * np.pi * 7000 * t)
+    data = (low_tone + high_tone).astype(np.float32)[:, None]
+    effect = EffectInstance(type="little_deesser", little_deesser=DeEsserSettings(threshold_db=-48, frequency_hz=5000, listen=False))
+    processed = apply_effect_chain(data, sr, [effect])
+    low_ratio = _tone_amplitude(processed, 500, sr) / 0.25
+    high_ratio = _tone_amplitude(processed, 7000, sr) / 0.25
+    assert low_ratio > 0.72
+    assert high_ratio < 0.42
+
+    effect.little_deesser.listen = True
+    listened = apply_effect_chain(data, sr, [effect])
+    listen_low_ratio = _tone_amplitude(listened, 500, sr) / 0.25
+    listen_high_ratio = _tone_amplitude(listened, 7000, sr) / 0.25
+    assert listen_low_ratio < 0.25
+    assert listen_high_ratio > 0.65
+
+    effect.little_deesser.listen = False
+    effect.bypassed = True
+    assert np.allclose(apply_effect_chain(data, sr, [effect]), data, atol=1e-6)
+
+
+def test_little_deesser_validation_edit_and_export(tmp_path):
+    with pytest.raises(ValueError, match="threshold"):
+        DeEsserSettings(threshold_db=-61)
+    with pytest.raises(ValueError, match="crossover"):
+        DeEsserSettings(frequency_hz=1500)
+
+    from openace.core.editing import add_effect, update_effect
+    project = Project(title="Deess")
+    track = project.add_track(Track(name="Vocal", type=TrackType.VOCAL))
+    effect = add_effect(project, "little_deesser", track.id)
+    updated = update_effect(project, effect.id, {"deesser": {"threshold_db": -40, "frequency_hz": 7500, "listen": True}}, track.id)
+    assert updated.little_deesser.threshold_db == -40
+    assert updated.little_deesser.frequency_hz == 7500
+    assert updated.little_deesser.listen is True
+    with pytest.raises(ValueError, match="unsupported deesser"):
+        update_effect(project, effect.id, {"deesser": {"ratio": 9}}, track.id)
+
+    sr = 48000
+    source = tmp_path / "sibilant.wav"
+    t = np.arange(sr) / sr
+    sf.write(source, (0.2 * np.sin(2 * np.pi * 7000 * t)).astype(np.float32), sr)
+    export_project = Project(title="Deess export", bpm=120)
+    export_track = export_project.add_track(Track(name="Deess", type=TrackType.VOCAL, volume=1.0))
+    export_track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=960))
+    export_track.effects.append(EffectInstance(type="little_deesser", little_deesser=DeEsserSettings(threshold_db=-48, frequency_hz=5000)))
+    output = tmp_path / "deess-stems.zip"
+    export_stems_zip(export_project, output, sample_rate=sr)
+    extract = tmp_path / "deess-extract"
+    with zipfile.ZipFile(output) as archive:
+        archive.extractall(extract)
+    stem, _ = sf.read(extract / "01_Deess.wav", always_2d=True)
+    assert _tone_amplitude(stem, 7000, sr) < 0.09
+
+
 def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     import json
     import os
@@ -261,6 +328,11 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     master = client.post(f"/api/projects/{project.id}/master-effects", json={"type": "little_reverb"})
     assert master.status_code == 200, master.text
     assert store.get(project.id).master_effects[0].type == "little_reverb"
+    deesser = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "little_deesser"})
+    assert deesser.status_code == 200, deesser.text
+    deesser_patch = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{deesser.json()['id']}", json={"deesser": {"threshold_db": -36, "frequency_hz": 6800, "listen": True}})
+    assert deesser_patch.status_code == 200, deesser_patch.text
+    assert deesser_patch.json()["little_deesser"]["frequency_hz"] == 6800
 
     env = os.environ.copy()
     env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")

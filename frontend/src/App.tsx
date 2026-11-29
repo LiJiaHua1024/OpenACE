@@ -181,6 +181,40 @@ function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: Effe
       wet.connect(merge)
       nodes?.push(dry, convolver, wet, merge)
       tail = merge
+    } else if (effect.type === 'little_deesser' && effect.little_deesser) {
+      const settings = effect.little_deesser
+      const low = ctx.createBiquadFilter()
+      low.type = 'lowpass'
+      low.frequency.value = settings.frequency_hz
+      low.Q.value = Math.SQRT1_2
+      const high = ctx.createBiquadFilter()
+      high.type = 'highpass'
+      high.frequency.value = settings.frequency_hz
+      high.Q.value = Math.SQRT1_2
+      const compressor = ctx.createDynamicsCompressor()
+      compressor.threshold.value = settings.threshold_db
+      compressor.ratio.value = 6
+      compressor.attack.value = 0.002
+      compressor.release.value = 0.08
+      compressor.knee.value = 6
+      const inputAnalyser = ctx.createAnalyser()
+      inputAnalyser.fftSize = 256
+      const lowGain = ctx.createGain()
+      const listenGain = ctx.createGain()
+      const compressedGain = ctx.createGain()
+      const merge = ctx.createGain()
+      lowGain.gain.value = settings.listen ? 0 : 1
+      listenGain.gain.value = settings.listen ? 1 : 0
+      compressedGain.gain.value = settings.listen ? 0 : 1
+      tail.connect(low)
+      tail.connect(high)
+      high.connect(inputAnalyser)
+      low.connect(lowGain).connect(merge)
+      high.connect(listenGain).connect(merge)
+      high.connect(compressor).connect(compressedGain).connect(merge)
+      nodes?.push(low, high, compressor, inputAnalyser, lowGain, listenGain, compressedGain, merge)
+      if (meterOwner) registerCompressorMeter(effect.id, meterOwner, { input: inputAnalyser, compressor })
+      tail = merge
     }
   }
   return tail

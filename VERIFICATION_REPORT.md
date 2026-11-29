@@ -2174,3 +2174,13 @@ Validation: production frontend build passed; focused backend regression verifie
 - Truth boundary: impulse responses are OpenACE approximations, not ACE proprietary internals; offline track-insert tails remain bounded by the per-clip render architecture.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
 
+## Iteration 245 — Little De-Esser insert effect
+
+- Production frontend build passed after implementing split-band De-Esser playback/input monitoring, scipy export, threshold-line metering, Listen routing, and FastAPI/CLI/MCP atoms.
+- Focused pytest passed low-band preservation, high-band compression, Listen soloing, validation/edit atoms, bypass transparency, quantitative stem attenuation, and HTTP coverage.
+- Independent visible-Chrome QA passed exact crossover/compressor/routing nodes, truthful high-band meter (`-7.0dB`, GR `-22.0dB` vs node `-21.95dB`), Listen gain triples, undo/redo/reload/reorder, bypass/deactivate/delete, input-monitor/master independence, layouts, export attenuation `0.110612→0.076732`, and zero console/network failures.
+- QA exposed a real threshold-binding defect (`-42dB` rendered as `-18dB`); the fixed binding retested exact relative `-42→-47dB` dragging, undo, compressor regression, and clean health.
+- Evidence: `artifacts/e2e_screenshots/little_deesser_qa/`, `artifacts/e2e_screenshots/deesser_threshold_retest/`; recordings `/home/ubuntu/screencasts/little-deesser-qa-full/little-deesser-qa-full-edited.mp4`, `/home/ubuntu/screencasts/deesser-threshold-retest/deesser-threshold-retest-edited.mp4`.
+- Truth boundary: fixed ratio/attack/release/knee are explicit OpenACE internals because ACE documents no such controls.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+

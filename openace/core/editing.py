@@ -105,7 +105,7 @@ def _replace_effect_chain(project: Project, track_id: Optional[str], chain: List
 
 def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> EffectInstance:
     """Append a validated built-in insert to a track or the master bus."""
-    if kind not in {"eq3", "little_compressor", "little_reverb"}:
+    if kind not in {"eq3", "little_compressor", "little_reverb", "little_deesser"}:
         raise ValueError("unsupported built-in effect type: " + str(kind))
     chain = list(_effect_chain(project, track_id))
     effect = EffectInstance(type=kind)
@@ -116,7 +116,7 @@ def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> E
 
 def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track_id: Optional[str] = None) -> EffectInstance:
     """Update EQ state/bypass/active/order atomically on a track or master insert chain."""
-    allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reverb", "reorder_index"}
+    allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reverb", "deesser", "reorder_index"}
     unknown = sorted(set(patch) - allowed)
     if unknown:
         raise ValueError("unsupported effect patch fields: " + ", ".join(unknown))
@@ -155,6 +155,16 @@ def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track
         if data.get("type") != "little_reverb" or not isinstance(data.get("little_reverb"), dict):
             raise ValueError("reverb patch requires a little_reverb effect")
         data["little_reverb"].update(patch["reverb"])
+    if "deesser" in patch:
+        if not isinstance(patch["deesser"], dict):
+            raise ValueError("deesser patch must be an object")
+        allowed_deesser = {"threshold_db", "frequency_hz", "listen"}
+        unknown_deesser = sorted(set(patch["deesser"]) - allowed_deesser)
+        if unknown_deesser:
+            raise ValueError("unsupported deesser fields: " + ", ".join(unknown_deesser))
+        if data.get("type") != "little_deesser" or not isinstance(data.get("little_deesser"), dict):
+            raise ValueError("deesser patch requires a little_deesser effect")
+        data["little_deesser"].update(patch["deesser"])
     if "active" in patch:
         data["active"] = bool(patch["active"])
     if "bypassed" in patch:

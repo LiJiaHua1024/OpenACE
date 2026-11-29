@@ -213,6 +213,26 @@ class CompressorSettings(BaseModel):
         return float(value)
 
 
+class DeEsserSettings(BaseModel):
+    threshold_db: float = -30.0
+    frequency_hz: float = 6000.0
+    listen: bool = False
+
+    @field_validator("threshold_db")
+    @classmethod
+    def deesser_threshold_in_range(cls, value: float) -> float:
+        if not -60.0 <= float(value) <= 0.0:
+            raise ValueError("de-esser threshold must be within -60–0 dB")
+        return float(value)
+
+    @field_validator("frequency_hz")
+    @classmethod
+    def deesser_frequency_in_range(cls, value: float) -> float:
+        if not 2000.0 <= float(value) <= 12000.0:
+            raise ValueError("de-esser crossover must be within 2000–12000 Hz")
+        return float(value)
+
+
 class ReverbSettings(BaseModel):
     preset: Literal["room", "hall", "church", "cinematic"] = "room"
     wet_percent: float = 20.0
@@ -227,12 +247,13 @@ class ReverbSettings(BaseModel):
 
 class EffectInstance(BaseModel):
     id: str = Field(default_factory=lambda: new_id("fx"))
-    type: Literal["eq3", "little_compressor", "little_reverb"] = "eq3"
+    type: Literal["eq3", "little_compressor", "little_reverb", "little_deesser"] = "eq3"
     active: bool = True
     bypassed: bool = False
     eq3: Optional[EQ3Settings] = None
     little_compressor: Optional[CompressorSettings] = None
     little_reverb: Optional[ReverbSettings] = None
+    little_deesser: Optional[DeEsserSettings] = None
 
     @model_validator(mode="after")
     def settings_match_type(self):
@@ -242,6 +263,8 @@ class EffectInstance(BaseModel):
             self.little_compressor = CompressorSettings()
         if self.type == "little_reverb" and self.little_reverb is None:
             self.little_reverb = ReverbSettings()
+        if self.type == "little_deesser" and self.little_deesser is None:
+            self.little_deesser = DeEsserSettings()
         return self
 
 

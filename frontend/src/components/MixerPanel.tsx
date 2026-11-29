@@ -57,6 +57,17 @@ function defaultReverb(): EffectInstance {
   }
 }
 
+
+function defaultDeEsser(): EffectInstance {
+  return {
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    type: 'little_deesser',
+    active: true,
+    bypassed: false,
+    little_deesser: { threshold_db: -30, frequency_hz: 6000, listen: false },
+  }
+}
+
 const reverbPresets = ['room', 'hall', 'church', 'cinematic'] as const
 
 function numberValue(value: string, min: number, max: number, fallback: number): number {
@@ -92,7 +103,9 @@ function CompressorMonitor(props: {
     return () => cancelAnimationFrame(raf)
   }, [props.effect.id])
 
-  const threshold = props.effect.little_compressor?.threshold_db ?? -18
+  const threshold = props.effect.type === 'little_deesser'
+    ? props.effect.little_deesser?.threshold_db ?? -30
+    : props.effect.little_compressor?.threshold_db ?? -18
   const thresholdRatio = Math.max(0, Math.min(1, (threshold + 60) / 60))
   const updateFromPointer = (event: React.PointerEvent<HTMLDivElement>) => {
     const lane = event.currentTarget.getBoundingClientRect()
@@ -148,6 +161,10 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
     if (!effect.little_reverb) return
     patchEffect(effect.id, { little_reverb: { ...effect.little_reverb, [key]: value } })
   }
+  const patchDeEsser = (effect: EffectInstance, key: 'threshold_db' | 'frequency_hz' | 'listen', value: number | boolean) => {
+    if (!effect.little_deesser) return
+    patchEffect(effect.id, { little_deesser: { ...effect.little_deesser, [key]: value } })
+  }
   const move = (index: number, delta: number) => {
     const target = index + delta
     if (target < 0 || target >= props.effects.length) return
@@ -171,7 +188,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 title={effect.active ? 'Deactivate — removes EQ from the signal path' : 'Activate EQ'}
                 onClick={() => patchEffect(effect.id, { active: !effect.active })}
               >●</button>
-              <span className="fx-name">{effect.type === 'little_compressor' ? 'Little Comp' : effect.type === 'little_reverb' ? 'Little Reverb' : 'EQ 3'}</span>
+              <span className="fx-name">{effect.type === 'little_compressor' ? 'Little Comp' : effect.type === 'little_reverb' ? 'Little Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : 'EQ 3'}</span>
               <button className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} title="Bypass — keep settings but skip processing" onClick={() => patchEffect(effect.id, { bypassed: !effect.bypassed })}>Byp</button>
               <button className="fx-mini" disabled={index === 0} title="Move earlier in series" onClick={() => move(index, -1)}>↑</button>
               <button className="fx-mini" disabled={index === props.effects.length - 1} title="Move later in series" onClick={() => move(index, 1)}>↓</button>
@@ -275,6 +292,22 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 </label>
               </div>
             )}
+            {effect.type === 'little_deesser' && effect.little_deesser && (
+              <div className="fx-band deesser-band">
+                <span className="fx-band-name">Sibilance</span>
+                <CompressorMonitor
+                  effect={effect}
+                  getMeter={props.getCompressorMeter}
+                  onThreshold={value => patchDeEsser(effect, 'threshold_db', value)}
+                />
+                <label className="fx-gain-row">
+                  <span>Freq</span>
+                  <input aria-label="deesser frequency" type="range" min="2000" max="12000" step="10" value={effect.little_deesser.frequency_hz} onChange={event => patchDeEsser(effect, 'frequency_hz', numberValue(event.target.value, 2000, 12000, 6000))} />
+                  <em>{(effect.little_deesser.frequency_hz / 1000).toFixed(1)}k</em>
+                </label>
+                <button className={effect.little_deesser.listen ? 'fx-mini active deesser-listen' : 'fx-mini deesser-listen'} title="Listen — solo the sibilance after the crossover" onClick={() => patchDeEsser(effect, 'listen', !effect.little_deesser!.listen)}>Listen</button>
+              </div>
+            )}
           </div>
         ))}
         {!props.effects.length && <div className="fx-empty">No inserts. Audio passes through unchanged.</div>}
@@ -283,8 +316,9 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultEq3()])}>+ EQ 3</button>
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultCompressor()])}>+ Little Comp</button>
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultReverb()])}>+ Reverb</button>
+        <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultDeEsser()])}>+ De-Esser</button>
       </div>
-      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q, Vocal EQ, de-esser, limiter, and plug-ins are not faked yet. Reverb spaces are OpenACE convolution approximations, not ACE proprietary impulse responses.</div>
+      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q, Vocal EQ, limiter, and plug-ins are not faked yet. Reverb spaces and fixed de-esser ratio/envelope internals are explicit OpenACE approximations, not ACE proprietary DSP.</div>
     </div>
   )
 }

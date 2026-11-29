@@ -8,7 +8,7 @@ import numpy as np
 from scipy.signal import fftconvolve, lfilter
 from numba import njit
 
-from openace.core.models import CompressorSettings, EQ3Band, EffectInstance, ReverbSettings
+from openace.core.models import CompressorSettings, DeEsserSettings, EQ3Band, EffectInstance, ReverbSettings
 
 
 def effect_is_processing(effect: EffectInstance) -> bool:
@@ -125,6 +125,54 @@ def apply_little_compressor(data: np.ndarray, sample_rate: int, effect: EffectIn
     return np.asarray(source * gain[:, None], dtype=np.float32)
 
 
+def _rbj_crossover(sample_rate: int, frequency_hz: float, high: bool) -> Tuple[np.ndarray, np.ndarray]:
+    frequency = min(float(frequency_hz), sample_rate * 0.45)
+    omega = 2.0 * math.pi * frequency / sample_rate
+    sine = math.sin(omega)
+    cosine = math.cos(omega)
+    alpha = sine / math.sqrt(2.0)
+    if high:
+        b0 = (1.0 + cosine) / 2.0
+        b1 = -(1.0 + cosine)
+        b2 = b0
+    else:
+        b0 = (1.0 - cosine) / 2.0
+        b1 = 1.0 - cosine
+        b2 = b0
+    a0 = 1.0 + alpha
+    a1 = -2.0 * cosine
+    a2 = 1.0 - alpha
+    return np.array([b0 / a0, b1 / a0, b2 / a0], dtype=np.float64), np.array([1.0, a1 / a0, a2 / a0], dtype=np.float64)
+
+
+def apply_little_deesser(data: np.ndarray, sample_rate: int, effect: EffectInstance) -> np.ndarray:
+    if data.ndim == 1:
+        data = data[:, None]
+    if not len(data):
+        return data.astype(np.float32, copy=False)
+    assert effect.little_deesser is not None
+    settings = effect.little_deesser
+    source = data.astype(np.float64, copy=False)
+    low_b, low_a = _rbj_crossover(sample_rate, settings.frequency_hz, False)
+    high_b, high_a = _rbj_crossover(sample_rate, settings.frequency_hz, True)
+    low = lfilter(low_b, low_a, source, axis=0)
+    high = lfilter(high_b, high_a, source, axis=0)
+    if settings.listen:
+        return np.asarray(high, dtype=np.float32)
+
+    peak = np.max(np.abs(high), axis=1)
+    level_db = 20.0 * np.log10(np.maximum(peak, 1e-7))
+    # ACE exposes no ratio/envelope knobs. These fixed values are explicit
+    # OpenACE vocal-de-essing internals, not a claim about proprietary ACE DSP.
+    detector = CompressorSettings(threshold_db=settings.threshold_db, ratio=6.0, attack_ms=2.0, release_ms=80.0, makeup_db=0.0, knee_db=6.0)
+    target = _compressor_gain_reduction_db(level_db, detector)
+    attack_coeff = math.exp(-1.0 / max(1.0, sample_rate * detector.attack_ms / 1000.0))
+    release_coeff = math.exp(-1.0 / max(1.0, sample_rate * detector.release_ms / 1000.0))
+    reduction = _smooth_compressor_reduction(target, attack_coeff, release_coeff)
+    compressed_high = high * (10.0 ** (-reduction / 20.0))[:, None]
+    return np.asarray(low + compressed_high, dtype=np.float32)
+
+
 _REVERB_PRESETS = {
     "room": (0.45, 5.0, 0.62),
     "hall": (1.6, 2.9, 0.48),
@@ -195,6 +243,8 @@ def apply_effect_chain(data: np.ndarray, sample_rate: int, effects: Iterable[Eff
             processed = apply_little_compressor(processed, sample_rate, effect)
         elif effect.type == "little_reverb":
             processed = apply_little_reverb(processed, sample_rate, effect)
+        elif effect.type == "little_deesser":
+            processed = apply_little_deesser(processed, sample_rate, effect)
         else:
             raise ValueError(f"unsupported built-in effect type: {effect.type}")
     return processed
