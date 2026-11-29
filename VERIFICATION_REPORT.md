@@ -2075,3 +2075,9 @@ Validation: production frontend build passed; focused backend regression verifie
 - Independent browser QA passed with no product defects: exact wide/narrow non-overlapping layouts, persisted open state, volume drag `0.8→1.78` and exact `+5.0 dB` readout, double-click reset `1.0/+0.0 dB`, pan `0.56→0.0`, exact mute/solo backend state combinations, input-focus guards, virtual-keyboard `S` precedence recording pitch 62, and Ctrl+U/Q/button quantize equivalence (`103/217→120/240`) with exact undo.
 - Evidence: `artifacts/e2e_screenshots/mixer_shortcuts_qa/`; recording `/home/ubuntu/screencasts/mixer-shortcuts-qa/`.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+## Iteration 232 — mixer audio input routing
+
+- Production frontend build passed after implementing real browser audioinput enumeration, per-track mixer input selection persisted in project metadata, exact `getUserMedia` device constraints, devicechange/permission refresh, and explicit unavailable-device failure.
+- Independent browser QA passed with no product defects: independent assignments `{track_1968180e-0a3: fake-mic-1, track_eebf02b3-3ef: fake-mic-2}`, undo/redo/reload persistence, System-default constraints omitting `deviceId`, exact selected-input constraints, valid nonzero recordings (`1.079977s`/`0.959977s`, 44100Hz mono, max `0.450958`), unavailable-input no-clip bounded failure, devicechange restoration, no vocal audio-input selector, normal/narrow layout fit, and zero console/network failures.
+- Evidence: `artifacts/e2e_screenshots/audio_input_selection_qa/`; recording `/home/ubuntu/screencasts/audio-input-selection-qa/`.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

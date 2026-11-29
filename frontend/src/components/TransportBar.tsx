@@ -31,6 +31,8 @@ interface Props {
   importingAudio?: boolean
   recordingTrackId?: string
   recordingTrackType?: string
+  recordingInputDeviceId?: string
+  onAudioInputRefresh?(): void
   midiRecording?: boolean
   onMidiRecordToggle?(): void
   virtualKeyboardActive?: boolean
@@ -150,7 +152,10 @@ export default function TransportBar(props: Props) {
     }
     setRecordBusy(true)
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      const audioConstraints: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      if (props.recordingInputDeviceId) audioConstraints.deviceId = { exact: props.recordingInputDeviceId }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
+      props.onAudioInputRefresh?.()
       recordStreamRef.current = stream
       const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(candidate => MediaRecorder.isTypeSupported(candidate))
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)

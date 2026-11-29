@@ -9,6 +9,9 @@ interface Props {
   onSoloTrack(trackId: string, additive: boolean): void
   getTrackLevel?(trackId: string): number
   getMasterLevel?(): number
+  audioInputDevices?: MediaDeviceInfo[]
+  audioInputForTrack?(trackId: string): string
+  onAudioInputChange?(trackId: string, deviceId: string): void
 }
 
 function volumeDb(volume: number): string {
@@ -72,6 +75,22 @@ export default function MixerPanel(props: Props) {
               />
               <span>R</span>
             </div>
+            {track.type !== 'vocal' && props.onAudioInputChange && (
+              <label className="mixer-input-row" onClick={event => event.stopPropagation()}>
+                <span>Input</span>
+                <select
+                  aria-label={`${track.name} audio input`}
+                  value={props.audioInputForTrack?.(track.id) || ''}
+                  onChange={event => props.onAudioInputChange!(track.id, event.target.value)}
+                >
+                  <option value="">System default</option>
+                  {(props.audioInputDevices || []).map((device, index) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${index + 1}`}</option>)}
+                  {props.audioInputForTrack?.(track.id) && !(props.audioInputDevices || []).some(device => device.deviceId === props.audioInputForTrack?.(track.id)) && (
+                    <option value={props.audioInputForTrack(track.id)}>Unavailable input</option>
+                  )}
+                </select>
+              </label>
+            )}
             <div className="mixer-buttons" onClick={event => event.stopPropagation()}>
               <button className={track.mute ? 'toggle active' : 'toggle'} title="Mute" onClick={() => props.onPatchTrack(track.id, { mute: !track.mute })}>M</button>
               <button className={track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => props.onSoloTrack(track.id, event.ctrlKey || event.metaKey)}>S</button>

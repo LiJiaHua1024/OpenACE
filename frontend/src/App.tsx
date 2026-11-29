@@ -292,6 +292,7 @@ export default function App() {
   const [virtualKeyboardVelocity, setVirtualKeyboardVelocity] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_velocity') || 96))
   const [midiRecording, setMidiRecording] = useState(false)
   const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('openace_mixer_open') === 'on')
+  const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
   const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number }[] } | null>(null)
   const virtualKeysDownRef = useRef<Map<string, number>>(new Map())
   const projectRef = useRef<Project | null>(null)
@@ -661,6 +662,44 @@ export default function App() {
       if (current?.id === projectId) setProjectRef({ ...current, metadata: updated.metadata || {} })
     } catch (e: any) { setError(e.message || String(e)) }
   }, [setProjectRef])
+
+  const refreshAudioInputDevices = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) {
+      setAudioInputDevices([])
+      return
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      setAudioInputDevices(devices.filter(device => device.kind === 'audioinput' && device.deviceId))
+    } catch {
+      setAudioInputDevices([])
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshAudioInputDevices()
+    const onDeviceChange = () => void refreshAudioInputDevices()
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange)
+    return () => navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange)
+  }, [refreshAudioInputDevices])
+
+  const audioInputForTrack = useCallback((trackId?: string) => {
+    if (!trackId) return ''
+    const inputs = projectRef.current?.metadata?.audio_inputs
+    return inputs && typeof inputs === 'object' ? String(inputs[trackId] || '') : ''
+  }, [])
+
+  const setTrackAudioInput = useCallback((trackId: string, deviceId: string) => {
+    updateProject(next => {
+      const metadata = { ...(next.metadata || {}) }
+      const inputs = { ...((metadata.audio_inputs && typeof metadata.audio_inputs === 'object') ? metadata.audio_inputs : {}) }
+      if (deviceId) inputs[trackId] = deviceId
+      else delete inputs[trackId]
+      if (Object.keys(inputs).length) metadata.audio_inputs = inputs
+      else delete metadata.audio_inputs
+      next.metadata = metadata
+    }, false)
+  }, [updateProject])
 
   const selectedTrack = project?.tracks.find(t => t.id === selectedTrackId) || project?.tracks[0]
 
@@ -1651,6 +1690,8 @@ export default function App() {
         importingAudio={importingAudio}
         recordingTrackId={selectedTrack?.type !== 'vocal' ? selectedTrack?.id : undefined}
         recordingTrackType={selectedTrack?.type}
+        recordingInputDeviceId={selectedTrack?.type !== 'vocal' ? audioInputForTrack(selectedTrack?.id) : ''}
+        onAudioInputRefresh={() => void refreshAudioInputDevices()}
         midiRecording={midiRecording}
         onMidiRecordToggle={toggleMidiRecording}
         virtualKeyboardActive={virtualKeyboardActive}
@@ -1711,6 +1752,9 @@ export default function App() {
             onSoloTrack={soloTrackAce}
             getTrackLevel={getTrackLevel}
             getMasterLevel={getMasterLevel}
+            audioInputDevices={audioInputDevices}
+            audioInputForTrack={audioInputForTrack}
+            onAudioInputChange={setTrackAudioInput}
           />
         )}
         <main className="center-workspace">
