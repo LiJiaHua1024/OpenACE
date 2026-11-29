@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, renderFileUrl } from '../api'
 import { crossfadeGainAt, crossfadeIntervals } from '../crossfade'
 import type { AudioClip, Project, TimelineState, Track, WarpMarker } from '../types'
-import { gridStepTicks, snapTicksToStep } from '../types'
+import { gridStepTicks, snapTicksToStep, type GridSnapMode } from '../types'
 import { barTicks as musicalBarTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 
@@ -1647,6 +1647,24 @@ export default function ArrangementView(props: Props) {
           {menu.clipId && <button onClick={() => rippleDeleteClip(menu)}>Ripple delete</button>}
           {menu.clipId && <button className="wide-menu-action" onClick={() => rippleDeleteAcrossTracks(menu)}>Ripple delete across tracks</button>}
           {menu.clipId && <button className="wide-menu-action" onClick={() => openClipEditor({ trackId: menu.trackId, clipId: menu.clipId! })}>Open audio editor</button>}
+          <div className="arrangement-grid-menu" onClick={event => event.stopPropagation()}>
+            <span>Grid & Snap</span>
+            <select value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(props.timeline.gridDivision ?? 4) : (props.timeline.gridMode ?? 'fixed')} onChange={event => {
+              const value = event.target.value
+              if (value === 'off' || value.startsWith('auto-')) {
+                window.localStorage.setItem('openace_grid_mode', value)
+                props.onTimelineChange({ ...props.timeline, gridMode: value as GridSnapMode })
+              } else {
+                const division = Number(value)
+                window.localStorage.setItem('openace_grid_mode', 'fixed')
+                window.localStorage.setItem('openace_grid_division', String(division))
+                props.onTimelineChange({ ...props.timeline, gridMode: 'fixed', gridDivision: division })
+              }
+            }}>
+              <option value="auto-narrow">Auto-Narrow</option><option value="auto-medium">Auto-Medium</option><option value="auto-wide">Auto-Wide</option><option value="off">Snap off</option>
+              {Array.from({ length: 16 }, (_, index) => index + 1).map(division => <option key={division} value={division}>{division} Cell/Beat</option>)}
+            </select>
+          </div>
         </div>
       )}
       {clipToolError && !clipEditorTarget && <div className="audio-tool-toast">{clipToolError}</div>}

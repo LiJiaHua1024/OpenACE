@@ -75,9 +75,27 @@ def import_midi(path: Path, title: str | None = None) -> Project:
         base_name = next((m.name for m in midi_track if m.type == "track_name"), f"Track {track_index + 1}")
         for channel, data in channels_with_notes:
             name = base_name if len(channels_with_notes) == 1 else f"{base_name} ch{channel + 1}"
+            ordered_notes = sorted(data["notes"], key=lambda n: (n.start_ticks, n.pitch))
+            overlapped_ids: set[str] = set()
+            latest_end = -1
+            for note in ordered_notes:
+                if note.start_ticks < latest_end:
+                    overlapped_ids.add(note.id)
+                latest_end = max(latest_end, note.start_ticks + note.duration_ticks)
+            for index in range(len(ordered_notes) - 2, -1, -1):
+                note = ordered_notes[index]
+                following = ordered_notes[index + 1]
+                if note.start_ticks + note.duration_ticks > following.start_ticks:
+                    note.duration_ticks = max(0, following.start_ticks - note.start_ticks)
+            ordered_notes = [note for note in ordered_notes if note.duration_ticks > 0]
+            for note in ordered_notes:
+                if note.id in overlapped_ids:
+                    # ACE represents overlapped imported pitches as melismatic continuations
+                    # rather than independent simultaneous syllables on a monophonic vocal track.
+                    note.lyric = "-"
             imported_track = Track(
                 name=name,
-                notes=sorted(data["notes"], key=lambda n: n.start_ticks),
+                notes=ordered_notes,
                 midi_channel=channel,
                 midi_program=data["program"],
             )

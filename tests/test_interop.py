@@ -67,6 +67,28 @@ def test_midi_import_splits_channels_without_note_collisions(tmp_path):
     assert [track.notes[0].duration_ticks for track in imported.tracks] == [240, 480]
 
 
+
+
+def test_midi_import_turns_overlapped_notes_into_monophonic_melisma(tmp_path):
+    path = tmp_path / "overlap.mid"
+    mid = mido.MidiFile(ticks_per_beat=480)
+    mt = mido.MidiTrack()
+    mt.append(mido.Message("note_on", note=60, velocity=80, time=0))
+    mt.append(mido.Message("note_on", note=62, velocity=82, time=240))
+    mt.append(mido.Message("note_off", note=60, velocity=0, time=240))
+    mt.append(mido.Message("note_off", note=62, velocity=0, time=240))
+    mt.append(mido.MetaMessage("end_of_track", time=0))
+    mid.tracks.append(mt)
+    mid.save(str(path))
+
+    notes = import_midi(path).tracks[0].notes
+    assert [(note.start_ticks, note.duration_ticks, note.pitch, note.lyric) for note in notes] == [
+        (0, 240, 60, ""),
+        (240, 480, 62, "-"),
+    ]
+    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(notes, notes[1:]))
+
+
 def test_lrc_contains_real_timed_lyrics(tmp_path):
     path = export_lrc(sample_project(), tmp_path / "song.lrc")
     text = path.read_text(encoding="utf-8")

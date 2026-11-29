@@ -159,6 +159,7 @@ export default function PianoRoll(props: Props) {
   const newlyCreatedNoteIdRef = useRef<string | null>(null)
   const [view, setView] = useState<ViewState>({ rowHeight: 15, topPitch: 79 })
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([])
+  const noteSelectionAnchorRef = useRef<string | null>(null)
   const [editing, setEditing] = useState<{ note: Note; x: number; y: number; value: string } | null>(null)
   const skipLyricBlurCommitRef = useRef(false)
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
@@ -1338,6 +1339,16 @@ export default function PianoRoll(props: Props) {
       return
     }
 
+    const orderedNoteRange = (anchorId: string, targetId: string) => {
+      if (!props.track) return [targetId]
+      const ordered = [...props.track.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+      const anchorIndex = ordered.findIndex(note => note.id === anchorId)
+      const targetIndex = ordered.findIndex(note => note.id === targetId)
+      if (anchorIndex < 0 || targetIndex < 0) return [targetId]
+      const [from, to] = anchorIndex <= targetIndex ? [anchorIndex, targetIndex] : [targetIndex, anchorIndex]
+      return ordered.slice(from, to + 1).map(note => note.id)
+    }
+
     const hit = hitNote(x, y)
     if (tool === 'slicer') {
       if (hit) {
@@ -1396,12 +1407,18 @@ export default function PianoRoll(props: Props) {
     if (hit) {
       let nextSelection = selectedNoteIds
       if (event.shiftKey) {
-        nextSelection = selectedSet.has(hit.id) ? selectedNoteIds.filter(id => id !== hit.id) : [...selectedNoteIds, hit.id]
+        const anchorId = noteSelectionAnchorRef.current && props.track.notes.some(note => note.id === noteSelectionAnchorRef.current)
+          ? noteSelectionAnchorRef.current
+          : (selectedNoteIds[0] || hit.id)
+        nextSelection = orderedNoteRange(anchorId, hit.id)
+        noteSelectionAnchorRef.current = anchorId
         setSelectedNoteIds(nextSelection)
-        if (selectedSet.has(hit.id)) return
-      } else if (!selectedSet.has(hit.id)) {
-        nextSelection = [hit.id]
-        setSelectedNoteIds(nextSelection)
+      } else {
+        if (!selectedSet.has(hit.id)) {
+          nextSelection = [hit.id]
+          setSelectedNoteIds(nextSelection)
+        }
+        noteSelectionAnchorRef.current = hit.id
       }
       const nx = xForTick(hit.start_ticks)
       const nw = Math.max(5, (hit.duration_ticks / ppq) * props.timeline.pxPerBeat)
@@ -1420,7 +1437,7 @@ export default function PianoRoll(props: Props) {
       }
       audition(hit.pitch, true)
     } else if (tool === 'select') {
-      if (!event.shiftKey) setSelectedNoteIds([])
+      if (!event.shiftKey) { setSelectedNoteIds([]); noteSelectionAnchorRef.current = null }
       dragRef.current = {
         mode: 'marquee', startX: x, startY: y, originalStart: 0, originalDuration: 0, originalPitch: 0, originals: {},
       }
