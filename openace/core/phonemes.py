@@ -434,6 +434,14 @@ def ensure_note_phonemes(note: Note, language: str, duration_ms: float | None = 
     """
     if note.phonemes:
         if not any(p.is_vowel for p in note.phonemes):
+            # Projects saved before phoneme vowel metadata was persisted reload with
+            # every flag at the pydantic default false. Reclassify those symbols
+            # against the acoustic inventory instead of bricking unrelated edits;
+            # a genuinely consonant-only manual override still fails below.
+            for phoneme in note.phonemes:
+                if _is_vowel(phoneme.symbol):
+                    phoneme.is_vowel = True
+        if not any(p.is_vowel for p in note.phonemes):
             raise PhonemeError(f"note '{note.lyric}' has no vowel phoneme")
         validate_phoneme_inventory(note.phonemes)
         validate_phoneme_timing(note.phonemes)

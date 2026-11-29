@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from openace.core.models import Note, Project, Track
+from openace.core.models import Note, Phoneme, Project, Track
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes
 from openace.core.pitch import correct_octave_errors, sanitize_f0, transpose_notes_preserve_intervals
 from openace.core.timing import validate_absolute_beat_anchor
@@ -474,3 +474,21 @@ def test_explicit_mixed_cantonese_english_tokens_and_metadata():
     assert "yue_ngo5" in metadata["phoneme"].split()
     assert any(token.startswith("en_") for token in metadata["phoneme"].split())
     assert metadata["language"] == "Cantonese"
+
+
+def test_legacy_phonemes_missing_vowel_flags_are_reclassified():
+    note = Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你")
+    note.phonemes = [
+        Phoneme(symbol="n", start_ms=-45.0, duration_ms=45.0),
+        Phoneme(symbol="i", start_ms=0.0, duration_ms=200.0),
+    ]
+    phonemes = ensure_note_phonemes(note, "zh")
+    assert phonemes[1].symbol == "i"
+    assert phonemes[1].is_vowel is True
+
+
+def test_consonant_only_manual_phonemes_still_fail():
+    note = Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="x")
+    note.phonemes = [Phoneme(symbol="n", start_ms=0.0, duration_ms=100.0)]
+    with pytest.raises(PhonemeError):
+        ensure_note_phonemes(note, "zh")

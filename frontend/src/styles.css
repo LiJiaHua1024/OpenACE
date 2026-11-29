@@ -403,12 +403,21 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .new-project { white-space: nowrap; }
 
 @media (max-width: 1450px) {
-  .transport-bar { gap: 8px; padding: 0 9px; }
-  .brand span:nth-child(2) { display: none; }
-  .project-select { width: 126px; }
-  .title-input { width: 165px; }
-  .position-readout { min-width: 96px; padding: 5px 7px; }
-  .import-midi { padding: 6px 7px; font-size: 11px; }
+  .transport-bar { gap: 6px; padding: 0 7px; }
+  .brand span:nth-child(2), .local-badge { display: none; }
+  .project-select { width: 104px; }
+  .new-project, .project-action { padding-left: 5px; padding-right: 5px; }
+  .title-input { width: 126px; padding: 7px 7px; }
+  .position-readout { min-width: 82px; padding: 5px 6px; }
+  .tempo-box input { width: 56px; padding: 6px 4px; }
+  .time-signature-select { width: 50px; }
+  .save-state { max-width: 50px; overflow: hidden; white-space: nowrap; }
+  .import-midi {
+    width: 42px; padding: 6px 0; text-align: center; font-size: 0;
+    white-space: nowrap; overflow: hidden; flex: none;
+  }
+  .import-midi::before { content: attr(data-short); font-size: 10px; }
+  .import-midi.importing::before { content: '…'; }
 }
 
 @media (max-width: 1350px) {
@@ -420,6 +429,16 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   .loop-toggle { font-size: 9px; padding: 0 3px; }
   .position-readout { min-width: 82px; }
   .tempo-box input { width: 56px; padding: 6px 4px; }
+  .new-project, .project-action, .transport-controls .loop-toggle, .mixer-toggle, .virtual-midi-toggle {
+    width: 30px; min-width: 30px; max-width: 30px; padding: 0; overflow: hidden; font-size: 0 !important; color: transparent; flex: none;
+  }
+  .new-project::before, .project-action::before, .transport-controls .loop-toggle::before, .mixer-toggle::before, .virtual-midi-toggle::before {
+    content: attr(data-short); font-size: 8.5px; font-weight: 750; color: #cbd4ef;
+  }
+  .record-toggle { max-width: 48px; min-width: 30px; padding: 0 3px; overflow: hidden; font-size: 9px; flex: none; }
+  .record-prefs-toggle { width: 30px; min-width: 30px; padding: 0; overflow: hidden; font-size: 9px; flex: none; }
+  .save-state { max-width: 44px; padding: 5px 4px; overflow: hidden; font-size: 9px; white-space: nowrap; flex: none; }
+  .time-signature-select { width: 48px; flex: none; }
   .import-midi {
     width: 42px; padding: 6px 0; text-align: center; font-size: 0;
     white-space: nowrap; overflow: hidden; flex: none;

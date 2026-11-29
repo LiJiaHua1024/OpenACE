@@ -409,8 +409,8 @@ export default function TransportBar(props: Props) {
       <select className="project-select" value={props.project.id} onChange={e => props.onOpenProject(e.target.value)} title="Open project">
         {props.projects.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select>
-      <button className="new-project" onClick={props.onNewProject} title="New project">＋ New</button>
-      <button className={`icon-button project-action ${managerOpen ? 'active' : ''}`} onClick={() => setManagerOpen(open => !open)} title="Project manager">Projects</button>
+      <button className="new-project" data-short="+" onClick={props.onNewProject} title="New project">＋ New</button>
+      <button className={`icon-button project-action ${managerOpen ? 'active' : ''}`} data-short="Proj" onClick={() => setManagerOpen(open => !open)} title="Project manager">Projects</button>
       {managerOpen && (
         <>
           <div className="project-manager-backdrop" onClick={() => setManagerOpen(false)} />
@@ -486,9 +486,9 @@ export default function TransportBar(props: Props) {
         <button className="icon-button" title="Undo Ctrl+Z" disabled={!props.canUndo} onClick={props.onUndo}>↶</button>
         <button className="icon-button" title="Redo Ctrl+Y" disabled={!props.canRedo} onClick={props.onRedo}>↷</button>
         <button className="icon-button" title="Stop" onClick={props.onStop}>■</button>
-        <button className={props.loopEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} title="Loop playback" onClick={props.onLoopToggle}>Loop</button>
-        <button className={props.followPlayback ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} title="Follow playhead during playback" onClick={props.onFollowToggle}>Follow</button>
-        <button className={props.metronomeEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} title="Metronome clicks during playback" onClick={props.onMetronomeToggle}>Metro</button>
+        <button className={props.loopEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} data-short="Lp" title="Loop playback" onClick={props.onLoopToggle}>Loop</button>
+        <button className={props.followPlayback ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} data-short="Flw" title="Follow playhead during playback" onClick={props.onFollowToggle}>Follow</button>
+        <button className={props.metronomeEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} data-short="Met" title="Metronome clicks during playback" onClick={props.onMetronomeToggle}>Metro</button>
         <button className={`icon-button record-toggle ${anyRecording ? 'active' : ''}`} disabled={recordBusy} title={recordError || (anyRecording ? `Stop recording and playback — R/Space` : props.recordingTrackType === 'vocal' ? 'Record MIDI at the playhead — R' : 'Record microphone audio at the playhead — R')} onClick={toggleRecording}>{recordBusy ? 'Saving…' : props.midiRecording ? '● MIDI' : preCounting ? `● Count ${countInBeat || '…'}` : recording ? `● ${recordElapsed.toFixed(1)}s` : '● Rec'}</button>
         <button className={`icon-button record-prefs-toggle ${recordPrefsOpen ? 'active' : ''}`} title="Recording preferences — pre-count and latency compensation" onClick={() => setRecordPrefsOpen(open => !open)}>Rec⚙</button>
         {recordPrefsOpen && (
@@ -533,8 +533,8 @@ export default function TransportBar(props: Props) {
             </div>
           </>
         )}
-        <button className={`icon-button mixer-toggle ${props.mixerOpen ? 'active' : ''}`} title="Open/collapse mixer — M" onClick={props.onMixerToggle}>Mix</button>
-        <button className={`icon-button virtual-midi-toggle ${props.virtualKeyboardActive ? 'active' : ''}`} title={`Virtual MIDI keyboard — / (octave ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}, velocity ${props.virtualKeyboardVelocity || 96})`} onClick={props.onVirtualKeyboardToggle}>{props.virtualKeyboardActive ? `Keys ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}·v${props.virtualKeyboardVelocity || 96}` : 'Keys'}</button>
+        <button className={`icon-button mixer-toggle ${props.mixerOpen ? 'active' : ''}`} data-short="Mix" title="Open/collapse mixer — M" onClick={props.onMixerToggle}>Mix</button>
+        <button className={`icon-button virtual-midi-toggle ${props.virtualKeyboardActive ? 'active' : ''}`} title={`Virtual MIDI keyboard — / (octave ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}, velocity ${props.virtualKeyboardVelocity || 96})`} data-short="Keys" onClick={props.onVirtualKeyboardToggle}>{props.virtualKeyboardActive ? `Keys ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}·v${props.virtualKeyboardVelocity || 96}` : 'Keys'}</button>
         <button className={`play-button ${props.playing ? 'playing' : ''}`} title="Space" onClick={props.onPlayToggle}>{props.playing ? '❚❚' : '▶'}</button>
       </div>
       {recordError && <button className="record-error" title={recordError} onClick={() => setRecordError('')}>Record failed</button>}

@@ -2131,3 +2131,11 @@ Validation: production frontend build passed; focused backend regression verifie
 - A separate narrow-layout defect was corrected and retested: 1024×768 gain sliders measured about 78px and positive dragging increased gain; 1400×900 measured about 128px; frequency/Q and reset behavior passed.
 - Evidence: `artifacts/e2e_screenshots/input_monitor_effects_qa/`; recordings `/home/ubuntu/screencasts/input-monitor-effects-qa/`, `/home/ubuntu/screencasts/input-monitor-effects-fix-retest/`, `/home/ubuntu/screencasts/eq-gain-layout-fix-retest/`.
 - Final full automated suite passed after the shared-context and narrow-layout fixes (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+## Iteration 240 — adversarial workflow first pass and fixes
+
+- Fixture-backed adversarial UI/MCP workflow broadly passed: piano-roll notes/lyrics/phonemes, drag/resize/transpose, Pitch/Air/Tension lanes, uploads, render/Vocal2BGM/repaint/SVC, 11 exports, browser SSE, and a meaningful MCP chain. No real model-quality claim is made.
+- QA found initial 1272×837 transport overflow and a legacy-project phoneme validation failure. Compact transport now passes exact zero-overflow/zero-overlap measurements at both 1272×837 and 1400×900, with clickable truthful controls and clean labels.
+- Legacy phoneme rows missing serialized vowel flags are now reclassified by symbol inventory; focused tests prove `n/i` recovers `i` as vowel while consonant-only manual input still raises strict validation.
+- Remaining risk: first playback after the long fixture workflow can hit the output-clock watchdog once or twice before retries play; automatic recovery remains under triage.
+- Evidence: `artifacts/e2e_screenshots/adversarial_workflow_qa/`; recordings `/home/ubuntu/screencasts/adversarial-workflow-qa/`, `/home/ubuntu/screencasts/transport-compact-qa/`, `/home/ubuntu/screencasts/transport-compact-qa-retest2/`.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

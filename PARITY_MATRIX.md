@@ -2,7 +2,7 @@
 
 Status legend: **Done** (implemented and exercised end-to-end in this repository), **Partial** (real implementation exists but production depth or validation is incomplete), **Gap** (missing). This is an adversarial living audit, not marketing copy.
 
-Last audit iteration: 2026-11-29, after input-monitor insert routing.
+Last audit iteration: 2026-11-29, after adversarial workflow transport/legacy-phoneme fixes.
 
 ## P0 — synthesis cores and acoustic invariants
 
@@ -149,3 +149,11 @@ Validation: production frontend build and focused quantitative backend/API/CLI/M
 Live input monitoring now uses the same persistent track EQ3 insert chain as playback: raw exact-device MediaStream audio enters the ordered shelf/bell filters before monitor gain/pan/output. Editing frequency/gain/Q, bypassing, deactivating, reordering, adding, or deleting effects while monitoring remains active rebuilds only the filter portion of the existing graph; the microphone stream is not reacquired or interrupted. QA initially exposed a stale direct graph when monitoring started before transport playback because the rebuild branch looked only at the transport context; the shared-context fix was retested quantitatively. The narrow docked FX layout was also corrected after QA found zero-width gain sliders at 1024×768.
 
 Validation: production frontend build passed. Independent visible-Chrome QA verified exact live biquad counts/order/settings across add/edit/bypass/deactivate/reorder/delete, direct source→gain after delete-all, exactly one `getUserMedia` through all edits, live stream continuity, volume/pan/mute/master semantics, cleanup, and zero console/network failures. At 1024×768 gain sliders measured about 78px wide and real positive dragging increased gain; at 1400×900 they measured about 128px. Evidence: `artifacts/e2e_screenshots/input_monitor_effects_qa/` and recordings `/home/ubuntu/screencasts/input-monitor-effects-qa/`, `/home/ubuntu/screencasts/input-monitor-effects-fix-retest/`, `/home/ubuntu/screencasts/eq-gain-layout-fix-retest/`.
+
+## Iteration 240 — adversarial workflow first pass, compact transport, legacy phoneme migration
+
+Ran the first fixture-backed end-to-end adversarial workflow pass across project creation, piano-roll editing, lyrics/phonemes, pitch/Air/Tension lanes, uploads, vocal render, Vocal2BGM, repaint, SVC manual transpose, all exposed exports, browser SSE, and a meaningful MCP-driven chain. The chain passed broadly, but all synthesis/audio-generation evidence is explicitly fixture-backed because this sandbox has no GPU. QA exposed two actionable defects: compact transport controls overflowed the initial 1272×837 viewport, and legacy projects whose saved phonemes predated persisted vowel flags could fail unrelated project edits with `note ... has no vowel phoneme`.
+
+Both defects are fixed. At ≤1450px the transport truthfully compresses project/title/timing/import controls; at ≤1350px secondary toggles use compact but clickable labeled buttons while retaining full tooltips/actions. Browser QA measured zero overflow/overlap at exact 1272×837 and 1400×900, verified file choosers and control actions, and confirmed no duplicated/garbled labels. Phoneme validation now reclassifies legacy vowel symbols when old serialized data lacks `is_vowel` metadata, while genuinely consonant-only manual overrides still fail strict validation.
+
+Validation: production frontend build passed; focused acoustic-invariant pytest passed. Evidence: `artifacts/e2e_screenshots/adversarial_workflow_qa/` and recordings `/home/ubuntu/screencasts/adversarial-workflow-qa/`, `/home/ubuntu/screencasts/transport-compact-qa*/`. Remaining task-203 risk: first playback after the long fixture workflow can hit the existing browser audio-clock stall watchdog once or twice before subsequent attempts play; this is still under triage and is not claimed as solved.
