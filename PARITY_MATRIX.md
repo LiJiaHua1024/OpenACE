@@ -273,3 +273,10 @@ Validation: production frontend build passed. Automated production-browser QA ve
 Implemented the documented ACE auto-scroll interaction. Horizontal wheel/trackpad scrolling during playback now suspends follow-playhead only for the current playback session; pressing Play again restores following. Scrolling while stopped does not alter follow preference, zooming does not count as manual scrolling, and the one-shot hidden audio-output recovery path no longer masquerades as a user-initiated restart that clears suspension.
 
 Validation: production build passed. Automated production-browser QA verified follow remains enabled after scrolling while stopped, becomes inactive immediately and remains inactive after horizontal scrolling during playback, does not become inactive after zooming during playback, and becomes active again on the next user-initiated playback start. Evidence: `artifacts/e2e_screenshots/follow_scroll_qa/`.
+
+
+## Iteration 259 — transport tempo drag interaction
+
+Implemented the documented ACE-style transport tempo gesture: dragging the BPM value vertically adjusts the same section-aware tempo target as typed edits (up increases, down decreases), while double-click preserves exact numeric entry. Drag sensitivity is an explicit OpenACE UI choice of 0.25 BPM per pixel because ACE does not publish a pixel-to-BPM factor. Continuous pointer movement is coalesced through the existing direct-edit undo mechanism so one drag does not flood undo with intermediate values.
+
+Validation: production frontend build passed. Automated production-browser QA verified exact 120→130 upward drag, 130→110 downward drag, one-undo restoration of a continuous 110→115 drag to 110, exact double-click entry 127.5, persistence, and zero console errors. Evidence: `artifacts/e2e_screenshots/tempo_drag_qa/`.

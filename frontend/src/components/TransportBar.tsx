@@ -198,6 +198,8 @@ export default function TransportBar(props: Props) {
   const countInCancelRef = useRef<(() => void) | null>(null)
   const propsRef = useRef(props)
   propsRef.current = props
+  const tempoDragRef = useRef<{ pointerId: number; startY: number; startBpm: number; moved: boolean } | null>(null)
+  const suppressTempoClickRef = useRef(false)
   const allFolders = Array.from(new Set(props.projects.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
   async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string) {
     setRecordBusy(true)
@@ -433,6 +435,36 @@ export default function TransportBar(props: Props) {
   const beatIndex = Math.floor(props.playheadTicks / unitTicks)
   const beats = beatIndex % numerator + 1
   const subdivisions = Math.floor((props.playheadTicks % unitTicks) / (unitTicks / 4)) + 1
+
+  function onTempoPointerDown(event: React.PointerEvent<HTMLInputElement>) {
+    if (event.button !== 0) return
+    tempoDragRef.current = { pointerId: event.pointerId, startY: event.clientY, startBpm: props.project.bpm, moved: false }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function onTempoPointerMove(event: React.PointerEvent<HTMLInputElement>) {
+    const drag = tempoDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const deltaY = drag.startY - event.clientY
+    if (!drag.moved && Math.abs(deltaY) < 3) return
+    drag.moved = true
+    suppressTempoClickRef.current = true
+    event.preventDefault()
+    const next = Math.max(1, Math.min(360, Math.round((drag.startBpm + deltaY * 0.25) * 10) / 10))
+    if (next !== props.project.bpm) props.onBpmChange(next)
+  }
+
+  function finishTempoDrag(event: React.PointerEvent<HTMLInputElement>) {
+    const drag = tempoDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    if (drag.moved) {
+      event.preventDefault()
+      event.currentTarget.blur()
+    }
+    tempoDragRef.current = null
+    try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
+  }
+
   return (
     <header className="transport-bar">
       <div className="brand"><span className="brand-mark">OA</span><span>OpenACE Studio</span><span className="local-badge">LOCAL</span></div>
@@ -588,7 +620,26 @@ export default function TransportBar(props: Props) {
         <span>{formatTime(props.project, props.playheadTicks)}</span>
       </div>
       <label className="tempo-box">BPM
-        <input type="number" min="1" max="360" step="0.1" value={props.project.bpm} onChange={e => { const value = Number(e.target.value); if (Number.isFinite(value)) props.onBpmChange(value) }} />
+        <input
+          type="number"
+          min="1"
+          max="360"
+          step="0.1"
+          title="Drag vertically to adjust tempo; double-click to type an exact value"
+          value={props.project.bpm}
+          onPointerDown={onTempoPointerDown}
+          onPointerMove={onTempoPointerMove}
+          onPointerUp={finishTempoDrag}
+          onPointerCancel={finishTempoDrag}
+          onClick={event => {
+            if (suppressTempoClickRef.current) {
+              event.preventDefault()
+              suppressTempoClickRef.current = false
+            }
+          }}
+          onDoubleClick={event => event.currentTarget.select()}
+          onChange={e => { const value = Number(e.target.value); if (Number.isFinite(value)) props.onBpmChange(value) }}
+        />
       </label>
       <select
         className="time-signature-select"

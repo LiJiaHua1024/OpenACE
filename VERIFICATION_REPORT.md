@@ -2304,3 +2304,12 @@ Implemented the documented ACE auto-scroll interaction. Horizontal wheel/trackpa
 Validation: production build passed. Automated production-browser QA verified follow remains enabled after scrolling while stopped, becomes inactive immediately and remains inactive after horizontal scrolling during playback, does not become inactive after zooming during playback, and becomes active again on the next user-initiated playback start. Evidence: `artifacts/e2e_screenshots/follow_scroll_qa/`.
 
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+
+
+## Iteration 259 — transport tempo drag interaction
+
+Implemented the documented ACE-style transport tempo gesture: dragging the BPM value vertically adjusts the same section-aware tempo target as typed edits (up increases, down decreases), while double-click preserves exact numeric entry. Drag sensitivity is an explicit OpenACE UI choice of 0.25 BPM per pixel because ACE does not publish a pixel-to-BPM factor. Continuous pointer movement is coalesced through the existing direct-edit undo mechanism so one drag does not flood undo with intermediate values.
+
+Validation: production frontend build passed. Automated production-browser QA verified exact 120→130 upward drag, 130→110 downward drag, one-undo restoration of a continuous 110→115 drag to 110, exact double-click entry 127.5, persistence, and zero console errors. Evidence: `artifacts/e2e_screenshots/tempo_drag_qa/`.
+
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

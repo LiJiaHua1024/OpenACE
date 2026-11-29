@@ -2443,7 +2443,7 @@ export default function App() {
           const section = (next.tempo_map || []).filter(point => point.ticks > 0 && point.ticks <= playhead).sort((a, b) => a.ticks - b.ticks).pop()
           if (section) section.bpm = clamped
           else next.bpm = clamped
-        }, false)}
+        }, false, false, 'transport-bpm-section')}
         onTimeSignatureChange={(numerator, denominator) => updateProject(next => { next.time_signature = { numerator, denominator } }, false)}
         onUndo={undo}
         onRedo={redo}
