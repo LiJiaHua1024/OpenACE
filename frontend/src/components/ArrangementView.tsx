@@ -1704,12 +1704,37 @@ export default function ArrangementView(props: Props) {
         const trimStartX = xForEditorTime(sourceOffsetSeconds)
         const trimEndX = xForEditorTime(sourceEndSeconds)
         const activeWarpMarkers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
+        const warpPreview = clip.warp_active && warpDragPreview?.clipId === clip.id ? warpDragPreview : null
+        const warpPreviewIndex = warpPreview ? activeWarpMarkers.findIndex(item => item.id === warpPreview.markerId) : -1
+        const singleSlidePreview = Boolean(warpPreview && warpPreviewIndex === 0 && isSingleWarpMarkerChain(activeWarpMarkers))
+        const previewWarpMarkers = warpPreview && !singleSlidePreview
+          ? activeWarpMarkers.map(item => item.id === warpPreview.markerId ? { ...item, target_seconds: warpPreview.targetSeconds } : item)
+          : activeWarpMarkers
+        const slidePreviewDelta = singleSlidePreview ? warpPreview!.targetSeconds - (clip.warp_slide_seconds || 0) : 0
+        const remapPreviewTime = (outputTime: number) => {
+          if (!warpPreview) return outputTime
+          if (singleSlidePreview) return outputTime + slidePreviewDelta
+          return warpMapSource(inverseWarpTarget(outputTime, activeWarpMarkers), previewWarpMarkers)
+        }
+        const liveWarpPeaks: { peak: number; x: number }[] = []
+        if (warpPreview && waveform) {
+          const count = 180
+          for (let index = 0; index < count; index++) {
+            const baseTime = editorBounds.start + ((index + 0.5) / count) * editorBounds.span
+            const center = Math.max(0, Math.min(waveform.peaks.length - 1, Math.floor((baseTime / Math.max(0.001, waveform.durationSeconds)) * waveform.peaks.length)))
+            let peak = waveform.peaks[center] || 0
+            peak = Math.max(peak, waveform.peaks[Math.max(0, center - 1)] || 0, waveform.peaks[Math.min(waveform.peaks.length - 1, center + 1)] || 0)
+            liveWarpPeaks.push({ peak, x: xForEditorTime(remapPreviewTime(baseTime)) })
+          }
+        }
+        const liveBeatTimes = (clip.beat_times || []).map(remapPreviewTime)
+        const liveDownbeatTimes = (clip.downbeat_times || []).map(remapPreviewTime)
         const warpInputLength = warpInputSeconds(clip, visibleSeconds)
         const suggestedWarpBeats = clip.warp_active ? unwarpedBeatSourceTimes(clip, warpInputLength)
           .filter(source => !activeWarpMarkers.some(item => Math.abs(item.source_seconds - source) < 0.025))
           .map(source => ({
             source,
-            target: warpMapSource(source, activeWarpMarkers),
+            target: warpMapSource(source, previewWarpMarkers) + (isSingleWarpMarkerChain(previewWarpMarkers) ? (singleSlidePreview ? warpPreview!.targetSeconds : (clip.warp_slide_seconds || 0)) : 0),
           })) : []
         return (
           <div ref={clipEditorRef} className="audio-clip-editor" onClick={event => event.stopPropagation()}>
@@ -1721,14 +1746,14 @@ export default function ArrangementView(props: Props) {
             <div className="audio-clip-waveform" title="Full source waveform with the audible trim range; double-click to add a warp marker; middle-drag to pan" onDoubleClick={event => addWarpMarkerAt(event, target, clip, visibleSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds)} onPointerDown={event => beginClipEditorMiddlePan(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
               {trimStartX > 0 ? <div className="clip-editor-outside-trim clip-editor-outside-left" style={{ width: `${Math.min(100, trimStartX)}%` }} /> : null}
               {trimEndX < 100 ? <div className="clip-editor-outside-trim clip-editor-outside-right" style={{ left: `${Math.max(0, trimEndX)}%` }} /> : null}
-              {viewPeaks.length ? viewPeaks.map((peak, index) => <i key={index} style={{ height: `${Math.max(4, Math.min(100, peak * 100))}%` }} />) : <span>Loading waveform…</span>}
-              {(clip.beat_times || []).map((time, index) => {
-                const sourceOffset = Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - (clip.offset_ticks || 0), clip.start_ticks))
+              {warpPreview
+                ? (liveWarpPeaks.length ? liveWarpPeaks.map((item, index) => item.x >= -1 && item.x <= 101 ? <i key={`live-${index}`} className="warp-live-graph-peak" style={{ left: `${item.x}%`, height: `${Math.max(4, Math.min(100, item.peak * 100))}%` }} /> : null) : <span>Loading waveform…</span>)
+                : (viewPeaks.length ? viewPeaks.map((peak, index) => <i key={index} style={{ height: `${Math.max(4, Math.min(100, peak * 100))}%` }} />) : <span>Loading waveform…</span>)}
+              {liveBeatTimes.map((time, index) => {
                 const x = xForEditorTime(time)
                 return x >= 0 && x <= 100 ? <u key={`b${index}`} style={{ left: `${x}%` }} /> : null
               })}
-              {(clip.downbeat_times || []).map((time, index) => {
-                const sourceOffset = Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - (clip.offset_ticks || 0), clip.start_ticks))
+              {liveDownbeatTimes.map((time, index) => {
                 const x = xForEditorTime(time)
                 return x >= 0 && x <= 100 ? <s key={`d${index}`} style={{ left: `${x}%` }} /> : null
               })}

@@ -972,6 +972,12 @@ def retarget_warp_markers_for_tempo_change(old_project: Project, new_project: Pr
             old_clip = next((item for item in old_track.clips if item.id == clip.id), None)
             if old_clip is None or not old_clip.warp_markers:
                 continue
+            # This hook exists only for timing-geometry changes. Whole-project
+            # saves also carry deliberate user edits such as undoing a marker drag;
+            # those edits must round-trip verbatim instead of being overwritten
+            # from the server's pre-save marker positions.
+            if project_tempo_signature(old_project) == project_tempo_signature(new_project) and warp_graph_origin_ticks(old_clip) == warp_graph_origin_ticks(clip):
+                continue
             old_markers = {item.id: item for item in old_clip.warp_markers}
             reference_slide = float(old_clip.warp_slide_seconds or 0.0)
             slide_ticks = old_clip.warp_slide_ticks
@@ -991,7 +997,10 @@ def retarget_warp_markers_for_tempo_change(old_project: Project, new_project: Pr
             metadata_refresh = slide_metadata_refresh
             for marker in clip.warp_markers:
                 reference = old_markers.get(marker.id, marker)
-                ticks = reference.target_ticks
+                # Durable ticks in the incoming project are user-authored musical
+                # intent. Fall back to the pre-edit marker only for legacy data
+                # that does not yet carry target_ticks.
+                ticks = marker.target_ticks if marker.target_ticks is not None else reference.target_ticks
                 if ticks is None:
                     ticks = warp_target_ticks(old_project, old_clip, reference.target_seconds)
                 target_seconds = warp_target_seconds(new_project, clip, ticks)

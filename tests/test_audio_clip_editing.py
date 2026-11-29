@@ -690,6 +690,27 @@ def test_tempo_change_retargets_warp_markers_musically_and_rerenders(tmp_path):
     assert warped.duration_ticks == pytest.approx(3840, abs=2)
     assert len(read_audio(outputs[0])[0]) == sr * 8
 
+def test_retarget_hook_preserves_marker_edits_when_timing_geometry_is_unchanged(tmp_path):
+    sr = 24000
+    t = np.arange(sr * 4) / sr
+    samples = (0.2 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=3840)
+    warped, _ = update_clip_warp_markers(project, clip, [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=2.0, target_seconds=2.0),
+        WarpMarker(source_seconds=4.0, target_seconds=4.0),
+    ], tmp_path / "uploads")
+    before = project.model_copy(deep=True)
+    edited = project.model_copy(deep=True)
+    edited_clip = edited.tracks[0].clips[0]
+    edited_clip.warp_markers[1].target_seconds = 2.375
+    edited_clip.warp_markers[1].target_ticks = round((edited_clip.warp_markers[1].target_ticks or 1920) + 360, 6)
+    outputs = retarget_warp_markers_for_tempo_change(before, edited, tmp_path / "uploads")
+    assert outputs == []
+    assert edited_clip.warp_markers[1].target_seconds == pytest.approx(2.375)
+    assert edited_clip.warp_markers[1].target_ticks == pytest.approx((warped.warp_markers[1].target_ticks or 1920) + 360)
+
+
 def test_tempo_map_change_retargets_warp_markers_piecewise(tmp_path):
     sr = 24000
     t = np.arange(sr * 3) / sr

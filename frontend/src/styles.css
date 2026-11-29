@@ -863,6 +863,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .audio-clip-editor-meta { color: #8be5c7; display: flex; align-items: center; gap: 8px; }
 .audio-clip-waveform { position: relative; height: 72px; margin: 8px 0; border: 1px solid #30384f; border-radius: 0 0 6px 6px; background: #0a0d15; display: flex; align-items: center; gap: 1px; padding: 4px; overflow: hidden; }
 .audio-clip-waveform i { flex: 1; min-width: 1px; background: linear-gradient(#9fd7ff, #5277ff); border-radius: 1px; }
+.audio-clip-waveform i.warp-live-graph-peak { position: absolute; flex: none; width: 2px; min-width: 2px; margin-left: -1px; opacity: .9; box-shadow: 0 0 2px #9fd7ff55; }
 .audio-clip-waveform em, .audio-clip-waveform b { position: absolute; top: 0; bottom: 0; pointer-events: none; }
 .audio-clip-waveform em { left: 0; background: linear-gradient(90deg, #000a, transparent); }
 .audio-clip-waveform b { right: 0; background: linear-gradient(270deg, #000a, transparent); }
