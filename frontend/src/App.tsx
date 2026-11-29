@@ -12,6 +12,7 @@ import { crossfadeGainAt, crossfadeIntervals } from './crossfade'
 import { canonicalJson } from './renderFingerprint'
 import { barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from './tempo'
 import type { AudioClip, LoudnessReading, Note, Project, RenderJob, TimelineState, Track } from './types'
+import { projectMasterVolume } from './types'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -104,6 +105,7 @@ interface PlaybackGraph {
   transitionGains: GainNode[]
   analysers: Record<string, AnalyserNode>
   masterAnalyser?: AnalyserNode
+  masterInput?: GainNode
   loudnessFeed?: GainNode
   startTicks: number
   startContextTime: number
@@ -121,6 +123,7 @@ interface PlaybackState {
   generation: number
   analysers: Record<string, AnalyserNode>
   masterAnalyser?: AnalyserNode
+  masterInput?: GainNode
   loudnessNode?: AudioWorkletNode
   loudnessSink?: GainNode
   loudnessFeed?: GainNode
@@ -977,6 +980,7 @@ export default function App() {
     playback.current.transitionGains = pending.transitionGains
     playback.current.analysers = pending.analysers
     playback.current.masterAnalyser = pending.masterAnalyser
+    playback.current.masterInput = pending.masterInput
     playback.current.loudnessFeed = pending.loudnessFeed
     playback.current.startTicks = meta.startTicks
     playback.current.startContextTime = meta.boundaryClock
@@ -1009,6 +1013,7 @@ export default function App() {
     playback.current.loudnessFeed = undefined
     playback.current.analysers = {}
     playback.current.masterAnalyser = undefined
+    playback.current.masterInput = undefined
     window.setTimeout(() => {
       try { oldMasterAnalyser?.disconnect() } catch {}
     }, 30)
@@ -1032,6 +1037,16 @@ export default function App() {
     playback.current.loudness = { ...emptyLoudnessReading(), available: playback.current.loudness.available, exact48k: playback.current.loudness.exact48k, sampleRate: playback.current.loudness.sampleRate }
   }, [])
 
+
+  const masterVolumeSetting = project ? projectMasterVolume(project) : 1
+  useEffect(() => {
+    const ctx = playback.current.ctx
+    for (const input of [playback.current.masterInput, playback.current.pendingGraph?.masterInput]) {
+      if (!input) continue
+      if (ctx) input.gain.setTargetAtTime(masterVolumeSetting, ctx.currentTime, 0.025)
+      else input.gain.value = masterVolumeSetting
+    }
+  }, [masterVolumeSetting])
 
   const preloadPlaybackMedia = useCallback((targetProject: Project) => {
     const urls = Array.from(new Set(targetProject.tracks.flatMap(track => [
@@ -1147,6 +1162,7 @@ export default function App() {
     if (playback.current.generation !== generation) return false
     const nextAnalysers: Record<string, AnalyserNode> = {}
     const masterInput = ctx.createGain()
+    masterInput.gain.value = projectMasterVolume(targetProject)
     const masterAnalyser = ctx.createAnalyser()
     masterAnalyser.fftSize = 512
     masterInput.connect(masterAnalyser)
@@ -1299,6 +1315,7 @@ export default function App() {
       transitionGains: nextTransitionGains,
       analysers: nextAnalysers,
       masterAnalyser,
+      masterInput,
       loudnessFeed: nextLoudnessFeed,
       startTicks,
       startContextTime: baseClock,
@@ -1311,6 +1328,7 @@ export default function App() {
       playback.current.transitionGains = nextTransitionGains
       playback.current.analysers = nextAnalysers
       playback.current.masterAnalyser = masterAnalyser
+      playback.current.masterInput = masterInput
       playback.current.loudnessFeed = nextLoudnessFeed
       playback.current.timingProject = targetProject
       scheduleMetronome(targetProject)
@@ -1602,8 +1620,13 @@ export default function App() {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement
       const isUndoGesture = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z'
+      const isRedoGesture = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y'
+      const isRangeInput = target instanceof HTMLInputElement && target.type === 'range'
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') {
-        if (isUndoGesture && target.classList.contains('lyric-editor') && !(target as HTMLInputElement).value) {
+        if (isRangeInput && (isUndoGesture || isRedoGesture)) {
+          event.preventDefault()
+          isUndoGesture && event.shiftKey ? redo() : isUndoGesture ? undo() : redo()
+        } else if (isUndoGesture && target.classList.contains('lyric-editor') && !(target as HTMLInputElement).value) {
           event.preventDefault()
           event.shiftKey ? redo() : undo()
         }
@@ -1624,6 +1647,14 @@ export default function App() {
     updateProject(next => {
       const track = next.tracks.find(t => t.id === trackId)
       if (track) Object.assign(track, patch)
+    }, false)
+  }
+
+
+  function patchMasterVolume(volume: number) {
+    const clamped = Math.max(0, Math.min(2, volume))
+    updateProject(next => {
+      next.metadata = { ...(next.metadata || {}), master_volume: Math.round(clamped * 10000) / 10000 }
     }, false)
   }
 
@@ -1749,6 +1780,7 @@ export default function App() {
             selectedTrackId={selectedTrack?.id}
             onSelect={setSelectedTrackId}
             onPatchTrack={patchTrack}
+            onMasterVolume={patchMasterVolume}
             onSoloTrack={soloTrackAce}
             getTrackLevel={getTrackLevel}
             getMasterLevel={getMasterLevel}

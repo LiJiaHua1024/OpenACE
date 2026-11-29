@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id
+from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.consolidation import consolidate_track_clips
 from openace.core.editing import insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation
@@ -122,6 +122,10 @@ class PlaceMediaClipRequest(BaseModel):
 
 class ConsolidateClipsRequest(BaseModel):
     clip_ids: List[str]
+
+
+class MasterVolumeRequest(BaseModel):
+    volume: float
 
 
 class AudioClipProcessRequest(BaseModel):
@@ -352,6 +356,18 @@ def create_project(request: CreateProjectRequest):
 @app.get("/api/projects/{project_id}")
 def read_project(project_id: str):
     return get_project(project_id).model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/master-volume")
+def update_master_volume(project_id: str, request: MasterVolumeRequest):
+    project = get_project(project_id)
+    try:
+        volume = set_project_master_volume(project, request.volume)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "master_volume": volume}
 
 
 @app.put("/api/projects/{project_id}")

@@ -1,4 +1,5 @@
 import type { Project, Track } from '../types'
+import { projectMasterVolume } from '../types'
 import LevelMeter from './LevelMeter'
 
 interface Props {
@@ -6,6 +7,7 @@ interface Props {
   selectedTrackId?: string
   onSelect(trackId: string): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
+  onMasterVolume(volume: number): void
   onSoloTrack(trackId: string, additive: boolean): void
   getTrackLevel?(trackId: string): number
   getMasterLevel?(): number
@@ -30,6 +32,21 @@ export default function MixerPanel(props: Props) {
       {props.getMasterLevel && (
         <div className="mixer-master-strip">
           <div className="mixer-strip-title">Master</div>
+          <div className="mixer-fader-row">
+            <input
+              className="mixer-fader"
+              aria-label="Master volume"
+              title="Master fader — drag vertically; double-click resets to 0 dB"
+              type="range"
+              min="0"
+              max="2"
+              step="0.01"
+              value={projectMasterVolume(props.project)}
+              onChange={event => props.onMasterVolume(Number(event.target.value))}
+              onDoubleClick={() => props.onMasterVolume(1)}
+            />
+            <div className="mixer-db-readout">{volumeDb(projectMasterVolume(props.project))}</div>
+          </div>
           <LevelMeter getLevel={props.getMasterLevel} />
         </div>
       )}

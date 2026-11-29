@@ -14,7 +14,7 @@ import numpy as np
 from openace.core.audio import export_video_with_lyrics, mix_tracks, read_audio, resample_linear, write_wav
 from openace.core.crossfade import apply_automatic_crossfades
 from openace.core.expression import _seconds_to_ticks_array
-from openace.core.models import AudioClip, EnvelopePoint, Project
+from openace.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
 
 
 def _resolve(path_value: str) -> Path:
@@ -305,7 +305,12 @@ def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48
         buffers.extend(_track_audio_buffers(project, track, sample_rate))
     mixed = mix_tracks(buffers, sample_rate=sample_rate)
     mixed = _slice_timeline_mix(mixed, sample_rate, _validated_export_range_seconds(project, start_ticks, end_ticks))
-    return write_standards_compliant_master(mixed, output_path, sample_rate)
+    write_standards_compliant_master(mixed, output_path, sample_rate)
+    master_volume = project_master_volume(project)
+    if abs(master_volume - 1.0) > 1e-9:
+        rendered, rendered_sr = read_audio(output_path)
+        write_wav(output_path, rendered * master_volume, rendered_sr, normalize=False)
+    return output_path
 
 
 

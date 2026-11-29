@@ -2089,3 +2089,11 @@ Validation: production frontend build passed; focused backend regression verifie
 - Initial adversarial QA exposed Ctrl+J leaking into piano-roll note merge (`notes/merge` 404). The arrangement shortcut was moved to capture-phase routing; focused retest verified zero merge requests/errors during clip consolidation and preserved Ctrl+J note merging when clips are not selected.
 - Evidence: `artifacts/e2e_screenshots/clip_consolidation_qa/`; recordings `/home/ubuntu/screencasts/clip-consolidation-clean/clip-consolidation-clean-edited.mp4`, `/home/ubuntu/screencasts/clip-consolidation-ctrlj-fix/clip-consolidation-ctrlj-fix-edited.mp4`.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+## Iteration 234 — mixer master output control
+
+- Production frontend build passed after implementing the persisted master output fader, live playback gain/post-fader metering, export post-scaling, FastAPI/CLI/MCP atoms, and validation.
+- Focused pytest passed for exact half-gain export scaling, unity no-op behavior, finite 0–2 validation, HTTP persistence/rejection, and CLI roundtrip.
+- Independent visible-Chrome QA verified normal/narrow layout, half `0.53/-5.5dB` and high `1.61/+4.1dB` states, live uninterrupted playback meter/loudness changes, exact reset `1.0/+0.0dB`, undo/redo/reload persistence, export peak/RMS ratios exactly `0.500000/0.500000`, unchanged track metadata, per-track mixer regression, and zero console/network failures.
+- QA exposed a pre-existing mixer-wide range-focus undo defect. The fix was browser-retested: focused Ctrl+Z/Ctrl+Y now works on master and track faders while text inputs retain local undo protection.
+- Evidence: `artifacts/e2e_screenshots/master_volume_qa/`; recordings `/home/ubuntu/screencasts/master-volume-verified/master-volume-verified-edited.mp4`, `/home/ubuntu/screencasts/master-volume-undo-fix/master-volume-undo-fix-edited.mp4`.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

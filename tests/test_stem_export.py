@@ -2,9 +2,10 @@ import json
 import zipfile
 
 import numpy as np
+import pytest
 import soundfile as sf
 
-from openace.core.models import AudioClip, EnvelopePoint, Project, Track, TrackType
+from openace.core.models import AudioClip, EnvelopePoint, Project, Track, TrackType, set_project_master_volume
 from openace.exporters.master import export_master_wav, export_stems_zip
 
 
@@ -160,3 +161,71 @@ def test_export_range_validation_requires_ordered_pair(tmp_path):
         assert False, "reversed range should fail"
     except ValueError as exc:
         assert "greater than" in str(exc)
+
+
+def test_master_volume_post_scales_export_and_validates_range(tmp_path, monkeypatch):
+    sr = 24000
+    source = tmp_path / "master_source.wav"
+    sf.write(source, np.ones((sr // 2, 2), dtype=np.float32) * 0.2, sr)
+    project = Project(title="Master volume", bpm=120)
+    track = project.add_track(Track(name="Audio", type=TrackType.AUDIO, volume=1.0))
+    track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=480))
+
+    captured = {}
+    def capture(samples, output_path, sample_rate):
+        captured["samples"] = samples.copy()
+        sf.write(output_path, samples, sample_rate)
+        return output_path
+    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+
+    project.metadata["master_volume"] = 0.5
+    output = tmp_path / "half-master.wav"
+    export_master_wav(project, output, sample_rate=sr)
+    rendered, rendered_sr = sf.read(output, always_2d=True)
+    assert rendered_sr == sr
+    ratio = float(np.max(np.abs(rendered))) / float(np.max(np.abs(captured["samples"])))
+    assert ratio == pytest.approx(0.5, rel=1e-3)
+
+    project.metadata["master_volume"] = 1.0
+    unity = tmp_path / "unity-master.wav"
+    export_master_wav(project, unity, sample_rate=sr)
+    unity_data, _ = sf.read(unity, always_2d=True)
+    assert float(np.max(np.abs(unity_data))) == pytest.approx(float(np.max(np.abs(captured["samples"]))), rel=1e-6)
+
+    with pytest.raises(ValueError, match="master volume"):
+        set_project_master_volume(project, 2.1)
+    with pytest.raises(ValueError, match="master volume"):
+        set_project_master_volume(project, float("nan"))
+
+
+def test_master_volume_http_and_cli_atoms(tmp_path, monkeypatch):
+    import json
+    import os
+    import subprocess
+    import sys
+
+    from fastapi.testclient import TestClient
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "http-projects")
+    monkeypatch.setattr(app_module, "store", store)
+    project = store.create("Master HTTP")
+    client = TestClient(app_module.app)
+    response = client.post(f"/api/projects/{project.id}/master-volume", json={"volume": 0.75})
+    assert response.status_code == 200, response.text
+    assert response.json()["master_volume"] == 0.75
+    assert store.get(project.id).metadata["master_volume"] == 0.75
+    rejected = client.post(f"/api/projects/{project.id}/master-volume", json={"volume": 2.5})
+    assert rejected.status_code == 422
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    def cli(*args):
+        result = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=os.getcwd(), env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        assert result.returncode == 0, result.stderr + result.stdout
+        return json.loads(result.stdout)
+    cli_project = cli("create-project", "--title", "Master CLI")
+    payload = cli("set-master-volume", cli_project["id"], "1.25")
+    assert payload["master_volume"] == 1.25

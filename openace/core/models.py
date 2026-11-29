@@ -473,5 +473,26 @@ class RenderJob(BaseModel):
     auto_shift: bool = False
 
 
+def project_master_volume(project: "Project") -> float:
+    raw = (project.metadata or {}).get("master_volume", 1.0)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(value):
+        return 1.0
+    return max(0.0, min(2.0, value))
+
+
+def set_project_master_volume(project: "Project", volume: float) -> float:
+    value = float(volume)
+    if not math.isfinite(value) or value < 0.0 or value > 2.0:
+        raise ValueError("master volume must be finite within 0.0–2.0")
+    metadata = dict(project.metadata or {})
+    metadata["master_volume"] = round(value, 4)
+    project.metadata = metadata
+    return metadata["master_volume"]
+
+
 def project_to_yaml(project: Project) -> str:
     return yaml.safe_dump(project.model_dump(mode="json"), sort_keys=False, allow_unicode=True)

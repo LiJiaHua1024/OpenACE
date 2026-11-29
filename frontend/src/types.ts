@@ -270,3 +270,9 @@ export interface LoudnessReading {
   maxShortTerm: number
   history: LoudnessHistoryPoint[]
 }
+
+export function projectMasterVolume(project: Project): number {
+  const raw = Number(project.metadata?.master_volume ?? 1)
+  if (!Number.isFinite(raw)) return 1
+  return Math.max(0, Math.min(2, raw))
+}
