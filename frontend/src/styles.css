@@ -1089,3 +1089,10 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 
 .toggle.monitor.active { border-color: #ff9f43; color: #ffd29c; box-shadow: 0 0 10px rgba(255, 159, 67, .24); }
 .mixer-monitor-error { max-width: 150px; color: #ff8f9a; font-size: 10px; line-height: 1.25; margin-top: 5px; overflow-wrap: anywhere; }
+
+.record-prefs-toggle.active { border-color: #ff9f43; color: #ffd29c; }
+.recording-prefs-backdrop { position: fixed; inset: 0; z-index: 80; background: transparent; }
+.recording-prefs-popover { position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 81; width: 265px; padding: 12px; border: 1px solid #35405c; border-radius: 10px; background: #111722; box-shadow: 0 16px 42px rgba(0,0,0,.45); color: #cfd7ed; font-size: 11px; }
+.recording-prefs-popover label { display: grid; grid-template-columns: 86px 1fr auto; align-items: center; gap: 7px; margin-bottom: 9px; }
+.recording-prefs-popover select, .recording-prefs-popover input { min-width: 0; background: #0d111b; color: #eef3ff; border: 1px solid #30384f; border-radius: 6px; padding: 5px 6px; }
+.recording-prefs-popover p { margin: 7px 0 0; color: #8f9bb8; line-height: 1.35; }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { importAudioClip } from '../api'
 import type { Project } from '../types'
-import { beatUnitTicks, ticksToSeconds } from '../tempo'
+import { beatUnitTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
 
 interface ProjectSummary { id: string; title: string; bpm?: number; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[] }
 interface Props {
@@ -98,6 +98,67 @@ function encodeWav(buffer: AudioBuffer): Blob {
   return new Blob([output], { type: 'audio/wav' })
 }
 
+function trimAudioBuffer(decoder: BaseAudioContext, buffer: AudioBuffer, trimSeconds: number): AudioBuffer {
+  if (trimSeconds <= 0) return buffer
+  const trimFrames = Math.floor(trimSeconds * buffer.sampleRate)
+  if (trimFrames <= 0) return buffer
+  const minimumFrames = Math.max(1, Math.floor(buffer.sampleRate * 0.05))
+  if (buffer.length - trimFrames < minimumFrames) throw new Error('latency compensation consumes the entire recording')
+  const output = decoder.createBuffer(buffer.numberOfChannels, buffer.length - trimFrames, buffer.sampleRate)
+  for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+    output.copyToChannel(buffer.getChannelData(channel).subarray(trimFrames), channel)
+  }
+  return output
+}
+
+function startCountIn(project: Project, playheadTicks: number, bars: number, onBeat: (beat: number, total: number) => void): { promise: Promise<boolean>; cancel(): void } {
+  const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
+  const ctx = new AudioContextClass() as AudioContext
+  const unit = beatUnitTicks(project)
+  const fallbackBeatSeconds = 60 / Math.max(30, project.bpm || 120) * (4 / Math.max(1, project.time_signature.denominator || 4))
+  const measured = tickDurationSeconds(project, Math.max(0, playheadTicks - unit), unit)
+  const beatSeconds = Number.isFinite(measured) && measured > 0.05 ? measured : fallbackBeatSeconds
+  const numerator = Math.max(1, project.time_signature.numerator || 4)
+  const total = Math.max(1, numerator * bars)
+  const startAt = ctx.currentTime + 0.06
+  const oscillators: OscillatorNode[] = []
+  const timers: number[] = []
+  let cancelled = false
+  let resolvePromise!: (completed: boolean) => void
+  const promise = new Promise<boolean>(resolve => { resolvePromise = resolve })
+  const finishTimer = window.setTimeout(() => {
+    void ctx.close().catch(() => {})
+    resolvePromise(!cancelled)
+  }, Math.ceil((0.08 + total * beatSeconds + 0.1) * 1000))
+  timers.push(finishTimer)
+  for (let beat = 0; beat < total; beat++) {
+    const at = startAt + beat * beatSeconds
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    const downbeat = beat % numerator === 0
+    osc.frequency.value = downbeat ? 1760 : 1175
+    gain.gain.setValueAtTime(0.0001, at)
+    gain.gain.exponentialRampToValueAtTime(downbeat ? 0.22 : 0.14, at + 0.003)
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.055)
+    osc.connect(gain).connect(ctx.destination)
+    osc.start(at)
+    osc.stop(at + 0.065)
+    oscillators.push(osc)
+    timers.push(window.setTimeout(() => { if (!cancelled) onBeat(beat + 1, total) }, Math.max(0, (at - ctx.currentTime) * 1000)))
+  }
+  return {
+    promise,
+    cancel: () => {
+      if (cancelled) return
+      cancelled = true
+      timers.forEach(timer => window.clearTimeout(timer))
+      oscillators.forEach(osc => { try { osc.stop(0) } catch {}; try { osc.disconnect() } catch {} })
+      void ctx.close().catch(() => {})
+      resolvePromise(false)
+    },
+  }
+}
+
 function formatTime(project: Project, ticks: number) {
   const seconds = ticksToSeconds(project, ticks)
   const m = Math.floor(seconds / 60)
@@ -115,9 +176,23 @@ export default function TransportBar(props: Props) {
   const [recordBusy, setRecordBusy] = useState(false)
   const [recordError, setRecordError] = useState('')
   const [recordElapsed, setRecordElapsed] = useState(0)
+  const [recordPrefsOpen, setRecordPrefsOpen] = useState(false)
+  const [preCounting, setPreCounting] = useState(false)
+  const [countInBeat, setCountInBeat] = useState('')
+  const [preCountBars, setPreCountBars] = useState(() => {
+    const value = Number(window.localStorage.getItem('openace_record_precount_bars') || 0)
+    return [0, 1, 2].includes(value) ? value : 0
+  })
+  const [latencyCompMs, setLatencyCompMs] = useState(() => {
+    const value = Number(window.localStorage.getItem('openace_record_latency_comp_ms') || 0)
+    return Number.isFinite(value) ? Math.max(0, Math.min(500, value)) : 0
+  })
   const recorderRef = useRef<MediaRecorder | null>(null)
   const recordStreamRef = useRef<MediaStream | null>(null)
   const recordStartedAtRef = useRef(0)
+  const countInCancelRef = useRef<(() => void) | null>(null)
+  const propsRef = useRef(props)
+  propsRef.current = props
   const allFolders = Array.from(new Set(props.projects.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
   async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string) {
     setRecordBusy(true)
@@ -130,7 +205,9 @@ export default function TransportBar(props: Props) {
       try {
         const decoded = await withTimeout(decoder.decodeAudioData(encoded.slice(0)), 5000, 'Recording decode')
         if (!decoded.length || decoded.duration < 0.05) throw new Error('recording is too short or empty')
-        const wav = encodeWav(decoded)
+        const compensated = trimAudioBuffer(decoder, decoded, latencyCompMs / 1000)
+        if (compensated.duration < 0.05) throw new Error('recording is too short after latency compensation')
+        const wav = encodeWav(compensated)
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const file = new File([wav], `recording-${stamp}.wav`, { type: 'audio/wav' })
         await withTimeout(importAudioClip(props.project.id, file, startTicks, targetTrackId), 10000, 'Recording import')
@@ -170,12 +247,37 @@ export default function TransportBar(props: Props) {
         void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), startTicks, targetTrackId)
       }
       recorderRef.current = recorder
-      recordStartedAtRef.current = performance.now()
-      setRecordElapsed(0)
-      recorder.start(250)
-      setRecording(true)
-      setRecordBusy(false)
-      if (!props.playing) props.onPlayToggle()
+      const beginCapture = () => {
+        recordStartedAtRef.current = performance.now()
+        setRecordElapsed(0)
+        recorder.start(250)
+        setPreCounting(false)
+        setCountInBeat('')
+        setRecording(true)
+        setRecordBusy(false)
+        if (!propsRef.current.playing) propsRef.current.onPlayToggle()
+      }
+      if (preCountBars > 0) {
+        setPreCounting(true)
+        setRecordBusy(false)
+        const countIn = startCountIn(props.project, startTicks, preCountBars, (beat, total) => setCountInBeat(`${beat}/${total}`))
+        let discarded = false
+        countInCancelRef.current = () => {
+          discarded = true
+          countIn.cancel()
+          stream.getTracks().forEach(track => track.stop())
+          recordStreamRef.current = null
+          recorderRef.current = null
+          setPreCounting(false)
+          setCountInBeat('')
+          setRecording(false)
+          setRecordBusy(false)
+        }
+        const completed = await countIn.promise
+        countInCancelRef.current = null
+        if (!completed || discarded) return
+      }
+      beginCapture()
     } catch (error: any) {
       recordStreamRef.current?.getTracks().forEach(track => track.stop())
       recordStreamRef.current = null
@@ -196,7 +298,9 @@ export default function TransportBar(props: Props) {
 
   function stopRecordingAndPlayback() {
     const midiActive = Boolean(props.midiRecording)
-    if (!recording && !midiActive) return
+    const countInActive = Boolean(countInCancelRef.current)
+    if (!recording && !midiActive && !countInActive) return
+    if (countInActive) countInCancelRef.current?.()
     if (recording) stopRecording()
     if (midiActive) props.onMidiRecordToggle?.()
     if (props.playing) props.onPlayToggle()
@@ -211,10 +315,10 @@ export default function TransportBar(props: Props) {
       else if (!wasRecording && !props.playing) props.onPlayToggle()
       return
     }
-    recording ? stopRecordingAndPlayback() : void startRecording()
+    recording || preCounting ? stopRecordingAndPlayback() : void startRecording()
   }
 
-  const anyRecording = recording || Boolean(props.midiRecording)
+  const anyRecording = recording || preCounting || Boolean(props.midiRecording)
 
   useEffect(() => {
     if (!recording) return
@@ -242,6 +346,7 @@ export default function TransportBar(props: Props) {
   })
 
   useEffect(() => () => {
+    countInCancelRef.current?.()
     recorderRef.current?.state !== 'inactive' && recorderRef.current?.stop()
     recordStreamRef.current?.getTracks().forEach(track => track.stop())
   }, [])
@@ -351,7 +456,50 @@ export default function TransportBar(props: Props) {
         <button className={props.loopEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} title="Loop playback" onClick={props.onLoopToggle}>Loop</button>
         <button className={props.followPlayback ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} title="Follow playhead during playback" onClick={props.onFollowToggle}>Follow</button>
         <button className={props.metronomeEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} title="Metronome clicks during playback" onClick={props.onMetronomeToggle}>Metro</button>
-        <button className={`icon-button record-toggle ${anyRecording ? 'active' : ''}`} disabled={recordBusy} title={recordError || (anyRecording ? `Stop recording and playback — R/Space` : props.recordingTrackType === 'vocal' ? 'Record MIDI at the playhead — R' : 'Record microphone audio at the playhead — R')} onClick={toggleRecording}>{recordBusy ? 'Saving…' : props.midiRecording ? '● MIDI' : recording ? `● ${recordElapsed.toFixed(1)}s` : '● Rec'}</button>
+        <button className={`icon-button record-toggle ${anyRecording ? 'active' : ''}`} disabled={recordBusy} title={recordError || (anyRecording ? `Stop recording and playback — R/Space` : props.recordingTrackType === 'vocal' ? 'Record MIDI at the playhead — R' : 'Record microphone audio at the playhead — R')} onClick={toggleRecording}>{recordBusy ? 'Saving…' : props.midiRecording ? '● MIDI' : preCounting ? `● Count ${countInBeat || '…'}` : recording ? `● ${recordElapsed.toFixed(1)}s` : '● Rec'}</button>
+        <button className={`icon-button record-prefs-toggle ${recordPrefsOpen ? 'active' : ''}`} title="Recording preferences — pre-count and latency compensation" onClick={() => setRecordPrefsOpen(open => !open)}>Rec⚙</button>
+        {recordPrefsOpen && (
+          <>
+            <div className="recording-prefs-backdrop" onClick={() => setRecordPrefsOpen(false)} />
+            <div className="recording-prefs-popover" onClick={event => event.stopPropagation()}>
+              <label>
+                <span>Pre-count</span>
+                <select
+                  aria-label="Recording pre-count"
+                  value={preCountBars}
+                  onChange={event => {
+                    const value = Number(event.target.value)
+                    setPreCountBars(value)
+                    window.localStorage.setItem('openace_record_precount_bars', String(value))
+                  }}
+                >
+                  <option value={0}>Off</option>
+                  <option value={1}>1 Bar</option>
+                  <option value={2}>2 Bars</option>
+                </select>
+              </label>
+              <label>
+                <span>Latency comp</span>
+                <input
+                  aria-label="Recording latency compensation milliseconds"
+                  type="number"
+                  min="0"
+                  max="500"
+                  step="1"
+                  value={latencyCompMs}
+                  onChange={event => {
+                    const value = Math.max(0, Math.min(500, Number(event.target.value) || 0))
+                    setLatencyCompMs(value)
+                    window.localStorage.setItem('openace_record_latency_comp_ms', String(value))
+                  }}
+                />
+                <span>ms</span>
+              </label>
+              <p>Positive compensation trims that many milliseconds from the start of captured audio, moving recorded transients earlier.</p>
+              <p>Pre-count plays forced clicks first, then recording and playback begin at the marker; ACE’s documentation does not specify pre-roll playback during count-in.</p>
+            </div>
+          </>
+        )}
         <button className={`icon-button mixer-toggle ${props.mixerOpen ? 'active' : ''}`} title="Open/collapse mixer — M" onClick={props.onMixerToggle}>Mix</button>
         <button className={`icon-button virtual-midi-toggle ${props.virtualKeyboardActive ? 'active' : ''}`} title={`Virtual MIDI keyboard — / (octave ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}, velocity ${props.virtualKeyboardVelocity || 96})`} onClick={props.onVirtualKeyboardToggle}>{props.virtualKeyboardActive ? `Keys ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}·v${props.virtualKeyboardVelocity || 96}` : 'Keys'}</button>
         <button className={`play-button ${props.playing ? 'playing' : ''}`} title="Space" onClick={props.onPlayToggle}>{props.playing ? '❚❚' : '▶'}</button>
