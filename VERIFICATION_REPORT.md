@@ -2139,3 +2139,10 @@ Validation: production frontend build passed; focused backend regression verifie
 - Remaining risk: first playback after the long fixture workflow can hit the output-clock watchdog once or twice before retries play; automatic recovery remains under triage.
 - Evidence: `artifacts/e2e_screenshots/adversarial_workflow_qa/`; recordings `/home/ubuntu/screencasts/adversarial-workflow-qa/`, `/home/ubuntu/screencasts/transport-compact-qa/`, `/home/ubuntu/screencasts/transport-compact-qa-retest2/`.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+## Iteration 241 — playback output-clock automatic recovery
+
+- Production frontend build passed after implementing one-shot automatic output-engine recovery, cancellable generation tokens, and deferred race-safe source starts.
+- Deterministic frozen-clock browser QA proved controlled unfreeze recovery after exactly one Play, exactly one replacement context, persistent-freeze stopped after one retry with explicit error, and normal/loop regressions.
+- Cancellation retest proved Stop 39ms into the 400ms window created zero replacement contexts/source starts and remained stopped; project switching canceled recovery without stale error; console/network errors were zero.
+- Evidence: `artifacts/e2e_screenshots/playback_recovery_qa/`; recordings `/home/ubuntu/screencasts/playback-recovery-qa/`, `/home/ubuntu/screencasts/playback-stop-cancel-400ms-retest/`.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

@@ -343,6 +343,11 @@ export default function App() {
   const loopRangeRef = useRef<{ start: number; end: number } | null>(null)
   const loopEnabledRef = useRef(false)
   const playbackClockProbe = useRef({ clock: -1, wall: 0 })
+  const playbackRecoveryTimer = useRef<number | null>(null)
+  const playbackRecoveryInFlight = useRef(false)
+  const playbackRecoveryAttempts = useRef(0)
+  const playbackRecoveryGeneration = useRef(0)
+  const playToggleRef = useRef<(() => void) | null>(null)
   loopRangeRef.current = loopRange
   loopEnabledRef.current = loopEnabled
 
@@ -589,6 +594,13 @@ export default function App() {
       playback.current.sources = []
       playback.current.transitionGains = []
       cancelAnimationFrame(playback.current.raf)
+      if (playbackRecoveryTimer.current !== null) {
+        window.clearTimeout(playbackRecoveryTimer.current)
+        playbackRecoveryTimer.current = null
+      }
+      playbackRecoveryInFlight.current = false
+      playbackRecoveryGeneration.current += 1
+      setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
       setPlaying(false)
       setPlayheadTicks(0)
       setSourceAudio('')
@@ -609,6 +621,13 @@ export default function App() {
       setProjectRef(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
+      if (playbackRecoveryTimer.current !== null) {
+        window.clearTimeout(playbackRecoveryTimer.current)
+        playbackRecoveryTimer.current = null
+      }
+      playbackRecoveryInFlight.current = false
+      playbackRecoveryGeneration.current += 1
+      setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
       setPlayheadTicks(0); setPast([]); setFuture([])
       setSourceAudio('')
       setSourceClipId(undefined)
@@ -1387,6 +1406,7 @@ export default function App() {
     }
     const nextSources: AudioBufferSourceNode[] = []
     const nextTransitionGains: GainNode[] = []
+    const pendingSourceStarts: { source: AudioBufferSourceNode; when: number; offset: number; duration: number }[] = []
     for (const item of tracksAndBuffers) {
       if (!item || !ctx) continue
       const source = ctx.createBufferSource()
@@ -1444,9 +1464,9 @@ export default function App() {
       if (localOffset >= 0 && localOffset < clipDurationSeconds) {
         const audioOffset = sourceOffsetSeconds + localOffset
         const remaining = Math.max(0.01, clipDurationSeconds - localOffset)
-        source.start(baseClock, Math.min(Math.max(0, item.buffer.duration - 0.03), audioOffset), remaining)
+        pendingSourceStarts.push({ source, when: baseClock, offset: Math.min(Math.max(0, item.buffer.duration - 0.03), audioOffset), duration: remaining })
       } else if (localOffset < 0) {
-        source.start(baseClock - localOffset, sourceOffsetSeconds, Math.max(0.01, clipDurationSeconds))
+        pendingSourceStarts.push({ source, when: baseClock - localOffset, offset: sourceOffsetSeconds, duration: Math.max(0.01, clipDurationSeconds) })
       }
       if (transitionFadeInSeconds > 0.001) {
         const now = baseClock
@@ -1457,7 +1477,13 @@ export default function App() {
       nextSources.push(source)
       nextTransitionGains.push(transitionGain)
     }
-    if (playback.current.generation !== generation) return false
+    if (playback.current.generation !== generation) {
+      nextTransitionGains.forEach(node => { try { node.disconnect() } catch {} })
+      Object.values(nextAnalysers).forEach(node => { try { node.disconnect() } catch {} })
+      try { masterInput.disconnect() } catch {}
+      try { masterAnalyser.disconnect() } catch {}
+      return false
+    }
     const graph: PlaybackGraph = {
       project: targetProject,
       sources: nextSources,
@@ -1482,6 +1508,10 @@ export default function App() {
       playback.current.timingProject = targetProject
       scheduleMetronome(targetProject)
     }
+    // Commit the graph before starting sources. This makes cancellation race-safe:
+    // a stop either happens before this synchronous commit (no source ever starts)
+    // or after the sources are visible in playback.current and can really be stopped.
+    for (const pending of pendingSourceStarts) pending.source.start(pending.when, pending.offset, pending.duration)
     return true
   }, [scheduleMetronome])
 
@@ -1570,17 +1600,32 @@ export default function App() {
 
   const playToggle = useCallback(async () => {
     if (!project) return
+    if (playbackRecoveryTimer.current !== null) {
+      window.clearTimeout(playbackRecoveryTimer.current)
+      playbackRecoveryTimer.current = null
+      playbackRecoveryInFlight.current = false
+      playbackRecoveryGeneration.current += 1
+    }
     if (playing) {
+      playbackRecoveryInFlight.current = false
+      playbackRecoveryGeneration.current += 1
       setPlaying(false)
       stopPlaybackAudio()
       cancelAnimationFrame(playback.current.raf)
       return
     }
     if (playback.current.starting) return
+    if (!playbackRecoveryInFlight.current) playbackRecoveryAttempts.current = 0
+    const recoveryGeneration = playbackRecoveryInFlight.current ? playbackRecoveryGeneration.current : null
     playback.current.starting = true
     try {
       playbackSnapshotRef.current = playbackAudioSnapshot(project)
       const scheduled = await schedulePlayback(project, playheadTicks)
+      if (recoveryGeneration !== null && playbackRecoveryGeneration.current !== recoveryGeneration) {
+        stopPlaybackAudio()
+        cancelAnimationFrame(playback.current.raf)
+        return
+      }
       if (!scheduled) {
         stopPlaybackAudio()
         cancelAnimationFrame(playback.current.raf)
@@ -1604,7 +1649,25 @@ export default function App() {
             stopPlaybackAudio()
             cancelAnimationFrame(playback.current.raf)
             invalidatePlaybackOutput()
-            setError('Audio output clock stalled; playback was stopped instead of pretending transport time was advancing. Press Play again to rebuild the audio engine.')
+            if (playbackRecoveryAttempts.current < 1) {
+              playbackRecoveryAttempts.current += 1
+              playbackRecoveryInFlight.current = true
+              setError('Audio output clock stalled; rebuilding the audio engine once automatically…')
+              const recoveryGenerationAtStall = playbackRecoveryGeneration.current
+              playbackRecoveryTimer.current = window.setTimeout(() => {
+                playbackRecoveryTimer.current = null
+                if (playbackRecoveryGeneration.current !== recoveryGenerationAtStall) return
+                const restart = playToggleRef.current
+                if (!restart) {
+                  playbackRecoveryInFlight.current = false
+                  return
+                }
+                restart()
+                playbackRecoveryInFlight.current = false
+              }, 400)
+            } else {
+              setError('Audio output clock stalled again after automatic recovery; playback was stopped instead of pretending transport time was advancing. Press Play to try a new output engine.')
+            }
             return
           }
         }
@@ -1663,11 +1726,20 @@ export default function App() {
     }
   }, [project, playing, playheadTicks, schedulePlayback, stopPlaybackAudio, capMetronomeSessionsAt, clearMetronome, commitPendingLoopGraph, discardPendingLoopGraph, invalidatePlaybackOutput, scheduleMetronome, stopActiveSourcesAt])
 
+  playToggleRef.current = () => { void playToggle() }
+
   const stop = useCallback(() => {
+    if (playbackRecoveryTimer.current !== null) {
+      window.clearTimeout(playbackRecoveryTimer.current)
+      playbackRecoveryTimer.current = null
+    }
+    playbackRecoveryInFlight.current = false
+    playbackRecoveryGeneration.current += 1
     setPlaying(false)
     setPlayheadTicks(0)
     stopPlaybackAudio()
     cancelAnimationFrame(playback.current.raf)
+    setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
   }, [stopPlaybackAudio])
 
   useEffect(() => {
