@@ -539,6 +539,9 @@ function undoSemanticSignature(project: Project): string {
     if ((track as any).openutau_phonemizer === undefined) (track as any).openutau_phonemizer = ''
     if ((track as any).midi_channel === undefined) (track as any).midi_channel = null
     if ((track as any).midi_program === undefined) (track as any).midi_program = null
+    if ((track as any).midi_input_device_id === undefined) (track as any).midi_input_device_id = null
+    if ((track as any).midi_input_device_name === undefined) (track as any).midi_input_device_name = null
+    if ((track as any).midi_input_channel === undefined) (track as any).midi_input_channel = null
     if ((track as any).created_by_job_id === undefined) (track as any).created_by_job_id = null
     if ((track as any).effects === undefined) (track as any).effects = []
     const automation = (track as any).automation || ((track as any).automation = {})
@@ -620,6 +623,7 @@ export default function App() {
   const [virtualKeyboardOctave, setVirtualKeyboardOctave] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_octave') || 0))
   const [virtualKeyboardVelocity, setVirtualKeyboardVelocity] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_velocity') || 96))
   const [midiRecording, setMidiRecording] = useState(false)
+  const [midiInputDevices, setMidiInputDevices] = useState<{ id: string; name: string }[]>([])
   const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('openace_mixer_open') === 'on')
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
   const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
@@ -1239,7 +1243,10 @@ export default function App() {
     })
     const notes = monophonicRecordedNotes(events)
     if (!notes.length) {
-      setError('MIDI recording captured no notes')
+      const routedTrack = current.tracks.find(track => track.id === session.trackId)
+      setError(routedTrack?.midi_input_device_id || routedTrack?.midi_input_channel !== null && routedTrack?.midi_input_channel !== undefined
+        ? 'MIDI recording captured no notes on the selected input/channel; check the track input routing'
+        : 'MIDI recording captured no notes')
       return
     }
     let usedTakeTrack = false
@@ -2184,15 +2191,27 @@ export default function App() {
   })
 
   useEffect(() => {
-    if ((!virtualKeyboardActive && !midiRecording) || !(navigator as any).requestMIDIAccess) return
+    if ((!virtualKeyboardActive && !midiRecording && !mixerOpen) || !(navigator as any).requestMIDIAccess) return
     let cancelled = false
     let access: any = null
+    const refreshInputs = () => {
+      if (!access) return
+      setMidiInputDevices(Array.from(access.inputs.values()).map((input: any) => ({ id: String(input.id || ''), name: String(input.name || input.id || 'MIDI input') })).filter(input => input.id))
+    }
     const attach = () => {
       if (!access) return
+      refreshInputs()
       for (const input of access.inputs.values()) {
         input.onmidimessage = (message: any) => {
           const [status, note, velocity] = message.data || []
           const command = status & 0xf0
+          const channel = status & 0x0f
+          const session = midiSessionRef.current
+          if (session) {
+            const routedTrack = projectRef.current?.tracks.find(track => track.id === session.trackId)
+            if (routedTrack?.midi_input_device_id && String(input.id || '') !== routedTrack.midi_input_device_id) return
+            if (routedTrack?.midi_input_channel !== null && routedTrack?.midi_input_channel !== undefined && channel !== routedTrack.midi_input_channel) return
+          }
           if (command === 0x90 && velocity > 0) midiNoteOn(note, velocity)
           else if (command === 0x80 || (command === 0x90 && velocity === 0)) midiNoteOff(note)
         }
@@ -2203,7 +2222,7 @@ export default function App() {
       access = midiAccess
       attach()
       access.onstatechange = attach
-    }).catch(() => {})
+    }).catch(() => setMidiInputDevices([]))
     return () => {
       cancelled = true
       if (access) {
@@ -2211,7 +2230,7 @@ export default function App() {
         access.onstatechange = null
       }
     }
-  }, [virtualKeyboardActive, midiRecording])
+  }, [virtualKeyboardActive, midiRecording, mixerOpen])
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -2403,6 +2422,7 @@ export default function App() {
             getLimiterMeter={getLimiterMeter}
             getEqSpectrum={getEqSpectrum}
             audioInputDevices={audioInputDevices}
+            midiInputDevices={midiInputDevices}
             audioInputForTrack={audioInputForTrack}
             onAudioInputChange={setTrackAudioInput}
             inputMonitorActive={trackId => Boolean(inputMonitorStates[trackId]?.active)}

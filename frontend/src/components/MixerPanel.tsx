@@ -18,6 +18,7 @@ interface Props {
   getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }
   getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number }
   audioInputDevices?: MediaDeviceInfo[]
+  midiInputDevices?: { id: string; name: string }[]
   audioInputForTrack?(trackId: string): string
   onAudioInputChange?(trackId: string, deviceId: string): void
   inputMonitorActive?(trackId: string): boolean
@@ -1185,6 +1186,35 @@ export default function MixerPanel(props: Props) {
                   )}
                 </select>
               </label>
+            )}
+            {track.type === 'vocal' && (
+              <div className="mixer-input-row midi-input" title="MIDI input source for recording — All inputs/channels preserves the compatible default" onClick={event => event.stopPropagation()}>
+                <span>Input</span>
+                <select
+                  aria-label={`${track.name} MIDI input device`}
+                  value={track.midi_input_device_id || ''}
+                  onChange={event => {
+                    const deviceId = event.target.value || null
+                    const device = (props.midiInputDevices || []).find(item => item.id === deviceId)
+                    props.onPatchTrack(track.id, { midi_input_device_id: deviceId, midi_input_device_name: deviceId ? (device?.name || track.midi_input_device_name || 'MIDI input') : null })
+                  }}
+                >
+                  <option value="">All MIDI inputs</option>
+                  {(props.midiInputDevices || []).map(device => <option key={device.id} value={device.id}>{device.name}</option>)}
+                  {track.midi_input_device_id && !(props.midiInputDevices || []).some(device => device.id === track.midi_input_device_id) && (
+                    <option value={track.midi_input_device_id}>Unavailable: {track.midi_input_device_name || 'MIDI input'}</option>
+                  )}
+                </select>
+                <select
+                  className="mixer-midi-channel"
+                  aria-label={`${track.name} MIDI input channel`}
+                  value={track.midi_input_channel === null || track.midi_input_channel === undefined ? '' : String(track.midi_input_channel)}
+                  onChange={event => props.onPatchTrack(track.id, { midi_input_channel: event.target.value === '' ? null : Number(event.target.value) })}
+                >
+                  <option value="">All ch</option>
+                  {Array.from({ length: 16 }, (_, index) => <option key={index} value={index}>Ch {index + 1}</option>)}
+                </select>
+              </div>
             )}
             <div className="mixer-buttons" onClick={event => event.stopPropagation()}>
               <button className={track.mute ? 'toggle active' : 'toggle'} title="Mute" onClick={() => props.onPatchTrack(track.id, { mute: !track.mute })}>M</button>

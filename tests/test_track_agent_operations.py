@@ -12,11 +12,14 @@ def test_update_duplicate_reorder_delete_track_semantics(tmp_path):
     project = store.create("tracks")
     track = project.tracks[0]
 
-    updated = editing.update_track(project, track.id, {"name": "Lead", "color": "#1122aa", "volume": 0.65, "pan": -0.25, "mute": True, "midi_channel": 2, "midi_program": 40})
+    updated = editing.update_track(project, track.id, {"name": "Lead", "color": "#1122aa", "volume": 0.65, "pan": -0.25, "mute": True, "midi_channel": 2, "midi_program": 40, "midi_input_device_id": "input-a", "midi_input_device_name": "Controller A", "midi_input_channel": 3})
     assert updated.name == "Lead"
     assert updated.volume == 0.65
     assert updated.pan == -0.25
     assert updated.midi_channel == 2
+    assert updated.midi_input_device_id == "input-a"
+    assert updated.midi_input_device_name == "Controller A"
+    assert updated.midi_input_channel == 3
 
     with pytest.raises(ValueError, match="volume"):
         editing.update_track(project, track.id, {"volume": 1.2, "name": "bad"})
@@ -24,6 +27,11 @@ def test_update_duplicate_reorder_delete_track_semantics(tmp_path):
     assert project.track(track.id).volume == 0.65
     with pytest.raises(ValueError, match="midi_channel"):
         editing.update_track(project, track.id, {"midi_channel": 16})
+    with pytest.raises(ValueError, match="midi_input_channel"):
+        editing.update_track(project, track.id, {"midi_input_channel": 16})
+    cleared = editing.update_track(project, track.id, {"midi_input_device_id": "", "midi_input_channel": None})
+    assert cleared.midi_input_device_id is None
+    assert cleared.midi_input_channel is None
 
     second = editing.duplicate_track(project, track.id, "Harmony")
     assert second.id != track.id

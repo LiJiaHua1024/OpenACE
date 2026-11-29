@@ -2241,3 +2241,12 @@ Validation: production frontend build passed; focused backend regression verifie
 - Evidence: `artifacts/e2e_screenshots/fx_library_qa/` including `FX_LIBRARY_QA_REPORT.md` and `results.json`.
 - Truth boundaries: premade chains are OpenACE-authored starting points, not ACE proprietary content. Applying a chain appends at the end because ACE documentation does not specify insertion position. Type filtering built-ins is an explicit OpenACE extension. VST3/AU hosting remains absent rather than faked. Continuous effect-parameter gestures still coalesce under the existing global rapid-edit undo window, but rapid insert/reorder/chain operations now create distinct undo steps keyed by ordered effect identity.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+
+## Iteration 252 — ACE MIDI input device/channel routing
+
+- Production frontend build passed after implementing validated project fields, Web MIDI device enumeration/hotplug handling, exact recording filters, mixer selectors, unavailable-device presentation, and a generic validated track PATCH endpoint.
+- Focused pytest passed model/update validation/persistence including device id/name/channel roundtrips, null clearing, string length normalization, and channel-16 rejection.
+- Automated production-browser QA passed exact device/channel selection persistence, toolbar undo/redo, hotplug insertion, filtered recording (`dev-b` Ch3 rejected, `dev-a` Ch2 rejected, `dev-a` Ch3 pitch 64 velocity 101 accepted), disconnected-device visibility after reload, narrow zero-overflow layout, and empty console/network failure lists.
+- Evidence: `artifacts/e2e_screenshots/midi_input_routing_qa/` including `MIDI_INPUT_ROUTING_QA_REPORT.md` and `results.json`.
+- Truth boundaries: All inputs/channels is an explicit compatibility default, not an ACE-documented default. MIDI input monitoring and polyphonic/monophonic input-mode selection remain absent; external routing affects recording only. Browser device ids are origin/browser-dependent, so the stored display name is retained only to make disconnected assignments understandable.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

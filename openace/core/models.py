@@ -391,6 +391,9 @@ class Track(BaseModel):
     effects: List[EffectInstance] = Field(default_factory=list)
     midi_channel: Optional[int] = Field(default=None, ge=0, le=15)
     midi_program: Optional[int] = Field(default=None, ge=0, le=127)
+    midi_input_device_id: Optional[str] = None
+    midi_input_device_name: Optional[str] = None
+    midi_input_channel: Optional[int] = Field(default=None, ge=0, le=15)
     created_by_job_id: Optional[str] = None
     render_path: Optional[str] = None
     render_revision: int = 0

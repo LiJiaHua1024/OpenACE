@@ -170,6 +170,9 @@ export interface Track {
   effects?: EffectInstance[]
   midi_channel?: number | null
   midi_program?: number | null
+  midi_input_device_id?: string | null
+  midi_input_device_name?: string | null
+  midi_input_channel?: number | null
   created_by_job_id?: string | null
   render_path?: string | null
   render_revision: number

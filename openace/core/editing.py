@@ -35,7 +35,7 @@ def validate_project(project: Project) -> None:
 
 _TRACK_PATCH_FIELDS = {
     "name", "color", "language", "mute", "solo", "volume", "pan",
-    "midi_channel", "midi_program", "openutau_singer", "openutau_phonemizer",
+    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "openutau_singer", "openutau_phonemizer",
 }
 _SUPPORTED_LANGUAGES = {
     "zh", "zh-cn", "mandarin", "cmn",
@@ -77,11 +77,14 @@ def update_track(project: Project, track_id: str, patch: Dict[str, Any]) -> Trac
                     raise ValueError("track pan must be normalized in [-1, 1]")
             elif key in {"mute", "solo"}:
                 value = bool(value)
-            elif key in {"midi_channel", "midi_program"} and value is not None:
+            elif key in {"midi_channel", "midi_program", "midi_input_channel"} and value is not None:
                 value = int(value)
-                limit = 15 if key == "midi_channel" else 127
+                limit = 127 if key == "midi_program" else 15
                 if not 0 <= value <= limit:
                     raise ValueError(f"{key} must be within [0, {limit}] or null")
+            elif key in {"midi_input_device_id", "midi_input_device_name"}:
+                if value is not None:
+                    value = str(value).strip()[:200] or None
             setattr(track, key, value)
         validate_project(project)
     except Exception:
