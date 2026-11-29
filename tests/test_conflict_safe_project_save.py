@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import openace.server.app as app_module
 from openace.core.audio import read_audio
 from openace.core.audio_editing import update_clip_warp_markers
-from openace.core.models import AudioClip, RenderJob, RenderJobStatus, RenderMode, Track, TrackType, WarpMarker
+from openace.core.models import AudioClip, RenderJob, RenderJobStatus, RenderMode, Track, TrackType, WarpMarker, TempoPoint
 from openace.core.project_store import ProjectStore
 from openace.server.render_service import RenderService
 
@@ -198,3 +198,34 @@ def test_whole_project_tempo_save_retargets_active_warp(tmp_path, monkeypatch):
     assert saved_clip["warp_markers"][-1]["target_seconds"] == pytest.approx(8.0, abs=0.002)
     assert saved_clip["duration_ticks"] == pytest.approx(3840, abs=2)
     assert len(read_audio(saved_clip["path"])[0]) == sr * 8
+
+def test_whole_project_clip_move_across_tempo_map_retargets_active_warp(tmp_path, monkeypatch):
+    client, store, _ = make_client(tmp_path, monkeypatch)
+    uploads = tmp_path / "uploads"
+    monkeypatch.setattr(app_module, "UPLOADS", uploads)
+    sr = 24000
+    source = tmp_path / "source.wav"
+    t = np.arange(sr * 3) / sr
+    sf.write(str(source), (0.2 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), sr, subtype="PCM_24")
+    project = store.create("tempo map warp move")
+    project.tempo_map = [TempoPoint(ticks=960, bpm=60.0)]
+    track = project.tracks[0]
+    track.type = TrackType.AUDIO
+    clip = AudioClip(path=str(source), start_ticks=0, duration_ticks=1920)
+    track.clips.append(clip)
+    update_clip_warp_markers(project, clip, [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=3.0, target_seconds=3.0),
+    ], uploads)
+    first_path = clip.path
+    store.save(project)
+
+    payload = store.get(project.id).model_copy(deep=True)
+    payload.tracks[0].clips[0].start_ticks = 960
+    response = client.put(f"/api/projects/{project.id}", json=payload.model_dump(mode="json"))
+    assert response.status_code == 200, response.text
+    saved_clip = response.json()["tracks"][0]["clips"][0]
+    assert saved_clip["path"] != first_path
+    assert saved_clip["warp_markers"][-1]["target_ticks"] == pytest.approx(1920, abs=2)
+    assert saved_clip["warp_markers"][-1]["target_seconds"] == pytest.approx(4.0, abs=0.002)
+    assert len(read_audio(saved_clip["path"])[0]) == sr * 4

@@ -747,3 +747,43 @@ def test_hidden_warp_markers_follow_tempo_when_reenabled(tmp_path):
     assert warped.warp_markers[1].target_seconds == pytest.approx(6.0, abs=0.002)
     assert warped.warp_markers[-1].target_seconds == pytest.approx(8.0, abs=0.002)
     assert len(read_audio(output)[0]) == sr * 8
+
+def test_moving_warped_clip_across_tempo_map_rerenders_musical_targets(tmp_path):
+    sr = 24000
+    t = np.arange(sr * 3) / sr
+    samples = (0.2 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=1920)
+    clip.start_ticks = 0
+    project.tempo_map = [TempoPoint(ticks=960, bpm=60.0)]
+    warped, first_output = update_clip_warp_markers(project, clip, [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=3.0, target_seconds=3.0),
+    ], tmp_path / "uploads")
+    assert warped.warp_markers[-1].target_ticks == pytest.approx(1920, abs=2)
+    assert len(read_audio(first_output)[0]) == sr * 3
+    before = project.model_copy(deep=True)
+    warped.start_ticks = 960
+    outputs = retarget_warp_markers_for_tempo_change(before, project, tmp_path / "uploads")
+    assert len(outputs) == 1
+    assert outputs[0] != first_output
+    assert warped.warp_markers[-1].target_ticks == pytest.approx(1920, abs=2)
+    assert warped.warp_markers[-1].target_seconds == pytest.approx(4.0, abs=0.002)
+    assert len(read_audio(outputs[0])[0]) == sr * 4
+
+
+def test_moving_warped_clip_at_constant_tempo_does_not_rerender(tmp_path):
+    sr = 24000
+    t = np.arange(sr * 2) / sr
+    samples = (0.2 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=1920)
+    clip.start_ticks = 0
+    warped, first_output = update_clip_warp_markers(project, clip, [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=2.0, target_seconds=2.0),
+    ], tmp_path / "uploads")
+    before = project.model_copy(deep=True)
+    warped.start_ticks = 960
+    outputs = retarget_warp_markers_for_tempo_change(before, project, tmp_path / "uploads")
+    assert outputs == []
+    assert warped.path == str(first_output)
+    assert warped.warp_markers[-1].target_seconds == pytest.approx(2.0, abs=0.002)

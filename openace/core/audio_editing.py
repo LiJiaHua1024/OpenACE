@@ -949,15 +949,19 @@ def project_tempo_signature(project: Project) -> tuple:
 
 
 def retarget_warp_markers_for_tempo_change(old_project: Project, new_project: Project, uploads_dir: Path) -> list[Path]:
-    """Re-render active warp proxies so marker targets preserve their musical tick positions.
+    """Re-render active warp proxies when timing geometry changes.
+
+    Marker targets and single-marker slides are durable musical tick positions. This
+    covers explicit project tempo edits and also arrangement movement across a
+    nonlinear tempo map: although the tempo map itself is unchanged, moving the warp
+    graph origin changes the seconds represented by the same relative ticks. Movement
+    under a constant tempo produces identical seconds and therefore no re-render.
 
     Legacy markers without durable target ticks are interpreted through the pre-edit
-    tempo map at the moment of transition. Older projects whose tempo was already
-    changed before this metadata existed cannot be recovered retroactively.
+    project/clip geometry at the moment of transition. Older projects whose timing
+    was already changed before this metadata existed cannot be recovered retroactively.
     """
     outputs: list[Path] = []
-    if project_tempo_signature(old_project) == project_tempo_signature(new_project):
-        return outputs
     for new_track in new_project.tracks:
         old_track = next((item for item in old_project.tracks if item.id == new_track.id), None)
         if old_track is None:
@@ -974,22 +978,36 @@ def retarget_warp_markers_for_tempo_change(old_project: Project, new_project: Pr
             if slide_ticks is None and abs(reference_slide) > 1e-9:
                 slide_ticks = warp_target_ticks(old_project, old_clip, reference_slide)
             if slide_ticks is None or abs(float(slide_ticks)) <= 1e-9:
-                clip.warp_slide_seconds = 0.0
-                clip.warp_slide_ticks = None
+                new_slide_seconds = 0.0
+                new_slide_ticks = None
             else:
-                clip.warp_slide_seconds = round(warp_target_seconds(new_project, clip, float(slide_ticks)), 6)
-                clip.warp_slide_ticks = round(float(slide_ticks), 6)
+                new_slide_seconds = round(warp_target_seconds(new_project, clip, float(slide_ticks)), 6)
+                new_slide_ticks = round(float(slide_ticks), 6)
+            slide_timing_changed = abs(new_slide_seconds - reference_slide) > 0.0005
+            slide_metadata_refresh = old_clip.warp_slide_ticks != new_slide_ticks
+
             rebased: list[WarpMarker] = []
+            timing_changed = slide_timing_changed
+            metadata_refresh = slide_metadata_refresh
             for marker in clip.warp_markers:
                 reference = old_markers.get(marker.id, marker)
                 ticks = reference.target_ticks
                 if ticks is None:
                     ticks = warp_target_ticks(old_project, old_clip, reference.target_seconds)
                 target_seconds = warp_target_seconds(new_project, clip, ticks)
+                timing_changed = timing_changed or abs(target_seconds - reference.target_seconds) > 0.0005
+                metadata_refresh = metadata_refresh or reference.target_ticks is None or marker.target_ticks is None or abs(float(ticks) - float(marker.target_ticks)) > 0.01
                 rebased.append(marker.model_copy(update={
                     "target_seconds": round(target_seconds, 6),
                     "target_ticks": round(float(ticks), 6),
                 }))
+
+            clip.warp_slide_seconds = new_slide_seconds
+            clip.warp_slide_ticks = new_slide_ticks
+            if not timing_changed:
+                if metadata_refresh:
+                    clip.warp_markers = rebased
+                continue
             _, output = update_clip_warp_markers(new_project, clip, rebased, uploads_dir, previous_markers=old_clip.warp_markers)
             outputs.append(output)
     return outputs

@@ -224,6 +224,19 @@ function undoSemanticSignature(project: Project): string {
       if ((clip as any).label === undefined) (clip as any).label = ''
       if ((clip as any).transcribed_lyrics === undefined) (clip as any).transcribed_lyrics = []
       if ((clip as any).created_by_job_id === undefined) (clip as any).created_by_job_id = null
+      if ((clip as any).warp_active) {
+        // Warp proxy path/seconds/remapped analysis are deterministic backend render
+        // products. The editable semantics are source seconds, durable target ticks,
+        // crop geometry, mode, and source snapshot; ignoring render products keeps
+        // server-retargeted echoes from being misclassified as foreign edits.
+        ;(clip as any).path = '$openace-warp-proxy'
+        ;(clip as any).warp_slide_seconds = 0
+        ;(clip as any).processing_history = ((clip as any).processing_history || []).filter((item: any) => !['warp', 'warp_slide'].includes(item?.operation))
+        ;(clip as any).transcribed_lyrics = []
+        ;(clip as any).beat_times = []
+        ;(clip as any).downbeat_times = []
+        for (const marker of (clip as any).warp_markers || []) if (typeof marker.target_ticks === 'number') marker.target_seconds = 0
+      }
     }
     for (const breath of (track as any).breaths || []) {
       if ((breath as any).intensity === undefined) (breath as any).intensity = 1
@@ -292,6 +305,11 @@ export default function App() {
     setProject(value)
   }, [])
 
+  const rememberUndoSignature = useCallback((target: Project) => {
+    const signature = undoSemanticSignature(target)
+    undoAncestry.current = [...undoAncestry.current.filter(item => item !== signature), signature].slice(-80)
+  }, [])
+
   const saveVersion = useRef(0)
   const saveChain = useRef<Promise<void>>(Promise.resolve())
   const saveProjectNow = useCallback(async (next: Project) => {
@@ -305,7 +323,8 @@ export default function App() {
     const request = saveChain.current.catch(() => {}).then(() => api.saveProject(next))
     saveChain.current = request.then(() => undefined, () => undefined)
     try {
-      await request
+      const savedProject = await request
+      rememberUndoSignature(savedProject)
       if (saveVersion.current === version) setSaveState('saved')
     } catch (e: any) {
       if (saveVersion.current === version) {
@@ -316,7 +335,7 @@ export default function App() {
         setError(`save failed: ${readable}`)
       }
     }
-  }, [])
+  }, [rememberUndoSignature])
 
   const scheduleSave = useCallback((next: Project) => {
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
@@ -364,11 +383,6 @@ export default function App() {
     boot()
     return () => { cancelled = true }
   }, [setProjectRef, applyLoopFromProject])
-
-  const rememberUndoSignature = useCallback((target: Project) => {
-    const signature = undoSemanticSignature(target)
-    undoAncestry.current = [...undoAncestry.current.filter(item => item !== signature), signature].slice(-80)
-  }, [])
 
   useEffect(() => {
     const source = new EventSource('/api/events')
