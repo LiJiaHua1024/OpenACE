@@ -9,8 +9,8 @@ import TempoLane from './components/TempoLane'
 import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals } from './crossfade'
 import { canonicalJson } from './renderFingerprint'
-import { barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, tickDurationSeconds, ticksToSeconds } from './tempo'
-import type { AudioClip, LoudnessReading, Project, RenderJob, TimelineState, Track } from './types'
+import { barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from './tempo'
+import type { AudioClip, LoudnessReading, Note, Project, RenderJob, TimelineState, Track } from './types'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -222,6 +222,7 @@ function undoSemanticSignature(project: Project): string {
       if ((clip as any).fade_in_ticks === undefined) (clip as any).fade_in_ticks = 0
       if ((clip as any).fade_out_ticks === undefined) (clip as any).fade_out_ticks = 0
       if ((clip as any).gain_db === undefined) (clip as any).gain_db = 0
+      if ((clip as any).disabled === undefined) (clip as any).disabled = false
       if ((clip as any).label === undefined) (clip as any).label = ''
       if ((clip as any).transcribed_lyrics === undefined) (clip as any).transcribed_lyrics = []
       if ((clip as any).created_by_job_id === undefined) (clip as any).created_by_job_id = null
@@ -246,9 +247,11 @@ function undoSemanticSignature(project: Project): string {
     for (const note of track.notes) {
       ;(note as any).phonemes = []
       if ((note as any).lyric === undefined) (note as any).lyric = ''
+      if ((note as any).language === undefined) (note as any).language = null
       if ((note as any).velocity === undefined) (note as any).velocity = 90
       if ((note as any).pitch_curve === undefined) (note as any).pitch_curve = []
       if ((note as any).pitch_snap_first === undefined) (note as any).pitch_snap_first = true
+      if ((note as any).pitch_modulation === undefined) (note as any).pitch_modulation = 1
       if ((note as any).vibrato === undefined) (note as any).vibrato = null
       if ((note as any).techniques === undefined) (note as any).techniques = []
     }
@@ -283,6 +286,12 @@ export default function App() {
   const [saveState, setSaveState] = useState<'saved'|'saving'|'error'>('saved')
   const [saveError, setSaveError] = useState('')
   const [importingAudio, setImportingAudio] = useState(false)
+  const [virtualKeyboardActive, setVirtualKeyboardActive] = useState(() => window.localStorage.getItem('openace_virtual_midi') === 'on')
+  const [virtualKeyboardOctave, setVirtualKeyboardOctave] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_octave') || 0))
+  const [virtualKeyboardVelocity, setVirtualKeyboardVelocity] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_velocity') || 96))
+  const [midiRecording, setMidiRecording] = useState(false)
+  const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number }[] } | null>(null)
+  const virtualKeysDownRef = useRef<Map<string, number>>(new Map())
   const projectRef = useRef<Project | null>(null)
   const transactionBase = useRef<Project | null>(null)
   const undoAncestry = useRef<string[]>([])
@@ -652,6 +661,137 @@ export default function App() {
   }, [setProjectRef])
 
   const selectedTrack = project?.tracks.find(t => t.id === selectedTrackId) || project?.tracks[0]
+
+  function midiNoteOn(pitch: number, velocity: number) {
+    const session = midiSessionRef.current
+    if (!session || session.active.has(pitch)) return
+    session.active.set(pitch, { startMs: performance.now(), velocity: Math.max(1, Math.min(127, Math.round(velocity))) })
+  }
+
+  function midiNoteOff(pitch: number) {
+    const session = midiSessionRef.current
+    const active = session?.active.get(pitch)
+    if (!session || !active) return
+    session.active.delete(pitch)
+    session.completed.push({ pitch, velocity: active.velocity, startMs: active.startMs, endMs: performance.now() })
+  }
+
+  function monophonicRecordedNotes(events: { pitch: number; velocity: number; startTicks: number; endTicks: number }[]): Note[] {
+    const ordered = events
+      .map(event => ({ ...event, startTicks: Math.round(event.startTicks), endTicks: Math.round(event.endTicks) }))
+      .sort((a, b) => a.startTicks - b.startTicks || a.pitch - b.pitch)
+    for (let index = ordered.length - 2; index >= 0; index--) {
+      ordered[index].endTicks = Math.min(ordered[index].endTicks, ordered[index + 1].startTicks)
+    }
+    return ordered.filter(event => event.endTicks > event.startTicks).map(event => ({
+      id: `note_${crypto.randomUUID().slice(0, 12)}`,
+      start_ticks: Math.max(0, event.startTicks),
+      duration_ticks: Math.max(1, event.endTicks - event.startTicks),
+      pitch: event.pitch,
+      lyric: '',
+      language: null,
+      velocity: event.velocity,
+      phonemes: [],
+      pitch_curve: [],
+      pitch_snap_first: true,
+      pitch_modulation: 1,
+      vibrato: null,
+      techniques: [],
+    }))
+  }
+
+  function finishMidiRecording() {
+    const session = midiSessionRef.current
+    if (!session) return
+    const endMs = performance.now()
+    for (const [pitch, active] of Array.from(session.active.entries())) {
+      session.completed.push({ pitch, velocity: active.velocity, startMs: active.startMs, endMs })
+    }
+    session.active.clear()
+    midiSessionRef.current = null
+    setMidiRecording(false)
+    const current = projectRef.current
+    if (!current) return
+    const playbackZero = !session.playbackWasRunning && playback.current.startMs >= session.startMs && playback.current.startMs - session.startMs < 3000
+      ? playback.current.startMs
+      : session.startMs
+    const events = session.completed.flatMap(event => {
+      const startSeconds = Math.max(0, (event.startMs - playbackZero) / 1000)
+      const endSeconds = Math.max(startSeconds, (event.endMs - playbackZero) / 1000)
+      const startTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, startSeconds)
+      const endTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, endSeconds)
+      return endTicks - startTicks >= 1 ? [{ pitch: event.pitch, velocity: event.velocity, startTicks, endTicks }] : []
+    })
+    const notes = monophonicRecordedNotes(events)
+    if (!notes.length) {
+      setError('MIDI recording captured no notes')
+      return
+    }
+    let usedTakeTrack = false
+    updateProject(next => {
+      const track = next.tracks.find(item => item.id === session.trackId)
+      if (!track) return
+      const overlapsExisting = notes.some(note => track.notes.some(existing => note.start_ticks < existing.start_ticks + existing.duration_ticks && note.start_ticks + note.duration_ticks > existing.start_ticks))
+      if (!overlapsExisting) {
+        track.notes.push(...notes)
+        track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+        return
+      }
+      usedTakeTrack = true
+      const emptyAutomation = { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] }
+      next.tracks.push({
+        id: `track_${crypto.randomUUID().slice(0, 12)}`,
+        name: `${track.name} MIDI take`,
+        type: 'vocal',
+        color: track.color,
+        voice_id: track.voice_id,
+        reference_voice_path: track.reference_voice_path,
+        openutau_singer: track.openutau_singer || '',
+        openutau_phonemizer: track.openutau_phonemizer || '',
+        language: track.language,
+        notes,
+        clips: [],
+        automation: emptyAutomation,
+        breaths: [],
+        mute: false,
+        solo: false,
+        volume: track.volume,
+        pan: track.pan,
+        render_revision: 0,
+      })
+    }, false)
+    if (usedTakeTrack) setError('Recorded MIDI overlapped existing notes, so the take was preserved on a new vocal track')
+    else setError('')
+  }
+
+  function toggleMidiRecording() {
+    if (midiSessionRef.current) {
+      finishMidiRecording()
+      return
+    }
+    if (!selectedTrack || selectedTrack.type !== 'vocal') {
+      setError('Select a vocal track to record MIDI')
+      return
+    }
+    midiSessionRef.current = {
+      trackId: selectedTrack.id,
+      startTicks: Math.max(0, Math.round(playheadTicks)),
+      startMs: performance.now(),
+      playbackWasRunning: playing,
+      active: new Map(),
+      completed: [],
+    }
+    setMidiRecording(true)
+    setError('')
+  }
+
+  function toggleVirtualKeyboard() {
+    setVirtualKeyboardActive(value => {
+      const next = !value
+      window.localStorage.setItem('openace_virtual_midi', next ? 'on' : 'off')
+      return next
+    })
+  }
 
   const clearMetronome = useCallback(() => {
     metronomeSession.current += 1
@@ -1302,6 +1442,101 @@ export default function App() {
   }, [stopPlaybackAudio])
 
   useEffect(() => {
+    const whiteKeys: Record<string, number> = { a: 0, s: 2, d: 4, f: 5, g: 7, h: 9, j: 11, k: 12, l: 14 }
+    const blackKeys: Record<string, number> = { w: 1, e: 3, t: 6, y: 8, u: 10 }
+    const midiPitchForKey = (key: string) => {
+      const offset = whiteKeys[key] ?? blackKeys[key]
+      return offset === undefined ? null : Math.max(0, Math.min(127, 60 + virtualKeyboardOctave * 12 + offset))
+    }
+    const editableTarget = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      return Boolean(target?.closest('input, textarea, select, [contenteditable="true"]'))
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (editableTarget(event)) return
+      const key = event.key.toLowerCase()
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && key === '/') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        toggleVirtualKeyboard()
+        return
+      }
+      if (!virtualKeyboardActive || event.ctrlKey || event.metaKey || event.altKey) return
+      if (key === 'z' || key === 'x' || key === 'c' || key === 'v') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (key === 'z' || key === 'x') {
+          setVirtualKeyboardOctave(value => {
+            const next = Math.max(-3, Math.min(3, value + (key === 'x' ? 1 : -1)))
+            window.localStorage.setItem('openace_virtual_midi_octave', String(next))
+            return next
+          })
+        } else {
+          setVirtualKeyboardVelocity(value => {
+            const next = Math.max(1, Math.min(127, value + (key === 'v' ? 10 : -10)))
+            window.localStorage.setItem('openace_virtual_midi_velocity', String(next))
+            return next
+          })
+        }
+        return
+      }
+      const pitch = midiPitchForKey(key)
+      if (pitch === null) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (!event.repeat && !virtualKeysDownRef.current.has(key)) {
+        virtualKeysDownRef.current.set(key, pitch)
+        midiNoteOn(pitch, virtualKeyboardVelocity)
+      }
+    }
+    const onKeyUp = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase()
+      const pitch = virtualKeysDownRef.current.get(key) ?? midiPitchForKey(key)
+      if (!virtualKeyboardActive || pitch === null) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      virtualKeysDownRef.current.delete(key)
+      midiNoteOff(pitch)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('keyup', onKeyUp, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+    }
+  })
+
+  useEffect(() => {
+    if ((!virtualKeyboardActive && !midiRecording) || !(navigator as any).requestMIDIAccess) return
+    let cancelled = false
+    let access: any = null
+    const attach = () => {
+      if (!access) return
+      for (const input of access.inputs.values()) {
+        input.onmidimessage = (message: any) => {
+          const [status, note, velocity] = message.data || []
+          const command = status & 0xf0
+          if (command === 0x90 && velocity > 0) midiNoteOn(note, velocity)
+          else if (command === 0x80 || (command === 0x90 && velocity === 0)) midiNoteOff(note)
+        }
+      }
+    }
+    ;(navigator as any).requestMIDIAccess().then((midiAccess: any) => {
+      if (cancelled) return
+      access = midiAccess
+      attach()
+      access.onstatechange = attach
+    }).catch(() => {})
+    return () => {
+      cancelled = true
+      if (access) {
+        for (const input of access.inputs.values()) input.onmidimessage = null
+        access.onstatechange = null
+      }
+    }
+  }, [virtualKeyboardActive, midiRecording])
+
+  useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement
       const isUndoGesture = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z'
@@ -1390,6 +1625,13 @@ export default function App() {
         onImportAudio={handleImportAudio}
         importingAudio={importingAudio}
         recordingTrackId={selectedTrack?.type !== 'vocal' ? selectedTrack?.id : undefined}
+        recordingTrackType={selectedTrack?.type}
+        midiRecording={midiRecording}
+        onMidiRecordToggle={toggleMidiRecording}
+        virtualKeyboardActive={virtualKeyboardActive}
+        virtualKeyboardOctave={virtualKeyboardOctave}
+        virtualKeyboardVelocity={virtualKeyboardVelocity}
+        onVirtualKeyboardToggle={toggleVirtualKeyboard}
         saveState={saveState}
         saveError={saveError}
         onRetrySave={() => projectRef.current && void saveProjectNow(projectRef.current)}

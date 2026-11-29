@@ -2,7 +2,7 @@
 
 Status legend: **Done** (implemented and exercised end-to-end in this repository), **Partial** (real implementation exists but production depth or validation is incomplete), **Gap** (missing). This is an adversarial living audit, not marketing copy.
 
-Last audit iteration: 2026-11-29, after clip disable/enable editing.
+Last audit iteration: 2026-11-29, after virtual MIDI keyboard recording.
 
 ## P0 — synthesis cores and acoustic invariants
 
@@ -96,3 +96,8 @@ Last audit iteration: 2026-11-29, after clip disable/enable editing.
 6. **Language coverage**: Cantonese is now validated end-to-end; Japanese remains unavailable because the current SoulX phone set has no Japanese inventory and must not be faked.
 
 - Per-note language inheritance/override is implemented for Mandarin/English/Cantonese phoneme routing; upstream SoulX global score-language metadata remains an explicit limitation.
+## Iteration 230 — virtual MIDI keyboard recording
+
+Implemented documented ACE computer-keyboard MIDI input semantics in the transport. `/` toggles the virtual keyboard; A/S/D/F/G/H/J/K/L are white keys, W/E/T/Y/U are black keys around C4, Z/X shift octave, and C/V decrease/increase velocity by 10 with persistent visible state. Plain `R` on a selected vocal track starts MIDI recording at the current playhead and starts playback, while `R` or Space stops recording and playback together. Key press/release timing is captured through the nonlinear project tempo map, exact integer-tick monophonic overlap trimming prevents invalid overlaps, overlapping blank takes remain blank rather than receiving fake `-` lyrics, and recordings colliding with existing vocal notes are preserved on an explicit new MIDI-take track. Web MIDI inputs are listened to whenever MIDI recording is armed or the computer keyboard is active, although no physical hardware was available in the browser QA environment. No input monitoring is falsely claimed.
+
+Validation: production frontend build passed. Independent visible-Chrome QA verified exact mapping, octave/velocity controls, input-focus guards, inactive-key isolation, R and Space stop semantics, plausible exact timing with only consistent playback-startup offset, backend persistence/reload, collision-take isolation, monophonic integer-boundary trimming, post-save Undo/Redo, transport layout, and clean console/network. Initial QA exposed a one-tick rounded overlap rejected by the backend and post-save undo invalidation; both were fixed and retested (`2269+286=2555` exact boundary, PUTs `200`, Undo removed both notes and Redo restored them). Evidence: `artifacts/e2e_screenshots/virtual_midi_recording_qa/`, recordings `/home/ubuntu/screencasts/virtual-midi-recording-qa/`, `/home/ubuntu/screencasts/virtual-midi-fix-retest/`. Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
