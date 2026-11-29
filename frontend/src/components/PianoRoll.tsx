@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { Note, Project, TimelineState, Track } from '../types'
+import { effectiveGridDivision, snapTicksToStep, type GridSnapMode } from '../types'
 import { barTicks as musicalBarTicks, secondsToTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { vocalRenderIsStale } from '../renderFingerprint'
@@ -187,7 +188,10 @@ export default function PianoRoll(props: Props) {
   const [clipboardCount, setClipboardCount] = useState(0)
   const [pitchReadout, setPitchReadout] = useState<string | null>(null)
   const ppq = props.project.ppq
-  const gridDivision = Math.max(1, props.timeline.gridDivision ?? 4)
+  const gridDivision = effectiveGridDivision(props.timeline, false) ?? 4
+  const snapDivision = effectiveGridDivision(props.timeline, true)
+  const snapStep = snapDivision === null ? null : Math.max(1, Math.round(ppq / snapDivision))
+  const snapMusical = (ticks: number) => snapTicksToStep(ticks, snapStep)
   const selectedSet = new Set(selectedNoteIds)
 
   const xForTick = useCallback((ticks: number) => KEY_WIDTH + ((ticks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat, [props.timeline.scrollTicks, props.timeline.pxPerBeat, ppq])
@@ -288,7 +292,7 @@ export default function PianoRoll(props: Props) {
         ctx.fillRect(32, y, 30, view.rowHeight)
       }
 
-      const step = ppq / gridDivision
+      const step = Math.max(1, Math.round(ppq / gridDivision))
       const beatTicks = ppq
       const barTicks = musicalBarTicks(props.project)
       const startTick = Math.floor(props.timeline.scrollTicks / step) * step
@@ -1198,7 +1202,7 @@ export default function PianoRoll(props: Props) {
     const { x, y } = pointerPos(event)
     canvasRef.current?.setPointerCapture(event.pointerId)
     if (y < RULER_HEIGHT) {
-      props.onSeek(snap(tickForX(x), ppq / gridDivision))
+      props.onSeek(snapMusical(tickForX(x)))
       return
     }
     if (x < KEY_WIDTH) return
@@ -1338,7 +1342,7 @@ export default function PianoRoll(props: Props) {
     if (tool === 'slicer') {
       if (hit) {
         const rawTicks = tickForX(x)
-        const splitTicks = event.ctrlKey || event.metaKey ? Math.max(0, Math.round(rawTicks)) : snap(rawTicks, ppq / gridDivision)
+        const splitTicks = event.ctrlKey || event.metaKey ? Math.max(0, Math.round(rawTicks)) : snapMusical(rawTicks)
         void splitNoteAtTick(hit.id, splitTicks)
       }
       return
@@ -1356,9 +1360,9 @@ export default function PianoRoll(props: Props) {
 
     if (tool === 'pencil' && !hit) {
       props.beginTransaction()
-      const step = ppq / gridDivision
+      const step = Math.max(1, Math.round(ppq / gridDivision))
       const rawStart = tickForX(x)
-      const start = event.ctrlKey || event.metaKey ? Math.max(0, Math.round(rawStart)) : snap(rawStart, step)
+      const start = event.ctrlKey || event.metaKey ? Math.max(0, Math.round(rawStart)) : snapMusical(rawStart)
       const pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, pitchForY(y)))
       const id = `note_${crypto.randomUUID().slice(0, 12)}`
       newlyCreatedNoteIdRef.current = id
@@ -1428,7 +1432,7 @@ export default function PianoRoll(props: Props) {
     const drag = dragRef.current
     if (!props.track) return
     const { x, y } = pointerPos(event)
-    const step = ppq / gridDivision
+    const step = Math.max(1, Math.round(ppq / gridDivision))
 
     if (pitchStrokeRef.current) {
       writePitchBrushAt(x, y, event.altKey, event.shiftKey)
@@ -1524,7 +1528,7 @@ export default function PianoRoll(props: Props) {
     }
 
     const rawDragDeltaTicks = Math.round(((x - drag.startX) / props.timeline.pxPerBeat) * ppq)
-    const deltaTicks = event.ctrlKey || event.metaKey ? rawDragDeltaTicks : snapDelta(rawDragDeltaTicks, step)
+    const deltaTicks = event.ctrlKey || event.metaKey || snapStep === null ? rawDragDeltaTicks : snapDelta(rawDragDeltaTicks, step)
     const deltaPitch = Math.round((drag.startY - y) / view.rowHeight)
     mutateTrack(track => {
       const originals = drag.originals
@@ -1742,7 +1746,7 @@ export default function PianoRoll(props: Props) {
     const clipboard = clipboardRef.current
     if (!clipboard.length || !props.track) return
     props.beginTransaction()
-    const step = ppq / gridDivision
+    const step = Math.max(1, Math.round(ppq / gridDivision))
     const minStart = Math.min(...clipboard.map(note => note.start_ticks))
     const anchor = targetStart ?? snap(props.playheadTicks, step)
     const delta = Math.max(anchor - minStart, -minStart)
@@ -1855,7 +1859,7 @@ export default function PianoRoll(props: Props) {
   function quantizeSelection() {
     if (!props.track) return
     const ids = selectedNoteIds.length ? selectedNoteIds : props.track.notes.map(note => note.id)
-    const step = ppq / gridDivision
+    const step = Math.max(1, Math.round(ppq / gridDivision))
     props.beginTransaction()
     mutateTrack(track => {
       for (const note of track.notes) {
@@ -1974,7 +1978,7 @@ export default function PianoRoll(props: Props) {
     if (!notes.length) return
     props.beginTransaction()
     if (direction === 'left' || direction === 'right') {
-      const step = ppq / gridDivision
+      const step = Math.max(1, Math.round(ppq / gridDivision))
       const rawDelta = direction === 'left' ? -step : step
       if (octave) {
         const maxShrink = Math.min(...notes.map(note => note.duration_ticks - step))
@@ -2145,8 +2149,20 @@ export default function PianoRoll(props: Props) {
           <button className="tool" onClick={() => setBatchLyricEditor({ value: '' })} disabled={!props.track?.notes.length} title="Distribute a phrase across selected notes, or all notes when nothing is selected">Lyrics…</button>
         </div>
         <label>Grid
-          <select value={gridDivision} onChange={e => { const value = Number(e.target.value); window.localStorage.setItem('openace_grid_division', String(value)); props.onTimelineChange({ ...props.timeline, gridDivision: value }) }}>
-            <option value={1}>1/4</option><option value={2}>1/8</option><option value={3}>1/8T</option><option value={4}>1/16</option><option value={6}>1/16T</option><option value={8}>1/32</option>
+          <select value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(gridDivision) : (props.timeline.gridMode ?? 'fixed')} onChange={e => {
+            const value = e.target.value
+            if (value === 'off' || value.startsWith('auto-')) {
+              window.localStorage.setItem('openace_grid_mode', value)
+              props.onTimelineChange({ ...props.timeline, gridMode: value as GridSnapMode })
+            } else {
+              const division = Number(value)
+              window.localStorage.setItem('openace_grid_mode', 'fixed')
+              window.localStorage.setItem('openace_grid_division', String(division))
+              props.onTimelineChange({ ...props.timeline, gridMode: 'fixed', gridDivision: division })
+            }
+          }}>
+            <option value="auto-narrow">Auto-Narrow</option><option value="auto-medium">Auto-Medium</option><option value="auto-wide">Auto-Wide</option><option value="off">Snap off</option>
+            {Array.from({ length: 16 }, (_, index) => index + 1).map(division => <option key={division} value={division}>{division} Cell/Beat</option>)}
           </select>
         </label>
         <label>Zoom<input type="range" min="32" max="360" value={props.timeline.pxPerBeat} onChange={e => props.onTimelineChange({ ...props.timeline, pxPerBeat: Number(e.target.value) })} /></label>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, renderFileUrl } from '../api'
 import { crossfadeGainAt, crossfadeIntervals } from '../crossfade'
 import type { AudioClip, Project, TimelineState, Track, WarpMarker } from '../types'
+import { gridStepTicks, snapTicksToStep } from '../types'
 import { barTicks as musicalBarTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 
@@ -83,7 +84,10 @@ export default function ArrangementView(props: Props) {
   const waveformCache = useRef(new Map<string, Promise<WaveformData>>())
   const audioContextRef = useRef<AudioContext | null>(null)
   const ppq = props.project.ppq
-  const snapGrid = Math.max(1, Math.round(ppq / Math.max(1, props.timeline.gridDivision ?? 4)))
+  const snapGrid = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
+  const musicalSnapStep = gridStepTicks(props.timeline, ppq, true)
+  const snapMusicalTicks = (ticks: number) => snapTicksToStep(ticks, musicalSnapStep)
+  const snapMusicalDelta = (ticks: number) => musicalSnapStep === null ? Math.round(ticks) : Math.round(ticks / musicalSnapStep) * musicalSnapStep
 
   const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
   const tickForX = (x: number) => Math.max(0, Math.round(scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq))
@@ -620,7 +624,7 @@ export default function ArrangementView(props: Props) {
     if (loopDrag) {
       if (Math.abs(pos.x - loopDrag.startX) > 4) {
         loopDrag.moved = true
-        const snap = (ticks: number) => Math.max(0, Math.round(ticks / snapGrid) * snapGrid)
+        const snap = snapMusicalTicks
         const currentTicks = snap(tickForX(pos.x))
         const anchorTicks = snap(loopDrag.anchorTicks)
         const start = Math.min(anchorTicks, currentTicks)
@@ -652,7 +656,7 @@ export default function ArrangementView(props: Props) {
       if (canvasRef.current) canvasRef.current.style.cursor = edge ? 'ew-resize' : hoverClip ? 'grab' : 'default'
       return
     }
-    const deltaTicks = Math.round(((pos.x - drag.startX) / pxPerBeat) * ppq / snapGrid) * snapGrid
+    const deltaTicks = snapMusicalDelta(((pos.x - drag.startX) / pxPerBeat) * ppq)
     props.updateProject(project => {
       if (drag.kind === 'clip' && drag.clipOriginals?.length) {
         const minStart = Math.min(...drag.clipOriginals.map(item => item.startTicks))
@@ -831,7 +835,7 @@ export default function ArrangementView(props: Props) {
   function pasteClip(menuItem: { trackId: string; ticks: number }) {
     const clipboard = clipClipboardRef.current
     if (!clipboard.length) return
-    const groupStart = Math.max(0, Math.round(menuItem.ticks / snapGrid) * snapGrid)
+    const groupStart = snapMusicalTicks(menuItem.ticks)
     const nextSelection: { trackId: string; clipId: string }[] = []
     props.updateProject(project => {
       const fallbackTrack = project.tracks.find(item => item.id === menuItem.trackId)
@@ -934,7 +938,7 @@ export default function ArrangementView(props: Props) {
       const index = track.clips.findIndex(item => item.id === menuItem.clipId)
       if (index < 0) return
       const clip = track.clips[index]
-      const splitTicks = Math.round(menuItem.ticks / snapGrid) * snapGrid
+      const splitTicks = snapMusicalTicks(menuItem.ticks)
       const duration = clipDuration(clip)
       const end = clip.start_ticks + duration
       if (splitTicks <= clip.start_ticks + ppq / 8 || splitTicks >= end - ppq / 8) return
@@ -1195,7 +1199,7 @@ export default function ArrangementView(props: Props) {
     const graphOriginTicks = clip.start_ticks - outputCropOffsetTicks(clip)
     const graphOriginSeconds = ticksToSeconds(props.project, graphOriginTicks)
     const absoluteTicks = secondsToTicks(props.project, graphOriginSeconds + targetSeconds)
-    const snappedTicks = Math.max(0, Math.round((absoluteTicks + 0.000001) / snapGrid) * snapGrid)
+    const snappedTicks = musicalSnapStep === null ? Math.max(0, Math.round(absoluteTicks)) : Math.max(0, Math.round((absoluteTicks + 0.000001) / musicalSnapStep) * musicalSnapStep)
     return ticksToSeconds(props.project, snappedTicks) - graphOriginSeconds
   }
 
@@ -1576,7 +1580,7 @@ export default function ArrangementView(props: Props) {
     const x = event.clientX - rect.left
     const y = event.clientY - rect.top
     const rawTicks = tickForX(x)
-    const ticks = event.altKey ? rawTicks : Math.max(0, Math.round(rawTicks / snapGrid) * snapGrid)
+    const ticks = event.altKey ? rawTicks : snapMusicalTicks(rawTicks)
     return { x, y, ticks, track: trackAt(y) }
   }
 

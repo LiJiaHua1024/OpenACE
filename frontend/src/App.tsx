@@ -247,7 +247,7 @@ export default function App() {
   const [selectedTrackId, setSelectedTrackId] = useState<string>()
   const [playheadTicks, setPlayheadTicks] = useState(0)
   const [playing, setPlaying] = useState(false)
-  const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4) })
+  const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4), gridMode: (window.localStorage.getItem('openace_grid_mode') || 'fixed') as TimelineState['gridMode'] })
   const [repaintRange, setRepaintRange] = useState({ start: 0, end: 0 })
   const [sourceAudio, setSourceAudio] = useState('')
   const [sourceClipId, setSourceClipId] = useState<string | undefined>()

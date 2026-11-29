@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Breath, BreathTimbre, EnvelopePoint, Note, Phoneme, Project, TimelineState, Track } from '../types'
+import { gridStepTicks, snapTicksToStep } from '../types'
 import { barTicks as musicalBarTicks, tickDurationSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 
@@ -55,7 +56,9 @@ export default function AutomationLane(props: Props) {
   const automationClipboardRef = useRef<{ lane: LaneKey; spanTicks: number; points: { deltaTicks: number; value: number; curve: string; voiced?: boolean }[] } | null>(null)
   const [, setAutomationClipboardVersion] = useState(0)
   const ppq = props.project.ppq
-  const snapGrid = Math.max(1, Math.round(ppq / Math.max(1, props.timeline.gridDivision ?? 4)))
+  const snapGrid = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
+  const musicalSnapStep = gridStepTicks(props.timeline, ppq, true)
+  const snapMusicalTicks = (ticks: number) => snapTicksToStep(ticks, musicalSnapStep)
 
   const xForTick = useCallback((ticks: number) => KEY_WIDTH + ((ticks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat, [props.timeline, ppq])
   const tickForX = useCallback((x: number) => Math.max(0, Math.round(props.timeline.scrollTicks + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq)), [props.timeline, ppq])
@@ -458,8 +461,8 @@ export default function AutomationLane(props: Props) {
     if (selectionDrag) {
       if (Math.abs(pos.x - selectionDrag.startX) > 3) {
         selectionDrag.moved = true
-        const grid = snapGrid
-        const snapSelectionTick = (ticks: number) => Math.max(0, Math.round(ticks / grid) * grid)
+        const grid = musicalSnapStep ?? 1
+        const snapSelectionTick = snapMusicalTicks
         const current = snapSelectionTick(tickForX(pos.x))
         const anchor = snapSelectionTick(selectionDrag.anchorTicks)
         const start = Math.min(anchor, current)
@@ -511,8 +514,8 @@ export default function AutomationLane(props: Props) {
       const breathDrag = breathDragRef.current
       if (breathDrag) {
         const deltaTicks = ((pos.x - breathDrag.startX) / props.timeline.pxPerBeat) * ppq
-        const grid = snapGrid
-        const snap = (value: number) => Math.max(0, Math.round(value / grid) * grid)
+        const grid = musicalSnapStep ?? 1
+        const snap = snapMusicalTicks
         props.updateProject(project => {
           const track = project.tracks.find(t => t.id === props.track?.id)
           const breath = track?.breaths.find(item => item.id === breathDrag.id)
@@ -538,7 +541,7 @@ export default function AutomationLane(props: Props) {
     }
     const pointDrag = automationPointDragRef.current
     if (pointDrag) {
-      const nextTicks = Math.max(0, Math.round(tickForX(pos.x) / snapGrid) * snapGrid)
+      const nextTicks = snapMusicalTicks(tickForX(pos.x))
       const nextValue = valueForY(pos.y, pos.height)
       props.updateProject(project => {
         const track = project.tracks.find(t => t.id === props.track?.id)
@@ -635,7 +638,7 @@ export default function AutomationLane(props: Props) {
   function pasteAutomationClipboard() {
     const clipboard = automationClipboardRef.current
     if (!props.track || !clipboard || clipboard.lane !== lane) return
-    const targetStart = Math.max(0, Math.round(props.playheadTicks / snapGrid) * snapGrid)
+    const targetStart = snapMusicalTicks(props.playheadTicks)
     const targetEnd = targetStart + clipboard.spanTicks
     const trackId = props.track.id
     props.updateProject(project => {

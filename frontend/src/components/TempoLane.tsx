@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { barTicks as musicalBarTicks, bpmAt, normalizedTempoMap } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import type { Project, TimelineState } from '../types'
+import { gridStepTicks, snapTicksToStep } from '../types'
 
 const HEIGHT = 54
 const LABEL_WIDTH = 64
@@ -58,8 +59,10 @@ export default function TempoLane(props: Props) {
   const pxPerBeat = props.timeline.pxPerBeat
   const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
   const tickForX = (x: number) => Math.max(0, scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
-  const grid = Math.max(1, Math.round(ppq / Math.max(1, props.timeline.gridDivision ?? 4)))
-  const snap = (value: number) => Math.max(0, Math.round(value / grid) * grid)
+  const grid = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
+  const musicalSnapStep = gridStepTicks(props.timeline, ppq, true)
+  const minimumPointStep = musicalSnapStep ?? 1
+  const snap = (value: number) => snapTicksToStep(value, musicalSnapStep)
 
   const points = normalizedTempoMap(props.project)
   const bpms = points.map(point => point.bpm)
@@ -224,7 +227,7 @@ export default function TempoLane(props: Props) {
       setSelectedTicks([hit.ticks])
       selectionAnchorRef.current = hit.ticks
     } else {
-      const ticks = Math.max(grid, snap(tickForX(pos.x)))
+      const ticks = Math.max(minimumPointStep, snap(tickForX(pos.x)))
       const bpm = clampBpm(bpmForY(pos.y))
       props.updateProject(project => upsertPoint(project, null, ticks, bpm), true)
       dragRef.current = { originalTick: ticks, originalBpm: bpm, originalCurve: 'step', startX: pos.x, startY: pos.y, anchor: false }
@@ -250,7 +253,7 @@ export default function TempoLane(props: Props) {
         project.bpm = nextBpm
         writePositivePoints(project, sortedPositivePoints(project))
       } else {
-        const ticks = Math.max(grid, snap(drag.originalTick + deltaTicks))
+        const ticks = Math.max(minimumPointStep, snap(drag.originalTick + deltaTicks))
         upsertPoint(project, drag.originalTick, ticks, nextBpm, drag.originalCurve)
         setSelectedTicks([ticks])
         selectionAnchorRef.current = ticks
@@ -286,9 +289,9 @@ export default function TempoLane(props: Props) {
   function pasteCopiedPoints() {
     const clipboard = clipboardRef.current
     if (!clipboard.length) return
-    const baseTargetTick = Math.max(grid, snap(props.playheadTicks))
+    const baseTargetTick = Math.max(minimumPointStep, snap(props.playheadTicks))
     const pasted = clipboard.map(item => ({
-      ticks: Math.max(grid, baseTargetTick + item.deltaTicks),
+      ticks: Math.max(minimumPointStep, baseTargetTick + item.deltaTicks),
       bpm: clampBpm(item.bpm),
       curve: item.curve,
     }))
@@ -312,7 +315,7 @@ export default function TempoLane(props: Props) {
   function editSelected(ticks: number, bpm: number) {
     if (!selectedPoint) return
     const originalTick = selectedPoint.ticks
-    const nextTick = Math.max(grid, snap(ticks))
+    const nextTick = Math.max(minimumPointStep, snap(ticks))
     props.updateProject(project => {
       if (selectedPoint.ticks === 0) {
         project.bpm = clampBpm(bpm)
@@ -356,8 +359,8 @@ export default function TempoLane(props: Props) {
           <label>Tick
             <input
               type="number"
-              min={selectedPoint.ticks === 0 ? 0 : grid}
-              step={grid}
+              min={selectedPoint.ticks === 0 ? 0 : minimumPointStep}
+              step={minimumPointStep}
               value={selectedPoint.ticks}
               disabled={selectedPoint.ticks === 0}
               onChange={event => editSelected(Number(event.target.value) || selectedPoint.ticks, selectedPoint.bpm)}

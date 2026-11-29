@@ -115,10 +115,41 @@ export interface Track {
   render_fingerprint?: string | null
 }
 
+export type GridSnapMode = 'fixed' | 'auto-narrow' | 'auto-medium' | 'auto-wide' | 'off'
+
 export interface TimelineState {
   scrollTicks: number
   pxPerBeat: number
   gridDivision?: number
+  gridMode?: GridSnapMode
+}
+
+export function manualGridDivision(timeline: TimelineState): number {
+  return Math.max(1, Math.min(16, Math.round(timeline.gridDivision ?? 4)))
+}
+
+export function effectiveGridDivision(timeline: TimelineState, forSnapping = true): number | null {
+  const manual = manualGridDivision(timeline)
+  const mode = timeline.gridMode ?? 'fixed'
+  if (mode === 'off') return forSnapping ? null : manual
+  if (mode === 'fixed') return manual
+  const targetPx = mode === 'auto-narrow' ? 12 : mode === 'auto-wide' ? 48 : 24
+  const candidates = [1, 2, 3, 4, 6, 8, 12, 16]
+  return candidates.reduce((best, division) => {
+    const spacing = timeline.pxPerBeat / division
+    const bestSpacing = timeline.pxPerBeat / best
+    return Math.abs(spacing - targetPx) < Math.abs(bestSpacing - targetPx) ? division : best
+  }, candidates[0])
+}
+
+export function gridStepTicks(timeline: TimelineState, ppq: number, forSnapping = true): number | null {
+  const division = effectiveGridDivision(timeline, forSnapping)
+  return division === null ? null : Math.max(1, Math.round(ppq / division))
+}
+
+export function snapTicksToStep(ticks: number, step: number | null): number {
+  if (step === null) return Math.max(0, Math.round(ticks))
+  return Math.max(0, Math.round(ticks / step) * step)
 }
 
 export interface Project {
