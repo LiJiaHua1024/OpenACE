@@ -57,6 +57,93 @@ def test_normalize_bakes_minus_three_db_peak_without_touching_original(tmp_path)
     assert updated.processing_history[-1]["target_peak_dbfs"] == -3.0
 
 
+def test_reverse_active_warp_mirrors_audio_markers_fades_and_crop(tmp_path):
+    sr = 24000
+    samples = np.zeros((sr * 2, 2), dtype=np.float32)
+    for position in (0.25, 1.7):
+        start = int(position * sr)
+        length = int(0.02 * sr)
+        t = np.arange(length) / sr
+        click = 0.8 * np.sin(2 * np.pi * 1800 * t) * np.exp(-t * 150)
+        samples[start:start + length, 0] = click
+        samples[start:start + length, 1] = click
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=1920)
+    clip.analyzed_bpm = 117.5
+    clip.fade_in_ticks = 100
+    clip.fade_out_ticks = 200
+    clip.transcribed_lyrics = [TimedLyric(text="hi", start=0.2, end=0.5)]
+    clip.beat_times = [0.25, 1.25]
+    clip.downbeat_times = [0.25]
+    markers = [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=1.0, target_seconds=1.4),
+        WarpMarker(source_seconds=2.0, target_seconds=2.5),
+    ]
+    warped, first_proxy = update_clip_warp_markers(project, clip, markers, tmp_path / "uploads")
+    assert first_proxy is not None
+    # Crop output graph [0.25,2.0] while keeping the same arrangement start. A true
+    # reverse must mirror this to [0.5,2.25] without moving or resizing the clip.
+    warped.offset_ticks = 240
+    warped.duration_ticks = 1680
+    pre_proxy, _ = read_audio(warped.path)
+    pre_words = [(item.start, item.end) for item in warped.transcribed_lyrics]
+    original_start = warped.start_ticks
+    original_duration = warped.duration_ticks
+
+    updated, output, analyzed = process_audio_clip(project, warped, "reverse", tmp_path / "uploads")
+
+    assert output is not None and output.exists()
+    assert analyzed == 117.5
+    assert updated.warp_active is True
+    assert updated.start_ticks == original_start
+    assert updated.duration_ticks == original_duration
+    assert updated.offset_ticks == 480
+    assert updated.fade_in_ticks == 200
+    assert updated.fade_out_ticks == 100
+    assert updated.warp_slide_seconds == 0.0
+    assert updated.warp_source is not None
+    reference_path = Path(updated.warp_source["path"])
+    assert reference_path.exists() and reference_path != Path(first_proxy)
+    reference, reference_sr = read_audio(reference_path)
+    assert reference_sr == sr
+    np.testing.assert_allclose(reference[:, 0], samples[::-1, 0], atol=2e-4)
+    assert [(item.source_seconds, item.target_seconds) for item in updated.warp_markers] == [
+        (0.0, 0.0),
+        (1.0, pytest.approx(1.1)),
+        (2.0, 2.5),
+    ]
+    assert all(item.target_ticks is not None for item in updated.warp_markers)
+    assert updated.warp_source["beat_times"] == [0.75, 1.75]
+    assert updated.warp_source["downbeat_times"] == [1.75]
+    post_words = [(item.start, item.end) for item in updated.transcribed_lyrics]
+    assert post_words[0][0] == pytest.approx(2.5 - pre_words[0][1], abs=0.002)
+    assert post_words[0][1] == pytest.approx(2.5 - pre_words[0][0], abs=0.002)
+
+    post_proxy, _ = read_audio(updated.path)
+    assert len(post_proxy) == int(round(2.5 * sr))
+    def transient_centers(audio):
+        envelope = np.max(np.abs(audio), axis=1)
+        indices = np.where(envelope > 0.15)[0]
+        groups = np.split(indices, np.where(np.diff(indices) > sr // 20)[0] + 1)
+        return sorted(float(np.mean(group)) / sr for group in groups if len(group))
+    pre_centers = transient_centers(pre_proxy)
+    post_centers = transient_centers(post_proxy)
+    assert len(pre_centers) == len(post_centers) == 2
+    for before, after in zip(pre_centers, reversed(post_centers)):
+        assert after == pytest.approx(2.5 - before, abs=0.03)
+
+    # The reversed clip remains a live warp object rather than a frozen print: its
+    # mirrored markers can still be edited and re-rendered.
+    continued, continued_output = update_clip_warp_markers(project, updated, [
+        updated.warp_markers[0],
+        updated.warp_markers[1].model_copy(update={"target_seconds": 1.2}),
+        updated.warp_markers[2],
+    ], tmp_path / "uploads")
+    assert continued_output is not None and continued.warp_active is True
+    assert continued.warp_markers[1].target_seconds == pytest.approx(1.2)
+    assert any(item.get("operation") == "reverse" and item.get("trim_range") == "mirrored" for item in updated.processing_history)
+
+
 def test_reverse_bakes_visible_segment_and_retimes_fades_and_words(tmp_path):
     sr = 24000
     samples = np.linspace(-0.5, 0.5, sr, dtype=np.float32)[:, None].repeat(2, axis=1)

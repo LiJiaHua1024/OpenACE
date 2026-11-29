@@ -702,6 +702,106 @@ def _formant_shift(segment: np.ndarray, sample_rate: int, semitones: float) -> n
     return output
 
 
+def reverse_warped_clip(project: Project, clip: AudioClip, uploads_dir: Path) -> tuple[AudioClip, Optional[Path], float | None]:
+    """Reverse an active-warp clip while keeping the warp editable.
+
+    ACE reverses the complete clip object rather than silently disabling warp: the
+    unwarped source, marker positions, fades, and the output trim range are all
+    mirrored together while the arrangement position and detected BPM stay fixed.
+    The current slide window is baked into the new unwarped reference because a
+    bake operation may truthfully commit the exact audible input it reverses.
+    """
+    segment, sample_rate, source_offset, input_seconds, snapshot = _unwarped_input(project, clip)
+    if not np.max(np.abs(segment)) > 1e-7:
+        raise ValueError("cannot reverse a silent or empty visible clip segment")
+    ordered_before = _validate_warp_markers(clip.warp_markers, input_seconds)
+    active_before = _active_warp_chain(ordered_before, input_seconds)
+    output_end = float(active_before[-1].target_seconds)
+
+    crop_offset_ticks = _warp_output_crop_offset_ticks(clip)
+    graph_origin_ticks = int(clip.start_ticks) - crop_offset_ticks
+    crop_start_seconds = project.seconds_between_ticks(graph_origin_ticks, clip.start_ticks)
+    crop_duration_seconds = project.tick_duration_seconds(clip.start_ticks, _clip_duration(project, clip))
+    crop_end_seconds = crop_start_seconds + crop_duration_seconds
+    original_duration_ticks = _clip_duration(project, clip)
+
+    reversed_source = uploads_dir / f"{new_id('clipproc')}_reverse_warp_source.wav"
+    _write_pcm24(reversed_source, np.ascontiguousarray(segment[::-1], dtype=np.float32), sample_rate)
+
+    def reversed_times(times: list[float]) -> list[float]:
+        values = []
+        end_limit = source_offset + input_seconds
+        for source_time in times:
+            if source_time < source_offset - 0.0005 or source_time > end_limit + 0.0005:
+                continue
+            relative = min(input_seconds, max(0.0, float(source_time) - source_offset))
+            values.append(round(input_seconds - relative, 6))
+        return sorted(values)
+
+    reversed_words: list[TimedLyric] = []
+    end_limit = source_offset + input_seconds
+    for item in snapshot.get("transcribed_lyrics", []) or []:
+        word = TimedLyric.model_validate(item)
+        if word.end < source_offset or word.start > end_limit:
+            continue
+        start_rel = min(input_seconds, max(0.0, float(word.start) - source_offset))
+        end_rel = min(input_seconds, max(0.0, float(word.end) - source_offset))
+        if end_rel - start_rel <= 1e-6:
+            continue
+        reversed_words.append(word.model_copy(update={
+            "start": round(input_seconds - end_rel, 6),
+            "end": round(input_seconds - start_rel, 6),
+        }))
+    reversed_words.sort(key=lambda item: (item.start, item.end))
+
+    reversed_markers: list[WarpMarker] = []
+    for marker in ordered_before:
+        reversed_markers.append(marker.model_copy(update={
+            "source_seconds": round(input_seconds - float(marker.source_seconds), 6),
+            "target_seconds": round(output_end - float(marker.target_seconds), 6),
+            "target_ticks": None,
+        }))
+    reversed_markers.sort(key=lambda item: item.source_seconds)
+
+    clip.warp_source = {
+        **snapshot,
+        "path": str(reversed_source),
+        "offset_ticks": 0,
+        "duration_ticks": project.seconds_to_ticks_from(clip.start_ticks, input_seconds),
+        "source_offset_seconds": 0.0,
+        "visible_seconds": round(input_seconds, 6),
+        "fade_in_ticks": int(snapshot.get("fade_out_ticks") or 0),
+        "fade_out_ticks": int(snapshot.get("fade_in_ticks") or 0),
+        "beat_times": reversed_times(list(snapshot.get("beat_times") or [])),
+        "downbeat_times": reversed_times(list(snapshot.get("downbeat_times") or [])),
+        "transcribed_lyrics": [item.model_dump(mode="json") for item in reversed_words],
+    }
+    clip.warp_slide_seconds = 0.0
+    clip.warp_slide_ticks = None
+    clip.fade_in_ticks, clip.fade_out_ticks = int(clip.fade_out_ticks or 0), int(clip.fade_in_ticks or 0)
+
+    # A crop [start,end] in the old output graph becomes [T-end,T-start] after
+    # reversal. Keeping the same arrangement start/duration therefore makes the
+    # previously visible material occupy exactly the same timeline range.
+    new_crop_start = max(0.0, output_end - crop_end_seconds)
+    clip.offset_ticks = project.seconds_to_ticks_from(graph_origin_ticks, new_crop_start)
+    clip.duration_ticks = original_duration_ticks
+
+    updated, output = update_clip_warp_markers(project, clip, reversed_markers, uploads_dir, previous_markers=ordered_before)
+    history = list(updated.processing_history or [])
+    history.append({
+        "operation": "reverse",
+        "warped": True,
+        "source_path": str(reversed_source),
+        "input_seconds": round(input_seconds, 6),
+        "output_seconds": round(output_end, 6),
+        "fades": "swapped",
+        "trim_range": "mirrored",
+    })
+    updated.processing_history = history
+    return updated, output, updated.analyzed_bpm
+
+
 def process_audio_clip(
     project: Project,
     clip: AudioClip,
@@ -725,6 +825,8 @@ def process_audio_clip(
         clip.analyzed_bpm = bpm
         return clip, None, bpm
     if clip.warp_active:
+        if operation == "reverse":
+            return reverse_warped_clip(project, clip, uploads_dir)
         raise ValueError("disable or reset non-destructive warp before baking another audio transform")
 
     segment, sample_rate, source_offset, visible_seconds = visible_clip_audio(project, clip)
