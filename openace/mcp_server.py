@@ -9,7 +9,7 @@ from typing import List, Optional
 
 from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
-from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume
+from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media as rename_media_entry, upsert_smart_collection
@@ -633,6 +633,14 @@ def set_master_volume(project_id: str, volume: float) -> str:
     return dumps({"master_volume": value})
 
 
+def set_room_size(project_id: str, room_size: str) -> str:
+    """Set the shared ACE-style Room Effect size: studio_8 (8m), choir_16 (16m), or church_30 (30m)."""
+    project = store.get(project_id)
+    value = set_project_room_size(project, room_size)
+    save_and_notify(project)
+    return dumps({"room_size": value})
+
+
 def set_tempo_map(project_id: str, bpm: Optional[float] = None, points: Optional[list[dict]] = None) -> str:
     project = store.get(project_id)
     before = project.model_copy(deep=True)
@@ -780,6 +788,7 @@ def build_mcp_server():
     mcp.tool()(delete_audio_clip)
     mcp.tool()(set_tempo_map)
     mcp.tool()(set_master_volume)
+    mcp.tool()(set_room_size)
     mcp.tool()(list_voices)
     mcp.tool()(import_voice)
     mcp.tool()(trim_voice)

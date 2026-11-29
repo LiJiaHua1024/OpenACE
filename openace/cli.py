@@ -10,7 +10,7 @@ from typing import Any
 
 from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
-from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume
+from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media, upsert_smart_collection
@@ -729,6 +729,17 @@ def cmd_set_master_volume(args) -> None:
     emit({"master_volume": volume})
 
 
+def cmd_set_room_size(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        room_size = set_project_room_size(project, args.room_size)
+    except (TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit({"room_size": room_size})
+
+
 def cmd_set_tempo(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -1103,6 +1114,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("set-master-volume")
     p.add_argument("project"); p.add_argument("volume", type=float)
     p.set_defaults(func=cmd_set_master_volume)
+
+
+    p = sub.add_parser("set-room-size")
+    p.add_argument("project"); p.add_argument("room_size", choices=["studio_8", "choir_16", "church_30"])
+    p.set_defaults(func=cmd_set_room_size)
 
     p = sub.add_parser("set-tempo")
     p.add_argument("project"); p.add_argument("--bpm", type=float); p.add_argument("--points-json")

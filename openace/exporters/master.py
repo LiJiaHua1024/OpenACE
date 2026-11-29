@@ -14,7 +14,7 @@ import numpy as np
 from openace.core.audio import export_video_with_lyrics, mix_tracks, read_audio, resample_linear, write_wav
 from openace.core.crossfade import apply_automatic_crossfades
 from openace.core.expression import _seconds_to_ticks_array
-from openace.core.effects import apply_effect_chain
+from openace.core.effects import apply_effect_chain, apply_room_effect
 from openace.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
 
 
@@ -265,7 +265,8 @@ def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_
             padding = np.zeros((timeline_offset, data.shape[1]), dtype=data.dtype)
             data = np.concatenate([padding, data], axis=0)
         clip_gain = 10.0 ** ((getattr(clip, "gain_db", 0.0) if clip is not None else 0.0) / 20.0)
-        effected = apply_effect_chain(data * clip_gain, sample_rate, track.effects)
+        roomed = apply_room_effect(data * clip_gain, sample_rate, project.room_size, track.room_x, track.room_distance, track.type)
+        effected = apply_effect_chain(roomed, sample_rate, track.effects)
         processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
         buffers.append((processed, sr))
     return buffers

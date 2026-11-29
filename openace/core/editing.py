@@ -35,7 +35,7 @@ def validate_project(project: Project) -> None:
 
 _TRACK_PATCH_FIELDS = {
     "name", "color", "language", "mute", "solo", "volume", "pan",
-    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "openutau_singer", "openutau_phonemizer",
+    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer",
 }
 _SUPPORTED_LANGUAGES = {
     "zh", "zh-cn", "mandarin", "cmn",
@@ -82,6 +82,11 @@ def update_track(project: Project, track_id: str, patch: Dict[str, Any]) -> Trac
                 limit = 127 if key == "midi_program" else 15
                 if not 0 <= value <= limit:
                     raise ValueError(f"{key} must be within [0, {limit}] or null")
+            elif key in {"room_x", "room_distance"}:
+                value = float(value)
+                lower, upper = (-1.0, 1.0) if key == "room_x" else (0.0, 1.0)
+                if not lower <= value <= upper:
+                    raise ValueError(f"{key} must be within [{lower}, {upper}]")
             elif key in {"midi_input_device_id", "midi_input_device_name"}:
                 if value is not None:
                     value = str(value).strip()[:200] or None

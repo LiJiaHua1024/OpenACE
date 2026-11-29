@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume
+from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.consolidation import consolidate_track_clips
 from openace.core.editing import add_effect as add_effect_operation, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
@@ -380,6 +380,10 @@ def read_project(project_id: str):
     return get_project(project_id).model_dump(mode="json")
 
 
+class RoomSizeRequest(BaseModel):
+    room_size: str
+
+
 @app.post("/api/projects/{project_id}/master-volume")
 def update_master_volume(project_id: str, request: MasterVolumeRequest):
     project = get_project(project_id)
@@ -391,6 +395,18 @@ def update_master_volume(project_id: str, request: MasterVolumeRequest):
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "master_volume": volume}
 
+
+
+@app.post("/api/projects/{project_id}/room-size")
+def update_room_size(project_id: str, request: RoomSizeRequest):
+    project = get_project(project_id)
+    try:
+        room_size = set_project_room_size(project, request.room_size)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "room_size": room_size}
 
 
 def _effect_error(exc: Exception):

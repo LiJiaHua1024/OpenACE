@@ -173,6 +173,8 @@ export interface Track {
   midi_input_device_id?: string | null
   midi_input_device_name?: string | null
   midi_input_channel?: number | null
+  room_x?: number
+  room_distance?: number
   created_by_job_id?: string | null
   render_path?: string | null
   render_revision: number
@@ -226,6 +228,7 @@ export interface Project {
   time_signature: { numerator: number; denominator: number }
   tracks: Track[]
   master_effects?: EffectInstance[]
+  room_size?: 'studio_8' | 'choir_16' | 'church_30'
   created_at: number
   updated_at: number
   metadata: Record<string, any>

@@ -1261,3 +1261,112 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   .fx-library-results { grid-template-columns: 1fr; }
   .fx-library-toolbar { grid-template-columns: 1fr; }
 }
+
+.room-toggle {
+  margin-left: auto;
+  margin-right: 5px;
+  font-size: 10px;
+  padding: 2px 6px;
+}
+
+.room-effect-panel {
+  border: 1px solid rgba(126, 147, 255, 0.28);
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(18, 24, 46, 0.96), rgba(10, 14, 28, 0.98));
+  margin: 0 8px 8px;
+  padding: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.room-effect-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px 22px;
+  gap: 6px;
+  align-items: center;
+}
+
+.room-effect-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #eef2ff;
+}
+
+.room-effect-subtitle,
+.room-effect-truth {
+  font-size: 9px;
+  color: #8790ad;
+}
+
+.room-effect-head select {
+  min-width: 0;
+  width: 88px;
+  font-size: 9px;
+  background: #111832;
+  color: #dfe6ff;
+  border: 1px solid rgba(126, 147, 255, 0.28);
+  border-radius: 5px;
+}
+
+.room-space {
+  position: relative;
+  height: 168px;
+  margin-top: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(119, 140, 220, 0.34);
+  border-radius: 8px;
+  background:
+    linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px) 0 0 / 25% 100%,
+    linear-gradient(0deg, rgba(255,255,255,0.035) 1px, transparent 1px) 0 0 / 100% 25%,
+    radial-gradient(circle at 50% 82%, rgba(97, 218, 255, 0.13), transparent 32%),
+    linear-gradient(180deg, #151b34 0%, #0b1022 100%);
+  touch-action: none;
+}
+
+.room-back-wall {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #657093;
+}
+
+.room-mic-line {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  top: 82%;
+  border-top: 1px dashed rgba(97, 218, 255, 0.82);
+}
+
+.room-mic-line span {
+  position: absolute;
+  right: 0;
+  top: 3px;
+  font-size: 9px;
+  color: #61daff;
+}
+
+.room-voice-marker {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  margin-top: -12px;
+  border: 2px solid rgba(255, 255, 255, 0.86);
+  border-radius: 50%;
+  color: white;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: grab;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45), 0 0 0 3px rgba(0, 0, 0, 0.18);
+  z-index: 2;
+}
+
+.room-voice-marker:active {
+  cursor: grabbing;
+}

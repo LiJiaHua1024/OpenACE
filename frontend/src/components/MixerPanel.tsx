@@ -11,6 +11,7 @@ interface Props {
   onPatchTrack(trackId: string, patch: Partial<Track>): void
   onMasterVolume(volume: number): void
   onMasterEffects?(effects: EffectInstance[]): void
+  onRoomSizeChange?(roomSize: 'studio_8' | 'choir_16' | 'church_30'): void
   onSoloTrack(trackId: string, additive: boolean): void
   getTrackLevel?(trackId: string): number
   getMasterLevel?(): number
@@ -1091,8 +1092,113 @@ function volumeDb(volume: number): string {
   return `${db >= 0 ? '+' : ''}${db.toFixed(1)} dB`
 }
 
+
+const roomSizeLabels = {
+  studio_8: '8 m × 8 m — Studio room',
+  choir_16: '16 m × 16 m — Choir hall',
+  church_30: '30 m × 30 m — Church',
+} as const
+
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value))
+}
+
+function RoomEffectPanel(props: {
+  project: Project
+  onPatchTrack(trackId: string, patch: Partial<Track>): void
+  onRoomSizeChange?(roomSize: 'studio_8' | 'choir_16' | 'church_30'): void
+  onClose(): void
+}) {
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const spaceRef = useRef<HTMLDivElement | null>(null)
+  const vocalTracks = props.project.tracks.filter(track => track.type === 'vocal')
+
+  const updateFromPointer = (trackId: string, clientX: number, clientY: number) => {
+    const rect = spaceRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const x = clamp(((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, -1, 1)
+    const micLineY = rect.top + rect.height * 0.82
+    const usable = Math.max(1, rect.height * 0.82)
+    const distance = clamp((micLineY - clientY) / usable, 0, 1)
+    props.onPatchTrack(trackId, { room_x: Number(x.toFixed(3)), room_distance: Number(distance.toFixed(3)) })
+  }
+
+  return (
+    <section className="room-effect-panel" aria-label="Room Effect">
+      <div className="room-effect-head">
+        <div>
+          <div className="room-effect-title">Room Effect</div>
+          <div className="room-effect-subtitle">Shared vocal space</div>
+        </div>
+        <select
+          aria-label="Room size"
+          value={props.project.room_size || 'studio_8'}
+          onChange={event => props.onRoomSizeChange?.(event.target.value as 'studio_8' | 'choir_16' | 'church_30')}
+        >
+          {Object.entries(roomSizeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <button className="icon-button" aria-label="Close Room Effect" onClick={props.onClose}>×</button>
+      </div>
+      <div
+        ref={spaceRef}
+        className="room-space"
+        onPointerMove={event => { if (draggingId) updateFromPointer(draggingId, event.clientX, event.clientY) }}
+        onPointerUp={() => setDraggingId(null)}
+        onPointerCancel={() => setDraggingId(null)}
+      >
+        <div className="room-back-wall">back</div>
+        <div className="room-mic-line"><span>mic line</span></div>
+        {vocalTracks.map(track => {
+          const x = clamp(track.room_x ?? 0, -1, 1)
+          const distance = clamp(track.room_distance ?? 0, 0, 1)
+          return (
+            <button
+              key={track.id}
+              type="button"
+              className="room-voice-marker"
+              aria-label={`${track.name} room position`}
+              data-track-id={track.id}
+              data-room-x={x}
+              data-room-distance={distance}
+              style={{
+                left: `${((x + 1) / 2) * 100}%`,
+                top: `${82 - distance * 82}%`,
+                background: track.color,
+              }}
+              title={`${track.name}: x ${x.toFixed(2)}, distance ${distance.toFixed(2)}`}
+              onPointerDown={event => {
+                event.preventDefault()
+                event.stopPropagation()
+                setDraggingId(track.id)
+                ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
+                updateFromPointer(track.id, event.clientX, event.clientY)
+              }}
+              onPointerMove={event => { if (draggingId === track.id) updateFromPointer(track.id, event.clientX, event.clientY) }}
+              onPointerUp={() => setDraggingId(null)}
+              onKeyDown={event => {
+                const step = event.shiftKey ? 0.1 : 0.03
+                let patch: Partial<Track> | null = null
+                if (event.key === 'ArrowLeft') patch = { room_x: Number(clamp(x - step, -1, 1).toFixed(3)) }
+                if (event.key === 'ArrowRight') patch = { room_x: Number(clamp(x + step, -1, 1).toFixed(3)) }
+                if (event.key === 'ArrowUp') patch = { room_distance: Number(clamp(distance + step, 0, 1).toFixed(3)) }
+                if (event.key === 'ArrowDown') patch = { room_distance: Number(clamp(distance - step, 0, 1).toFixed(3)) }
+                if (patch) {
+                  event.preventDefault()
+                  props.onPatchTrack(track.id, patch)
+                }
+              }}
+            >{track.name.slice(0, 1).toUpperCase()}</button>
+          )
+        })}
+      </div>
+      <div className="room-effect-truth">OpenACE spatial approximation; not ACE proprietary room DSP.</div>
+    </section>
+  )
+}
+
 export default function MixerPanel(props: Props) {
   const [fxTarget, setFxTarget] = useState<{ kind: 'master' } | { kind: 'track'; trackId: string } | null>(null)
+  const [roomOpen, setRoomOpen] = useState(false)
   const fxTrack = fxTarget?.kind === 'track' ? props.project.tracks.find(track => track.id === fxTarget.trackId) : undefined
   const fxEffects = fxTarget?.kind === 'master' ? (props.project.master_effects || []) : (fxTrack?.effects || [])
   const changeFxEffects = (effects: EffectInstance[]) => {
@@ -1103,6 +1209,9 @@ export default function MixerPanel(props: Props) {
     <aside className="mixer-panel" aria-label="Mixer">
       <div className="panel-title-row">
         <div className="panel-title">Mixer</div>
+        {props.project.tracks.some(track => track.type === 'vocal') && (
+          <button className={roomOpen ? 'toggle active room-toggle' : 'toggle room-toggle'} title="Room Effect — shared vocal positioning" onClick={() => setRoomOpen(open => !open)}>Room</button>
+        )}
         <span className="mixer-shortcut-hint">M</span>
       </div>
       {props.getMasterLevel && (
@@ -1128,6 +1237,14 @@ export default function MixerPanel(props: Props) {
           </div>
           <LevelMeter getLevel={props.getMasterLevel} />
         </div>
+      )}
+      {roomOpen && (
+        <RoomEffectPanel
+          project={props.project}
+          onPatchTrack={props.onPatchTrack}
+          onRoomSizeChange={props.onRoomSizeChange}
+          onClose={() => setRoomOpen(false)}
+        />
       )}
       <div className="mixer-strips">
         {props.project.tracks.map(track => (

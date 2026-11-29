@@ -323,14 +323,56 @@ function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: Effe
   return tail
 }
 
+
+const ROOM_SIZE_AUDIO = {
+  studio_8: { preset: 'room', meters: 8 },
+  choir_16: { preset: 'hall', meters: 16 },
+  church_30: { preset: 'church', meters: 30 },
+} as const
+
+function roomEffectTail(ctx: BaseAudioContext, input: AudioNode, project: Project, track: Track, nodes?: AudioNode[]): AudioNode {
+  if (track.type !== 'vocal') return input
+  const distance = Math.max(0, Math.min(1, track.room_distance ?? 0))
+  const x = Math.max(-1, Math.min(1, track.room_x ?? 0))
+  if (distance <= 1e-9 && Math.abs(x) <= 1e-9) return input
+  const room = ROOM_SIZE_AUDIO[project.room_size || 'studio_8']
+  const wetAmount = 0.30 * distance
+  const dry = ctx.createGain()
+  dry.gain.value = 1 - wetAmount
+  const wet = ctx.createGain()
+  wet.gain.value = wetAmount
+  const preDelay = ctx.createDelay(0.12)
+  preDelay.delayTime.value = distance * room.meters / 343
+  const convolver = ctx.createConvolver()
+  convolver.buffer = reverbImpulse(ctx, room.preset)
+  const merge = ctx.createGain()
+  const distanceGain = ctx.createGain()
+  distanceGain.gain.value = Math.pow(10, (-8 * distance) / 20)
+  const spatialPan = ctx.createStereoPanner()
+  spatialPan.pan.value = x * (1 - 0.35 * distance)
+  input.connect(dry)
+  input.connect(preDelay)
+  preDelay.connect(convolver)
+  convolver.connect(wet)
+  dry.connect(merge)
+  wet.connect(merge)
+  merge.connect(distanceGain)
+  distanceGain.connect(spatialPan)
+  nodes?.push(dry, preDelay, convolver, wet, merge, distanceGain, spatialPan)
+  return spatialPan
+}
+
 function playbackAudioSnapshot(project: Project): string {
   return JSON.stringify({
     bpm: project.bpm,
     time_signature: project.time_signature,
     tempo_map: project.tempo_map,
     master_effects: project.master_effects || [],
+    room_size: project.room_size || 'studio_8',
     tracks: project.tracks.map(track => ({
       id: track.id,
+      room_x: track.room_x || 0,
+      room_distance: track.room_distance || 0,
       mute: track.mute,
       solo: track.solo,
       volume: track.volume,
@@ -542,6 +584,8 @@ function undoSemanticSignature(project: Project): string {
     if ((track as any).midi_input_device_id === undefined) (track as any).midi_input_device_id = null
     if ((track as any).midi_input_device_name === undefined) (track as any).midi_input_device_name = null
     if ((track as any).midi_input_channel === undefined) (track as any).midi_input_channel = null
+    if ((track as any).room_x === undefined) (track as any).room_x = 0
+    if ((track as any).room_distance === undefined) (track as any).room_distance = 0
     if ((track as any).created_by_job_id === undefined) (track as any).created_by_job_id = null
     if ((track as any).effects === undefined) (track as any).effects = []
     const automation = (track as any).automation || ((track as any).automation = {})
@@ -1775,7 +1819,8 @@ export default function App() {
       scheduleTrackMixAutomation(panner.pan, ctx, targetProject, track, 'pan', track.pan, scheduleOffsetSeconds, baseClock)
       const analyser = ctx.createAnalyser()
       analyser.fftSize = 512
-      effectChainTail(ctx, input, track.effects, undefined, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(targetProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(volume)
+      const roomTail = roomEffectTail(ctx, input, targetProject, track)
+      effectChainTail(ctx, roomTail, track.effects, undefined, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(targetProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(volume)
       volume.connect(panner).connect(analyser)
       analyser.connect(masterPreFader)
       nextAnalysers[track.id] = analyser
@@ -2278,6 +2323,12 @@ export default function App() {
     }, false)
   }
 
+  function patchRoomSize(roomSize: 'studio_8' | 'choir_16' | 'church_30') {
+    updateProject(next => {
+      next.room_size = roomSize
+    }, false)
+  }
+
   function patchMasterEffects(effects: EffectInstance[]) {
     updateProject(next => {
       next.master_effects = effects
@@ -2415,6 +2466,7 @@ export default function App() {
             onPatchTrack={patchTrack}
             onMasterVolume={patchMasterVolume}
             onMasterEffects={patchMasterEffects}
+            onRoomSizeChange={patchRoomSize}
             onSoloTrack={soloTrackAce}
             getTrackLevel={getTrackLevel}
             getMasterLevel={getMasterLevel}

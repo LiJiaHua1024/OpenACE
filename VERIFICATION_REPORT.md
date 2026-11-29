@@ -2250,3 +2250,12 @@ Validation: production frontend build passed; focused backend regression verifie
 - Evidence: `artifacts/e2e_screenshots/midi_input_routing_qa/` including `MIDI_INPUT_ROUTING_QA_REPORT.md` and `results.json`.
 - Truth boundaries: All inputs/channels is an explicit compatibility default, not an ACE-documented default. MIDI input monitoring and polyphonic/monophonic input-mode selection remain absent; external routing affects recording only. Browser device ids are origin/browser-dependent, so the stored display name is retained only to make disconnected assignments understandable.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+
+## Iteration 253 — ACE Room Effect shared spatial positioning
+
+- Production frontend build passed after implementing validated project/track room state, shared mixer Room panel, marker drag/keyboard editing, WebAudio playback spatialization, scipy export integration, and FastAPI/CLI/MCP atoms.
+- Focused pytest passed transparent default/nonvocal scoping, stereo left/right energy direction, real post-delay convolution energy, room-size-dependent output, export-buffer integration, validation rejection, and HTTP/CLI/MCP persistence roundtrips.
+- Automated production-browser QA passed exact marker count/options, drag target x≈-0.60/distance≈0.75 with backend/reload persistence, independent Harmony position, continuous-drag undo/redo, `church_30` persistence, exact keyboard increments, normal/narrow zero horizontal overflow, and empty console/network failure lists.
+- Evidence: `artifacts/e2e_screenshots/room_effect_qa/` including `ROOM_EFFECT_QA_REPORT.md` and `results.json`.
+- Truth boundaries: spatial DSP is an explicit OpenACE approximation, not ACE proprietary internals. Center/close defaults are transparent. Offline convolution tails remain bounded by per-clip export architecture; browser playback tails can ring naturally.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

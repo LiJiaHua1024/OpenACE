@@ -394,6 +394,10 @@ class Track(BaseModel):
     midi_input_device_id: Optional[str] = None
     midi_input_device_name: Optional[str] = None
     midi_input_channel: Optional[int] = Field(default=None, ge=0, le=15)
+    # ACE Room Effect marker position. Distance is normalized upward from the
+    # dashed microphone line: 0 is close/dry, 1 is the farthest back wall.
+    room_x: float = Field(default=0.0, ge=-1.0, le=1.0)
+    room_distance: float = Field(default=0.0, ge=0.0, le=1.0)
     created_by_job_id: Optional[str] = None
     render_path: Optional[str] = None
     render_revision: int = 0
@@ -457,6 +461,7 @@ class Project(BaseModel):
     time_signature: TimeSignature = Field(default_factory=TimeSignature)
     tracks: List[Track] = Field(default_factory=list)
     master_effects: List[EffectInstance] = Field(default_factory=list)
+    room_size: Literal["studio_8", "choir_16", "church_30"] = "studio_8"
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
     metadata: Dict[str, Any] = Field(default_factory=dict)
@@ -673,6 +678,14 @@ def project_master_volume(project: "Project") -> float:
     if not math.isfinite(value):
         return 1.0
     return max(0.0, min(2.0, value))
+
+
+def set_project_room_size(project: "Project", room_size: str) -> str:
+    if room_size not in {"studio_8", "choir_16", "church_30"}:
+        raise ValueError("room_size must be studio_8, choir_16, or church_30")
+    project.room_size = room_size  # type: ignore[assignment]
+    project.touch()
+    return room_size
 
 
 def set_project_master_volume(project: "Project", volume: float) -> float:

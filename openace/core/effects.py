@@ -8,7 +8,7 @@ import numpy as np
 from scipy.signal import fftconvolve, lfilter
 from numba import njit
 
-from openace.core.models import CompressorSettings, DeEsserSettings, EQ3Band, EffectInstance, ReverbSettings
+from openace.core.models import CompressorSettings, DeEsserSettings, EQ3Band, EffectInstance, ReverbSettings, TrackType
 
 
 def effect_is_processing(effect: EffectInstance) -> bool:
@@ -306,6 +306,71 @@ def apply_little_reverb(data: np.ndarray, sample_rate: int, effect: EffectInstan
     if source.shape[1] > wet.shape[1]:
         mixed = np.column_stack([mixed, source[:, wet.shape[1]:] * (1.0 - wet_amount)])
     return np.asarray(mixed, dtype=np.float32)
+
+
+_ROOM_SIZE_PRESETS = {
+    "studio_8": ("room", 8.0),
+    "choir_16": ("hall", 16.0),
+    "church_30": ("church", 30.0),
+}
+
+
+def _stereo_pan(data: np.ndarray, pan_value: float) -> np.ndarray:
+    """WebAudio StereoPannerNode semantics for static room positioning."""
+    pan = max(-1.0, min(1.0, float(pan_value)))
+    mono = data.ndim == 1 or data.shape[1] == 1
+    x = (pan + 1.0) / 2.0 if mono else (pan + 1.0 if pan <= 0.0 else pan)
+    gain_left = math.cos(x * math.pi / 2.0)
+    gain_right = math.sin(x * math.pi / 2.0)
+    if mono:
+        source = data if data.ndim == 1 else data[:, 0]
+        return np.stack([source * gain_left, source * gain_right], axis=1).astype(np.float32)
+    stereo = np.asarray(data[:, :2], dtype=np.float32)
+    left = stereo[:, 0]
+    right = stereo[:, 1]
+    if pan <= 0.0:
+        return np.stack([left + right * gain_left, right * gain_right], axis=1).astype(np.float32)
+    return np.stack([left * gain_left, right + left * gain_right], axis=1).astype(np.float32)
+
+
+def apply_room_effect(data: np.ndarray, sample_rate: int, room_size: str, room_x: float, room_distance: float, track_type) -> np.ndarray:
+    """Position a vocal in the shared room with explicit OpenACE approximations.
+
+    ACE documents the marker/room-size interaction but not its proprietary DSP.
+    This implementation uses distance-dependent level, wet-only acoustic delay,
+    deterministic convolution, and width narrowing. At the backward-compatible
+    default distance 0 it is exactly transparent.
+    """
+    if track_type != TrackType.VOCAL and track_type != "vocal":
+        return data.astype(np.float32, copy=False)
+    if data.ndim == 1:
+        data = data[:, None]
+    if not len(data):
+        return data.astype(np.float32, copy=False)
+    distance = float(np.clip(room_distance, 0.0, 1.0))
+    if distance <= 1e-9 and abs(float(room_x)) <= 1e-9:
+        return data.astype(np.float32, copy=False)
+    preset, meters = _ROOM_SIZE_PRESETS.get(str(room_size), _ROOM_SIZE_PRESETS["studio_8"])
+    source = data.astype(np.float64, copy=False)
+    if source.shape[1] == 1:
+        source = np.column_stack([source[:, 0], source[:, 0]])
+    else:
+        source = source[:, :2]
+    wet_amount = 0.30 * distance
+    wet = np.zeros_like(source)
+    if wet_amount > 1e-9:
+        impulse = reverb_impulse_response(ReverbSettings(preset=preset), sample_rate)
+        delay = int(round((distance * meters / 343.0) * sample_rate))
+        if delay:
+            impulse = np.concatenate([np.zeros((delay, impulse.shape[1]), dtype=impulse.dtype), impulse], axis=0)
+        wet = np.column_stack([
+            fftconvolve(source[:, channel], impulse[:, channel])[:len(source)]
+            for channel in range(2)
+        ])
+    mixed = source * (1.0 - wet_amount) + wet * wet_amount
+    mixed *= 10.0 ** ((-8.0 * distance) / 20.0)
+    width_scale = 1.0 - 0.35 * distance
+    return _stereo_pan(mixed, float(np.clip(room_x, -1.0, 1.0)) * width_scale)
 
 
 def apply_effect_chain(data: np.ndarray, sample_rate: int, effects: Iterable[EffectInstance]) -> np.ndarray:
