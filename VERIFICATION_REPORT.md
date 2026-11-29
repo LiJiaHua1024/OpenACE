@@ -2193,3 +2193,12 @@ Validation: production frontend build passed; focused backend regression verifie
 - Truth boundary: preset coefficients are explicit OpenACE approximations because ACE does not publish proprietary curves.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
 
+
+## Iteration 247 — Interactive EQ3 spectrum graph
+
+- Production frontend build passed after implementing live per-EQ input analysers, an interactive combined-response canvas, draggable frequency/gain handles, Mid-only wheel Q editing, double-click reset, focused-band controls, native non-passive wheel handling, narrow-width coordinate correction, and responsive FX add-button layout.
+- Independent visible-Chrome QA passed truthful inactive/playing/stopped spectrum lifecycle, exact default handle pixels and theoretical combined RBJ curve positions, focused Low/Mid/High controls, atomic no-jump drags (`Low 616Hz/-8.9dB`, `Mid 260Hz/+11.1dB`, `High 13396Hz/-6.7dB`), Mid wheel `0.9→1.0`, shelf-wheel immutability, double-click reset, undo/redo/reload/reorder, exact playback filter chain, input-monitor spectrum appearance/clearing, independent track/master analysers, and clean network.
+- Initial QA exposed passive-wheel console warnings and FX add-button clipping/horizontal overflow. Focused retest of the fixes passed exact narrow-width Mid drag `1000Hz/0.0dB → 328Hz/+8.9dB`, theoretical `+5.4423dB` curve alignment, drawer client/scroll widths `241/241` normal and `191/191` narrow, all add buttons unclipped, input-monitor score `23962→37664→23962`, and zero console/network failures.
+- Evidence: `artifacts/e2e_screenshots/eq3_graph_qa/`; recordings `/home/ubuntu/screencasts/eq3-graph-qa/eq3-graph-qa-edited.mp4`, `/home/ubuntu/screencasts/eq3-graph-fix-retest/eq3-graph-fix-retest-edited.mp4`.
+- Truth boundary: the spectrum is real input-spectrum analysis, not a certified loudness/transfer measurement; shelf Q remains fixed because playback/export use fixed-slope shelves.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

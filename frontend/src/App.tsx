@@ -166,10 +166,15 @@ function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: Effe
       high.type = 'highshelf'
       high.frequency.value = effect.eq3.high.frequency_hz
       high.gain.value = effect.eq3.high.gain_db
+      const inputAnalyser = ctx.createAnalyser()
+      inputAnalyser.fftSize = 2048
+      inputAnalyser.smoothingTimeConstant = 0.72
+      tail.connect(inputAnalyser)
       tail.connect(low)
       low.connect(mid)
       mid.connect(high)
-      nodes?.push(low, mid, high)
+      nodes?.push(low, mid, high, inputAnalyser)
+      if (meterOwner) registerEqSpectrum(effect.id, meterOwner, inputAnalyser)
       tail = high
     } else if (effect.type === 'little_compressor' && effect.little_compressor) {
       const settings = effect.little_compressor
@@ -336,6 +341,7 @@ interface CompressorMeterReading {
 }
 
 const compressorMeterRegistry = new Map<string, Map<object, CompressorMeterNodes>>()
+const eqSpectrumRegistry = new Map<string, Map<object, AnalyserNode>>()
 
 function registerCompressorMeter(effectId: string, owner: object, nodes: CompressorMeterNodes) {
   let owners = compressorMeterRegistry.get(effectId)
@@ -346,11 +352,24 @@ function registerCompressorMeter(effectId: string, owner: object, nodes: Compres
   owners.set(owner, nodes)
 }
 
+function registerEqSpectrum(effectId: string, owner: object, analyser: AnalyserNode) {
+  let owners = eqSpectrumRegistry.get(effectId)
+  if (!owners) {
+    owners = new Map()
+    eqSpectrumRegistry.set(effectId, owners)
+  }
+  owners.set(owner, analyser)
+}
+
 function unregisterCompressorMeters(owner?: object) {
   if (!owner) return
   for (const [effectId, owners] of compressorMeterRegistry.entries()) {
     owners.delete(owner)
     if (!owners.size) compressorMeterRegistry.delete(effectId)
+  }
+  for (const [effectId, owners] of eqSpectrumRegistry.entries()) {
+    owners.delete(owner)
+    if (!owners.size) eqSpectrumRegistry.delete(effectId)
   }
 }
 
@@ -1408,6 +1427,14 @@ export default function App() {
     const inputDb = inputLevel > 0.000001 ? Math.max(-60, Math.min(0, 20 * Math.log10(inputLevel))) : -60
     return { active: true, inputDb, gainReductionDb: Math.min(60, reduction) }
   }, [])
+  const getEqSpectrum = useCallback((effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } => {
+    const owners = eqSpectrumRegistry.get(effectId)
+    const analyser = owners?.size ? owners.values().next().value as AnalyserNode : undefined
+    if (!analyser) return { active: false, data: new Uint8Array(0), sampleRate: 48000 }
+    const data = new Uint8Array(analyser.frequencyBinCount)
+    analyser.getByteFrequencyData(data)
+    return { active: true, data, sampleRate: analyser.context.sampleRate }
+  }, [])
   const getLoudness = useCallback(() => playback.current.loudness, [])
   const resetLoudness = useCallback(() => {
     playback.current.loudnessNode?.port.postMessage({ type: 'reset' })
@@ -2231,6 +2258,7 @@ export default function App() {
             getTrackLevel={getTrackLevel}
             getMasterLevel={getMasterLevel}
             getCompressorMeter={getCompressorMeter}
+            getEqSpectrum={getEqSpectrum}
             audioInputDevices={audioInputDevices}
             audioInputForTrack={audioInputForTrack}
             onAudioInputChange={setTrackAudioInput}

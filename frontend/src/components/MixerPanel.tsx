@@ -14,6 +14,7 @@ interface Props {
   getTrackLevel?(trackId: string): number
   getMasterLevel?(): number
   getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }
+  getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number }
   audioInputDevices?: MediaDeviceInfo[]
   audioInputForTrack?(trackId: string): string
   onAudioInputChange?(trackId: string, deviceId: string): void
@@ -88,6 +89,224 @@ function numberValue(value: string, min: number, max: number, fallback: number):
   return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback
 }
 
+type EqBandKey = 'low' | 'mid' | 'high'
+
+function rbjCoefficients(kind: EqBandKey, frequencyHz: number, gainDb: number, q: number, sampleRate: number) {
+  const frequency = Math.min(frequencyHz, sampleRate * 0.45)
+  const amplitude = Math.pow(10, gainDb / 40)
+  const omega = 2 * Math.PI * frequency / sampleRate
+  const sine = Math.sin(omega)
+  const cosine = Math.cos(omega)
+  if (kind === 'mid') {
+    const alpha = sine / (2 * q)
+    const b0 = 1 + alpha * amplitude
+    const b1 = -2 * cosine
+    const b2 = 1 - alpha * amplitude
+    const a0 = 1 + alpha / amplitude
+    const a1 = -2 * cosine
+    const a2 = 1 - alpha / amplitude
+    return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+  }
+  const alpha = sine / Math.sqrt(2)
+  const beta = 2 * Math.sqrt(amplitude) * alpha
+  let b0: number, b1: number, b2: number, a0: number, a1: number, a2: number
+  if (kind === 'high') {
+    b0 = amplitude * ((amplitude + 1) + (amplitude - 1) * cosine + beta)
+    b1 = -2 * amplitude * ((amplitude - 1) + (amplitude + 1) * cosine)
+    b2 = amplitude * ((amplitude + 1) + (amplitude - 1) * cosine - beta)
+    a0 = (amplitude + 1) - (amplitude - 1) * cosine + beta
+    a1 = 2 * ((amplitude - 1) - (amplitude + 1) * cosine)
+    a2 = (amplitude + 1) - (amplitude - 1) * cosine - beta
+  } else {
+    b0 = amplitude * ((amplitude + 1) - (amplitude - 1) * cosine + beta)
+    b1 = 2 * amplitude * ((amplitude - 1) - (amplitude + 1) * cosine)
+    b2 = amplitude * ((amplitude + 1) - (amplitude - 1) * cosine - beta)
+    a0 = (amplitude + 1) + (amplitude - 1) * cosine + beta
+    a1 = -2 * ((amplitude - 1) + (amplitude + 1) * cosine)
+    a2 = (amplitude + 1) + (amplitude - 1) * cosine - beta
+  }
+  return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+}
+
+function biquadDbAt(coefficients: number[], frequencyHz: number, sampleRate: number): number {
+  const [b0, b1, b2, a1, a2] = coefficients
+  const omega = 2 * Math.PI * frequencyHz / sampleRate
+  const c1 = Math.cos(omega)
+  const s1 = Math.sin(omega)
+  const c2 = Math.cos(2 * omega)
+  const s2 = Math.sin(2 * omega)
+  const nr = b0 + b1 * c1 + b2 * c2
+  const ni = -b1 * s1 - b2 * s2
+  const dr = 1 + a1 * c1 + a2 * c2
+  const di = -a1 * s1 - a2 * s2
+  const magnitude = Math.sqrt((nr * nr + ni * ni) / Math.max(1e-12, dr * dr + di * di))
+  return 20 * Math.log10(Math.max(1e-8, magnitude))
+}
+
+function EqGraph(props: {
+  effect: EffectInstance
+  focusedBand: EqBandKey
+  onFocus(band: EqBandKey): void
+  onPatchValues(band: EqBandKey, values: Partial<{ frequency_hz: number; gain_db: number; q: number }>): void
+  getSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number }
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const dragBand = useRef<{ band: EqBandKey; dx: number; dy: number } | null>(null)
+  const propsRef = useRef(props)
+  propsRef.current = props
+  const defaults: Record<EqBandKey, { frequency_hz: number; gain_db: number; q: number }> = {
+    low: { frequency_hz: 200, gain_db: 0, q: 0.707 },
+    mid: { frequency_hz: 1000, gain_db: 0, q: 0.9 },
+    high: { frequency_hz: 6000, gain_db: 0, q: 0.707 },
+  }
+  const freqForX = (x: number, width: number) => 20 * Math.pow(1000, Math.max(0, Math.min(1, x / Math.max(1, width))))
+  const xForFreq = (frequency: number, width: number) => Math.log(frequency / 20) / Math.log(1000) * width
+  const gainForY = (y: number, height: number) => Math.max(-24, Math.min(24, 24 - (y / Math.max(1, height)) * 48))
+  const yForGain = (gain: number, height: number) => (24 - gain) / 48 * height
+  const hitBand = (x: number, y: number, width: number, height: number): EqBandKey | null => {
+    const eq = propsRef.current.effect.eq3
+    if (!eq) return null
+    let best: { band: EqBandKey; distance: number } | null = null
+    for (const band of ['low', 'mid', 'high'] as const) {
+      const hx = xForFreq(eq[band].frequency_hz, width)
+      const hy = yForGain(eq[band].gain_db, height)
+      const distance = Math.hypot(x - hx, y - hy)
+      if (distance < 13 && (!best || distance < best.distance)) best = { band, distance }
+    }
+    return best?.band || null
+  }
+
+  useEffect(() => {
+    let raf = 0
+    const draw = () => {
+      const canvas = canvasRef.current
+      const eq = propsRef.current.effect.eq3
+      if (canvas && eq) {
+        const width = Math.max(1, canvas.clientWidth || 220)
+        const height = 108
+        const dpr = Math.max(1, window.devicePixelRatio || 1)
+        if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+          canvas.width = Math.round(width * dpr)
+          canvas.height = Math.round(height * dpr)
+        }
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          ctx.clearRect(0, 0, width, height)
+          ctx.fillStyle = '#0a0f18'
+          ctx.fillRect(0, 0, width, height)
+          ctx.strokeStyle = 'rgba(112,130,170,.18)'
+          ctx.lineWidth = 1
+          for (const frequency of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+            const x = xForFreq(frequency, width)
+            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
+          }
+          for (const gain of [-18, -12, -6, 0, 6, 12, 18]) {
+            const y = yForGain(gain, height)
+            ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
+          }
+          const spectrum = propsRef.current.getSpectrum?.(propsRef.current.effect.id)
+          if (spectrum?.active && spectrum.data.length) {
+            ctx.fillStyle = 'rgba(64,142,255,.24)'
+            for (let x = 0; x < width; x += 2) {
+              const frequency = freqForX(x, width)
+              const bin = Math.max(0, Math.min(spectrum.data.length - 1, Math.round(frequency / (spectrum.sampleRate / 2) * (spectrum.data.length - 1))))
+              const amount = spectrum.data[bin] / 255
+              const barHeight = amount * height * 0.82
+              ctx.fillRect(x, height - barHeight, 1.5, barHeight)
+            }
+          }
+          const sampleRate = spectrum?.sampleRate || 48000
+          const coefficients = (['low', 'mid', 'high'] as const).map(band => rbjCoefficients(band, eq[band].frequency_hz, eq[band].gain_db, eq[band].q, sampleRate))
+          ctx.strokeStyle = '#83c7ff'
+          ctx.lineWidth = 1.8
+          ctx.beginPath()
+          for (let x = 0; x <= width; x += 2) {
+            const frequency = freqForX(x, width)
+            const db = coefficients.reduce((sum, item) => sum + biquadDbAt(item, frequency, sampleRate), 0)
+            const y = yForGain(Math.max(-24, Math.min(24, db)), height)
+            if (x === 0) ctx.moveTo(x, y)
+            else ctx.lineTo(x, y)
+          }
+          ctx.stroke()
+          for (const band of ['low', 'mid', 'high'] as const) {
+            const x = xForFreq(eq[band].frequency_hz, width)
+            const y = yForGain(eq[band].gain_db, height)
+            ctx.fillStyle = band === 'low' ? '#75d69c' : band === 'mid' ? '#ffd36e' : '#9fc7ff'
+            ctx.strokeStyle = propsRef.current.focusedBand === band ? '#ffffff' : 'rgba(0,0,0,.7)'
+            ctx.lineWidth = propsRef.current.focusedBand === band ? 2 : 1
+            ctx.beginPath(); ctx.arc(x, y, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+          }
+        }
+      }
+      raf = requestAnimationFrame(draw)
+    }
+    raf = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(raf)
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const onWheel = (event: WheelEvent) => {
+      const rect = canvas.getBoundingClientRect()
+      const band = hitBand(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height)
+      if (!band) return
+      event.preventDefault()
+      propsRef.current.onFocus(band)
+      if (band === 'mid') {
+        const current = propsRef.current.effect.eq3!.mid.q
+        propsRef.current.onPatchValues('mid', { q: Math.max(0.1, Math.min(18, Math.round((current + (event.deltaY < 0 ? 0.1 : -0.1)) * 10) / 10)) })
+      }
+    }
+    canvas.addEventListener('wheel', onWheel, { passive: false })
+    return () => canvas.removeEventListener('wheel', onWheel)
+  }, [])
+
+  const patchFromPointer = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragBand.current
+    if (!drag) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = event.clientX - rect.left - drag.dx
+    const y = event.clientY - rect.top - drag.dy
+    props.onPatchValues(drag.band, {
+      frequency_hz: Math.round(freqForX(x, rect.width)),
+      gain_db: Math.round(gainForY(y, rect.height) * 10) / 10,
+    })
+  }
+  return (
+    <canvas
+      ref={canvasRef}
+      className="eq-graph"
+      aria-label="interactive EQ spectrum graph"
+      onPointerDown={event => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        const band = hitBand(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height)
+        if (!band) return
+        props.onFocus(band)
+        const eq = props.effect.eq3!
+        const handleX = xForFreq(eq[band].frequency_hz, rect.width)
+        const handleY = yForGain(eq[band].gain_db, rect.height)
+        dragBand.current = { band, dx: (event.clientX - rect.left) - handleX, dy: (event.clientY - rect.top) - handleY }
+        event.currentTarget.setPointerCapture(event.pointerId)
+        patchFromPointer(event)
+      }}
+      onPointerMove={event => {
+        if (event.buttons & 1) patchFromPointer(event)
+      }}
+      onPointerUp={() => { dragBand.current = null }}
+      onDoubleClick={event => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        const band = hitBand(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height)
+        if (!band) return
+        props.onFocus(band)
+        props.onPatchValues(band, defaults[band])
+      }}
+      data-eq-graph="true"
+    />
+  )
+}
+
 function CompressorMonitor(props: {
   effect: EffectInstance
   getMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }
@@ -158,13 +377,18 @@ function CompressorMonitor(props: {
   )
 }
 
-function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number } }) {
+function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
+  const [focusedEqBands, setFocusedEqBands] = useState<Record<string, EqBandKey>>({})
   const patchEffect = (effectId: string, patch: Partial<EffectInstance>) => {
     props.onChange(props.effects.map(effect => effect.id === effectId ? { ...effect, ...patch } : effect))
   }
   const patchBand = (effect: EffectInstance, band: 'low' | 'mid' | 'high', key: 'frequency_hz' | 'gain_db' | 'q', value: number) => {
     if (!effect.eq3) return
     patchEffect(effect.id, { eq3: { ...effect.eq3, [band]: { ...effect.eq3[band], [key]: value } } })
+  }
+  const patchBandValues = (effect: EffectInstance, band: 'low' | 'mid' | 'high', values: Partial<{ frequency_hz: number; gain_db: number; q: number }>) => {
+    if (!effect.eq3) return
+    patchEffect(effect.id, { eq3: { ...effect.eq3, [band]: { ...effect.eq3[band], ...values } } })
   }
   const patchCompressor = (effect: EffectInstance, key: 'threshold_db' | 'ratio' | 'attack_ms' | 'release_ms' | 'makeup_db', value: number) => {
     if (!effect.little_compressor) return
@@ -211,52 +435,64 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
               <button className="fx-mini" disabled={index === props.effects.length - 1} title="Move later in series" onClick={() => move(index, 1)}>↓</button>
               <button className="fx-mini danger" title="Delete effect" onClick={() => props.onChange(props.effects.filter(item => item.id !== effect.id))}>×</button>
             </div>
-            {effect.type === 'eq3' && effect.eq3 && (['low', 'mid', 'high'] as const).map(band => (
-              <div className="fx-band" key={band}>
-                <span className="fx-band-name">{band === 'low' ? 'Low shelf' : band === 'mid' ? 'Mid bell' : 'High shelf'}</span>
-                <label>
-                  <span>Freq</span>
-                  <input
-                    aria-label={`${band} frequency`}
-                    type="number"
-                    min="20"
-                    max="20000"
-                    step="1"
-                    value={Math.round(effect.eq3![band].frequency_hz)}
-                    onChange={event => patchBand(effect, band, 'frequency_hz', numberValue(event.target.value, 20, 20000, effect.eq3![band].frequency_hz))}
+            {effect.type === 'eq3' && effect.eq3 && (() => {
+              const band = focusedEqBands[effect.id] || 'mid'
+              return (
+                <>
+                  <EqGraph
+                    effect={effect}
+                    focusedBand={band}
+                    onFocus={nextBand => setFocusedEqBands(current => ({ ...current, [effect.id]: nextBand }))}
+                    onPatchValues={(targetBand, values) => patchBandValues(effect, targetBand, values)}
+                    getSpectrum={props.getEqSpectrum}
                   />
-                </label>
-                <label className="fx-gain-row">
-                  <span>Gain</span>
-                  <input
-                    aria-label={`${band} gain`}
-                    type="range"
-                    min="-24"
-                    max="24"
-                    step="0.1"
-                    value={effect.eq3![band].gain_db}
-                    onChange={event => patchBand(effect, band, 'gain_db', numberValue(event.target.value, -24, 24, 0))}
-                    onDoubleClick={() => patchBand(effect, band, 'gain_db', 0)}
-                  />
-                  <em>{effect.eq3![band].gain_db.toFixed(1)}dB</em>
-                </label>
-                {band === 'mid' && (
-                  <label>
-                    <span>Q</span>
-                    <input
-                      aria-label="mid Q"
-                      type="number"
-                      min="0.1"
-                      max="18"
-                      step="0.1"
-                      value={effect.eq3!.mid.q}
-                      onChange={event => patchBand(effect, band, 'q', numberValue(event.target.value, 0.1, 18, effect.eq3!.mid.q))}
-                      onDoubleClick={() => patchBand(effect, band, 'q', 0.9)}
-                    />
-                  </label>
-                )}
-              </div>
-            ))}
+                  <div className="fx-band eq-focused-controls">
+                    <span className="fx-band-name">{band === 'low' ? 'Low shelf' : band === 'mid' ? 'Mid bell' : 'High shelf'}</span>
+                    <label>
+                      <span>Freq</span>
+                      <input
+                        aria-label={`${band} frequency`}
+                        type="number"
+                        min="20"
+                        max="20000"
+                        step="1"
+                        value={Math.round(effect.eq3[band].frequency_hz)}
+                        onChange={event => patchBand(effect, band, 'frequency_hz', numberValue(event.target.value, 20, 20000, effect.eq3![band].frequency_hz))}
+                      />
+                    </label>
+                    <label className="fx-gain-row">
+                      <span>Gain</span>
+                      <input
+                        aria-label={`${band} gain`}
+                        type="range"
+                        min="-24"
+                        max="24"
+                        step="0.1"
+                        value={effect.eq3[band].gain_db}
+                        onChange={event => patchBand(effect, band, 'gain_db', numberValue(event.target.value, -24, 24, 0))}
+                        onDoubleClick={() => patchBand(effect, band, 'gain_db', 0)}
+                      />
+                      <em>{effect.eq3[band].gain_db.toFixed(1)}dB</em>
+                    </label>
+                    {band === 'mid' && (
+                      <label>
+                        <span>Q</span>
+                        <input
+                          aria-label="mid Q"
+                          type="number"
+                          min="0.1"
+                          max="18"
+                          step="0.1"
+                          value={effect.eq3.mid.q}
+                          onChange={event => patchBand(effect, band, 'q', numberValue(event.target.value, 0.1, 18, effect.eq3!.mid.q))}
+                          onDoubleClick={() => patchBand(effect, band, 'q', 0.9)}
+                        />
+                      </label>
+                    )}
+                  </div>
+                </>
+              )
+            })()}
             {effect.type === 'little_compressor' && effect.little_compressor && (
               <div className="fx-band compressor-band">
                 <span className="fx-band-name">Dynamics</span>
@@ -482,6 +718,7 @@ export default function MixerPanel(props: Props) {
           onChange={changeFxEffects}
           onClose={() => setFxTarget(null)}
           getCompressorMeter={props.getCompressorMeter}
+          getEqSpectrum={props.getEqSpectrum}
         />
       )}
     </aside>
