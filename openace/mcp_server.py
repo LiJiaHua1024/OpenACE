@@ -267,6 +267,14 @@ def delete_fx_chain(chain_id: str) -> str:
     return dumps({"deleted": True, "chain": chain_id})
 
 
+def create_vocal_doubles(project_id: str, track_id: str, count: int = 2, similarity: float = 87.5, randomize_user_pitch: bool = False, seed: Optional[int] = None) -> str:
+    """Create deterministic editable vocal-double tracks with documented similarity/pitch humanization; exact ACE count/pan/random distribution is undocumented, so this is a bounded OpenACE interpretation."""
+    project = store.get(project_id)
+    tracks = editing.create_vocal_doubles(project, track_id, count, similarity, randomize_user_pitch, seed)
+    save_and_notify(project)
+    return dumps({"tracks": [track.model_dump(mode="json") for track in tracks]})
+
+
 def duplicate_track(project_id: str, track_id: str, name: Optional[str] = None) -> str:
     """Duplicate a track with fresh note/clip/breath ids; source media paths are shared but render provenance is not faked."""
     project = store.get(project_id)
@@ -771,6 +779,7 @@ def build_mcp_server():
     mcp.tool()(apply_fx_chain)
     mcp.tool()(rename_fx_chain)
     mcp.tool()(delete_fx_chain)
+    mcp.tool()(create_vocal_doubles)
     mcp.tool()(duplicate_track)
     mcp.tool()(delete_track)
     mcp.tool()(reorder_track)

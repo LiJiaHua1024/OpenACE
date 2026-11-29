@@ -1360,6 +1360,25 @@ export default function App() {
     setError('')
   }
 
+  const createVocalDoubles = useCallback(async (trackId: string, options: { count: number; similarity: number; randomize_user_pitch: boolean }) => {
+    const current = projectRef.current
+    if (!current) return
+    const before = clone(current)
+    try {
+      const response = await api.createVocalDoubles(current.id, trackId, options)
+      setPast(items => [...items.slice(-80), before])
+      setFuture([])
+      rememberUndoSignature(response.project)
+      setProjectRef(response.project)
+      applyLoopFromProject(response.project)
+      if (response.tracks[0]?.id) setSelectedTrackId(response.tracks[0].id)
+    } catch (error: any) {
+      const message = error?.message || String(error)
+      setError(message)
+      throw error
+    }
+  }, [applyLoopFromProject, rememberUndoSignature, setProjectRef])
+
   function prepareRecordingMode(trackId: string, mode: 'audio' | 'midi') {
     updateProject(next => {
       const track = next.tracks.find(item => item.id === trackId)
@@ -2527,6 +2546,7 @@ export default function App() {
             setSelectedTrackId(id)
           }}
           onPatchTrack={patchTrack}
+          onCreateVocalDoubles={createVocalDoubles}
           updateProject={updateProject}
           getTrackLevel={getTrackLevel}
           getMasterLevel={getMasterLevel}

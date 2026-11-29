@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.consolidation import consolidate_track_clips
-from openace.core.editing import add_effect as add_effect_operation, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
+from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
@@ -165,6 +165,13 @@ class AudioClipWarpRequest(BaseModel):
     mode: Optional[str] = None
     set_clip_start: Optional[float] = None
     slide: Optional[float] = None
+
+
+class VocalDoublesRequest(BaseModel):
+    count: int = 2
+    similarity: float = 87.5
+    randomize_user_pitch: bool = False
+    seed: Optional[int] = None
 
 
 class PhonemeTimingRequest(BaseModel):
@@ -643,6 +650,20 @@ def patch_track(project_id: str, track_id: str, payload: Dict[str, Any]):
     store.save(project)
     publish_project(project)
     return track.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-doubles")
+def vocal_doubles(project_id: str, track_id: str, request: VocalDoublesRequest):
+    project = get_project(project_id)
+    try:
+        created = create_vocal_doubles(project, track_id, request.count, request.similarity, request.randomize_user_pitch, request.seed)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, PhonemeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "tracks": [track.model_dump(mode="json") for track in created]}
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/notes")

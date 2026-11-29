@@ -11,6 +11,7 @@ interface Props {
   onSelectionChange?(firstTrackId?: string): void
   onAddTrack(type: 'vocal' | 'accompaniment' | 'audio', afterTrackId?: string): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
+  onCreateVocalDoubles?(trackId: string, options: { count: number; similarity: number; randomize_user_pitch: boolean }): Promise<void>
   updateProject(mutator: (project: Project) => void, transient?: boolean): void
   getTrackLevel?(trackId: string): number
   getMasterLevel?(): number
@@ -55,6 +56,12 @@ function cloneTrackModel(track: Track, copiedName = false): Track {
 
 export default function TrackList(props: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null)
+  const [doublesTrackId, setDoublesTrackId] = useState<string | null>(null)
+  const [doublesCount, setDoublesCount] = useState(2)
+  const [doublesSimilarity, setDoublesSimilarity] = useState(87.5)
+  const [doublesRandomPitch, setDoublesRandomPitch] = useState(false)
+  const [doublesBusy, setDoublesBusy] = useState(false)
+  const [doublesError, setDoublesError] = useState<string>('')
   const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>([])
   const nameInputs = useRef<Record<string, HTMLInputElement | null>>({})
   const trackClipboardRef = useRef<Track[]>([])
@@ -232,11 +239,39 @@ export default function TrackList(props: Props) {
     setMenu(null)
   }
 
+
+  function openDoublesPanel(trackId: string) {
+    setDoublesTrackId(trackId)
+    setDoublesCount(2)
+    setDoublesSimilarity(87.5)
+    setDoublesRandomPitch(false)
+    setDoublesError('')
+    setMenu(null)
+  }
+
+  async function submitDoubles() {
+    if (!doublesTrackId || !props.onCreateVocalDoubles || doublesBusy) return
+    setDoublesBusy(true)
+    setDoublesError('')
+    try {
+      await props.onCreateVocalDoubles(doublesTrackId, {
+        count: doublesCount,
+        similarity: doublesSimilarity,
+        randomize_user_pitch: doublesRandomPitch,
+      })
+      setDoublesTrackId(null)
+    } catch (error: any) {
+      setDoublesError(error?.message || String(error))
+    } finally {
+      setDoublesBusy(false)
+    }
+  }
+
   const menuTrack = menu ? props.project.tracks.find(track => track.id === menu.trackId) : undefined
   const menuIndex = menuTrack ? props.project.tracks.findIndex(track => track.id === menuTrack.id) : -1
   const menuSelection = menuTrack ? selectionForMenu(menuTrack.id) : []
   const menuWidth = 196
-  const menuHeight = 316
+  const menuHeight = 344
   const menuLeft = menu ? Math.max(6, Math.min(menu.x, window.innerWidth - menuWidth - 6)) : 0
   const menuTop = menu ? Math.max(6, Math.min(menu.y, window.innerHeight - menuHeight - 6)) : 0
 
@@ -313,6 +348,7 @@ export default function TrackList(props: Props) {
           <button onClick={() => cutTracks(menuSelection)}>{menuSelection.length > 1 ? `Cut ${menuSelection.length} tracks` : 'Cut track'}</button>
           <button disabled={!trackClipboardRef.current.length} onClick={() => pasteTracksBelow(menuTrack.id)}>Paste tracks below</button>
           <button onClick={() => duplicateTracks(menuSelection)}>{menuSelection.length > 1 ? `Duplicate ${menuSelection.length} tracks` : 'Duplicate track'}</button>
+          <button disabled={menuSelection.length !== 1 || menuTrack.type !== 'vocal' || !menuTrack.notes.length || !props.onCreateVocalDoubles} title={menuTrack.type !== 'vocal' ? 'Vocal doubles require a vocal track' : !menuTrack.notes.length ? 'Vocal doubles require notes' : 'Create editable humanized vocal-double tracks'} onClick={() => openDoublesPanel(menuTrack.id)}>Create vocal doubles</button>
           <button disabled={menuSelection.length !== 1 || menuIndex <= 0} title={menuSelection.length !== 1 ? 'Move one track at a time' : undefined} onClick={() => moveTrack(menuTrack.id, -1)}>Move up</button>
           <button disabled={menuSelection.length !== 1 || menuIndex < 0 || menuIndex >= props.project.tracks.length - 1} title={menuSelection.length !== 1 ? 'Move one track at a time' : undefined} onClick={() => moveTrack(menuTrack.id, 1)}>Move down</button>
           <div className="track-color-row">
@@ -327,6 +363,32 @@ export default function TrackList(props: Props) {
             ))}
           </div>
           <button className="danger" onClick={() => deleteTracks(menuSelection)}>{menuSelection.length > 1 ? `Delete ${menuSelection.length} tracks` : 'Delete track'}</button>
+        </div>
+      )}
+      {doublesTrackId && (
+        <div className="modal-backdrop" onClick={() => !doublesBusy && setDoublesTrackId(null)}>
+          <div className="doubles-dialog" onClick={event => event.stopPropagation()}>
+            <h3>Create vocal doubles</h3>
+            <p className="hint">Creates editable humanized vocal tracks. ACE does not document exact count, panning, or random distributions; OpenACE uses deterministic ±50%/±75% pan placement as an explicit interpretation.</p>
+            <label>
+              <span>Double tracks</span>
+              <input aria-label="Double track count" type="number" min="1" max="4" value={doublesCount} onChange={event => setDoublesCount(Math.max(1, Math.min(4, Number(event.target.value) || 1)))} />
+            </label>
+            <label>
+              <span>Similarity {doublesSimilarity.toFixed(1)}%</span>
+              <input aria-label="Doubles similarity" type="range" min="50" max="100" step="0.5" value={doublesSimilarity} onChange={event => setDoublesSimilarity(Number(event.target.value))} />
+            </label>
+            <label className="checkbox-row">
+              <input type="checkbox" checked={doublesRandomPitch} onChange={event => setDoublesRandomPitch(event.target.checked)} />
+              Randomize user-drawn pitch
+            </label>
+            <p className="hint">Humanizes note position/duration and consonant durations while preserving first-vowel anchors. VoiceMix randomization is not exposed because OpenACE has no upstream voice-blending interface.</p>
+            {doublesError && <div className="error-text">{doublesError}</div>}
+            <div className="dialog-actions">
+              <button disabled={doublesBusy} onClick={() => setDoublesTrackId(null)}>Cancel</button>
+              <button className="primary" disabled={doublesBusy} onClick={() => void submitDoubles()}>{doublesBusy ? 'Creating…' : 'Create doubles'}</button>
+            </div>
+          </div>
         </div>
       )}
     </aside>

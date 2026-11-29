@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
+import json
 import math
+import random
 import re
 from typing import Any, Dict, List, Optional
 
-from openace.core.models import AudioClip, Breath, EffectInstance, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, TimeSignature, TimeSignaturePoint, Track, Vibrato, new_id, effective_note_language
+from openace.core.models import AudioClip, Breath, EffectInstance, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, TimeSignature, TimeSignaturePoint, Track, TrackType, Vibrato, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes, ensure_ordered_note_phonemes, phonemes_for_text
 from openace.core.timing import validate_absolute_beat_anchor
 
@@ -239,6 +242,141 @@ def duplicate_track(project: Project, track_id: str, name: Optional[str] = None)
     project.tracks.insert(index + 1, duplicate)
     validate_project(project)
     return duplicate
+
+
+def create_vocal_doubles(
+    project: Project,
+    track_id: str,
+    count: int = 2,
+    similarity: float = 87.5,
+    randomize_user_pitch: bool = False,
+    seed: int | None = None,
+) -> List[Track]:
+    """Create editable humanized vocal-double tracks.
+
+    ACE documents the panel inputs and the kinds of humanization, but not its
+    proprietary object count/panning or random distribution. This is therefore a
+    deterministic bounded OpenACE interpretation: new vocal tracks contain editable
+    note copies, never fake rendered audio.
+    """
+    source = project.track(track_id)
+    if source.type != TrackType.VOCAL:
+        raise ValueError("vocal doubles require a vocal track")
+    if not source.notes:
+        raise ValueError("vocal doubles require a track with notes")
+    if not 1 <= count <= 4:
+        raise ValueError("vocal double count must be between 1 and 4")
+    if not 50.0 <= similarity <= 100.0:
+        raise ValueError("similarity must be between 50 and 100 percent")
+    dissimilarity = (100.0 - similarity) / 100.0
+    if seed is None:
+        payload = json.dumps([note.model_dump(mode="json") for note in source.sorted_notes()], sort_keys=True)
+        seed = int(hashlib.sha256(payload.encode()).hexdigest()[:12], 16)
+    created: List[Track] = []
+    source_index = project.tracks.index(source)
+    pan_pattern = [-0.5, 0.5, -0.75, 0.75]
+
+    for double_index in range(count):
+        rng = random.Random(seed * 16 + double_index)
+        double = Track(
+            name=f"{source.name} double {double_index + 1}",
+            type=TrackType.VOCAL,
+            color=source.color,
+            voice_id=source.voice_id,
+            reference_voice_path=source.reference_voice_path,
+            openutau_singer=source.openutau_singer,
+            openutau_phonemizer=source.openutau_phonemizer,
+            language=source.language,
+            volume=source.volume,
+            pan=pan_pattern[double_index % len(pan_pattern)],
+            mute=source.mute,
+            solo=source.solo,
+            midi_channel=source.midi_channel,
+            midi_program=source.midi_program,
+            room_x=source.room_x,
+            room_distance=source.room_distance,
+        )
+        double.automation = source.automation.model_copy(deep=True)
+        double.breaths = [breath.model_copy(deep=True) for breath in source.breaths]
+        for breath in double.breaths:
+            breath.id = new_id("br")
+        double.effects = [effect.model_copy(deep=True) for effect in source.effects]
+        for effect in double.effects:
+            effect.id = new_id("fx")
+        if randomize_user_pitch:
+            for point in double.automation.pitch_cents:
+                point.value = max(-600.0, min(600.0, point.value + rng.uniform(-35.0, 35.0) * dissimilarity))
+
+        copied: List[Note] = []
+        for original in source.sorted_notes():
+            note = original.model_copy(deep=True)
+            note.id = new_id("note")
+            if not note.phonemes and note.lyric.strip() and note.lyric.strip() != "-":
+                ensure_note_phonemes(note, effective_note_language(note, source), project.tick_duration_seconds(original.start_ticks, original.duration_ticks) * 1000.0)
+            max_shift = round(original.duration_ticks * 0.20 * dissimilarity)
+            note.start_ticks = max(0, original.start_ticks + (rng.randint(-max_shift, max_shift) if max_shift else 0))
+            duration_factor = 1.0 + rng.uniform(-0.5, 0.5) * dissimilarity
+            note.duration_ticks = max(1, round(original.duration_ticks * duration_factor))
+            if randomize_user_pitch:
+                for point in note.pitch_curve:
+                    point.cents = max(-600.0, min(600.0, point.cents + rng.uniform(-35.0, 35.0) * dissimilarity))
+            if note.phonemes:
+                ordered = list(note.phonemes)
+                first_vowel_index = next((index for index, phoneme in enumerate(ordered) if phoneme.is_vowel), None)
+                if first_vowel_index is not None:
+                    original_duration_ms = project.tick_duration_seconds(original.start_ticks, original.duration_ticks) * 1000.0
+                    original_body_total = sum(phoneme.duration_ms for phoneme in ordered[first_vowel_index:])
+                    original_body_is_generated = abs(original_body_total - original_duration_ms) <= max(2.0, original_duration_ms * 0.03)
+                    pre = ordered[:first_vowel_index]
+                    scale = 1.0 + rng.uniform(-0.45, 0.45) * dissimilarity
+                    pre_durations = [max(1.0, phoneme.duration_ms * scale * (rng.uniform(0.92, 1.08) if dissimilarity else 1.0)) for phoneme in pre]
+                    total_pre = sum(pre_durations)
+                    if pre and total_pre:
+                        clamped = min(95.0, max(35.0, total_pre))
+                        pre_durations = [duration * clamped / total_pre for duration in pre_durations]
+                        cursor = 0.0
+                        for index in range(len(pre) - 1, -1, -1):
+                            cursor -= pre_durations[index]
+                            pre[index].start_ms = cursor
+                            pre[index].duration_ms = pre_durations[index]
+                    body = ordered[first_vowel_index:]
+                    original_vowel_total = sum(phoneme.duration_ms for phoneme in body if phoneme.is_vowel)
+                    cursor = 0.0
+                    for phoneme in body:
+                        duration = phoneme.duration_ms
+                        if not phoneme.is_vowel:
+                            duration = max(1.0, duration * (1.0 + rng.uniform(-0.55, 0.55) * dissimilarity))
+                        phoneme.start_ms = cursor
+                        phoneme.duration_ms = duration
+                        cursor += duration
+                    if dissimilarity and original_body_is_generated and original_vowel_total > 0.0:
+                        new_duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
+                        consonant_total = sum(phoneme.duration_ms for phoneme in body if not phoneme.is_vowel)
+                        target_vowel_total = max(float(len([phoneme for phoneme in body if phoneme.is_vowel])), new_duration_ms - consonant_total)
+                        vowel_scale = target_vowel_total / original_vowel_total
+                        for phoneme in body:
+                            if phoneme.is_vowel:
+                                phoneme.duration_ms = max(1.0, phoneme.duration_ms * vowel_scale)
+                        cursor = 0.0
+                        for phoneme in body:
+                            phoneme.start_ms = cursor
+                            cursor += phoneme.duration_ms
+                    note.phonemes = ordered
+            copied.append(note)
+
+        copied.sort(key=lambda note: (note.start_ticks, note.pitch, note.id))
+        previous_end = 0
+        for note in copied:
+            if note.start_ticks < previous_end:
+                note.start_ticks = previous_end
+            previous_end = note.start_ticks + note.duration_ticks
+        double.notes = copied
+        created.append(double)
+
+    for offset, double in enumerate(created, start=1):
+        project.tracks.insert(source_index + offset, double)
+    validate_project(project)
+    return created
 
 
 def delete_track(project: Project, track_id: str) -> bool:

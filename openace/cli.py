@@ -244,6 +244,14 @@ def cmd_delete_fx_chain(args) -> None:
     emit({"deleted": True, "chain": args.chain})
 
 
+def cmd_vocal_doubles(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    tracks = editing.create_vocal_doubles(project, args.track, args.count, args.similarity, args.randomize_user_pitch, args.seed)
+    save_and_notify(store, project)
+    emit({"tracks": [track.model_dump(mode="json") for track in tracks]})
+
+
 def cmd_duplicate_track(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -898,6 +906,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("delete-fx-chain")
     p.add_argument("chain")
     p.set_defaults(func=cmd_delete_fx_chain)
+
+    p = sub.add_parser("vocal-doubles")
+    p.add_argument("project"); p.add_argument("track")
+    p.add_argument("--count", type=int, default=2)
+    p.add_argument("--similarity", type=float, default=87.5)
+    p.add_argument("--randomize-user-pitch", action="store_true")
+    p.add_argument("--seed", type=int)
+    p.set_defaults(func=cmd_vocal_doubles)
 
     p = sub.add_parser("duplicate-track")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("--name")
