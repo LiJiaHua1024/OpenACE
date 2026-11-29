@@ -160,6 +160,8 @@ export default function PianoRoll(props: Props) {
   const [view, setView] = useState<ViewState>({ rowHeight: 15, topPitch: 79 })
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([])
   const noteSelectionAnchorRef = useRef<string | null>(null)
+  const melismaGestureRef = useRef<{ hostId: string; start: number; duration: number; originalDuration: number; startX: number; pitch: number } | null>(null)
+  const [melismaDraft, setMelismaDraft] = useState<{ start: number; duration: number; pitch: number } | null>(null)
   const [editing, setEditing] = useState<{ note: Note; x: number; y: number; value: string } | null>(null)
   const skipLyricBlurCommitRef = useRef(false)
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
@@ -586,6 +588,24 @@ export default function PianoRoll(props: Props) {
         }
       }
 
+      if (melismaDraft) {
+        const x = xForTick(melismaDraft.start)
+        const w = Math.max(5, (melismaDraft.duration / ppq) * props.timeline.pxPerBeat)
+        const y = yForPitch(melismaDraft.pitch)
+        ctx.fillStyle = '#42dfff66'
+        ctx.strokeStyle = '#c7f7ff'
+        ctx.lineWidth = 1.4
+        ctx.setLineDash([5, 3])
+        ctx.beginPath()
+        ctx.roundRect(x + 0.5, y + 1, w - 1, Math.max(4, view.rowHeight - 2), 3)
+        ctx.fill()
+        ctx.stroke()
+        ctx.setLineDash([])
+        ctx.fillStyle = '#eaffff'
+        ctx.font = `${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
+        ctx.fillText('-', x + 5, y + view.rowHeight * 0.68)
+      }
+
       if ((tool === 'pitch' || tool === 'pitchBrush' || tool === 'pitchEraser') && props.track.automation?.pitch_cents?.some(point => point.absolute_pitch != null)) {
         ctx.strokeStyle = '#f2f6ff99'
         ctx.lineWidth = 1.2
@@ -633,7 +653,7 @@ export default function PianoRoll(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(wrap)
     return () => observer.disconnect()
-  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, xForTick, yForPitch, ppq, tool, freshRenderedF0])
+  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0])
 
   useEffect(() => {
     const canvas = playheadCanvasRef.current
@@ -1375,6 +1395,16 @@ export default function PianoRoll(props: Props) {
       const rawStart = tickForX(x)
       const start = event.ctrlKey || event.metaKey ? Math.max(0, Math.round(rawStart)) : snapMusical(rawStart)
       const pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, pitchForY(y)))
+      const host = props.track.notes.find(note => start > note.start_ticks && start < note.start_ticks + note.duration_ticks - 1 && note.pitch !== pitch)
+      if (host) {
+        const duration = Math.min(step, host.start_ticks + host.duration_ticks - start - 1)
+        if (duration > 0) {
+          melismaGestureRef.current = { hostId: host.id, start, duration, originalDuration: duration, startX: x, pitch }
+          setMelismaDraft({ start, duration, pitch })
+          audition(pitch, true)
+          return
+        }
+      }
       const id = `note_${crypto.randomUUID().slice(0, 12)}`
       newlyCreatedNoteIdRef.current = id
       const duration = step
@@ -1522,6 +1552,20 @@ export default function PianoRoll(props: Props) {
       return
     }
 
+    const melismaGesture = melismaGestureRef.current
+    if (melismaGesture) {
+      const host = props.track.notes.find(note => note.id === melismaGesture.hostId)
+      if (!host) return
+      const rawDeltaTicks = Math.round(((x - melismaGesture.startX) / props.timeline.pxPerBeat) * ppq)
+      const deltaTicks = event.ctrlKey || event.metaKey || snapStep === null ? rawDeltaTicks : snapDelta(rawDeltaTicks, step)
+      const hostEnd = host.start_ticks + host.duration_ticks
+      const maxDuration = Math.max(0, hostEnd - melismaGesture.start - 1)
+      const duration = Math.max(1, Math.min(maxDuration, melismaGesture.originalDuration + deltaTicks))
+      melismaGesture.duration = duration
+      setMelismaDraft({ start: melismaGesture.start, duration, pitch: melismaGesture.pitch })
+      return
+    }
+
     if (!drag) return
     if (drag.mode === 'marquee') {
       setMarquee(current => current ? { ...current, x2: x, y2: y } : current)
@@ -1589,6 +1633,10 @@ export default function PianoRoll(props: Props) {
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    if (melismaGestureRef.current) {
+      void finalizeMelismaGesture()
+      return
+    }
     if (pitchStrokeRef.current) {
       finalizePitchStrokeVoicing()
       props.endTransaction()
@@ -1792,6 +1840,35 @@ export default function PianoRoll(props: Props) {
     setClipboardCount(clipboardRef.current.length)
     const end = Math.max(...notes.map(note => note.start_ticks + note.duration_ticks))
     pasteClipboard(end)
+  }
+
+  async function finalizeMelismaGesture() {
+    const gesture = melismaGestureRef.current
+    if (!gesture || !props.track) return
+    melismaGestureRef.current = null
+    setMelismaDraft(null)
+    setSplitError(null)
+    try {
+      await api.saveProject(props.project)
+      const result = await api.insertMelisma(props.project.id, props.track.id, gesture.hostId, {
+        start_ticks: Math.round(gesture.start),
+        duration_ticks: Math.round(gesture.duration),
+        pitch: gesture.pitch,
+      })
+      props.updateProject(project => {
+        const track = project.tracks.find(item => item.id === props.track?.id)
+        if (track) track.notes = result.notes
+      }, true)
+      setSelectedNoteIds([result.melisma.id])
+      noteSelectionAnchorRef.current = result.melisma.id
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error)
+      const detail = raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
+      setSplitError(detail.includes('sustained vowel') ? 'Melisma boundaries must land inside a sustained vowel' : detail)
+      window.setTimeout(() => setSplitError(null), 3600)
+    } finally {
+      props.endTransaction()
+    }
   }
 
   async function splitNoteAtTick(noteId: string, splitTicks: number) {

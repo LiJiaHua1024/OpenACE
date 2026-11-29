@@ -38,6 +38,7 @@ openace-tool add-note <project-id> <track-id> --start 0 --duration 480 --pitch 6
 openace-tool batch-add-notes <project-id> <track-id> '[{"start_ticks":0,"duration_ticks":480,"pitch":60,"lyric":"你"}]'
 openace-tool update-note <project-id> <track-id> <note-id> '{"pitch":64}'
 openace-tool delete-note <project-id> <track-id> <note-id>
+openace-tool insert-melisma <project-id> <track-id> <note-id> <start-ticks> <duration-ticks> <pitch>   # strict interior pitched `-` continuation
 openace-tool ripple-delete-range <project-id> <start-ticks> <end-ticks>
 openace-tool validate <project-id>
 openace-tool transpose <project-id> <track-id> 2
@@ -104,5 +105,5 @@ openace-mcp --transport stdio
 openace-mcp --transport streamable-http --host 127.0.0.1 --port 8788
 ```
 
-Use tools with the same semantics as the CLI. Prefer many small atomic calls over ad-hoc JSON mutation so validation and SSE synchronization remain intact. Available editing tools include `batch_add_notes`, `update_note`, `delete_note`, `ripple_delete_range`, `set_expression_lane`, `upsert_breath`, `delete_breath`, `upsert_audio_clip`, `process_clip`, `clip_vocal_to_midi`, `set_clip_bpm`, `delete_audio_clip`, `set_tempo_map`, `organize_project`, voice-library atoms (`list_voices`, `import_voice`, `trim_voice`, `rename_voice`, `delete_voice`), `assign_voice`, and `import_midi_project`, in addition to project/track/note creation, transposition, rendering, text2music instrumental generation, queued/running render cancellation (`cancel_render_job`), separation, conversion (including `pitch_shift`/`auto_shift` key modes), repaint, and export.
+Use tools with the same semantics as the CLI. Prefer many small atomic calls over ad-hoc JSON mutation so validation and SSE synchronization remain intact. Available editing tools include `batch_add_notes`, `update_note`, `delete_note`, `insert_melisma`, `ripple_delete_range`, `set_expression_lane`, `upsert_breath`, `delete_breath`, `upsert_audio_clip`, `process_clip`, `clip_vocal_to_midi`, `set_clip_bpm`, `delete_audio_clip`, `set_tempo_map`, `organize_project`, voice-library atoms (`list_voices`, `import_voice`, `trim_voice`, `rename_voice`, `delete_voice`), `assign_voice`, and `import_midi_project`, in addition to project/track/note creation, transposition, rendering, text2music instrumental generation, queued/running render cancellation (`cancel_render_job`), separation, conversion (including `pitch_shift`/`auto_shift` key modes), repaint, and export.
 Media-library atoms: `openace-tool list-media`, `openace-tool place-media-clip <project> <media_name> --start-ticks <ticks> [--track-id <id>]`, and `openace-tool delete-media <media_name>`. Deletion is safe and fails while arrangement clips reference the media.

@@ -399,6 +399,41 @@ def _reconstruct_continuation_vibrato(project: Project, notes: List[Note], total
     )
 
 
+
+def insert_melismatic_note(project: Project, track_id: str, note_id: str, start_ticks: int, duration_ticks: int, pitch: int) -> tuple[Note, list[Note]]:
+    """Insert a pitched vowel continuation inside a host note without breaking monophony.
+
+    The host is split at both boundaries with the same vowel/phoneme, pitch-curve,
+    and vibrato-continuation rules as manual splitting. The interior piece keeps
+    those continuation phonemes/expressive splits but receives the new pitch and
+    explicit ``-`` lyric. Bounds outside the host are rejected rather than
+    silently overlapping a monophonic vocal line.
+    """
+    track = project.track(track_id)
+    host = track.note(note_id)
+    start_ticks = int(start_ticks)
+    duration_ticks = int(duration_ticks)
+    end_ticks = start_ticks + duration_ticks
+    host_end = host.start_ticks + host.duration_ticks
+    if pitch < 0 or pitch > 127:
+        raise ValueError("melismatic pitch must be a valid MIDI note")
+    if duration_ticks <= 0:
+        raise ValueError("melismatic note duration must be positive")
+    if not host.start_ticks < start_ticks or not end_ticks < host_end:
+        raise ValueError("melismatic drawing must lie strictly inside the host note")
+    original_notes = [item.model_copy(deep=True) for item in track.notes]
+    try:
+        _, continuation = split_note(project, track_id, note_id, start_ticks)
+        middle, _ = split_note(project, track_id, continuation.id, end_ticks)
+        middle.pitch = int(pitch)
+        middle.lyric = "-"
+        validate_project(project)
+    except Exception:
+        track.notes = original_notes
+        raise
+    return middle, sorted(track.notes, key=lambda item: (item.start_ticks, item.pitch))
+
+
 def merge_notes(project: Project, track_id: str, note_ids: List[str]) -> Note:
     """Merge contiguous vocal notes without inventing pitch, phoneme, or expression data.
 

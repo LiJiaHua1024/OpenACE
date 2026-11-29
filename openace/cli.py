@@ -409,6 +409,14 @@ def cmd_split_note(args) -> None:
     emit({"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")})
 
 
+def cmd_insert_melisma(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    melisma, notes = editing.insert_melismatic_note(project, args.track, args.note, args.start_ticks, args.duration_ticks, args.pitch)
+    save_and_notify(store, project)
+    emit({"melisma": melisma.model_dump(mode="json"), "notes": [note.model_dump(mode="json") for note in notes]})
+
+
 def cmd_merge_notes(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -841,6 +849,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("split-note")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("note"); p.add_argument("split_ticks", type=int)
     p.set_defaults(func=cmd_split_note)
+
+    p = sub.add_parser("insert-melisma")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("note"); p.add_argument("start_ticks", type=int); p.add_argument("duration_ticks", type=int); p.add_argument("pitch", type=int)
+    p.set_defaults(func=cmd_insert_melisma)
 
     p = sub.add_parser("merge-notes")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("note_ids_json")

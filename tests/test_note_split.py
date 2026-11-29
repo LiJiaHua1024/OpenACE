@@ -1,7 +1,7 @@
 import math
 import pytest
 
-from openace.core.editing import split_note
+from openace.core.editing import insert_melismatic_note, split_note
 from openace.core.models import Note, PitchPoint, Project, Track, Vibrato
 
 
@@ -59,6 +59,41 @@ def test_split_note_rejects_outside_positions():
         split_note(project, track.id, note.id, 0)
     with pytest.raises(ValueError, match="inside"):
         split_note(project, track.id, note.id, 480)
+
+
+
+
+def test_insert_melismatic_note_splits_vowel_and_replaces_interior_pitch():
+    project = Project(bpm=120)
+    track = project.add_track(Track(name="Lead"))
+    host = track.add_note(Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你"))
+
+    melisma, notes = insert_melismatic_note(project, track.id, host.id, 240, 240, 65)
+
+    assert [(note.start_ticks, note.duration_ticks, note.pitch, note.lyric) for note in notes] == [
+        (0, 240, 60, "你"),
+        (240, 240, 65, "-"),
+        (480, 480, 60, "-"),
+    ]
+    assert notes[1].id == melisma.id
+    assert [item.symbol for item in melisma.phonemes] == ["i"]
+    assert melisma.phonemes[0].duration_ms == pytest.approx(250)
+    assert notes[2].phonemes[0].duration_ms == pytest.approx(500)
+    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(notes, notes[1:]))
+
+
+def test_insert_melismatic_note_rejects_outside_host_and_rolls_back():
+    project = Project(bpm=120)
+    track = project.add_track(Track(name="Lead"))
+    host = track.add_note(Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你"))
+    before = [(note.id, note.start_ticks, note.duration_ticks, note.pitch, note.lyric) for note in track.notes]
+
+    with pytest.raises(ValueError, match="strictly inside"):
+        insert_melismatic_note(project, track.id, host.id, 0, 240, 65)
+    with pytest.raises(ValueError, match="strictly inside"):
+        insert_melismatic_note(project, track.id, host.id, 240, 720, 65)
+
+    assert [(note.id, note.start_ticks, note.duration_ticks, note.pitch, note.lyric) for note in track.notes] == before
 
 
 def test_split_note_endpoint_persists_and_reports_invalid_tail(tmp_path, monkeypatch):

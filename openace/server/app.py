@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, new_id
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
-from openace.core.editing import merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation
+from openace.core.editing import insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.render_fingerprint import vocal_render_input_hash
@@ -99,6 +99,12 @@ class SplitNoteRequest(BaseModel):
 
 class MergeNotesRequest(BaseModel):
     note_ids: List[str]
+
+
+class MelismaticNoteRequest(BaseModel):
+    start_ticks: int
+    duration_ticks: int
+    pitch: int
 
 
 class RippleDeleteRangeRequest(BaseModel):
@@ -471,6 +477,20 @@ def split_note(project_id: str, track_id: str, note_id: str, request: SplitNoteR
     store.save(project)
     publish_project(project)
     return {"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/notes/{note_id}/melisma")
+def insert_melisma(project_id: str, track_id: str, note_id: str, request: MelismaticNoteRequest):
+    project = get_project(project_id)
+    try:
+        melisma, notes = insert_melismatic_note(project, track_id, note_id, request.start_ticks, request.duration_ticks, request.pitch)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, PhonemeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"melisma": melisma.model_dump(mode="json"), "notes": [note.model_dump(mode="json") for note in notes]}
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/notes/merge")

@@ -362,6 +362,14 @@ def split_note(project_id: str, track_id: str, note_id: str, split_ticks: int) -
     return dumps({"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")})
 
 
+def insert_melisma(project_id: str, track_id: str, note_id: str, start_ticks: int, duration_ticks: int, pitch: int) -> str:
+    """Insert a pitched melismatic continuation inside a host vocal note."""
+    project = store.get(project_id)
+    melisma, notes = editing.insert_melismatic_note(project, track_id, note_id, start_ticks, duration_ticks, pitch)
+    save_and_notify(project)
+    return dumps({"melisma": melisma.model_dump(mode="json"), "notes": [note.model_dump(mode="json") for note in notes]})
+
+
 def merge_notes(project_id: str, track_id: str, note_ids_json: str) -> str:
     """Merge exactly contiguous vocal notes, preserving pitch movement truthfully."""
     import json
@@ -631,6 +639,7 @@ def build_mcp_server():
     mcp.tool()(update_note)
     mcp.tool()(delete_note)
     mcp.tool()(split_note)
+    mcp.tool()(insert_melisma)
     mcp.tool()(merge_notes)
     mcp.tool()(ripple_delete_range)
     mcp.tool()(set_expression_lane)

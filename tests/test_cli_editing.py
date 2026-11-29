@@ -116,6 +116,21 @@ def test_cli_split_note_outputs_continuation(tmp_path):
     assert "continuation" in payload["second"]["techniques"]
 
 
+
+
+def test_cli_insert_melisma_outputs_atomic_note_sequence(tmp_path):
+    project = run_cli(tmp_path, "create-project", "--title", "CLI melisma")
+    track_id = project["tracks"][0]["id"]
+    notes = run_cli(tmp_path, "batch-add-notes", project["id"], track_id, '[{"start_ticks":0,"duration_ticks":960,"pitch":60,"lyric":"你"}]')
+    payload = run_cli(tmp_path, "insert-melisma", project["id"], track_id, notes[0]["id"], "240", "240", "65")
+    assert (payload["melisma"]["start_ticks"], payload["melisma"]["duration_ticks"], payload["melisma"]["pitch"], payload["melisma"]["lyric"]) == (240, 240, 65, "-")
+    assert [(note["start_ticks"], note["duration_ticks"], note["pitch"], note["lyric"]) for note in payload["notes"]] == [
+        (0, 240, 60, "你"),
+        (240, 240, 65, "-"),
+        (480, 480, 60, "-"),
+    ]
+
+
 def test_cli_ripple_delete_range_persists_cross_track_edit(tmp_path):
     project = run_cli(tmp_path, "create-project", "--title", "CLI ripple")
     track_id = project["tracks"][0]["id"]
