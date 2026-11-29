@@ -1388,6 +1388,7 @@ export default function App() {
         onImportUstx={file => void handleImportedProject(importUstx(file))}
         onImportAudio={handleImportAudio}
         importingAudio={importingAudio}
+        recordingTrackId={selectedTrack?.type !== 'vocal' ? selectedTrack?.id : undefined}
         saveState={saveState}
         saveError={saveError}
         onRetrySave={() => projectRef.current && void saveProjectNow(projectRef.current)}

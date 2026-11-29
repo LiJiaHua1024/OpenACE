@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { importAudioClip } from '../api'
 import type { Project } from '../types'
 import { beatUnitTicks, ticksToSeconds } from '../tempo'
 
@@ -28,6 +29,7 @@ interface Props {
   onImportUstx(file: File): void
   onImportAudio(file: File): void
   importingAudio?: boolean
+  recordingTrackId?: string
   saveState: 'saved' | 'saving' | 'error'
   saveError: string
   onRetrySave(): void
@@ -36,6 +38,53 @@ interface Props {
   onDuplicateProject(projectId?: string): void
   onDeleteProject(projectId?: string): void
   onUpdateProjectOrganization(projectId: string, patch: { pinned?: boolean; tags?: string[]; folders?: string[] }): void
+}
+
+
+async function withTimeout<T>(promise: Promise<T>, milliseconds: number, label: string): Promise<T> {
+  let timeoutId = 0
+  const timeout = new Promise<T>((_resolve, reject) => {
+    timeoutId = window.setTimeout(() => reject(new Error(`${label} timed out`)), milliseconds)
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    window.clearTimeout(timeoutId)
+  }
+}
+
+function encodeWav(buffer: AudioBuffer): Blob {
+  const channels = Math.min(2, buffer.numberOfChannels || 1)
+  const sampleRate = Math.max(8000, Math.round(buffer.sampleRate || 44100))
+  const frames = buffer.length
+  const bytesPerSample = 2
+  const dataSize = frames * channels * bytesPerSample
+  const output = new ArrayBuffer(44 + dataSize)
+  const view = new DataView(output)
+  const writeText = (offset: number, text: string) => { for (let index = 0; index < text.length; index++) view.setUint8(offset + index, text.charCodeAt(index)) }
+  writeText(0, 'RIFF')
+  view.setUint32(4, 36 + dataSize, true)
+  writeText(8, 'WAVE')
+  writeText(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, channels, true)
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * channels * bytesPerSample, true)
+  view.setUint16(32, channels * bytesPerSample, true)
+  view.setUint16(34, 16, true)
+  writeText(36, 'data')
+  view.setUint32(40, dataSize, true)
+  const channelData = Array.from({ length: channels }, (_item, index) => buffer.getChannelData(index))
+  let offset = 44
+  for (let frame = 0; frame < frames; frame++) {
+    for (let channel = 0; channel < channels; channel++) {
+      const sample = Math.max(-1, Math.min(1, channelData[channel][frame] || 0))
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true)
+      offset += 2
+    }
+  }
+  return new Blob([output], { type: 'audio/wav' })
 }
 
 function formatTime(project: Project, ticks: number) {
@@ -51,7 +100,127 @@ export default function TransportBar(props: Props) {
   const [tagEditor, setTagEditor] = useState<{ projectId: string; value: string } | null>(null)
   const [folderEditor, setFolderEditor] = useState<{ projectId: string; value: string } | null>(null)
   const [folderFilter, setFolderFilter] = useState('')
+  const [recording, setRecording] = useState(false)
+  const [recordBusy, setRecordBusy] = useState(false)
+  const [recordError, setRecordError] = useState('')
+  const [recordElapsed, setRecordElapsed] = useState(0)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const recordStreamRef = useRef<MediaStream | null>(null)
+  const recordStartedAtRef = useRef(0)
   const allFolders = Array.from(new Set(props.projects.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
+  async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string) {
+    setRecordBusy(true)
+    setRecordError('')
+    try {
+      if (!blob.size) throw new Error('recording contained no audio data')
+      const encoded = await blob.arrayBuffer()
+      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
+      const decoder = new AudioContextClass() as AudioContext
+      try {
+        const decoded = await withTimeout(decoder.decodeAudioData(encoded.slice(0)), 5000, 'Recording decode')
+        if (!decoded.length || decoded.duration < 0.05) throw new Error('recording is too short or empty')
+        const wav = encodeWav(decoded)
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+        const file = new File([wav], `recording-${stamp}.wav`, { type: 'audio/wav' })
+        await withTimeout(importAudioClip(props.project.id, file, startTicks, targetTrackId), 10000, 'Recording import')
+      } finally {
+        void decoder.close().catch(() => {})
+      }
+    } catch (error: any) {
+      setRecordError(error?.message || String(error))
+    } finally {
+      setRecordBusy(false)
+    }
+  }
+
+  async function startRecording() {
+    setRecordError('')
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setRecordError('This browser does not expose microphone recording.')
+      return
+    }
+    setRecordBusy(true)
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      recordStreamRef.current = stream
+      const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(candidate => MediaRecorder.isTypeSupported(candidate))
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+      const chunks: Blob[] = []
+      const startTicks = Math.max(0, Math.round(props.playheadTicks))
+      const targetTrackId = props.recordingTrackId
+      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
+      recorder.onstop = () => {
+        stream.getTracks().forEach(track => track.stop())
+        recordStreamRef.current = null
+        recorderRef.current = null
+        void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), startTicks, targetTrackId)
+      }
+      recorderRef.current = recorder
+      recordStartedAtRef.current = performance.now()
+      setRecordElapsed(0)
+      recorder.start(250)
+      setRecording(true)
+      setRecordBusy(false)
+      if (!props.playing) props.onPlayToggle()
+    } catch (error: any) {
+      recordStreamRef.current?.getTracks().forEach(track => track.stop())
+      recordStreamRef.current = null
+      recorderRef.current = null
+      setRecording(false)
+      setRecordBusy(false)
+      setRecordError(error?.message || String(error))
+    }
+  }
+
+  function stopRecording() {
+    const recorder = recorderRef.current
+    if (!recorder || recorder.state === 'inactive') return
+    setRecording(false)
+    setRecordBusy(true)
+    recorder.stop()
+  }
+
+  function stopRecordingAndPlayback() {
+    if (!recording) return
+    stopRecording()
+    if (props.playing) props.onPlayToggle()
+  }
+
+  function toggleRecording() {
+    if (recordBusy) return
+    recording ? stopRecordingAndPlayback() : void startRecording()
+  }
+
+  useEffect(() => {
+    if (!recording) return
+    const timer = window.setInterval(() => setRecordElapsed((performance.now() - recordStartedAtRef.current) / 1000), 200)
+    return () => window.clearInterval(timer)
+  }, [recording])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (event.code === 'Space' && recording) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        stopRecordingAndPlayback()
+        return
+      }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'r') {
+        event.preventDefault()
+        toggleRecording()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  })
+
+  useEffect(() => () => {
+    recorderRef.current?.state !== 'inactive' && recorderRef.current?.stop()
+    recordStreamRef.current?.getTracks().forEach(track => track.stop())
+  }, [])
+
   useEffect(() => {
     if (!managerOpen) return
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -157,8 +326,10 @@ export default function TransportBar(props: Props) {
         <button className={props.loopEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} title="Loop playback" onClick={props.onLoopToggle}>Loop</button>
         <button className={props.followPlayback ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} title="Follow playhead during playback" onClick={props.onFollowToggle}>Follow</button>
         <button className={props.metronomeEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} title="Metronome clicks during playback" onClick={props.onMetronomeToggle}>Metro</button>
+        <button className={`icon-button record-toggle ${recording ? 'active' : ''}`} disabled={recordBusy} title={recordError || (recording ? `Stop recording and playback (${recordElapsed.toFixed(1)}s) — R/Space` : 'Record microphone audio at the playhead — R')} onClick={toggleRecording}>{recordBusy ? 'Saving…' : recording ? `● ${recordElapsed.toFixed(1)}s` : '● Rec'}</button>
         <button className={`play-button ${props.playing ? 'playing' : ''}`} title="Space" onClick={props.onPlayToggle}>{props.playing ? '❚❚' : '▶'}</button>
       </div>
+      {recordError && <button className="record-error" title={recordError} onClick={() => setRecordError('')}>Record failed</button>}
       <button className={`save-state ${props.saveState}`} title={props.saveError || (props.saveState === 'saved' ? 'Project saved locally' : props.saveState === 'saving' ? 'Saving project…' : 'Save failed; click to retry')} onClick={props.saveState === 'error' ? props.onRetrySave : undefined}>{props.saveState === 'saved' ? 'Saved' : props.saveState === 'saving' ? 'Saving…' : 'Save failed — retry'}</button>
       <div className="position-readout">
         <strong>{bars}.{beats}.{subdivisions}</strong>
