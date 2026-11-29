@@ -69,7 +69,7 @@ export default function ArrangementView(props: Props) {
   const [clipProcessing, setClipProcessing] = useState('')
   const [clipToolError, setClipToolError] = useState('')
   const [clipToolNotice, setClipToolNotice] = useState('')
-  const [warpDragPreview, setWarpDragPreview] = useState<{ clipId: string; markerId: string; targetSeconds: number } | null>(null)
+  const [warpDragPreview, setWarpDragPreview] = useState<{ clipId: string; markerId: string; targetSeconds: number; targets?: Record<string, number> } | null>(null)
   const [warpMarkerSelection, setWarpMarkerSelection] = useState<{ clipId: string; ids: string[]; anchorId?: string } | null>(null)
   const [clipEditorMenu, setClipEditorMenu] = useState<{ x: number; y: number; trackId: string; clipId: string; targetSeconds: number; markerId?: string } | null>(null)
   const [clipExtractTrack, setClipExtractTrack] = useState('vocals')
@@ -1383,7 +1383,12 @@ export default function ArrangementView(props: Props) {
     const waveform = (event.currentTarget as HTMLElement).closest('.audio-clip-waveform') as HTMLElement | null
     if (!waveform) return
     const rect = waveform.getBoundingClientRect()
+    const selectionIds = warpMarkerSelection?.clipId === clip.id && warpMarkerSelection.ids.includes(marker.id) ? warpMarkerSelection.ids : []
+    const groupMarkers = singleMarkerSlide ? [] : markers.filter((item, itemIndex) => itemIndex > 0 && selectionIds.includes(item.id))
+    const useGroupDrag = groupMarkers.length > 1
+    const initialTargets = new Map(groupMarkers.map(item => [item.id, item.target_seconds]))
     let latest = singleMarkerSlide ? (clip.warp_slide_seconds || 0) : marker.target_seconds
+    let latestTargets: Record<string, number> | undefined
     let dragging = false
     const initialClientX = event.clientX
     const update = (clientX: number, nativeEvent?: PointerEvent) => {
@@ -1399,7 +1404,33 @@ export default function ArrangementView(props: Props) {
       const rawTarget = Math.max(lower, Math.min(upper, initialTarget + deltaSeconds))
       const snappedTarget = snapWarpTargetToProjectGrid(clip, rawTarget, Boolean(nativeEvent?.ctrlKey || nativeEvent?.metaKey))
       latest = Math.max(lower, Math.min(upper, snappedTarget))
-      setWarpDragPreview({ clipId: clip.id, markerId: marker.id, targetSeconds: latest })
+      latestTargets = undefined
+      if (useGroupDrag) {
+        let minimumDelta = -Infinity
+        let maximumDelta = Infinity
+        for (const item of groupMarkers) {
+          const itemIndex = markers.findIndex(candidate => candidate.id === item.id)
+          if (itemIndex < 0) continue
+          const initialItemTarget = initialTargets.get(item.id) || item.target_seconds
+          let predecessor: WarpMarker | undefined
+          for (let cursor = itemIndex - 1; cursor >= 0; cursor--) {
+            if (!selectionIds.includes(markers[cursor].id)) { predecessor = markers[cursor]; break }
+          }
+          let successor: WarpMarker | undefined
+          for (let cursor = itemIndex + 1; cursor < markers.length; cursor++) {
+            if (!selectionIds.includes(markers[cursor].id)) { successor = markers[cursor]; break }
+          }
+          if (predecessor) minimumDelta = Math.max(minimumDelta, predecessor.target_seconds + 0.021 - initialItemTarget)
+          const successorIsImplicitEnd = successor?.id === endMarkerId && endIsImplicit
+          if (successor && !successorIsImplicitEnd && successor.id !== endMarkerId) maximumDelta = Math.min(maximumDelta, successor.target_seconds - 0.021 - initialItemTarget)
+          if (successor && !successorIsImplicitEnd && successor.id === endMarkerId) maximumDelta = Math.min(maximumDelta, successor.target_seconds - 0.021 - initialItemTarget)
+        }
+        const desiredDelta = latest - initialTarget
+        const groupDelta = Math.max(minimumDelta, Math.min(maximumDelta, desiredDelta))
+        latest = initialTarget + groupDelta
+        latestTargets = Object.fromEntries(groupMarkers.map(item => [item.id, (initialTargets.get(item.id) || item.target_seconds) + groupDelta]))
+      }
+      setWarpDragPreview({ clipId: clip.id, markerId: marker.id, targetSeconds: latest, targets: latestTargets })
     }
     const move = (native: PointerEvent) => update(native.clientX, native)
     const up = () => {
@@ -1414,8 +1445,11 @@ export default function ArrangementView(props: Props) {
         void applyWarp(targetItem, { slide: latest }, 'warp_slide')
         return
       }
-      let next = markers.map(item => item.id === marker.id ? { ...item, target_seconds: latest } : item)
-      if (endIsImplicit && marker.id !== endMarkerId) next = withNaturalWarpEnd(next, inputSeconds)
+      let next = markers.map(item => {
+        const groupTarget = latestTargets?.[item.id]
+        return item.id === marker.id ? { ...item, target_seconds: latest } : (groupTarget !== undefined ? { ...item, target_seconds: groupTarget } : item)
+      })
+      if (endIsImplicit && marker.id !== endMarkerId && latestTargets?.[endMarkerId] === undefined) next = withNaturalWarpEnd(next, inputSeconds)
       void applyWarp(targetItem, { markers: warpPayloadPreservingOutsideMarkers(clip, visibleSeconds, next) }, 'warp_render')
     }
     window.addEventListener('pointermove', move)
@@ -1744,7 +1778,10 @@ export default function ArrangementView(props: Props) {
         const warpPreviewIndex = warpPreview ? activeWarpMarkers.findIndex(item => item.id === warpPreview.markerId) : -1
         const singleSlidePreview = Boolean(warpPreview && warpPreviewIndex === 0 && isSingleWarpMarkerChain(activeWarpMarkers))
         const previewWarpMarkersBase = warpPreview && !singleSlidePreview
-          ? activeWarpMarkers.map(item => item.id === warpPreview.markerId ? { ...item, target_seconds: warpPreview.targetSeconds } : item)
+          ? activeWarpMarkers.map(item => {
+            const groupTarget = warpPreview.targets?.[item.id]
+            return item.id === warpPreview.markerId ? { ...item, target_seconds: warpPreview.targetSeconds } : (groupTarget !== undefined ? { ...item, target_seconds: groupTarget } : item)
+          })
           : activeWarpMarkers
         const previewEndIsImplicit = isImplicitWarpEnd(activeWarpMarkers, warpInputLength)
         const previewEndMarkerId = activeWarpMarkers.length ? activeWarpMarkers[activeWarpMarkers.length - 1].id : ''
