@@ -5,8 +5,8 @@ import pytest
 import soundfile as sf
 
 from openace.core.audio import read_audio, write_wav
-from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, reset_clip_warp_markers, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, visible_clip_audio
-from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, WarpMarker
+from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, visible_clip_audio
+from openace.core.models import AudioClip, Project, TempoPoint, TimedLyric, Track, TrackType, WarpMarker
 
 
 def write_input(path: Path, samples: np.ndarray, sr: int = 24000) -> None:
@@ -663,3 +663,87 @@ def test_tempo_analysis_persists_real_beat_and_accented_downbeat_times(tmp_path)
     assert np.mean(downbeat_peaks) > np.mean(beat_peaks) * 1.2
     spacings = np.diff(clip.downbeat_times)
     assert np.all(np.abs(spacings - 2.0) < 0.2)
+
+def test_tempo_change_retargets_warp_markers_musically_and_rerenders(tmp_path):
+    sr = 24000
+    t = np.arange(sr * 4) / sr
+    samples = (0.2 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=3840)
+    markers = [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=2.0, target_seconds=2.0),
+        WarpMarker(source_seconds=4.0, target_seconds=4.0),
+    ]
+    warped, first_output = update_clip_warp_markers(project, clip, markers, tmp_path / "uploads")
+    assert len(read_audio(first_output)[0]) == sr * 4
+    assert warped.warp_markers[-1].target_ticks == pytest.approx(3840, abs=2)
+    # Simulate a legacy pre-target-ticks project: the tempo transition infers the
+    # musical position through the pre-edit tempo before re-rendering.
+    for marker in warped.warp_markers:
+        marker.target_ticks = None
+    before = project.model_copy(deep=True)
+    project.bpm = 60.0
+    outputs = retarget_warp_markers_for_tempo_change(before, project, tmp_path / "uploads")
+    assert len(outputs) == 1
+    assert warped.warp_markers[-1].target_seconds == pytest.approx(8.0, abs=0.002)
+    assert warped.warp_markers[-1].target_ticks == pytest.approx(3840, abs=2)
+    assert warped.duration_ticks == pytest.approx(3840, abs=2)
+    assert len(read_audio(outputs[0])[0]) == sr * 8
+
+def test_tempo_map_change_retargets_warp_markers_piecewise(tmp_path):
+    sr = 24000
+    t = np.arange(sr * 3) / sr
+    samples = (0.2 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=1920)
+    clip.start_ticks = 0
+    project.tempo_map = [TempoPoint(ticks=960, bpm=60.0)]
+    warped, _ = update_clip_warp_markers(project, clip, [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=3.0, target_seconds=3.0),
+    ], tmp_path / "uploads")
+    assert warped.warp_markers[-1].target_ticks == pytest.approx(1920, abs=2)
+    before = project.model_copy(deep=True)
+    project.tempo_map = [TempoPoint(ticks=960, bpm=120.0)]
+    outputs = retarget_warp_markers_for_tempo_change(before, project, tmp_path / "uploads")
+    assert len(outputs) == 1
+    assert warped.warp_markers[-1].target_seconds == pytest.approx(2.0, abs=0.002)
+    assert warped.warp_markers[-1].target_ticks == pytest.approx(1920, abs=2)
+    assert len(read_audio(outputs[0])[0]) == sr * 2
+
+def test_tempo_change_retargets_single_marker_slide_musically(tmp_path):
+    sr = 24000
+    t = np.arange(sr * 4) / sr
+    samples = (0.2 + 0.1 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=3840)
+    warped, _ = update_clip_warp_markers(project, clip, [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=4.0, target_seconds=4.0),
+    ], tmp_path / "uploads")
+    warped, _ = slide_clip_warp(project, warped, 1.0, tmp_path / "uploads")
+    assert warped.warp_slide_ticks == pytest.approx(960, abs=2)
+    before = project.model_copy(deep=True)
+    project.bpm = 60.0
+    outputs = retarget_warp_markers_for_tempo_change(before, project, tmp_path / "uploads")
+    assert len(outputs) == 1
+    assert warped.warp_slide_seconds == pytest.approx(2.0, abs=0.002)
+    assert warped.warp_slide_ticks == pytest.approx(960, abs=2)
+    assert len(read_audio(outputs[0])[0]) == sr * 8
+
+def test_hidden_warp_markers_follow_tempo_when_reenabled(tmp_path):
+    sr = 24000
+    t = np.arange(sr * 4) / sr
+    samples = (0.2 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=3840)
+    warped, _ = update_clip_warp_markers(project, clip, [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=2.0, target_seconds=3.0),
+        WarpMarker(source_seconds=4.0, target_seconds=4.0),
+    ], tmp_path / "uploads")
+    set_clip_warp_enabled(project, warped, False, tmp_path / "uploads")
+    project.bpm = 60.0
+    _, output = set_clip_warp_enabled(project, warped, True, tmp_path / "uploads")
+    assert output is not None
+    assert warped.warp_markers[1].target_ticks == pytest.approx(2880, abs=2)
+    assert warped.warp_markers[1].target_seconds == pytest.approx(6.0, abs=0.002)
+    assert warped.warp_markers[-1].target_seconds == pytest.approx(8.0, abs=0.002)
+    assert len(read_audio(output)[0]) == sr * 8

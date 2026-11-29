@@ -142,6 +142,9 @@ class WarpMarker(BaseModel):
     # they are preserved for editing continuity but ignored by playback rendering.
     source_seconds: float
     target_seconds: float
+    # Musical output-graph position relative to the uncropped warped graph origin.
+    # Seconds are a runtime/rendering representation; ticks are the durable musical reference.
+    target_ticks: Optional[float] = None
 
 
 class AudioClip(BaseModel):
@@ -164,6 +167,9 @@ class AudioClip(BaseModel):
     # Positive values slide the unwarped source later inside fixed clip bounds by
     # extracting an earlier zero-padded source window before marker warping.
     warp_slide_seconds: float = 0.0
+    # Musical output-graph position of that slide. Seconds are runtime geometry;
+    # ticks let the slide follow project tempo like other warp targets.
+    warp_slide_ticks: Optional[float] = None
     warp_markers: List[WarpMarker] = Field(default_factory=list)
     # Snapshot of the unwarped clip reference used to re-render proxy audio truthfully.
     warp_source: Optional[dict] = None

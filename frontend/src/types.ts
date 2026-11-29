@@ -53,6 +53,7 @@ export interface WarpMarker {
   id: string
   source_seconds: number
   target_seconds: number
+  target_ticks?: number | null
 }
 
 export interface AudioClip {
@@ -73,6 +74,7 @@ export interface AudioClip {
   warp_active?: boolean
   warp_mode?: string
   warp_slide_seconds?: number
+  warp_slide_ticks?: number | null
   warp_markers?: WarpMarker[]
   warp_source?: Record<string, unknown> | null
   created_by_job_id?: string | null

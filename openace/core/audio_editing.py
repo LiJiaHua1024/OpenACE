@@ -98,6 +98,8 @@ def _warp_visible_seconds(project: Project, clip: AudioClip) -> float:
 def _warp_input_seconds(project: Project, clip: AudioClip) -> float:
     """Return the unwarped source span consumed by the warp mapping."""
     snapshot = clip.warp_source or {} if clip.warp_active else {}
+    if snapshot.get("visible_seconds") is not None:
+        return float(snapshot["visible_seconds"])
     duration_ticks = int(snapshot.get("duration_ticks") or _clip_duration(project, clip))
     return project.tick_duration_seconds(clip.start_ticks, duration_ticks)
 
@@ -138,10 +140,14 @@ def _validate_warp_markers(markers: list[WarpMarker], input_seconds: float) -> l
 
 
 def _warp_snapshot(project: Project, clip: AudioClip) -> dict:
+    offset_ticks = int(clip.offset_ticks or 0)
+    duration_ticks = _clip_duration(project, clip)
     return {
         "path": clip.path,
-        "offset_ticks": int(clip.offset_ticks or 0),
-        "duration_ticks": _clip_duration(project, clip),
+        "offset_ticks": offset_ticks,
+        "duration_ticks": duration_ticks,
+        "source_offset_seconds": round(project.seconds_between_ticks(clip.start_ticks - offset_ticks, clip.start_ticks), 6),
+        "visible_seconds": round(project.tick_duration_seconds(clip.start_ticks, duration_ticks), 6),
         "fade_in_ticks": int(clip.fade_in_ticks or 0),
         "fade_out_ticks": int(clip.fade_out_ticks or 0),
         "analyzed_bpm": clip.analyzed_bpm,
@@ -153,21 +159,27 @@ def _warp_snapshot(project: Project, clip: AudioClip) -> dict:
 
 def _unwarped_input(project: Project, clip: AudioClip) -> tuple[np.ndarray, int, float, float, dict]:
     snapshot = dict(clip.warp_source or _warp_snapshot(project, clip))
-    source_clip = clip.model_copy(deep=True)
-    source_clip.path = str(snapshot["path"])
-    source_clip.offset_ticks = int(snapshot.get("offset_ticks") or 0)
-    source_clip.duration_ticks = int(snapshot.get("duration_ticks") or _clip_duration(project, clip))
-    segment, sample_rate, source_offset, visible_seconds = visible_clip_audio(project, source_clip)
+    path = _resolve(str(snapshot["path"]))
+    if not path.exists():
+        raise ValueError(f"audio clip file does not exist: {snapshot['path']}")
+    data, sample_rate = read_audio(path)
+    if data.ndim == 1:
+        data = data[:, None]
+    offset_ticks = int(snapshot.get("offset_ticks") or 0)
+    duration_ticks = int(snapshot.get("duration_ticks") or _clip_duration(project, clip))
+    source_offset = float(snapshot.get("source_offset_seconds") if snapshot.get("source_offset_seconds") is not None else project.seconds_between_ticks(clip.start_ticks - offset_ticks, clip.start_ticks))
+    visible_seconds = float(snapshot.get("visible_seconds") if snapshot.get("visible_seconds") is not None else project.tick_duration_seconds(clip.start_ticks, duration_ticks))
+    snapshot["source_offset_seconds"] = round(source_offset, 6)
+    snapshot["visible_seconds"] = round(visible_seconds, 6)
+    target_len = max(1, int(round(visible_seconds * sample_rate)))
+    positions = source_offset * sample_rate + np.arange(target_len, dtype=np.float64)
+    segment = np.zeros((target_len, data.shape[1]), dtype=np.float32)
+    sample_index = np.arange(len(data), dtype=np.float64)
+    for channel in range(data.shape[1]):
+        segment[:, channel] = np.interp(positions, sample_index, data[:, channel], left=0.0, right=0.0)
     slide = float(clip.warp_slide_seconds or 0.0) if clip.warp_active else 0.0
     if abs(slide) > 1e-9:
-        # Sliding is a translation of the unwarped source window, not time stretching.
-        # Read across the complete original media and zero-pad outside its physical bounds.
-        data, file_sr = read_audio(Path(str(snapshot["path"])))
-        if file_sr != sample_rate:
-            raise ValueError("warp source sample rate changed since the snapshot was created")
-        target_len = max(1, int(round(visible_seconds * sample_rate)))
         positions = (source_offset - slide) * sample_rate + np.arange(target_len, dtype=np.float64)
-        sample_index = np.arange(len(data), dtype=np.float64)
         shifted = np.zeros((target_len, data.shape[1]), dtype=np.float32)
         for channel in range(data.shape[1]):
             shifted[:, channel] = np.interp(positions, sample_index, data[:, channel], left=0.0, right=0.0)
@@ -226,6 +238,27 @@ def _warp_output_crop_offset_ticks(clip: AudioClip) -> int:
     if clip.warp_active and snapshot and str(clip.path) == str(snapshot.get("path")):
         return offset - int(snapshot.get("offset_ticks") or 0)
     return offset
+
+
+def warp_graph_origin_ticks(clip: AudioClip) -> int:
+    if not clip.warp_active or clip.warp_source is None:
+        return int(clip.start_ticks)
+    return int(clip.start_ticks) - _warp_output_crop_offset_ticks(clip)
+
+
+def warp_target_ticks(project: Project, clip: AudioClip, target_seconds: float) -> float:
+    origin = warp_graph_origin_ticks(clip)
+    absolute_seconds = project.ticks_to_seconds(origin) + float(target_seconds)
+    return project.seconds_to_ticks_float(absolute_seconds) - origin
+
+
+def warp_target_seconds(project: Project, clip: AudioClip, target_ticks: float) -> float:
+    origin = warp_graph_origin_ticks(clip)
+    return project.ticks_to_seconds(origin + float(target_ticks)) - project.ticks_to_seconds(origin)
+
+
+def stamp_warp_marker_ticks(project: Project, clip: AudioClip, markers: list[WarpMarker]) -> list[WarpMarker]:
+    return [item.model_copy(update={"target_ticks": round(warp_target_ticks(project, clip, item.target_seconds), 6)}) for item in markers]
 
 
 def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[WarpMarker], uploads_dir: Path, previous_markers: Optional[list[WarpMarker]] = None) -> tuple[AudioClip, Path]:
@@ -304,6 +337,7 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
     else:
         clip.offset_ticks = 0
         clip.duration_ticks = project.seconds_to_ticks_from(clip.start_ticks, output_seconds)
+    ordered = stamp_warp_marker_ticks(project, clip, ordered)
     clip.warp_markers = ordered
     clip.warp_active = True
 
@@ -361,6 +395,7 @@ def slide_clip_warp(project: Project, clip: AudioClip, slide_seconds: float, upl
         raise ValueError("single-marker slide is only available before additional warp constraints are added")
     slide = max(-input_seconds * 0.95, min(input_seconds * 0.95, float(slide_seconds)))
     clip.warp_slide_seconds = round(slide, 6)
+    clip.warp_slide_ticks = round(warp_target_ticks(project, clip, slide), 6) if abs(slide) > 1e-9 else None
     history = list(clip.processing_history or [])
     history.append({"operation": "warp_slide", "slide_seconds": clip.warp_slide_seconds})
     clip.processing_history = history
@@ -377,7 +412,7 @@ def set_clip_start_at_warp_position(project: Project, clip: AudioClip, target_se
     if not clip.warp_active:
         raise ValueError("enable warp before using Set as clip start")
     segment, sample_rate, source_offset, input_seconds, snapshot = _unwarped_input(project, clip)
-    del segment, sample_rate, source_offset
+    del segment, sample_rate
     ordered = _validate_warp_markers(clip.warp_markers, input_seconds)
     active = _active_warp_chain(ordered, input_seconds)
     output_seconds = active[-1].target_seconds
@@ -417,8 +452,11 @@ def set_clip_start_at_warp_position(project: Project, clip: AudioClip, target_se
     new_duration_ticks = int(round(project.seconds_to_ticks_from(clip.start_ticks, new_input)))
     source_snapshot["offset_ticks"] = max(0, new_offset_ticks)
     source_snapshot["duration_ticks"] = max(1, new_duration_ticks)
+    source_snapshot["source_offset_seconds"] = round(source_offset + cut_source - slide, 6)
+    source_snapshot["visible_seconds"] = round(new_input, 6)
     clip.warp_source = source_snapshot
     clip.warp_slide_seconds = 0.0
+    clip.warp_slide_ticks = None
     history = list(clip.processing_history or [])
     history.append({
         "operation": "set_clip_start",
@@ -467,6 +505,7 @@ def project_sync_warp_markers(project: Project, clip: AudioClip) -> list[WarpMar
 def sync_clip_warp_to_project(project: Project, clip: AudioClip, uploads_dir: Path) -> tuple[AudioClip, Path]:
     """Overwrite markers with project-bar-aligned downbeats and render the truthful warp proxy."""
     clip.warp_slide_seconds = 0.0
+    clip.warp_slide_ticks = None
     markers = project_sync_warp_markers(project, clip)
     return update_clip_warp_markers(project, clip, markers, uploads_dir)
 
@@ -475,6 +514,16 @@ def set_clip_warp_enabled(project: Project, clip: AudioClip, enabled: bool, uplo
     if enabled:
         if not clip.warp_markers:
             clip.warp_markers = default_warp_markers(visible_seconds)
+        else:
+            # Hidden preserved markers remain musical references while warp is off.
+            # Reinterpret their durable ticks in the current tempo before rendering.
+            clip.warp_markers = [
+                item.model_copy(update={"target_seconds": round(warp_target_seconds(project, clip, item.target_ticks), 6)})
+                if item.target_ticks is not None else item
+                for item in clip.warp_markers
+            ]
+        if clip.warp_slide_ticks is not None and abs(float(clip.warp_slide_ticks)) > 1e-9:
+            clip.warp_slide_seconds = round(warp_target_seconds(project, clip, float(clip.warp_slide_ticks)), 6)
         if clip.warp_source is None:
             # Even an identity warp needs the pre-warp reference pinned immediately:
             # trim flags operate on the independent output crop while warp is on and
@@ -530,6 +579,7 @@ def reset_clip_warp_markers(project: Project, clip: AudioClip, uploads_dir: Path
     markers = default_warp_markers(_warp_input_seconds(project, clip))
     clip.warp_markers = markers
     clip.warp_slide_seconds = 0.0
+    clip.warp_slide_ticks = None
     if clip.warp_active:
         return update_clip_warp_markers(project, clip, markers, uploads_dir, previous_markers=previous_markers)
     # While warp is off the visible original clip may have been trimmed/moved.
@@ -890,3 +940,56 @@ def vocal_midi_track_from_clip(project: Project, clip: AudioClip) -> tuple[Track
     conversions.append(provenance)
     project.metadata["vocal_midi_conversions"] = conversions
     return track, provenance
+
+def project_tempo_signature(project: Project) -> tuple:
+    return (
+        round(float(project.bpm), 8),
+        tuple((int(point.ticks), round(float(point.bpm), 8), str(point.curve or "step")) for point in project.normalized_tempo_map()),
+    )
+
+
+def retarget_warp_markers_for_tempo_change(old_project: Project, new_project: Project, uploads_dir: Path) -> list[Path]:
+    """Re-render active warp proxies so marker targets preserve their musical tick positions.
+
+    Legacy markers without durable target ticks are interpreted through the pre-edit
+    tempo map at the moment of transition. Older projects whose tempo was already
+    changed before this metadata existed cannot be recovered retroactively.
+    """
+    outputs: list[Path] = []
+    if project_tempo_signature(old_project) == project_tempo_signature(new_project):
+        return outputs
+    for new_track in new_project.tracks:
+        old_track = next((item for item in old_project.tracks if item.id == new_track.id), None)
+        if old_track is None:
+            continue
+        for clip in new_track.clips:
+            if not clip.warp_active or not clip.warp_markers:
+                continue
+            old_clip = next((item for item in old_track.clips if item.id == clip.id), None)
+            if old_clip is None or not old_clip.warp_markers:
+                continue
+            old_markers = {item.id: item for item in old_clip.warp_markers}
+            reference_slide = float(old_clip.warp_slide_seconds or 0.0)
+            slide_ticks = old_clip.warp_slide_ticks
+            if slide_ticks is None and abs(reference_slide) > 1e-9:
+                slide_ticks = warp_target_ticks(old_project, old_clip, reference_slide)
+            if slide_ticks is None or abs(float(slide_ticks)) <= 1e-9:
+                clip.warp_slide_seconds = 0.0
+                clip.warp_slide_ticks = None
+            else:
+                clip.warp_slide_seconds = round(warp_target_seconds(new_project, clip, float(slide_ticks)), 6)
+                clip.warp_slide_ticks = round(float(slide_ticks), 6)
+            rebased: list[WarpMarker] = []
+            for marker in clip.warp_markers:
+                reference = old_markers.get(marker.id, marker)
+                ticks = reference.target_ticks
+                if ticks is None:
+                    ticks = warp_target_ticks(old_project, old_clip, reference.target_seconds)
+                target_seconds = warp_target_seconds(new_project, clip, ticks)
+                rebased.append(marker.model_copy(update={
+                    "target_seconds": round(target_seconds, 6),
+                    "target_ticks": round(float(ticks), 6),
+                }))
+            _, output = update_clip_warp_markers(new_project, clip, rebased, uploads_dir, previous_markers=old_clip.warp_markers)
+            outputs.append(output)
+    return outputs

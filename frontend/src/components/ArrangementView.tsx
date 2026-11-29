@@ -1155,6 +1155,8 @@ export default function ArrangementView(props: Props) {
   }
 
   function warpInputSeconds(clip: AudioClip, outputSeconds: number): number {
+    const frozenVisibleSeconds = clip.warp_source?.visible_seconds as number | undefined
+    if (clip.warp_active && frozenVisibleSeconds) return frozenVisibleSeconds
     const sourceDurationTicks = clip.warp_source?.duration_ticks as number | undefined
     return clip.warp_active && sourceDurationTicks ? tickDurationSeconds(props.project, clip.start_ticks, sourceDurationTicks) : outputSeconds
   }
@@ -1191,7 +1193,12 @@ export default function ArrangementView(props: Props) {
   }
 
   function displayWarpTarget(clip: AudioClip, marker: WarpMarker, index: number, markerCount: number): number {
-    return index === 0 && markerCount === 2 ? (clip.warp_slide_seconds || 0) : marker.target_seconds
+    if (index === 0 && markerCount === 2) return clip.warp_slide_seconds || 0
+    if (typeof marker.target_ticks === 'number') {
+      const graphOriginTicks = clip.start_ticks - outputCropOffsetTicks(clip)
+      return ticksToSeconds(props.project, graphOriginTicks + marker.target_ticks) - ticksToSeconds(props.project, graphOriginTicks)
+    }
+    return marker.target_seconds
   }
 
   function snapWarpTargetToProjectGrid(clip: AudioClip, targetSeconds: number, snappingDisabled: boolean): number {
