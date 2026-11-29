@@ -2109,3 +2109,9 @@ Validation: production frontend build passed; focused backend regression verifie
 - Independent visible-Chrome QA verified preference layout/persistence/clamping, Off regression `0.358s`, exact 1-bar 120BPM 4/4 click timing (`1760Hz` downbeat, `1175Hz` others, `0.5s` spacing), capture only after clicks, exact marker clip start `960` ticks, cancellation while stopped/playing without clips or stream leaks, exact 120ms compensation (`5292` frames removed at 44.1kHz and first output sample matching source frame `5292`), bounded excessive-compensation failure, routing/monitoring coexistence, and zero console/network failures.
 - Evidence: `artifacts/e2e_screenshots/recording_precount_latency_qa/`; recording `/home/ubuntu/screencasts/recording-precount-latency-qa/recording-precount-latency-qa-edited.mp4`.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+## Iteration 237 — MIDI recording pre-count
+
+- Production frontend build passed after extending the same persisted pre-count preference to vocal MIDI recording without creating a capture session during clicks.
+- Independent visible-Chrome QA verified exact click frequencies/spacing, visible count progression, ignored count-in keypresses, post-count capture/playback ordering, exact integer non-overlapping notes after the 960-tick marker, stopped/playing cancellation without notes, immediate-stop and Off regression, audio-recording regression, layouts, and zero console/network failures.
+- Evidence: `artifacts/e2e_screenshots/midi_precount_qa/`; recording `/home/ubuntu/screencasts/midi-precount-qa/midi-precount-qa-edited.mp4`.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

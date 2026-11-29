@@ -306,13 +306,46 @@ export default function TransportBar(props: Props) {
     if (props.playing) props.onPlayToggle()
   }
 
+  async function startMidiRecording() {
+    const beginCapture = () => {
+      setPreCounting(false)
+      setCountInBeat('')
+      propsRef.current.onMidiRecordToggle?.()
+      if (!propsRef.current.playing) propsRef.current.onPlayToggle()
+    }
+    if (preCountBars <= 0) {
+      beginCapture()
+      return
+    }
+    setPreCounting(true)
+    const countIn = startCountIn(props.project, Math.max(0, Math.round(props.playheadTicks)), preCountBars, (beat, total) => setCountInBeat(`${beat}/${total}`))
+    let discarded = false
+    countInCancelRef.current = () => {
+      discarded = true
+      countIn.cancel()
+      setPreCounting(false)
+      setCountInBeat('')
+    }
+    const completed = await countIn.promise
+    countInCancelRef.current = null
+    if (!completed || discarded) return
+    beginCapture()
+  }
+
   function toggleRecording() {
     if (recordBusy) return
     if (props.recordingTrackType === 'vocal') {
+      if (preCounting) {
+        stopRecordingAndPlayback()
+        return
+      }
       const wasRecording = Boolean(props.midiRecording)
-      props.onMidiRecordToggle?.()
-      if (wasRecording && props.playing) props.onPlayToggle()
-      else if (!wasRecording && !props.playing) props.onPlayToggle()
+      if (wasRecording) {
+        props.onMidiRecordToggle?.()
+        if (props.playing) props.onPlayToggle()
+      } else {
+        void startMidiRecording()
+      }
       return
     }
     recording || preCounting ? stopRecordingAndPlayback() : void startRecording()
