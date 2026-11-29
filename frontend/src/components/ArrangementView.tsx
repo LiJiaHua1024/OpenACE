@@ -1685,7 +1685,15 @@ export default function ArrangementView(props: Props) {
         const sourceOffsetSeconds = Math.max(0, secondsBetweenTicks(props.project, clip.start_ticks - (clip.offset_ticks || 0), clip.start_ticks))
         const sourceEndSeconds = sourceOffsetSeconds + visibleSeconds
         const waveform = waveforms[clip.path]
-        const editorTotalSeconds = Math.max(0.001, waveform?.durationSeconds || sourceEndSeconds)
+        const activeWarpMarkers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
+        const warpPreview = clip.warp_active && warpDragPreview?.clipId === clip.id ? warpDragPreview : null
+        const warpPreviewIndex = warpPreview ? activeWarpMarkers.findIndex(item => item.id === warpPreview.markerId) : -1
+        const singleSlidePreview = Boolean(warpPreview && warpPreviewIndex === 0 && isSingleWarpMarkerChain(activeWarpMarkers))
+        const previewWarpMarkers = warpPreview && !singleSlidePreview
+          ? activeWarpMarkers.map(item => item.id === warpPreview.markerId ? { ...item, target_seconds: warpPreview.targetSeconds } : item)
+          : activeWarpMarkers
+        const previewGraphEnd = warpPreview && !singleSlidePreview ? Math.max(0, ...previewWarpMarkers.map(item => item.target_seconds)) : 0
+        const editorTotalSeconds = Math.max(0.001, waveform?.durationSeconds || sourceEndSeconds, previewGraphEnd)
         const editorBounds = clipEditorBounds(clip, editorTotalSeconds)
         const viewPeaks: number[] = []
         if (waveform) {
@@ -1703,13 +1711,6 @@ export default function ArrangementView(props: Props) {
         const xForEditorTime = (time: number) => ((time - editorBounds.start) / Math.max(0.001, editorBounds.span)) * 100
         const trimStartX = xForEditorTime(sourceOffsetSeconds)
         const trimEndX = xForEditorTime(sourceEndSeconds)
-        const activeWarpMarkers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
-        const warpPreview = clip.warp_active && warpDragPreview?.clipId === clip.id ? warpDragPreview : null
-        const warpPreviewIndex = warpPreview ? activeWarpMarkers.findIndex(item => item.id === warpPreview.markerId) : -1
-        const singleSlidePreview = Boolean(warpPreview && warpPreviewIndex === 0 && isSingleWarpMarkerChain(activeWarpMarkers))
-        const previewWarpMarkers = warpPreview && !singleSlidePreview
-          ? activeWarpMarkers.map(item => item.id === warpPreview.markerId ? { ...item, target_seconds: warpPreview.targetSeconds } : item)
-          : activeWarpMarkers
         const slidePreviewDelta = singleSlidePreview ? warpPreview!.targetSeconds - (clip.warp_slide_seconds || 0) : 0
         const remapPreviewTime = (outputTime: number) => {
           if (!warpPreview) return outputTime

@@ -2008,3 +2008,9 @@ Validation: production build passed. Independent browser QA verified cropped zoo
 Implemented derived Media bin collections with live truthful counts: all media, valid audio, invalid files, in use, unused, long-form ≥60s, short clips <60s, tagged, and untagged. In-use state derives from current project clip paths; collections are views over the same files and never copy media or invent AI metadata. Search and folder filters compose with the active collection.
 
 Validation: production frontend build passed. Independent browser QA verified exact API/project-derived counts (`326/324/2/0/326/3/321/1/325`), filtering, tag/folder live count updates, placement-driven in-use updates without reload, reload persistence, composed filters, wrapped layout, and zero console/network failures. Evidence: `artifacts/e2e_screenshots/media_smart_collections_qa/`, recording `/home/ubuntu/screencasts/media-smart-collections-qa/`.
+
+## Iteration 221 — end-marker warp viewport follow
+
+Extended the live warp editor viewport while a non-slide end-marker drag lengthens the output graph. The previewed marker-chain end now participates in editor total duration, so the handle remains visible at the right edge and the graph expands/compresses truthfully instead of vanishing beyond the pre-extension waveform duration; release still performs the real Rubber Band render.
+
+Validation: production build passed. Independent browser QA verified ruler expansion `4.29→4.58→4.87s` during a held drag, end handle visible throughout, live peaks/beats visible, backend target `4.865379710s` vs proxy `4.865375s`, undo/redo/reload, interior-drag regression, negative single-slide regression, and zero console/network failures. Evidence: `artifacts/e2e_screenshots/warp_end_viewport_qa/`, recording `/home/ubuntu/screencasts/warp-end-viewport-qa/`. Negative offscreen slide positions remain clamped at the editor start because negative output time is outside the current graph viewport.
