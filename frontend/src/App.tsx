@@ -639,6 +639,7 @@ function undoSemanticSignature(project: Project): string {
 export default function App() {
   const [project, setProject] = useState<Project | null>(null)
   const [selectedTrackId, setSelectedTrackId] = useState<string>()
+  const [firstSelectedTrackId, setFirstSelectedTrackId] = useState<string>()
   const [playheadTicks, setPlayheadTicks] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4), gridMode: (window.localStorage.getItem('openace_grid_mode') || 'fixed') as TimelineState['gridMode'] })
@@ -1224,6 +1225,7 @@ export default function App() {
   }, [stopInputMonitor])
 
   const selectedTrack = project?.tracks.find(t => t.id === selectedTrackId) || project?.tracks[0]
+  const recordingArmTrack = project?.tracks.find(t => t.id === firstSelectedTrackId) || selectedTrack
 
   function midiNoteOn(pitch: number, velocity: number) {
     const session = midiSessionRef.current
@@ -1337,7 +1339,7 @@ export default function App() {
     }
     const targetTrack = trackIdOverride
       ? projectRef.current?.tracks.find(track => track.id === trackIdOverride)
-      : selectedTrack
+      : recordingArmTrack
     if (!targetTrack || targetTrack.type !== 'vocal') {
       setError('Select a vocal track to record MIDI')
       return
@@ -2408,12 +2410,12 @@ export default function App() {
         onImportUstx={file => void handleImportedProject(importUstx(file))}
         onImportAudio={handleImportAudio}
         importingAudio={importingAudio}
-        armedTrackId={selectedTrack?.id}
-        recordingTrackEmpty={Boolean(selectedTrack && !selectedTrack.notes.length && !selectedTrack.clips.length)}
+        armedTrackId={recordingArmTrack?.id}
+        recordingTrackEmpty={Boolean(recordingArmTrack && !recordingArmTrack.notes.length && !recordingArmTrack.clips.length)}
         onRecordingMode={prepareRecordingMode}
-        recordingTrackId={selectedTrack?.type !== 'vocal' ? selectedTrack?.id : undefined}
-        recordingTrackType={selectedTrack?.type}
-        recordingInputDeviceId={selectedTrack?.type !== 'vocal' ? audioInputForTrack(selectedTrack?.id) : ''}
+        recordingTrackId={recordingArmTrack?.type !== 'vocal' ? recordingArmTrack?.id : undefined}
+        recordingTrackType={recordingArmTrack?.type}
+        recordingInputDeviceId={recordingArmTrack?.type !== 'vocal' ? audioInputForTrack(recordingArmTrack?.id) : ''}
         onAudioInputRefresh={() => void refreshAudioInputDevices()}
         midiRecording={midiRecording}
         onMidiRecordToggle={toggleMidiRecording}
@@ -2432,6 +2434,7 @@ export default function App() {
           project={project}
           selectedTrackId={selectedTrack?.id}
           onSelect={setSelectedTrackId}
+          onSelectionChange={setFirstSelectedTrackId}
           onAddTrack={(type, afterTrackId) => {
             const id = `track_${crypto.randomUUID().slice(0, 12)}`
             updateProject(next => {

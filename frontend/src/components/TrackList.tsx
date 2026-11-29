@@ -8,6 +8,7 @@ interface Props {
   project: Project
   selectedTrackId?: string
   onSelect(trackId: string): void
+  onSelectionChange?(firstTrackId?: string): void
   onAddTrack(type: 'vocal' | 'accompaniment' | 'audio', afterTrackId?: string): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
   updateProject(mutator: (project: Project) => void, transient?: boolean): void
@@ -55,6 +56,7 @@ export default function TrackList(props: Props) {
   const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>([])
   const nameInputs = useRef<Record<string, HTMLInputElement | null>>({})
   const trackClipboardRef = useRef<Track[]>([])
+  const selectionAnchorRef = useRef<string | undefined>(undefined)
 
   const orderedSelection = (ids: string[] = selectedTrackIds) => props.project.tracks.filter(track => ids.includes(track.id)).map(track => track.id)
 
@@ -62,10 +64,20 @@ export default function TrackList(props: Props) {
     const validIds = new Set(props.project.tracks.map(track => track.id))
     setSelectedTrackIds(previous => {
       let next = previous.filter(id => validIds.has(id))
-      if (props.selectedTrackId && validIds.has(props.selectedTrackId) && !next.includes(props.selectedTrackId)) next = [props.selectedTrackId]
-      if (!next.length && props.selectedTrackId && validIds.has(props.selectedTrackId)) next = [props.selectedTrackId]
+      if (props.selectedTrackId && validIds.has(props.selectedTrackId) && !next.includes(props.selectedTrackId)) {
+        next = [props.selectedTrackId]
+        selectionAnchorRef.current = props.selectedTrackId
+      }
+      if (!next.length && props.selectedTrackId && validIds.has(props.selectedTrackId)) {
+        next = [props.selectedTrackId]
+        selectionAnchorRef.current = props.selectedTrackId
+      }
       return next.join('|') === previous.join('|') ? previous : next
     })
+  })
+
+  useEffect(() => {
+    props.onSelectionChange?.(selectionAnchorRef.current || props.selectedTrackId)
   })
 
   useEffect(() => {
@@ -108,14 +120,16 @@ export default function TrackList(props: Props) {
 
   function selectTrack(event: React.MouseEvent, trackId: string) {
     if (event.shiftKey) event.preventDefault()
-    if (event.shiftKey && props.selectedTrackId && props.selectedTrackId !== trackId) {
-      const anchorIndex = props.project.tracks.findIndex(track => track.id === props.selectedTrackId)
+    const anchorId = selectionAnchorRef.current || props.selectedTrackId
+    if (event.shiftKey && anchorId && anchorId !== trackId) {
+      const anchorIndex = props.project.tracks.findIndex(track => track.id === anchorId)
       const targetIndex = props.project.tracks.findIndex(track => track.id === trackId)
       if (anchorIndex >= 0 && targetIndex >= 0) {
         const [from, to] = anchorIndex < targetIndex ? [anchorIndex, targetIndex] : [targetIndex, anchorIndex]
         setSelectedTrackIds(props.project.tracks.slice(from, to + 1).map(track => track.id))
       }
     } else {
+      selectionAnchorRef.current = trackId
       setSelectedTrackIds([trackId])
     }
     props.onSelect(trackId)
@@ -158,6 +172,7 @@ export default function TrackList(props: Props) {
       project.tracks.splice(index + 1, 0, ...pasted)
     }, false)
     if (pastedIds.length) {
+      selectionAnchorRef.current = pastedIds[0]
       setSelectedTrackIds(pastedIds)
       props.onSelect(pastedIds[pastedIds.length - 1])
     }
@@ -176,6 +191,7 @@ export default function TrackList(props: Props) {
       project.tracks.splice(lastIndex + 1, 0, ...copies)
     }, false)
     if (duplicatedIds.length) {
+      selectionAnchorRef.current = duplicatedIds[0]
       setSelectedTrackIds(duplicatedIds)
       props.onSelect(duplicatedIds[duplicatedIds.length - 1])
     }
@@ -201,6 +217,7 @@ export default function TrackList(props: Props) {
       project.tracks = project.tracks.filter(track => !ordered.includes(track.id))
     }, false)
     if (props.selectedTrackId && ordered.includes(props.selectedTrackId) && fallback) props.onSelect(fallback.id)
+    selectionAnchorRef.current = fallback?.id
     setSelectedTrackIds(fallback ? [fallback.id] : [])
     if (closeMenu) setMenu(null)
   }
@@ -240,7 +257,7 @@ export default function TrackList(props: Props) {
             <div className="track-color" style={{ background: track.color }} />
             <div className="track-main">
               <div className="track-title-row">
-                {track.id === props.selectedTrackId && <span className="record-arm-dot" title="Selected track is armed for recording" />}
+                {track.id === (selectionAnchorRef.current || props.selectedTrackId) && <span className="record-arm-dot" title="First selected track is armed for recording" />}
                 <input ref={element => { nameInputs.current[track.id] = element }} className="track-name" value={track.name} onClick={e => e.stopPropagation()} onChange={e => props.onPatchTrack(track.id, { name: e.target.value })} />
                 <button className="track-menu-button" title="Track operations" onClick={event => openMenu(event, track.id)}>⋯</button>
               </div>

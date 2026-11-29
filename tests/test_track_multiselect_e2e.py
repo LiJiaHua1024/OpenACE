@@ -42,8 +42,10 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
         project = httpx.post(f"{base}/api/projects", json={"title": "Track Multiselect QA"}).json()
         lead = project["tracks"][0]
         httpx.post(f"{base}/api/projects/{project['id']}/tracks/{lead['id']}/notes", json={"start_ticks": 0, "duration_ticks": 240, "pitch": 60, "lyric": "", "velocity": 90})
+        created = {}
         for name in ["Bravo", "Charlie", "Delta"]:
-            httpx.post(f"{base}/api/projects/{project['id']}/tracks", json={"name": name, "type": "audio", "language": "zh"})
+            created[name] = httpx.post(f"{base}/api/projects/{project['id']}/tracks", json={"name": name, "type": "vocal", "language": "zh"}).json()
+        httpx.post(f"{base}/api/projects/{project['id']}/tracks/{created['Bravo']['id']}/notes", json={"start_ticks": 0, "duration_ticks": 240, "pitch": 64, "lyric": "", "velocity": 88})
 
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
@@ -59,8 +61,22 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             page.wait_for_timeout(250)
             assert page.locator(".track-card.multi-selected").count() == 3
             assert page.locator(".track-card.selected").count() == 1
+            armed_cards = page.locator(".track-card", has=page.locator(".record-arm-dot"))
+            assert armed_cards.count() == 1
+            assert armed_cards.first.get_attribute("data-track-id") == created["Bravo"]["id"]
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_shift_range_selection.png"))
+
+            # ACE arms only the first selected track for recording even though the shift-clicked
+            # track is the primary editing selection. Bravo is non-empty and vocal, so R starts
+            # MIDI capture directly rather than opening the empty-track choice or targeting Delta.
+            page.keyboard.press("r")
+            page.wait_for_timeout(500)
+            assert page.locator(".record-choice-popover").count() == 0
+            assert "MIDI" in page.locator(".record-toggle").inner_text()
+            page.keyboard.press("r")
+            page.wait_for_timeout(500)
+            assert "Rec" in page.locator(".record-toggle").inner_text()
 
             page.locator(".track-card").nth(3).click(button="right")
             assert page.locator(".track-selection-count").inner_text() == "3 tracks selected"
