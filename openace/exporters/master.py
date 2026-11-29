@@ -14,6 +14,7 @@ import numpy as np
 from openace.core.audio import export_video_with_lyrics, mix_tracks, read_audio, resample_linear, write_wav
 from openace.core.crossfade import apply_automatic_crossfades
 from openace.core.expression import _seconds_to_ticks_array
+from openace.core.effects import apply_effect_chain
 from openace.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
 
 
@@ -264,8 +265,9 @@ def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_
             padding = np.zeros((timeline_offset, data.shape[1]), dtype=data.dtype)
             data = np.concatenate([padding, data], axis=0)
         clip_gain = 10.0 ** ((getattr(clip, "gain_db", 0.0) if clip is not None else 0.0) / 20.0)
-        processed = _apply_track_mix(project, track, data, sample_rate) if apply_track_mixdown else data
-        buffers.append((processed * clip_gain, sr))
+        effected = apply_effect_chain(data * clip_gain, sample_rate, track.effects)
+        processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
+        buffers.append((processed, sr))
     return buffers
 
 def _validated_export_range_seconds(project: Project, start_ticks: Optional[int], end_ticks: Optional[int]) -> Optional[Tuple[float, float, int, int]]:
@@ -304,6 +306,7 @@ def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48
     for track in audible_tracks(project):
         buffers.extend(_track_audio_buffers(project, track, sample_rate))
     mixed = mix_tracks(buffers, sample_rate=sample_rate)
+    mixed = apply_effect_chain(mixed, sample_rate, project.master_effects)
     mixed = _slice_timeline_mix(mixed, sample_rate, _validated_export_range_seconds(project, start_ticks, end_ticks))
     write_standards_compliant_master(mixed, output_path, sample_rate)
     master_volume = project_master_volume(project)
@@ -341,7 +344,7 @@ def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 480
     temporary = tempfile.TemporaryDirectory(prefix="openace-stems-", dir=output_path.parent)
     stem_dir = Path(temporary.name)
     range_seconds = _validated_export_range_seconds(project, start_ticks, end_ticks)
-    manifest = {"sample_rate": sample_rate, "format": "pcm_s24le wav", "processing": "static/automated track volume/pan, clip gain, clip fades, automatic same-track crossfades; no per-stem loudness normalization", "range_ticks": {"start": start_ticks, "end": end_ticks} if range_seconds is not None else None, "tracks": [], "skipped": []}
+    manifest = {"sample_rate": sample_rate, "format": "pcm_s24le wav", "processing": "active track insert effects, clip gain, clip fades, automatic same-track crossfades, static/automated track volume/pan; no master effects or per-stem loudness normalization", "range_ticks": {"start": start_ticks, "end": end_ticks} if range_seconds is not None else None, "tracks": [], "skipped": []}
     used_names: set[str] = set()
     for index, track in enumerate(audible_tracks(project), 1):
         buffers = _track_audio_buffers(project, track, sample_rate)

@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.consolidation import consolidate_track_clips
-from openace.core.editing import insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation
+from openace.core.editing import add_effect as add_effect_operation, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
@@ -122,6 +122,10 @@ class PlaceMediaClipRequest(BaseModel):
 
 class ConsolidateClipsRequest(BaseModel):
     clip_ids: List[str]
+
+
+class EffectAddRequest(BaseModel):
+    type: str = "eq3"
 
 
 class MasterVolumeRequest(BaseModel):
@@ -368,6 +372,85 @@ def update_master_volume(project_id: str, request: MasterVolumeRequest):
     store.save(project)
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "master_volume": volume}
+
+
+
+def _effect_error(exc: Exception):
+    if isinstance(exc, KeyError):
+        return HTTPException(404, str(exc))
+    return HTTPException(422, str(exc))
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/effects")
+def add_track_effect(project_id: str, track_id: str, request: EffectAddRequest):
+    project = get_project(project_id)
+    try:
+        effect = add_effect_operation(project, request.type, track_id)
+    except (KeyError, ValueError) as exc:
+        raise _effect_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return effect.model_dump(mode="json")
+
+
+@app.patch("/api/projects/{project_id}/tracks/{track_id}/effects/{effect_id}")
+def patch_track_effect(project_id: str, track_id: str, effect_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        effect = update_effect_operation(project, effect_id, payload, track_id)
+    except (KeyError, ValueError) as exc:
+        raise _effect_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return effect.model_dump(mode="json")
+
+
+@app.delete("/api/projects/{project_id}/tracks/{track_id}/effects/{effect_id}")
+def remove_track_effect(project_id: str, track_id: str, effect_id: str):
+    project = get_project(project_id)
+    try:
+        delete_effect_operation(project, effect_id, track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"deleted": True, "effect": effect_id}
+
+
+@app.post("/api/projects/{project_id}/master-effects")
+def add_master_effect(project_id: str, request: EffectAddRequest):
+    project = get_project(project_id)
+    try:
+        effect = add_effect_operation(project, request.type, None)
+    except (KeyError, ValueError) as exc:
+        raise _effect_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return effect.model_dump(mode="json")
+
+
+@app.patch("/api/projects/{project_id}/master-effects/{effect_id}")
+def patch_master_effect(project_id: str, effect_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        effect = update_effect_operation(project, effect_id, payload, None)
+    except (KeyError, ValueError) as exc:
+        raise _effect_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return effect.model_dump(mode="json")
+
+
+@app.delete("/api/projects/{project_id}/master-effects/{effect_id}")
+def remove_master_effect(project_id: str, effect_id: str):
+    project = get_project(project_id)
+    try:
+        delete_effect_operation(project, effect_id, None)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"deleted": True, "effect": effect_id}
 
 
 @app.put("/api/projects/{project_id}")

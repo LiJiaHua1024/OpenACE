@@ -11,7 +11,7 @@
 
 ## Current product gaps after the independent browser QA fix round
 
-- Mixer is now a browser-verified real channel-strip slice with playback/export-backed volume/pan/mute/solo, exact ACE solo semantics, meters, and record-arm indicators, but master-bus effects, insert effects, hardware input-channel selection below whole-device routing, MIDI input-channel/polyphonic selection/monitoring, and ACE effect/plugin hosting remain absent rather than faked.
+- Mixer is now a browser-verified real channel-strip slice with playback/export-backed volume/pan/mute/solo, exact ACE solo semantics, meters, and record-arm indicators, but only the EQ3 insert-effect slice is implemented; shelf-Q/interactive spectrum, Vocal EQ, dynamics, reverb, FX-chain presets/copy-paste, input-monitor insert processing, hardware input-channel selection below whole-device routing, MIDI input-channel/polyphonic selection/monitoring, and ACE third-party plugin hosting remain absent rather than faked.
 
 - Tempo maps now import/export, drive timing correctly across MIDI/LRC/USTX/SVP/VPR/rendering/playback, and have browser-verified visual drag/numeric/delete/copy/paste/undo support including step/linear ramp transitions. Host-native ramp roundtrip metadata remains absent.
 
@@ -26,4 +26,4 @@
 - Render jobs persist across backend restart and recoverable interrupted jobs are automatically requeued; very extreme sparse-transient masters can still fail loudness validation loudly instead of being silently exported below spec.
 - Local faster-whisper word-timestamp lyrics are integrated into audio import and verified on a real vocal. ASR can still misrecognize sung words, monophonic pitch extraction can fragment or merge syllables, and notes that cannot be aligned remain blank for user correction. Dedicated score lyric correction and SVC timed-lyric display/editing are implemented, but phoneme-level correction for converted audio and multi-language visual validation remain absent.
 - Clip consolidation is truthful but scoped to selected clips on one audio/accompaniment track at a time. It rejects clips carrying editable ASR lyric timings and any overlap with unselected clips rather than silently dropping/misaligning semantics; multi-track simultaneous consolidation and lyric-time remapping remain open.
-- Master bus control now has a real output fader, but master-bus effects/plugin hosting, hardware input-channel selection below whole devices and MIDI input-channel/polyphonic selection/monitoring remain absent; stem exports intentionally remain per-track/pre-master.
+- Master bus control now has a real output fader and EQ3 insert slice, but other master-bus effects/plugin hosting, hardware input-channel selection below whole devices and MIDI input-channel/polyphonic selection/monitoring remain absent; stem exports intentionally remain per-track/pre-master.

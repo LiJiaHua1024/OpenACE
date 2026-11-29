@@ -34,7 +34,7 @@ def test_export_stems_zip_preserves_track_separation_offsets_and_mixer_audibilit
         assert "02_BGM.wav" in names
         assert not any("Muted" in name for name in names)
         manifest = json.loads(archive.read("stems_manifest.json"))
-        assert manifest["processing"].startswith("static/automated track volume")
+        assert manifest["processing"].startswith("active track insert effects")
         assert [item["track_name"] for item in manifest["tracks"]] == ["Lead Vocal", "BGM"]
         archive.extract("01_Lead_Vocal.wav", tmp_path / "extracted")
         lead_data, lead_sr = sf.read(tmp_path / "extracted" / "01_Lead_Vocal.wav", always_2d=True)

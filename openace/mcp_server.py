@@ -201,6 +201,30 @@ def update_track(project_id: str, track_id: str, patch: dict) -> str:
     return dumps(track.model_dump(mode="json"))
 
 
+def add_effect(project_id: str, target: str = "master", kind: str = "eq3") -> str:
+    """Append a built-in EQ3 insert to a track id or the master bus (target='master')."""
+    project = store.get(project_id)
+    effect = editing.add_effect(project, kind, None if target == "master" else target)
+    save_and_notify(project)
+    return dumps(effect.model_dump(mode="json"))
+
+
+def update_effect(project_id: str, target: str, effect_id: str, patch: dict) -> str:
+    """Patch EQ band settings, active/bypass state, or reorder_index on a track/master insert."""
+    project = store.get(project_id)
+    effect = editing.update_effect(project, effect_id, patch, None if target == "master" else target)
+    save_and_notify(project)
+    return dumps(effect.model_dump(mode="json"))
+
+
+def delete_effect(project_id: str, target: str, effect_id: str) -> str:
+    """Delete an insert effect from a track id or the master bus (target='master')."""
+    project = store.get(project_id)
+    editing.delete_effect(project, effect_id, None if target == "master" else target)
+    save_and_notify(project)
+    return dumps({"deleted": True, "effect": effect_id})
+
+
 def duplicate_track(project_id: str, track_id: str, name: Optional[str] = None) -> str:
     """Duplicate a track with fresh note/clip/breath ids; source media paths are shared but render provenance is not faked."""
     project = store.get(project_id)
@@ -670,6 +694,9 @@ def build_mcp_server():
     mcp.tool()(delete_media)
     mcp.tool()(add_track)
     mcp.tool()(update_track)
+    mcp.tool()(add_effect)
+    mcp.tool()(update_effect)
+    mcp.tool()(delete_effect)
     mcp.tool()(duplicate_track)
     mcp.tool()(delete_track)
     mcp.tool()(reorder_track)

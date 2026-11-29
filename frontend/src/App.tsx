@@ -11,7 +11,7 @@ import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals } from './crossfade'
 import { canonicalJson } from './renderFingerprint'
 import { barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from './tempo'
-import type { AudioClip, LoudnessReading, Note, Project, RenderJob, TimelineState, Track } from './types'
+import type { AudioClip, EffectInstance, LoudnessReading, Note, Project, RenderJob, TimelineState, Track } from './types'
 import { projectMasterVolume } from './types'
 
 function clone<T>(value: T): T {
@@ -71,17 +71,44 @@ function decodePlaybackBuffer(ctx: BaseAudioContext, url: string): Promise<Audio
   return cached
 }
 
+function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: EffectInstance[]): AudioNode {
+  let tail = input
+  for (const effect of effects || []) {
+    if (!effect.active || effect.bypassed || effect.type !== 'eq3') continue
+    const low = ctx.createBiquadFilter()
+    low.type = 'lowshelf'
+    low.frequency.value = effect.eq3.low.frequency_hz
+    low.gain.value = effect.eq3.low.gain_db
+    const mid = ctx.createBiquadFilter()
+    mid.type = 'peaking'
+    mid.frequency.value = effect.eq3.mid.frequency_hz
+    mid.Q.value = effect.eq3.mid.q
+    mid.gain.value = effect.eq3.mid.gain_db
+    const high = ctx.createBiquadFilter()
+    high.type = 'highshelf'
+    high.frequency.value = effect.eq3.high.frequency_hz
+    high.gain.value = effect.eq3.high.gain_db
+    tail.connect(low)
+    low.connect(mid)
+    mid.connect(high)
+    tail = high
+  }
+  return tail
+}
+
 function playbackAudioSnapshot(project: Project): string {
   return JSON.stringify({
     bpm: project.bpm,
     time_signature: project.time_signature,
     tempo_map: project.tempo_map,
+    master_effects: project.master_effects || [],
     tracks: project.tracks.map(track => ({
       id: track.id,
       mute: track.mute,
       solo: track.solo,
       volume: track.volume,
       pan: track.pan,
+      effects: track.effects || [],
       mix_automation: { volume: track.automation?.volume || [], pan: track.automation?.pan || [] },
       render_path: track.render_path,
       clips: (track.clips || []).map(clip => ({
@@ -1267,6 +1294,8 @@ export default function App() {
     const nextAnalysers: Record<string, AnalyserNode> = {}
     const masterInput = ctx.createGain()
     masterInput.gain.value = projectMasterVolume(targetProject)
+    const masterPreFader = ctx.createGain()
+    effectChainTail(ctx, masterPreFader, targetProject.master_effects).connect(masterInput)
     const masterAnalyser = ctx.createAnalyser()
     masterAnalyser.fftSize = 512
     masterInput.connect(masterAnalyser)
@@ -1334,8 +1363,9 @@ export default function App() {
       scheduleTrackMixAutomation(panner.pan, ctx, targetProject, track, 'pan', track.pan, scheduleOffsetSeconds, baseClock)
       const analyser = ctx.createAnalyser()
       analyser.fftSize = 512
-      input.connect(volume).connect(panner).connect(analyser)
-      analyser.connect(masterInput)
+      effectChainTail(ctx, input, track.effects).connect(volume)
+      volume.connect(panner).connect(analyser)
+      analyser.connect(masterPreFader)
       nextAnalysers[track.id] = analyser
       trackInputs.set(track.id, input)
       return input
@@ -1762,6 +1792,12 @@ export default function App() {
     }, false)
   }
 
+  function patchMasterEffects(effects: EffectInstance[]) {
+    updateProject(next => {
+      next.master_effects = effects
+    }, false)
+  }
+
 
   async function handleImportAudio(file: File) {
     setImportingAudio(true)
@@ -1885,6 +1921,7 @@ export default function App() {
             onSelect={setSelectedTrackId}
             onPatchTrack={patchTrack}
             onMasterVolume={patchMasterVolume}
+            onMasterEffects={patchMasterEffects}
             onSoloTrack={soloTrackAce}
             getTrackLevel={getTrackLevel}
             getMasterLevel={getMasterLevel}

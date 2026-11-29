@@ -93,6 +93,26 @@ export interface Breath {
   timbre: BreathTimbre
 }
 
+export interface EQ3Band {
+  frequency_hz: number
+  gain_db: number
+  q: number
+}
+
+export interface EQ3Settings {
+  low: EQ3Band
+  mid: EQ3Band
+  high: EQ3Band
+}
+
+export interface EffectInstance {
+  id: string
+  type: 'eq3'
+  active: boolean
+  bypassed: boolean
+  eq3: EQ3Settings
+}
+
 export interface Track {
   id: string
   name: string
@@ -111,6 +131,7 @@ export interface Track {
   solo: boolean
   volume: number
   pan: number
+  effects?: EffectInstance[]
   midi_channel?: number | null
   midi_program?: number | null
   created_by_job_id?: string | null
@@ -165,6 +186,7 @@ export interface Project {
   tempo_map?: { ticks: number; bpm: number; curve?: 'step' | 'linear' }[]
   time_signature: { numerator: number; denominator: number }
   tracks: Track[]
+  master_effects?: EffectInstance[]
   created_at: number
   updated_at: number
   metadata: Record<string, any>

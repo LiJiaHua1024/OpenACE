@@ -178,6 +178,34 @@ def cmd_update_track(args) -> None:
     emit(track.model_dump(mode="json"))
 
 
+def _effect_target(args) -> Optional[str]:
+    return None if str(args.target).lower() == "master" else args.target
+
+
+def cmd_add_effect(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    effect = editing.add_effect(project, args.type, _effect_target(args))
+    save_and_notify(store, project)
+    emit(effect.model_dump(mode="json"))
+
+
+def cmd_update_effect(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    effect = editing.update_effect(project, args.effect, json_payload(args.patch_json), _effect_target(args))
+    save_and_notify(store, project)
+    emit(effect.model_dump(mode="json"))
+
+
+def cmd_delete_effect(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    editing.delete_effect(project, args.effect, _effect_target(args))
+    save_and_notify(store, project)
+    emit({"deleted": True, "effect": args.effect})
+
+
 def cmd_duplicate_track(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -768,6 +796,19 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("update-track")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("patch_json")
     p.set_defaults(func=cmd_update_track)
+
+    p = sub.add_parser("add-effect")
+    p.add_argument("project"); p.add_argument("target", help="track id or master")
+    p.add_argument("--type", default="eq3", choices=["eq3"])
+    p.set_defaults(func=cmd_add_effect)
+
+    p = sub.add_parser("update-effect")
+    p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("effect"); p.add_argument("patch_json")
+    p.set_defaults(func=cmd_update_effect)
+
+    p = sub.add_parser("delete-effect")
+    p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("effect")
+    p.set_defaults(func=cmd_delete_effect)
 
     p = sub.add_parser("duplicate-track")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("--name")

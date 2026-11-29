@@ -127,6 +127,47 @@ class VocalAutomation(BaseModel):
     pan: List[EnvelopePoint] = Field(default_factory=list)
 
 
+class EQ3Band(BaseModel):
+    frequency_hz: float = Field(gt=0.0)
+    gain_db: float = 0.0
+    q: float = Field(default=0.707, gt=0.0)
+
+    @field_validator("frequency_hz")
+    @classmethod
+    def frequency_in_audio_range(cls, value: float) -> float:
+        if not 20.0 <= float(value) <= 20000.0:
+            raise ValueError("EQ3 frequency must be within 20–20000 Hz")
+        return float(value)
+
+    @field_validator("gain_db")
+    @classmethod
+    def gain_in_safe_range(cls, value: float) -> float:
+        if not -24.0 <= float(value) <= 24.0:
+            raise ValueError("EQ3 gain must be within ±24 dB")
+        return float(value)
+
+    @field_validator("q")
+    @classmethod
+    def q_in_stable_range(cls, value: float) -> float:
+        if not 0.1 <= float(value) <= 18.0:
+            raise ValueError("EQ3 Q must be within 0.1–18")
+        return float(value)
+
+
+class EQ3Settings(BaseModel):
+    low: EQ3Band = Field(default_factory=lambda: EQ3Band(frequency_hz=200.0, gain_db=0.0, q=0.707))
+    mid: EQ3Band = Field(default_factory=lambda: EQ3Band(frequency_hz=1000.0, gain_db=0.0, q=0.9))
+    high: EQ3Band = Field(default_factory=lambda: EQ3Band(frequency_hz=6000.0, gain_db=0.0, q=0.707))
+
+
+class EffectInstance(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("fx"))
+    type: Literal["eq3"] = "eq3"
+    active: bool = True
+    bypassed: bool = False
+    eq3: EQ3Settings = Field(default_factory=EQ3Settings)
+
+
 class Breath(BaseModel):
     id: str = Field(default_factory=lambda: new_id("br"))
     start_ticks: int
@@ -202,6 +243,7 @@ class Track(BaseModel):
     solo: bool = False
     volume: float = 0.8
     pan: float = 0.0
+    effects: List[EffectInstance] = Field(default_factory=list)
     midi_channel: Optional[int] = Field(default=None, ge=0, le=15)
     midi_program: Optional[int] = Field(default=None, ge=0, le=127)
     created_by_job_id: Optional[str] = None
@@ -266,6 +308,7 @@ class Project(BaseModel):
     tempo_map: List[TempoPoint] = Field(default_factory=lambda: [TempoPoint()])
     time_signature: TimeSignature = Field(default_factory=TimeSignature)
     tracks: List[Track] = Field(default_factory=list)
+    master_effects: List[EffectInstance] = Field(default_factory=list)
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
     metadata: Dict[str, Any] = Field(default_factory=dict)

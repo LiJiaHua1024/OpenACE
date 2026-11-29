@@ -1,4 +1,5 @@
-import type { Project, Track } from '../types'
+import { useState } from 'react'
+import type { EffectInstance, Project, Track } from '../types'
 import { projectMasterVolume } from '../types'
 import LevelMeter from './LevelMeter'
 
@@ -8,6 +9,7 @@ interface Props {
   onSelect(trackId: string): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
   onMasterVolume(volume: number): void
+  onMasterEffects?(effects: EffectInstance[]): void
   onSoloTrack(trackId: string, additive: boolean): void
   getTrackLevel?(trackId: string): number
   getMasterLevel?(): number
@@ -19,6 +21,117 @@ interface Props {
   onInputMonitorToggle?(trackId: string): void
 }
 
+function defaultEq3(): EffectInstance {
+  return {
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    type: 'eq3',
+    active: true,
+    bypassed: false,
+    eq3: {
+      low: { frequency_hz: 200, gain_db: 0, q: 0.707 },
+      mid: { frequency_hz: 1000, gain_db: 0, q: 0.9 },
+      high: { frequency_hz: 6000, gain_db: 0, q: 0.707 },
+    },
+  }
+}
+
+function numberValue(value: string, min: number, max: number, fallback: number): number {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback
+}
+
+function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void }) {
+  const patchEffect = (effectId: string, patch: Partial<EffectInstance>) => {
+    props.onChange(props.effects.map(effect => effect.id === effectId ? { ...effect, ...patch } : effect))
+  }
+  const patchBand = (effect: EffectInstance, band: 'low' | 'mid' | 'high', key: 'frequency_hz' | 'gain_db' | 'q', value: number) => {
+    patchEffect(effect.id, { eq3: { ...effect.eq3, [band]: { ...effect.eq3[band], [key]: value } } })
+  }
+  const move = (index: number, delta: number) => {
+    const target = index + delta
+    if (target < 0 || target >= props.effects.length) return
+    const next = [...props.effects]
+    const [item] = next.splice(index, 1)
+    next.splice(target, 0, item)
+    props.onChange(next)
+  }
+  return (
+    <div className="mixer-fx-drawer" onClick={event => event.stopPropagation()}>
+      <div className="mixer-fx-head">
+        <strong>{props.title} FX</strong>
+        <button className="icon-button" title="Close FX panel" onClick={props.onClose}>×</button>
+      </div>
+      <div className="mixer-fx-chain">
+        {props.effects.map((effect, index) => (
+          <div key={effect.id} className={`fx-chip ${effect.active ? effect.bypassed ? 'bypassed' : 'active' : 'deactivated'}`}>
+            <div className="fx-chip-head">
+              <button
+                className="fx-power"
+                title={effect.active ? 'Deactivate — removes EQ from the signal path' : 'Activate EQ'}
+                onClick={() => patchEffect(effect.id, { active: !effect.active })}
+              >●</button>
+              <span className="fx-name">EQ 3</span>
+              <button className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} title="Bypass — keep settings but skip processing" onClick={() => patchEffect(effect.id, { bypassed: !effect.bypassed })}>Byp</button>
+              <button className="fx-mini" disabled={index === 0} title="Move earlier in series" onClick={() => move(index, -1)}>↑</button>
+              <button className="fx-mini" disabled={index === props.effects.length - 1} title="Move later in series" onClick={() => move(index, 1)}>↓</button>
+              <button className="fx-mini danger" title="Delete effect" onClick={() => props.onChange(props.effects.filter(item => item.id !== effect.id))}>×</button>
+            </div>
+            {(['low', 'mid', 'high'] as const).map(band => (
+              <div className="fx-band" key={band}>
+                <span className="fx-band-name">{band === 'low' ? 'Low shelf' : band === 'mid' ? 'Mid bell' : 'High shelf'}</span>
+                <label>
+                  <span>Freq</span>
+                  <input
+                    aria-label={`${band} frequency`}
+                    type="number"
+                    min="20"
+                    max="20000"
+                    step="1"
+                    value={Math.round(effect.eq3[band].frequency_hz)}
+                    onChange={event => patchBand(effect, band, 'frequency_hz', numberValue(event.target.value, 20, 20000, effect.eq3[band].frequency_hz))}
+                  />
+                </label>
+                <label className="fx-gain-row">
+                  <span>Gain</span>
+                  <input
+                    aria-label={`${band} gain`}
+                    type="range"
+                    min="-24"
+                    max="24"
+                    step="0.1"
+                    value={effect.eq3[band].gain_db}
+                    onChange={event => patchBand(effect, band, 'gain_db', numberValue(event.target.value, -24, 24, 0))}
+                    onDoubleClick={() => patchBand(effect, band, 'gain_db', 0)}
+                  />
+                  <em>{effect.eq3[band].gain_db.toFixed(1)}dB</em>
+                </label>
+                {band === 'mid' && (
+                  <label>
+                    <span>Q</span>
+                    <input
+                      aria-label="mid Q"
+                      type="number"
+                      min="0.1"
+                      max="18"
+                      step="0.1"
+                      value={effect.eq3.mid.q}
+                      onChange={event => patchBand(effect, band, 'q', numberValue(event.target.value, 0.1, 18, effect.eq3.mid.q))}
+                      onDoubleClick={() => patchBand(effect, band, 'q', 0.9)}
+                    />
+                  </label>
+                )}
+              </div>
+            ))}
+          </div>
+        ))}
+        {!props.effects.length && <div className="fx-empty">No inserts. Audio passes through unchanged.</div>}
+      </div>
+      <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultEq3()])}>+ Insert EQ 3</button>
+      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; shelf Q, interactive spectrum, Vocal EQ, dynamics, reverb, and plug-ins are not faked yet.</div>
+    </div>
+  )
+}
+
 function volumeDb(volume: number): string {
   if (volume <= 0.0001) return '-∞ dB'
   const db = 20 * Math.log10(volume)
@@ -26,6 +139,13 @@ function volumeDb(volume: number): string {
 }
 
 export default function MixerPanel(props: Props) {
+  const [fxTarget, setFxTarget] = useState<{ kind: 'master' } | { kind: 'track'; trackId: string } | null>(null)
+  const fxTrack = fxTarget?.kind === 'track' ? props.project.tracks.find(track => track.id === fxTarget.trackId) : undefined
+  const fxEffects = fxTarget?.kind === 'master' ? (props.project.master_effects || []) : (fxTrack?.effects || [])
+  const changeFxEffects = (effects: EffectInstance[]) => {
+    if (fxTarget?.kind === 'master') props.onMasterEffects?.(effects)
+    else if (fxTrack) props.onPatchTrack(fxTrack.id, { effects })
+  }
   return (
     <aside className="mixer-panel" aria-label="Mixer">
       <div className="panel-title-row">
@@ -49,6 +169,9 @@ export default function MixerPanel(props: Props) {
               onDoubleClick={() => props.onMasterVolume(1)}
             />
             <div className="mixer-db-readout">{volumeDb(projectMasterVolume(props.project))}</div>
+          </div>
+          <div className="mixer-buttons">
+            <button className={fxTarget?.kind === 'master' ? 'toggle active' : 'toggle'} title="Master insert effects" onClick={() => setFxTarget(fxTarget?.kind === 'master' ? null : { kind: 'master' })}>FX{(props.project.master_effects || []).length ? ` ${(props.project.master_effects || []).length}` : ''}</button>
           </div>
           <LevelMeter getLevel={props.getMasterLevel} />
         </div>
@@ -114,6 +237,7 @@ export default function MixerPanel(props: Props) {
             <div className="mixer-buttons" onClick={event => event.stopPropagation()}>
               <button className={track.mute ? 'toggle active' : 'toggle'} title="Mute" onClick={() => props.onPatchTrack(track.id, { mute: !track.mute })}>M</button>
               <button className={track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => props.onSoloTrack(track.id, event.ctrlKey || event.metaKey)}>S</button>
+              <button className={fxTarget?.kind === 'track' && fxTarget.trackId === track.id ? 'toggle active' : 'toggle'} title="Track insert effects" onClick={() => setFxTarget(fxTarget?.kind === 'track' && fxTarget.trackId === track.id ? null : { kind: 'track', trackId: track.id })}>FX{(track.effects || []).length ? ` ${(track.effects || []).length}` : ''}</button>
               {track.type !== 'vocal' && props.onInputMonitorToggle && (
                 <button
                   className={props.inputMonitorActive?.(track.id) ? 'toggle active monitor' : 'toggle monitor'}
@@ -127,6 +251,14 @@ export default function MixerPanel(props: Props) {
           </div>
         ))}
       </div>
+      {fxTarget && (fxTarget.kind === 'master' || fxTrack) && (
+        <EffectsEditor
+          title={fxTarget.kind === 'master' ? 'Master' : fxTrack!.name}
+          effects={fxEffects}
+          onChange={changeFxEffects}
+          onClose={() => setFxTarget(null)}
+        />
+      )}
     </aside>
   )
 }

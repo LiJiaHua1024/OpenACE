@@ -6,7 +6,7 @@ import math
 import re
 from typing import Any, Dict, List, Optional
 
-from openace.core.models import AudioClip, Breath, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, Track, Vibrato, new_id, effective_note_language
+from openace.core.models import AudioClip, Breath, EffectInstance, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, Track, Vibrato, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes, ensure_ordered_note_phonemes, phonemes_for_text
 from openace.core.timing import validate_absolute_beat_anchor
 
@@ -88,6 +88,73 @@ def update_track(project: Project, track_id: str, patch: Dict[str, Any]) -> Trac
         project.tracks = [original if item.id == track_id else item for item in project.tracks]
         raise
     return track
+
+
+def _effect_chain(project: Project, track_id: Optional[str]) -> List[EffectInstance]:
+    if track_id is None:
+        return project.master_effects
+    return project.track(track_id).effects
+
+
+def _replace_effect_chain(project: Project, track_id: Optional[str], chain: List[EffectInstance]) -> None:
+    if track_id is None:
+        project.master_effects = chain
+    else:
+        project.track(track_id).effects = chain
+
+
+def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> EffectInstance:
+    """Append a validated built-in insert to a track or the master bus."""
+    if kind != "eq3":
+        raise ValueError("unsupported built-in effect type: " + str(kind))
+    chain = list(_effect_chain(project, track_id))
+    effect = EffectInstance(type="eq3")
+    chain.append(effect)
+    _replace_effect_chain(project, track_id, chain)
+    return effect
+
+
+def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track_id: Optional[str] = None) -> EffectInstance:
+    """Update EQ state/bypass/active/order atomically on a track or master insert chain."""
+    allowed = {"active", "bypassed", "low", "mid", "high", "reorder_index"}
+    unknown = sorted(set(patch) - allowed)
+    if unknown:
+        raise ValueError("unsupported effect patch fields: " + ", ".join(unknown))
+    chain = list(_effect_chain(project, track_id))
+    index = next((i for i, item in enumerate(chain) if item.id == effect_id), None)
+    if index is None:
+        raise KeyError(f"effect not found: {effect_id}")
+    data = chain[index].model_dump(mode="json")
+    for band in ("low", "mid", "high"):
+        if band in patch:
+            if not isinstance(patch[band], dict):
+                raise ValueError(f"{band} band patch must be an object")
+            unknown_band = sorted(set(patch[band]) - {"frequency_hz", "gain_db", "q"})
+            if unknown_band:
+                raise ValueError(f"unsupported {band} band fields: " + ", ".join(unknown_band))
+            data["eq3"][band].update(patch[band])
+    if "active" in patch:
+        data["active"] = bool(patch["active"])
+    if "bypassed" in patch:
+        data["bypassed"] = bool(patch["bypassed"])
+    updated = EffectInstance.model_validate(data)
+    chain[index] = updated
+    if "reorder_index" in patch:
+        target = int(patch["reorder_index"])
+        if not 0 <= target < len(chain):
+            raise ValueError("reorder_index must be within the insert chain")
+        chain.pop(index)
+        chain.insert(target, updated)
+    _replace_effect_chain(project, track_id, chain)
+    return updated
+
+
+def delete_effect(project: Project, effect_id: str, track_id: Optional[str] = None) -> None:
+    chain = list(_effect_chain(project, track_id))
+    remaining = [item for item in chain if item.id != effect_id]
+    if len(remaining) == len(chain):
+        raise KeyError(f"effect not found: {effect_id}")
+    _replace_effect_chain(project, track_id, remaining)
 
 
 def duplicate_track(project: Project, track_id: str, name: Optional[str] = None) -> Track:

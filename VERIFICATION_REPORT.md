@@ -2115,3 +2115,11 @@ Validation: production frontend build passed; focused backend regression verifie
 - Independent visible-Chrome QA verified exact click frequencies/spacing, visible count progression, ignored count-in keypresses, post-count capture/playback ordering, exact integer non-overlapping notes after the 960-tick marker, stopped/playing cancellation without notes, immediate-stop and Off regression, audio-recording regression, layouts, and zero console/network failures.
 - Evidence: `artifacts/e2e_screenshots/midi_precount_qa/`; recording `/home/ubuntu/screencasts/midi-precount-qa/midi-precount-qa-edited.mp4`.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+## Iteration 238 — truthful EQ3 mixer insert effects
+
+- Production frontend build passed after implementing typed persistent track/master EQ3 chains, real WebAudio/scipy processing, docked chain editing, active/bypass/reorder/delete semantics, and FastAPI/CLI/MCP atoms.
+- Focused pytest passed quantitative mid/shelf shaping, bypass/deactivate transparency, validation bounds, stem/master export integration, HTTP validation/persistence, CLI roundtrip, and MCP roundtrip.
+- Independent visible-Chrome QA verified exact playback node chain/settings, chain persistence/undo/reorder/reload, active/bypass/delete node counts, independent master chain, backend stem RMS `2.252x` versus expected `2.263x`, mixer/recording/input-monitor regressions, and zero console/network failures.
+- Initial QA exposed the FX drawer covering mixer targets. The docked in-panel fix was retested: direct track↔master switching, clickable master/track controls, internal drawer scrolling, no horizontal overflow, and persistence all passed.
+- Evidence: `artifacts/e2e_screenshots/eq3_effects_qa/`; recordings `/home/ubuntu/screencasts/eq3-effects-qa/eq3-effects-qa-edited.mp4`, `/home/ubuntu/screencasts/eq3-drawer-fix-retest/eq3-drawer-fix-retest-edited.mp4`.
+- Final full automated suite passed after the drawer fix and documentation update (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
