@@ -147,6 +147,20 @@ function batchLyricTokens(text: string, language: string): string[] {
 function cloneNote(note: Note): Note {
   return JSON.parse(JSON.stringify(note))
 }
+function lyricLanguageMismatch(lyric: string, language: string): boolean {
+  if (!lyric.trim() || lyric.trim() === '-') return false
+  const hasHan = /[\u3400-\u9fff]/u.test(lyric)
+  const hasKana = /[\u3040-\u30ff]/u.test(lyric)
+  const hasLatin = /[\p{Script=Latin}]/u.test(lyric)
+  const mode = language.toLowerCase()
+  if (['mixed', 'multilingual', 'zh-en', 'en-zh'].includes(mode)) return hasKana
+  if (['mixed-yue', 'yue-en', 'en-yue', 'cantonese-english'].includes(mode)) return hasKana
+  if (['en', 'en-us', 'en-gb', 'english'].includes(mode)) return hasHan || hasKana
+  if (['yue', 'cantonese', 'zh-hk'].includes(mode)) return hasKana
+  if (['zh', 'zh-cn', 'mandarin', 'cmn'].includes(mode)) return hasKana || hasLatin
+  return false
+}
+
 
 export default function PianoRoll(props: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -474,6 +488,11 @@ export default function PianoRoll(props: Props) {
             ctx.fillStyle = '#f7f8ff'
             ctx.font = `${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
             if (note.lyric) ctx.fillText(note.lyric, x + 5, y + view.rowHeight * 0.68)
+            if (props.track && lyricLanguageMismatch(note.lyric, props.track.language) && w > 18) {
+              ctx.fillStyle = '#ff596d'
+              ctx.font = `bold ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
+              ctx.fillText('!', x + 4, Math.max(10, y - 3))
+            }
           }
           if (drawDenseLabels && note.phonemes?.length && w > 48 && view.rowHeight >= 13) {
             ctx.fillStyle = '#9cc8ff'
