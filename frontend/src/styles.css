@@ -1061,3 +1061,26 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .virtual-midi-toggle { font-size: 10px; min-width: 40px; }
 .virtual-midi-toggle.active { color: #ffe28a; border-color: #8c6a25; background: #332711; }
 .virtual-midi-toggle.active { white-space: nowrap; padding: 0 5px; font-size: 9px; }
+
+.workspace-grid.mixer-open { grid-template-columns: 236px minmax(238px, 270px) minmax(480px, 1fr) 322px; }
+.mixer-panel { background: #0f141f; border-right: 1px solid #293045; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.mixer-shortcut-hint { color: #687592; font-size: 10px; border: 1px solid #333b52; border-radius: 4px; padding: 1px 4px; }
+.mixer-master-strip { margin: 8px; padding: 8px; border: 1px solid #30384f; border-radius: 8px; background: #141927; }
+.mixer-strip-title { color: #e7ecfb; font-weight: 800; font-size: 11px; margin-bottom: 5px; }
+.mixer-strips { overflow-y: auto; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 8px; }
+.mixer-strip { border: 1px solid #293045; border-radius: 9px; background: #151a29; padding: 8px; cursor: pointer; }
+.mixer-strip.selected { border-color: #8171ff; box-shadow: inset 0 0 0 1px #8171ff33; }
+.mixer-strip-head { display: flex; align-items: center; gap: 5px; min-width: 0; margin-bottom: 6px; }
+.mixer-track-color { width: 5px; height: 14px; border-radius: 3px; flex: none; }
+.record-arm-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff4f62; box-shadow: 0 0 7px #ff4f62aa; flex: none; }
+.mixer-strip-name { color: #f0f3ff; font-size: 11px; font-weight: 750; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mixer-fader-row { display: grid; grid-template-columns: 30px 1fr; align-items: center; gap: 7px; min-height: 96px; }
+.mixer-fader { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 88px; accent-color: #8171ff; }
+.mixer-db-readout { color: #aeb9d8; font-size: 10px; font-variant-numeric: tabular-nums; }
+.mixer-pan-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px; color: #7d89aa; font-size: 9px; margin-top: 2px; }
+.mixer-pan-row input { width: 100%; accent-color: #49a8ff; }
+.mixer-buttons { display: flex; gap: 5px; margin: 7px 0 5px; }
+.mixer-toggle.active { color: #9ef0d2; border-color: #2e6b58; background: #123326; }
+@media (max-width: 1050px) {
+  .workspace-grid.mixer-open { grid-template-columns: 190px 220px minmax(360px, 1fr) 280px; }
+}

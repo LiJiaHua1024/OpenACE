@@ -37,6 +37,8 @@ interface Props {
   virtualKeyboardOctave?: number
   virtualKeyboardVelocity?: number
   onVirtualKeyboardToggle?(): void
+  mixerOpen?: boolean
+  onMixerToggle?(): void
   saveState: 'saved' | 'saving' | 'error'
   saveError: string
   onRetrySave(): void
@@ -345,6 +347,7 @@ export default function TransportBar(props: Props) {
         <button className={props.followPlayback ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} title="Follow playhead during playback" onClick={props.onFollowToggle}>Follow</button>
         <button className={props.metronomeEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} title="Metronome clicks during playback" onClick={props.onMetronomeToggle}>Metro</button>
         <button className={`icon-button record-toggle ${anyRecording ? 'active' : ''}`} disabled={recordBusy} title={recordError || (anyRecording ? `Stop recording and playback — R/Space` : props.recordingTrackType === 'vocal' ? 'Record MIDI at the playhead — R' : 'Record microphone audio at the playhead — R')} onClick={toggleRecording}>{recordBusy ? 'Saving…' : props.midiRecording ? '● MIDI' : recording ? `● ${recordElapsed.toFixed(1)}s` : '● Rec'}</button>
+        <button className={`icon-button mixer-toggle ${props.mixerOpen ? 'active' : ''}`} title="Open/collapse mixer — M" onClick={props.onMixerToggle}>Mix</button>
         <button className={`icon-button virtual-midi-toggle ${props.virtualKeyboardActive ? 'active' : ''}`} title={`Virtual MIDI keyboard — / (octave ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}, velocity ${props.virtualKeyboardVelocity || 96})`} onClick={props.onVirtualKeyboardToggle}>{props.virtualKeyboardActive ? `Keys ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}·v${props.virtualKeyboardVelocity || 96}` : 'Keys'}</button>
         <button className={`play-button ${props.playing ? 'playing' : ''}`} title="Space" onClick={props.onPlayToggle}>{props.playing ? '❚❚' : '▶'}</button>
       </div>

@@ -11,6 +11,8 @@
 
 ## Current product gaps after the independent browser QA fix round
 
+- Mixer is now a browser-verified real channel-strip slice with playback/export-backed volume/pan/mute/solo, exact ACE solo semantics, meters, and record-arm indicators, but master fader/bus processing, insert effects, input-channel/device routing, monitor switches, MIDI input-channel/polyphonic selection, and ACE effect/plugin hosting remain absent rather than faked.
+
 - Tempo maps now import/export, drive timing correctly across MIDI/LRC/USTX/SVP/VPR/rendering/playback, and have browser-verified visual drag/numeric/delete/copy/paste/undo support including step/linear ramp transitions. Host-native ramp roundtrip metadata remains absent.
 
 - Pitch automation affects SoulX target F0; Dynamic, Air, Energy, Tension, and Falsetto automation are applied as explicitly labeled post-render DSP. Breath events now overlay real donor aspiration extracted from reference/rendered audio and are explicitly labeled post-render DSP, but if no suitable real donor noise exists they honestly no-op; per-breath intensity and soft/natural/strong donor spectral shaping are implemented, but true neural breath conditioning remains absent.

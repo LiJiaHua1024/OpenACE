@@ -15,6 +15,7 @@ interface Props {
   getMasterLevel?(): number
   getLoudness?(): LoudnessReading
   onResetLoudness?(): void
+  onSoloTrack?(trackId: string, additive: boolean): void
 }
 
 interface MenuState {
@@ -129,6 +130,7 @@ export default function TrackList(props: Props) {
             <div className="track-color" style={{ background: track.color }} />
             <div className="track-main">
               <div className="track-title-row">
+                {track.id === props.selectedTrackId && <span className="record-arm-dot" title="Selected track is armed for recording" />}
                 <input className="track-name" value={track.name} onClick={e => e.stopPropagation()} onChange={e => props.onPatchTrack(track.id, { name: e.target.value })} />
                 <button className="track-menu-button" title="Track operations" onClick={event => openMenu(event, track.id)}>⋯</button>
               </div>
@@ -136,7 +138,7 @@ export default function TrackList(props: Props) {
               {props.getTrackLevel && <LevelMeter compact getLevel={() => props.getTrackLevel!(track.id)} />}
               <div className="track-controls" onClick={e => e.stopPropagation()}>
                 <button className={track.mute ? 'toggle active' : 'toggle'} onClick={() => props.onPatchTrack(track.id, { mute: !track.mute })}>M</button>
-                <button className={track.solo ? 'toggle active solo' : 'toggle solo'} onClick={() => props.onPatchTrack(track.id, { solo: !track.solo })}>S</button>
+                <button className={track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => props.onSoloTrack ? props.onSoloTrack(track.id, event.ctrlKey || event.metaKey) : props.onPatchTrack(track.id, { solo: !track.solo })}>S</button>
                 <input title="Volume" type="range" min="0" max="1" step="0.01" value={track.volume} onChange={e => props.onPatchTrack(track.id, { volume: Number(e.target.value) })} />
                 <input title="Pan" type="range" min="-1" max="1" step="0.01" value={track.pan} onChange={e => props.onPatchTrack(track.id, { pan: Number(e.target.value) })} />
               </div>

@@ -1,0 +1,85 @@
+import type { Project, Track } from '../types'
+import LevelMeter from './LevelMeter'
+
+interface Props {
+  project: Project
+  selectedTrackId?: string
+  onSelect(trackId: string): void
+  onPatchTrack(trackId: string, patch: Partial<Track>): void
+  onSoloTrack(trackId: string, additive: boolean): void
+  getTrackLevel?(trackId: string): number
+  getMasterLevel?(): number
+}
+
+function volumeDb(volume: number): string {
+  if (volume <= 0.0001) return '-∞ dB'
+  const db = 20 * Math.log10(volume)
+  return `${db >= 0 ? '+' : ''}${db.toFixed(1)} dB`
+}
+
+export default function MixerPanel(props: Props) {
+  return (
+    <aside className="mixer-panel" aria-label="Mixer">
+      <div className="panel-title-row">
+        <div className="panel-title">Mixer</div>
+        <span className="mixer-shortcut-hint">M</span>
+      </div>
+      {props.getMasterLevel && (
+        <div className="mixer-master-strip">
+          <div className="mixer-strip-title">Master</div>
+          <LevelMeter getLevel={props.getMasterLevel} />
+        </div>
+      )}
+      <div className="mixer-strips">
+        {props.project.tracks.map(track => (
+          <div
+            key={track.id}
+            className={`mixer-strip ${track.id === props.selectedTrackId ? 'selected' : ''}`}
+            onClick={() => props.onSelect(track.id)}
+          >
+            <div className="mixer-strip-head">
+              <span className="mixer-track-color" style={{ background: track.color }} />
+              {track.id === props.selectedTrackId && <span className="record-arm-dot" title="Selected track is armed for recording" />}
+              <span className="mixer-strip-name" title={track.name}>{track.name}</span>
+            </div>
+            <div className="mixer-fader-row" onClick={event => event.stopPropagation()}>
+              <input
+                className="mixer-fader"
+                aria-label={`${track.name} volume`}
+                title="Track fader — drag vertically; double-click resets to 0 dB"
+                type="range"
+                min="0"
+                max="2"
+                step="0.01"
+                value={track.volume}
+                onChange={event => props.onPatchTrack(track.id, { volume: Number(event.target.value) })}
+                onDoubleClick={() => props.onPatchTrack(track.id, { volume: 1 })}
+              />
+              <div className="mixer-db-readout">{volumeDb(track.volume)}</div>
+            </div>
+            <div className="mixer-pan-row" onClick={event => event.stopPropagation()}>
+              <span>L</span>
+              <input
+                aria-label={`${track.name} pan`}
+                title="Pan — double-click resets to center"
+                type="range"
+                min="-1"
+                max="1"
+                step="0.01"
+                value={track.pan}
+                onChange={event => props.onPatchTrack(track.id, { pan: Number(event.target.value) })}
+                onDoubleClick={() => props.onPatchTrack(track.id, { pan: 0 })}
+              />
+              <span>R</span>
+            </div>
+            <div className="mixer-buttons" onClick={event => event.stopPropagation()}>
+              <button className={track.mute ? 'toggle active' : 'toggle'} title="Mute" onClick={() => props.onPatchTrack(track.id, { mute: !track.mute })}>M</button>
+              <button className={track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => props.onSoloTrack(track.id, event.ctrlKey || event.metaKey)}>S</button>
+            </div>
+            {props.getTrackLevel && <LevelMeter compact getLevel={() => props.getTrackLevel!(track.id)} />}
+          </div>
+        ))}
+      </div>
+    </aside>
+  )
+}

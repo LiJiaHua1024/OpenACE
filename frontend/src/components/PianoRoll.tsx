@@ -2198,6 +2198,9 @@ export default function PianoRoll(props: Props) {
     if ((event.ctrlKey || event.metaKey) && key === 'j') {
       event.preventDefault(); void mergeSelectedNotes(); return
     }
+    if ((event.ctrlKey || event.metaKey) && key === 'u') {
+      event.preventDefault(); quantizeSelection(); return
+    }
     if ((event.ctrlKey || event.metaKey) && key === 'a') {
       event.preventDefault()
       setSelectedNoteIds(props.track?.notes.map(note => note.id) || [])
@@ -2311,7 +2314,7 @@ export default function PianoRoll(props: Props) {
           <button className="tool" onClick={copySelection} disabled={!selectedNoteIds.length} title="Copy (Ctrl+C)">Copy</button>
           <button className="tool" onClick={() => pasteClipboard()} disabled={!clipboardCount} title="Paste at playhead (Ctrl+V)">Paste</button>
           <button className="tool" onClick={duplicateSelection} disabled={!selectedNoteIds.length} title="Duplicate (Ctrl+D)">Dup</button>
-          <button className="tool" onClick={quantizeSelection} title="Quantize selection/all (Q)">Quant</button>
+          <button className="tool" onClick={quantizeSelection} title="Quantize selection/all (Q or Ctrl/⌘+U)">Quant</button>
           <button className="tool" onClick={splitSelectedAtPlayhead} disabled={!selectedNoteContainsPlayhead()} title="Split selected note at playhead (Ctrl/⌘+Shift+E)">Split</button>
           <button className="tool" onClick={() => void mergeSelectedNotes()} disabled={selectedNoteIds.length < 2} title="Merge exactly contiguous selected notes (Ctrl+J)">Merge</button>
           <button className={tool === 'vibrato' ? 'tool active' : 'tool'} onClick={() => setTool('vibrato')} title="Vibrato tool (4); drag right-to-left on a note to reshape vibrato, drag blank space to marquee-select vibratos, Delete removes selected vibratos">∿ Vib</button>

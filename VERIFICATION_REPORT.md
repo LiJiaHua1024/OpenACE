@@ -2069,3 +2069,9 @@ Validation: production frontend build passed; focused backend regression verifie
 - Initial adversarial QA exposed two real defects: independently rounded overlap trimming could leave a one-tick backend-invalid overlap, and post-save backend normalization erased undo. Fixes were retested successfully: overlapping A+W persisted as exact integer-boundary notes (`2269+286=2555`), all PUTs returned `200`, blank lyrics remained blank rather than fake melisma, Ctrl+Z removed both notes after save, and Ctrl+Y restored them exactly.
 - Evidence: `artifacts/e2e_screenshots/virtual_midi_recording_qa/`; recordings `/home/ubuntu/screencasts/virtual-midi-recording-qa/` and `/home/ubuntu/screencasts/virtual-midi-fix-retest/`.
 - Final full automated suite passed after the final frontend refinement (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+## Iteration 231 — ACE mixer channel-strip slice
+
+- Production frontend build passed after implementing the persisted `M`/Mix mixer panel, real channel-strip faders/pan/mute/solo, ACE exclusive-vs-additive solo semantics, selected-track record-arm indicators, and Ctrl/⌘+U quantize.
+- Independent browser QA passed with no product defects: exact wide/narrow non-overlapping layouts, persisted open state, volume drag `0.8→1.78` and exact `+5.0 dB` readout, double-click reset `1.0/+0.0 dB`, pan `0.56→0.0`, exact mute/solo backend state combinations, input-focus guards, virtual-keyboard `S` precedence recording pitch 62, and Ctrl+U/Q/button quantize equivalence (`103/217→120/240`) with exact undo.
+- Evidence: `artifacts/e2e_screenshots/mixer_shortcuts_qa/`; recording `/home/ubuntu/screencasts/mixer-shortcuts-qa/`.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

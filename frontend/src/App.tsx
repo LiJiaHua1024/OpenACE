@@ -5,6 +5,7 @@ import AutomationLane from './components/AutomationLane'
 import PianoRoll from './components/PianoRoll'
 import RenderPanel from './components/RenderPanel'
 import TrackList from './components/TrackList'
+import MixerPanel from './components/MixerPanel'
 import TempoLane from './components/TempoLane'
 import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals } from './crossfade'
@@ -290,6 +291,7 @@ export default function App() {
   const [virtualKeyboardOctave, setVirtualKeyboardOctave] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_octave') || 0))
   const [virtualKeyboardVelocity, setVirtualKeyboardVelocity] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_velocity') || 96))
   const [midiRecording, setMidiRecording] = useState(false)
+  const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('openace_mixer_open') === 'on')
   const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number }[] } | null>(null)
   const virtualKeysDownRef = useRef<Map<string, number>>(new Map())
   const projectRef = useRef<Project | null>(null)
@@ -792,6 +794,27 @@ export default function App() {
       return next
     })
   }
+
+  function toggleMixer() {
+    setMixerOpen(value => {
+      const next = !value
+      window.localStorage.setItem('openace_mixer_open', next ? 'on' : 'off')
+      return next
+    })
+  }
+
+  const soloTrackAce = useCallback((trackId: string, additive = false) => {
+    updateProject(next => {
+      const target = next.tracks.find(track => track.id === trackId)
+      if (!target) return
+      if (additive) {
+        target.solo = !target.solo
+        return
+      }
+      const exclusivelySoloed = target.solo && next.tracks.every(track => track.id === trackId || !track.solo)
+      for (const track of next.tracks) track.solo = track.id === trackId && !exclusivelySoloed
+    }, false)
+  }, [updateProject])
 
   const clearMetronome = useCallback(() => {
     metronomeSession.current += 1
@@ -1549,12 +1572,14 @@ export default function App() {
       }
       if (event.code === 'Space') { event.preventDefault(); playToggle() }
       if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'l') { event.preventDefault(); toggleLoop() }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'm') { event.preventDefault(); toggleMixer() }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 's' && selectedTrack) { event.preventDefault(); soloTrackAce(selectedTrack.id, false) }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo() }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); redo() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [playToggle, toggleLoop, undo, redo])
+  }, [playToggle, toggleLoop, undo, redo, selectedTrack, soloTrackAce])
 
   function patchTrack(trackId: string, patch: Partial<Track>) {
     updateProject(next => {
@@ -1632,11 +1657,13 @@ export default function App() {
         virtualKeyboardOctave={virtualKeyboardOctave}
         virtualKeyboardVelocity={virtualKeyboardVelocity}
         onVirtualKeyboardToggle={toggleVirtualKeyboard}
+        mixerOpen={mixerOpen}
+        onMixerToggle={toggleMixer}
         saveState={saveState}
         saveError={saveError}
         onRetrySave={() => projectRef.current && void saveProjectNow(projectRef.current)}
       />
-      <div className="workspace-grid">
+      <div className={`workspace-grid ${mixerOpen ? 'mixer-open' : ''}`}>
         <TrackList
           project={project}
           selectedTrackId={selectedTrack?.id}
@@ -1673,7 +1700,19 @@ export default function App() {
           getMasterLevel={getMasterLevel}
           getLoudness={getLoudness}
           onResetLoudness={resetLoudness}
+          onSoloTrack={soloTrackAce}
         />
+        {mixerOpen && (
+          <MixerPanel
+            project={project}
+            selectedTrackId={selectedTrack?.id}
+            onSelect={setSelectedTrackId}
+            onPatchTrack={patchTrack}
+            onSoloTrack={soloTrackAce}
+            getTrackLevel={getTrackLevel}
+            getMasterLevel={getMasterLevel}
+          />
+        )}
         <main className="center-workspace">
           <ArrangementView
             project={project}
