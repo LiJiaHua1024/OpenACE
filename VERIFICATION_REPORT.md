@@ -2165,3 +2165,12 @@ Validation: production frontend build passed; focused backend regression verifie
 - Remaining truth boundary: this is live peak input/gain-reduction metering, not a certified loudness meter or compressor-transfer-curve editor.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
 
+## Iteration 244 — Little Reverb insert effect
+
+- Production frontend build passed after implementing Room/Hall/Church/Cinematic convolution reverb with dry/wet across playback/input monitoring/export and FastAPI/CLI/MCP atoms.
+- Focused pytest passed wet=0 transparency, nonzero tail, validation, bypass/deactivate, stem export integration, HTTP/CLI/MCP roundtrips.
+- Independent visible-Chrome QA passed exact preset cycling, dry/wet undo/redo/reload, ordered chain, stereo convolver topology/durations, quantitative IR energy, live preset rebuild, bypass/deactivate/re-enable, input-monitor convolution, independent track/master convolvers, layouts, and zero console/network failures.
+- Evidence: `artifacts/e2e_screenshots/little_reverb_qa/`; recording `/home/ubuntu/screencasts/little-reverb-qa/little-reverb-qa-edited.mp4`.
+- Truth boundary: impulse responses are OpenACE approximations, not ACE proprietary internals; offline track-insert tails remain bounded by the per-clip render architecture.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+

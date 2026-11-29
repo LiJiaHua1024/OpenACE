@@ -105,7 +105,7 @@ def _replace_effect_chain(project: Project, track_id: Optional[str], chain: List
 
 def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> EffectInstance:
     """Append a validated built-in insert to a track or the master bus."""
-    if kind not in {"eq3", "little_compressor"}:
+    if kind not in {"eq3", "little_compressor", "little_reverb"}:
         raise ValueError("unsupported built-in effect type: " + str(kind))
     chain = list(_effect_chain(project, track_id))
     effect = EffectInstance(type=kind)
@@ -116,7 +116,7 @@ def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> E
 
 def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track_id: Optional[str] = None) -> EffectInstance:
     """Update EQ state/bypass/active/order atomically on a track or master insert chain."""
-    allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reorder_index"}
+    allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reverb", "reorder_index"}
     unknown = sorted(set(patch) - allowed)
     if unknown:
         raise ValueError("unsupported effect patch fields: " + ", ".join(unknown))
@@ -145,6 +145,16 @@ def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track
         if data.get("type") != "little_compressor" or not isinstance(data.get("little_compressor"), dict):
             raise ValueError("compressor patch requires a little_compressor effect")
         data["little_compressor"].update(patch["compressor"])
+    if "reverb" in patch:
+        if not isinstance(patch["reverb"], dict):
+            raise ValueError("reverb patch must be an object")
+        allowed_reverb = {"preset", "wet_percent"}
+        unknown_reverb = sorted(set(patch["reverb"]) - allowed_reverb)
+        if unknown_reverb:
+            raise ValueError("unsupported reverb fields: " + ", ".join(unknown_reverb))
+        if data.get("type") != "little_reverb" or not isinstance(data.get("little_reverb"), dict):
+            raise ValueError("reverb patch requires a little_reverb effect")
+        data["little_reverb"].update(patch["reverb"])
     if "active" in patch:
         data["active"] = bool(patch["active"])
     if "bypassed" in patch:

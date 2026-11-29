@@ -71,6 +71,59 @@ function decodePlaybackBuffer(ctx: BaseAudioContext, url: string): Promise<Audio
   return cached
 }
 
+
+const REVERB_PRESETS = {
+  room: { duration: 0.45, decay: 5.0, damping: 0.62, seed: 7101 },
+  hall: { duration: 1.6, decay: 2.9, damping: 0.48, seed: 7102 },
+  church: { duration: 2.8, decay: 2.0, damping: 0.72, seed: 7103 },
+  cinematic: { duration: 4.2, decay: 1.45, damping: 0.66, seed: 7104 },
+} as const
+
+const reverbImpulseCache = new Map<string, AudioBuffer>()
+
+function seededNoise(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0
+    let value = state
+    value = Math.imul(value ^ (value >>> 15), value | 1)
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61)
+    return (((value ^ (value >>> 14)) >>> 0) / 4294967295) * 2 - 1
+  }
+}
+
+function reverbImpulse(ctx: BaseAudioContext, preset: keyof typeof REVERB_PRESETS): AudioBuffer {
+  const key = `${ctx.sampleRate}:${preset}`
+  const cached = reverbImpulseCache.get(key)
+  if (cached) return cached
+  const config = REVERB_PRESETS[preset]
+  const length = Math.max(32, Math.round(config.duration * ctx.sampleRate))
+  const buffer = ctx.createBuffer(2, length, ctx.sampleRate)
+  let peak = 0
+  for (let channel = 0; channel < 2; channel++) {
+    const random = seededNoise(config.seed + channel * 97)
+    const data = buffer.getChannelData(channel)
+    let previous = 0
+    for (let index = 0; index < length; index++) {
+      const envelope = Math.exp(-config.decay * index / ctx.sampleRate)
+      const raw = random() * envelope
+      previous = config.damping * previous + (1 - config.damping) * raw
+      data[index] = previous
+    }
+    for (const [delay, gain] of [[0.011, 0.42], [0.023, 0.28], [0.037, 0.18]] as const) {
+      const pos = Math.floor(delay * ctx.sampleRate)
+      if (pos < length) data[pos] += gain * (channel ? 0.82 : 1)
+    }
+    for (let index = 0; index < length; index++) peak = Math.max(peak, Math.abs(data[index]))
+  }
+  if (peak > 0) for (let channel = 0; channel < 2; channel++) {
+    const data = buffer.getChannelData(channel)
+    for (let index = 0; index < length; index++) data[index] /= peak
+  }
+  reverbImpulseCache.set(key, buffer)
+  return buffer
+}
+
 function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: EffectInstance[], nodes?: AudioNode[], meterOwner?: object): AudioNode {
   let tail = input
   for (const effect of effects || []) {
@@ -112,6 +165,22 @@ function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: Effe
       nodes?.push(compressor, makeup, inputAnalyser)
       if (meterOwner) registerCompressorMeter(effect.id, meterOwner, { input: inputAnalyser, compressor })
       tail = makeup
+    } else if (effect.type === 'little_reverb' && effect.little_reverb) {
+      const wetAmount = Math.max(0, Math.min(1, effect.little_reverb.wet_percent / 100))
+      const dry = ctx.createGain()
+      dry.gain.value = 1 - wetAmount
+      const wet = ctx.createGain()
+      wet.gain.value = wetAmount
+      const convolver = ctx.createConvolver()
+      convolver.buffer = reverbImpulse(ctx, effect.little_reverb.preset)
+      const merge = ctx.createGain()
+      tail.connect(dry)
+      tail.connect(convolver)
+      convolver.connect(wet)
+      dry.connect(merge)
+      wet.connect(merge)
+      nodes?.push(dry, convolver, wet, merge)
+      tail = merge
     }
   }
   return tail

@@ -5,7 +5,7 @@ import pytest
 import soundfile as sf
 
 from openace.core.effects import apply_effect_chain
-from openace.core.models import AudioClip, CompressorSettings, EQ3Band, EQ3Settings, EffectInstance, Project, Track, TrackType
+from openace.core.models import AudioClip, CompressorSettings, EQ3Band, ReverbSettings, EQ3Settings, EffectInstance, Project, Track, TrackType
 from openace.exporters.master import export_master_wav, export_stems_zip
 
 
@@ -178,6 +178,58 @@ def test_little_compressor_is_exported_in_stems_and_master_insert_chain(tmp_path
     assert mastered_peak < steady_in * 0.35
 
 
+def test_little_reverb_convolution_tail_wet_mix_and_validation():
+    sr = 48000
+    impulse = np.zeros((sr // 10, 2), dtype=np.float32)
+    impulse[0] = 1.0
+    effect = EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=100.0))
+    wet = apply_effect_chain(impulse, sr, [effect])
+    assert wet.shape == impulse.shape
+    assert np.max(np.abs(wet[100:])) > 0.05
+    assert not np.allclose(wet, impulse)
+
+    effect.little_reverb.wet_percent = 0.0
+    assert np.allclose(apply_effect_chain(impulse, sr, [effect]), impulse, atol=1e-6)
+    effect.bypassed = True
+    effect.little_reverb.wet_percent = 100.0
+    assert np.allclose(apply_effect_chain(impulse, sr, [effect]), impulse, atol=1e-6)
+
+    with pytest.raises(ValueError, match="0–100"):
+        ReverbSettings(wet_percent=101)
+    with pytest.raises(ValueError, match="preset"):
+        ReverbSettings(preset="garage")
+
+    from openace.core.editing import add_effect, update_effect
+    project = Project(title="Reverb")
+    track = project.add_track(Track(name="Space", type=TrackType.VOCAL))
+    created = add_effect(project, "little_reverb", track.id)
+    updated = update_effect(project, created.id, {"reverb": {"preset": "cinematic", "wet_percent": 35}}, track.id)
+    assert updated.little_reverb.preset == "cinematic"
+    assert updated.little_reverb.wet_percent == 35
+    with pytest.raises(ValueError, match="unsupported reverb"):
+        update_effect(project, created.id, {"reverb": {"size": 2}}, track.id)
+
+
+def test_little_reverb_is_exported_in_stem(tmp_path):
+    sr = 48000
+    source = tmp_path / "click.wav"
+    data = np.zeros((sr // 5, 2), dtype=np.float32)
+    data[0] = 0.5
+    sf.write(source, data, sr)
+    project = Project(title="Reverb export", bpm=120)
+    track = project.add_track(Track(name="Space", type=TrackType.VOCAL, volume=1.0))
+    track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=960))
+    track.effects.append(EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="church", wet_percent=70)))
+    output = tmp_path / "reverb-stems.zip"
+    export_stems_zip(project, output, sample_rate=sr)
+    extract = tmp_path / "reverb-extract"
+    with zipfile.ZipFile(output) as archive:
+        archive.extractall(extract)
+    stem, _ = sf.read(extract / "01_Space.wav", always_2d=True)
+    assert np.max(np.abs(stem[100:])) > 0.02
+    assert np.max(np.abs(stem[100:])) < 0.5
+
+
 def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     import json
     import os
@@ -206,9 +258,9 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     deleted = client.delete(f"/api/projects/{project.id}/tracks/{track.id}/effects/{effect['id']}")
     assert deleted.status_code == 200
 
-    master = client.post(f"/api/projects/{project.id}/master-effects", json={"type": "eq3"})
+    master = client.post(f"/api/projects/{project.id}/master-effects", json={"type": "little_reverb"})
     assert master.status_code == 200, master.text
-    assert store.get(project.id).master_effects[0].type == "eq3"
+    assert store.get(project.id).master_effects[0].type == "little_reverb"
 
     env = os.environ.copy()
     env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
@@ -229,7 +281,7 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_server, "store", mcp_store)
     monkeypatch.setattr(mcp_server, "DATA", tmp_path / "mcp-data")
     mcp_project = mcp_store.create("FX MCP")
-    added = json.loads(mcp_server.add_effect(mcp_project.id, "master"))
-    patched = json.loads(mcp_server.update_effect(mcp_project.id, "master", added["id"], {"high": {"gain_db": -3}}))
-    assert patched["eq3"]["high"]["gain_db"] == -3
+    added = json.loads(mcp_server.add_effect(mcp_project.id, "master", "little_reverb"))
+    patched = json.loads(mcp_server.update_effect(mcp_project.id, "master", added["id"], {"reverb": {"preset": "hall", "wet_percent": 30}}))
+    assert patched["little_reverb"]["preset"] == "hall"
     assert json.loads(mcp_server.delete_effect(mcp_project.id, "master", added["id"]))["deleted"] is True

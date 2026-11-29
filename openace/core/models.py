@@ -213,13 +213,26 @@ class CompressorSettings(BaseModel):
         return float(value)
 
 
+class ReverbSettings(BaseModel):
+    preset: Literal["room", "hall", "church", "cinematic"] = "room"
+    wet_percent: float = 20.0
+
+    @field_validator("wet_percent")
+    @classmethod
+    def wet_in_range(cls, value: float) -> float:
+        if not 0.0 <= float(value) <= 100.0:
+            raise ValueError("reverb dry/wet must be within 0–100%")
+        return float(value)
+
+
 class EffectInstance(BaseModel):
     id: str = Field(default_factory=lambda: new_id("fx"))
-    type: Literal["eq3", "little_compressor"] = "eq3"
+    type: Literal["eq3", "little_compressor", "little_reverb"] = "eq3"
     active: bool = True
     bypassed: bool = False
     eq3: Optional[EQ3Settings] = None
     little_compressor: Optional[CompressorSettings] = None
+    little_reverb: Optional[ReverbSettings] = None
 
     @model_validator(mode="after")
     def settings_match_type(self):
@@ -227,6 +240,8 @@ class EffectInstance(BaseModel):
             self.eq3 = EQ3Settings()
         if self.type == "little_compressor" and self.little_compressor is None:
             self.little_compressor = CompressorSettings()
+        if self.type == "little_reverb" and self.little_reverb is None:
+            self.little_reverb = ReverbSettings()
         return self
 
 

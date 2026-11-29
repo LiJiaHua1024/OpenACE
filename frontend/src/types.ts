@@ -114,13 +114,19 @@ export interface CompressorSettings {
   knee_db: number
 }
 
+export interface ReverbSettings {
+  preset: 'room' | 'hall' | 'church' | 'cinematic'
+  wet_percent: number
+}
+
 export interface EffectInstance {
   id: string
-  type: 'eq3' | 'little_compressor'
+  type: 'eq3' | 'little_compressor' | 'little_reverb'
   active: boolean
   bypassed: boolean
   eq3?: EQ3Settings | null
   little_compressor?: CompressorSettings | null
+  little_reverb?: ReverbSettings | null
 }
 
 export interface Track {

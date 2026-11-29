@@ -46,6 +46,19 @@ function defaultCompressor(): EffectInstance {
   }
 }
 
+
+function defaultReverb(): EffectInstance {
+  return {
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    type: 'little_reverb',
+    active: true,
+    bypassed: false,
+    little_reverb: { preset: 'room', wet_percent: 20 },
+  }
+}
+
+const reverbPresets = ['room', 'hall', 'church', 'cinematic'] as const
+
 function numberValue(value: string, min: number, max: number, fallback: number): number {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback
@@ -131,6 +144,10 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
     if (!effect.little_compressor) return
     patchEffect(effect.id, { little_compressor: { ...effect.little_compressor, [key]: value } })
   }
+  const patchReverb = (effect: EffectInstance, key: 'preset' | 'wet_percent', value: string | number) => {
+    if (!effect.little_reverb) return
+    patchEffect(effect.id, { little_reverb: { ...effect.little_reverb, [key]: value } })
+  }
   const move = (index: number, delta: number) => {
     const target = index + delta
     if (target < 0 || target >= props.effects.length) return
@@ -154,7 +171,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 title={effect.active ? 'Deactivate — removes EQ from the signal path' : 'Activate EQ'}
                 onClick={() => patchEffect(effect.id, { active: !effect.active })}
               >●</button>
-              <span className="fx-name">{effect.type === 'little_compressor' ? 'Little Comp' : 'EQ 3'}</span>
+              <span className="fx-name">{effect.type === 'little_compressor' ? 'Little Comp' : effect.type === 'little_reverb' ? 'Little Reverb' : 'EQ 3'}</span>
               <button className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} title="Bypass — keep settings but skip processing" onClick={() => patchEffect(effect.id, { bypassed: !effect.bypassed })}>Byp</button>
               <button className="fx-mini" disabled={index === 0} title="Move earlier in series" onClick={() => move(index, -1)}>↑</button>
               <button className="fx-mini" disabled={index === props.effects.length - 1} title="Move later in series" onClick={() => move(index, 1)}>↓</button>
@@ -237,6 +254,27 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 ))}
               </div>
             )}
+            {effect.type === 'little_reverb' && effect.little_reverb && (
+              <div className="fx-band reverb-band">
+                <span className="fx-band-name">Space</span>
+                <div className="reverb-preset-row">
+                  <button aria-label="previous reverb preset" className="fx-mini" onClick={() => {
+                    const index = reverbPresets.indexOf(effect.little_reverb!.preset)
+                    patchReverb(effect, 'preset', reverbPresets[(index + reverbPresets.length - 1) % reverbPresets.length])
+                  }}>‹</button>
+                  <strong>{effect.little_reverb.preset[0].toUpperCase() + effect.little_reverb.preset.slice(1)}</strong>
+                  <button aria-label="next reverb preset" className="fx-mini" onClick={() => {
+                    const index = reverbPresets.indexOf(effect.little_reverb!.preset)
+                    patchReverb(effect, 'preset', reverbPresets[(index + 1) % reverbPresets.length])
+                  }}>›</button>
+                </div>
+                <label className="fx-gain-row">
+                  <span>Dry/wet</span>
+                  <input aria-label="reverb dry wet" type="range" min="0" max="100" step="1" value={effect.little_reverb.wet_percent} onChange={event => patchReverb(effect, 'wet_percent', numberValue(event.target.value, 0, 100, 20))} />
+                  <em>{effect.little_reverb.wet_percent.toFixed(0)}%</em>
+                </label>
+              </div>
+            )}
           </div>
         ))}
         {!props.effects.length && <div className="fx-empty">No inserts. Audio passes through unchanged.</div>}
@@ -244,8 +282,9 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
       <div className="fx-add-row">
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultEq3()])}>+ EQ 3</button>
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultCompressor()])}>+ Little Comp</button>
+        <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultReverb()])}>+ Reverb</button>
       </div>
-      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q, Vocal EQ, de-esser, limiter, reverb, and plug-ins are not faked yet.</div>
+      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q, Vocal EQ, de-esser, limiter, and plug-ins are not faked yet. Reverb spaces are OpenACE convolution approximations, not ACE proprietary impulse responses.</div>
     </div>
   )
 }

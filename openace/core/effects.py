@@ -5,10 +5,10 @@ import math
 from typing import Iterable, Tuple
 
 import numpy as np
-from scipy.signal import lfilter
+from scipy.signal import fftconvolve, lfilter
 from numba import njit
 
-from openace.core.models import CompressorSettings, EQ3Band, EffectInstance
+from openace.core.models import CompressorSettings, EQ3Band, EffectInstance, ReverbSettings
 
 
 def effect_is_processing(effect: EffectInstance) -> bool:
@@ -125,6 +125,65 @@ def apply_little_compressor(data: np.ndarray, sample_rate: int, effect: EffectIn
     return np.asarray(source * gain[:, None], dtype=np.float32)
 
 
+_REVERB_PRESETS = {
+    "room": (0.45, 5.0, 0.62),
+    "hall": (1.6, 2.9, 0.48),
+    "church": (2.8, 2.0, 0.72),
+    "cinematic": (4.2, 1.45, 0.66),
+}
+
+
+def reverb_impulse_response(settings: ReverbSettings, sample_rate: int) -> np.ndarray:
+    duration, decay, damping = _REVERB_PRESETS[settings.preset]
+    length = max(32, int(round(duration * sample_rate)))
+    t = np.arange(length, dtype=np.float64) / sample_rate
+    rng = np.random.default_rng({"room": 7101, "hall": 7102, "church": 7103, "cinematic": 7104}[settings.preset])
+    impulse = rng.standard_normal((length, 2)) * np.exp(-decay * t)[:, None]
+    # Exponential noise alone is unnaturally bright; a deterministic one-pole
+    # damping filter gives each space a stable darker/brighter tail without
+    # pretending to reproduce ACE's proprietary impulse responses.
+    alpha = float(np.clip(damping, 0.05, 0.95))
+    for channel in range(2):
+        for index in range(1, length):
+            impulse[index, channel] = alpha * impulse[index - 1, channel] + (1.0 - alpha) * impulse[index, channel]
+    # Sparse early reflections provide spatial onset before the diffuse tail.
+    for delay, gain in ((0.011, 0.42), (0.023, 0.28), (0.037, 0.18)):
+        pos = int(delay * sample_rate)
+        if pos < length:
+            impulse[pos] += np.array([gain, gain * 0.82])
+    peak = np.max(np.abs(impulse))
+    if peak > 0:
+        impulse /= peak
+    return impulse.astype(np.float32)
+
+
+def apply_little_reverb(data: np.ndarray, sample_rate: int, effect: EffectInstance) -> np.ndarray:
+    if data.ndim == 1:
+        data = data[:, None]
+    if not len(data):
+        return data.astype(np.float32, copy=False)
+    assert effect.little_reverb is not None
+    settings = effect.little_reverb
+    wet_amount = float(settings.wet_percent) / 100.0
+    if wet_amount <= 1e-9:
+        return data.astype(np.float32, copy=False)
+    impulse = reverb_impulse_response(settings, sample_rate)
+    source = data.astype(np.float64, copy=False)
+    if source.shape[1] == 1:
+        wet_left = fftconvolve(source[:, 0], impulse[:, 0])[:len(source)]
+        wet_right = fftconvolve(source[:, 0], impulse[:, 1])[:len(source)]
+        wet = np.column_stack([wet_left, wet_right])
+    else:
+        wet = np.column_stack([
+            fftconvolve(source[:, channel], impulse[:, min(channel, impulse.shape[1] - 1)])[:len(source)]
+            for channel in range(source.shape[1])
+        ])
+    mixed = source[:, :wet.shape[1]] * (1.0 - wet_amount) + wet * wet_amount
+    if source.shape[1] > wet.shape[1]:
+        mixed = np.column_stack([mixed, source[:, wet.shape[1]:] * (1.0 - wet_amount)])
+    return np.asarray(mixed, dtype=np.float32)
+
+
 def apply_effect_chain(data: np.ndarray, sample_rate: int, effects: Iterable[EffectInstance]) -> np.ndarray:
     processed = data
     for effect in effects:
@@ -134,6 +193,8 @@ def apply_effect_chain(data: np.ndarray, sample_rate: int, effects: Iterable[Eff
             processed = apply_eq3(processed, sample_rate, effect)
         elif effect.type == "little_compressor":
             processed = apply_little_compressor(processed, sample_rate, effect)
+        elif effect.type == "little_reverb":
+            processed = apply_little_reverb(processed, sample_rate, effect)
         else:
             raise ValueError(f"unsupported built-in effect type: {effect.type}")
     return processed

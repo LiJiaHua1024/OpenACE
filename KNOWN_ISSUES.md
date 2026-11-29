@@ -11,7 +11,7 @@
 
 ## Current product gaps after the independent browser QA fix round
 
-- Mixer is now a browser-verified real channel-strip slice with playback/export-backed volume/pan/mute/solo, exact ACE solo semantics, meters, and record-arm indicators, but only EQ3 and the documented Little Compressor control slice are implemented; shelf-Q/interactive spectrum, Vocal EQ, de-esser/limiter/reverb, FX-chain presets/copy-paste, hardware input-channel selection below whole-device routing, MIDI input-channel/polyphonic selection/monitoring, and ACE third-party plugin hosting remain absent rather than faked.
+- Mixer is now a browser-verified real channel-strip slice with playback/export-backed volume/pan/mute/solo, exact ACE solo semantics, meters, and record-arm indicators, but only EQ3 and the documented Little Compressor control slice are implemented; shelf-Q/interactive spectrum, Vocal EQ, de-esser/limiter, FX-chain presets/copy-paste, hardware input-channel selection below whole-device routing, MIDI input-channel/polyphonic selection/monitoring, and  Reverb is real convolution but uses OpenACE-designed impulse-response approximations, and offline track-insert tails are bounded by the current per-clip export architecture; ACE third-party plugin hosting remain absent rather than faked.
 
 - Tempo maps now import/export, drive timing correctly across MIDI/LRC/USTX/SVP/VPR/rendering/playback, and have browser-verified visual drag/numeric/delete/copy/paste/undo support including step/linear ramp transitions. Host-native ramp roundtrip metadata remains absent.
 
