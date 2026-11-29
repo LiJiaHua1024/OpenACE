@@ -2231,3 +2231,13 @@ Validation: production frontend build passed; focused backend regression verifie
 - Evidence: `artifacts/e2e_screenshots/fx_chip_workflow_qa/`; recording `/home/ubuntu/screencasts/fx-chip-workflow-qa/fx-chip-workflow-qa-edited.mp4`.
 - Truth boundary: paste position is an explicit after-last-selection/end interpretation because ACE documentation does not specify it. Saved FX-chain presets and FX Library search/likes/recent remain absent rather than faked.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+
+## Iteration 251 — FX Library and saved insert chains
+
+- Production frontend build passed after implementing the FX Library modal, persistent likes/recent storage, premade OpenACE-authored chains, user-chain save/apply/rename/delete, and API/CLI/MCP atoms.
+- Focused `tests/test_fx_library.py` passed core validation/persistence/fresh-id application plus HTTP/CLI/MCP roundtrips.
+- Automated production-browser QA passed in system Chrome: exact 6 built-ins/4 premade chains and vendor counts, search/no-match/category/tab behavior, likes persistence, exact recent ordering, ordered premade-chain application, fresh/disjoint track/master IDs, master bypass independence, rapid discrete undo/redo and reload persistence, user-chain save validation/application/rename/reload/delete semantics, and normal/narrow viewport bounds with exact zero horizontal overflow. Console errors and failed network responses were both empty.
+- Browser QA caught and fixed a real focus-capture defect in which the autofocused library search input could keep Ctrl+Z unavailable after modal insertion; the modal now blurs library focus when closing/inserting/applying.
+- Evidence: `artifacts/e2e_screenshots/fx_library_qa/` including `FX_LIBRARY_QA_REPORT.md` and `results.json`.
+- Truth boundaries: premade chains are OpenACE-authored starting points, not ACE proprietary content. Applying a chain appends at the end because ACE documentation does not specify insertion position. Type filtering built-ins is an explicit OpenACE extension. VST3/AU hosting remains absent rather than faked. Continuous effect-parameter gestures still coalesce under the existing global rapid-edit undo window, but rapid insert/reorder/chain operations now create distinct undo steps keyed by ordered effect identity.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

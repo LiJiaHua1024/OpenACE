@@ -13,6 +13,7 @@ from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, eff
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media as rename_media_entry, upsert_smart_collection
+from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
@@ -223,6 +224,47 @@ def delete_effect(project_id: str, target: str, effect_id: str) -> str:
     editing.delete_effect(project, effect_id, None if target == "master" else target)
     save_and_notify(project)
     return dumps({"deleted": True, "effect": effect_id})
+
+
+def list_fx_library() -> str:
+    """List built-in insert metadata, persisted likes/recent usage, premade OpenACE chains, and user-saved FX-chain presets."""
+    return dumps(library_payload(library_root(DATA)))
+
+
+def like_fx(effect_type: str, liked: bool = True) -> str:
+    """Persistently like or unlike a built-in insert in the local shared FX library."""
+    set_effect_like(library_root(DATA), effect_type, liked)
+    return dumps(library_payload(library_root(DATA)))
+
+
+def save_fx_chain(project_id: str, target: str, name: str, effect_ids: Optional[list[str]] = None) -> str:
+    """Save selected ordered effects (or the whole target chain when effect_ids is omitted) as a local user FX-chain preset shared across projects."""
+    project = store.get(project_id)
+    chain = chain_for_target(project, None if target == "master" else target)
+    if effect_ids:
+        wanted = set(effect_ids)
+        chain = [effect for effect in chain if effect.id in wanted]
+    preset = save_user_chain(library_root(DATA), name, [effect.model_dump(mode="json") for effect in chain])
+    return dumps(preset)
+
+
+def apply_fx_chain(project_id: str, target: str, chain_id: str) -> str:
+    """Append a deep copy of a premade/user FX-chain preset with fresh effect ids to a track or master chain."""
+    project = store.get(project_id)
+    additions = apply_chain_to_project(project, None if target == "master" else target, chain_id, library_root(DATA))
+    save_and_notify(project)
+    return dumps({"effects": [effect.model_dump(mode="json") for effect in additions]})
+
+
+def rename_fx_chain(chain_id: str, name: str) -> str:
+    """Rename a user-saved FX-chain preset."""
+    return dumps(rename_user_chain(library_root(DATA), chain_id, name))
+
+
+def delete_fx_chain(chain_id: str) -> str:
+    """Delete a user-saved FX-chain preset without touching projects that already applied it."""
+    delete_user_chain(library_root(DATA), chain_id)
+    return dumps({"deleted": True, "chain": chain_id})
 
 
 def duplicate_track(project_id: str, track_id: str, name: Optional[str] = None) -> str:
@@ -697,6 +739,12 @@ def build_mcp_server():
     mcp.tool()(add_effect)
     mcp.tool()(update_effect)
     mcp.tool()(delete_effect)
+    mcp.tool()(list_fx_library)
+    mcp.tool()(like_fx)
+    mcp.tool()(save_fx_chain)
+    mcp.tool()(apply_fx_chain)
+    mcp.tool()(rename_fx_chain)
+    mcp.tool()(delete_fx_chain)
     mcp.tool()(duplicate_track)
     mcp.tool()(delete_track)
     mcp.tool()(reorder_track)

@@ -2240,11 +2240,15 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [playToggle, toggleLoop, undo, redo, selectedTrack, soloTrackAce])
 
+  function effectsUndoKey(effects: EffectInstance[] | undefined, prefix: string): string | undefined {
+    return Array.isArray(effects) ? `${prefix}:${effects.map(effect => `${effect.id}:${effect.type}`).join('|')}` : undefined
+  }
+
   function patchTrack(trackId: string, patch: Partial<Track>) {
     updateProject(next => {
       const track = next.tracks.find(t => t.id === trackId)
       if (track) Object.assign(track, patch)
-    }, false)
+    }, false, false, effectsUndoKey(patch.effects, `track-${trackId}-effects`))
   }
 
 
@@ -2258,7 +2262,7 @@ export default function App() {
   function patchMasterEffects(effects: EffectInstance[]) {
     updateProject(next => {
       next.master_effects = effects
-    }, false)
+    }, false, false, effectsUndoKey(effects, 'master-effects'))
   }
 
 

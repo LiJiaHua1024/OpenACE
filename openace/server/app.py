@@ -25,6 +25,7 @@ from openace.core.editing import add_effect as add_effect_operation, delete_effe
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
+from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.voice_library import VoiceLibrary
@@ -126,6 +127,23 @@ class ConsolidateClipsRequest(BaseModel):
 
 class EffectAddRequest(BaseModel):
     type: str = "eq3"
+
+
+class FxLikeRequest(BaseModel):
+    liked: bool
+
+
+class FxChainSaveRequest(BaseModel):
+    name: str
+    effects: List[Dict[str, Any]]
+
+
+class FxChainRenameRequest(BaseModel):
+    name: str
+
+
+class ApplyFxChainRequest(BaseModel):
+    target: str = "master"
 
 
 class MasterVolumeRequest(BaseModel):
@@ -415,6 +433,72 @@ def remove_track_effect(project_id: str, track_id: str, effect_id: str):
     store.save(project)
     publish_project(project)
     return {"deleted": True, "effect": effect_id}
+
+
+@app.get("/api/fx-library")
+def read_fx_library():
+    return library_payload(library_root(DATA))
+
+
+@app.put("/api/fx-library/likes/{effect_type}")
+def update_fx_like(effect_type: str, request: FxLikeRequest):
+    try:
+        set_effect_like(library_root(DATA), effect_type, request.liked)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return library_payload(library_root(DATA))
+
+
+@app.post("/api/fx-library/recent/{effect_type}")
+def update_fx_recent(effect_type: str):
+    try:
+        record_effect_use(library_root(DATA), effect_type)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return library_payload(library_root(DATA))
+
+
+@app.post("/api/fx-library/chains")
+def create_fx_chain(request: FxChainSaveRequest):
+    try:
+        return save_user_chain(library_root(DATA), request.name, request.effects)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.patch("/api/fx-library/chains/{chain_id}")
+def patch_fx_chain(chain_id: str, request: FxChainRenameRequest):
+    try:
+        return rename_user_chain(library_root(DATA), chain_id, request.name)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.delete("/api/fx-library/chains/{chain_id}")
+def remove_fx_chain(chain_id: str):
+    try:
+        delete_user_chain(library_root(DATA), chain_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"deleted": True, "chain": chain_id}
+
+
+@app.post("/api/projects/{project_id}/apply-fx-chain/{chain_id}")
+def apply_project_fx_chain(project_id: str, chain_id: str, request: ApplyFxChainRequest):
+    project = get_project(project_id)
+    try:
+        additions = apply_chain_to_project(project, request.target, chain_id, library_root(DATA))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "effects": [effect.model_dump(mode="json") for effect in additions]}
 
 
 @app.post("/api/projects/{project_id}/master-effects")

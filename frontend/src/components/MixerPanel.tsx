@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import type { EffectInstance, Project, Track } from '../types'
+import type { EffectInstance, FxChainPreset, FxLibraryState, Project, Track } from '../types'
 import { projectMasterVolume } from '../types'
 import LevelMeter from './LevelMeter'
+import { api } from '../api'
 
 interface Props {
   project: Project
@@ -89,6 +90,15 @@ function defaultLimiter(): EffectInstance {
     bypassed: false,
     little_limiter: { gain_db: 0, ceiling_db: -0.3, attack_ms: 1, release_ms: 100 },
   }
+}
+
+const effectFactories: Record<EffectInstance['type'], () => EffectInstance> = {
+  eq3: defaultEq3,
+  little_compressor: defaultCompressor,
+  little_reverb: defaultReverb,
+  little_deesser: defaultDeEsser,
+  vocal_eq: defaultVocalEq,
+  little_limiter: defaultLimiter,
 }
 
 const vocalEqPresets = ['choir', 'backing', 'lead', 'bright'] as const
@@ -462,6 +472,121 @@ function CompressorMonitor(props: {
   )
 }
 
+function FxLibraryModal(props: {
+  library: FxLibraryState | null
+  error: string
+  onClose(): void
+  onInsertEffect(kind: EffectInstance['type']): void
+  onApplyChain(chain: FxChainPreset): void
+  onToggleLike(kind: EffectInstance['type'], liked: boolean): void
+  onRenameChain(chain: FxChainPreset, name: string): void
+  onDeleteChain(chain: FxChainPreset): void
+}) {
+  const [tab, setTab] = useState<'all' | 'likes' | 'recent' | 'chains'>('all')
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState('all')
+  const [vendor, setVendor] = useState('all')
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const effects = props.library?.effects || []
+  const chains = props.library?.chains || []
+  const likes = new Set(props.library?.likes || [])
+  const categories = Array.from(new Set(effects.map(effect => effect.category)))
+  const normalized = query.trim().toLowerCase()
+  const recentRank = new Map((props.library?.recent || []).map((item, index) => [item.key, index]))
+  let visibleEffects = effects.filter(effect => {
+    if (vendor !== 'all' && effect.vendor !== vendor) return false
+    if (category !== 'all' && effect.category !== category) return false
+    if (normalized && !`${effect.name} ${effect.vendor} ${effect.category}`.toLowerCase().includes(normalized)) return false
+    if (tab === 'likes' && !likes.has(effect.key)) return false
+    if (tab === 'recent' && !recentRank.has(effect.key)) return false
+    return true
+  })
+  if (tab === 'recent') visibleEffects = [...visibleEffects].sort((a, b) => (recentRank.get(a.key) ?? 999) - (recentRank.get(b.key) ?? 999))
+  const visibleChains = chains.filter(chain => !normalized || `${chain.name} ${chain.vendor} ${chain.description || ''}`.toLowerCase().includes(normalized))
+  const showEffects = tab !== 'chains'
+  const showChains = tab === 'all' || tab === 'chains'
+  return (
+    <div className="fx-library-backdrop" role="presentation" onClick={props.onClose}>
+      <section className="fx-library-modal" role="dialog" aria-label="FX Library" onClick={event => event.stopPropagation()}>
+        <header className="fx-library-head">
+          <div>
+            <strong>FX Library</strong>
+            <span>Inserts process in series from top to bottom.</span>
+          </div>
+          <button aria-label="Close FX library" className="fx-icon-button" onClick={props.onClose}>×</button>
+        </header>
+        <div className="fx-library-toolbar">
+          <input aria-label="Search FX library" placeholder="Search effects and chains" value={query} onChange={event => setQuery(event.target.value)} autoFocus />
+          <select aria-label="FX type filter" value={category} onChange={event => setCategory(event.target.value)} disabled={tab === 'chains'}>
+            <option value="all">All types</option>
+            {categories.map(item => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </div>
+        <div className="fx-library-tabs" role="tablist">
+          {(['all', 'likes', 'recent', 'chains'] as const).map(item => (
+            <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'chains' ? 'FX Chain' : item[0].toUpperCase() + item.slice(1)}</button>
+          ))}
+        </div>
+        <div className="fx-library-body">
+          <nav className="fx-library-vendors" aria-label="FX vendors">
+            <button className={vendor === 'all' ? 'active' : ''} onClick={() => setVendor('all')}><span>All</span><em>{effects.length + chains.length}</em></button>
+            <button className={vendor === 'OpenACE' ? 'active' : ''} onClick={() => setVendor('OpenACE')}><span>OpenACE</span><em>{effects.length}</em></button>
+            <button className={vendor === 'chains' ? 'active' : ''} onClick={() => { setVendor('all'); setTab('chains') }}><span>FX Chain</span><em>{chains.length}</em></button>
+          </nav>
+          <div className="fx-library-results">
+            {props.error && <div className="fx-library-error">{props.error}</div>}
+            {!props.library && !props.error && <div className="fx-library-empty">Loading FX library…</div>}
+            {showEffects && visibleEffects.map(effect => (
+              <article className="fx-library-card" key={effect.key} data-effect-key={effect.key}>
+                <button className="fx-card-main" onClick={() => props.onInsertEffect(effect.key)}>
+                  <span className="fx-card-icon">{effect.name.split(/\s+/).map(part => part[0]).join('').slice(0, 2)}</span>
+                  <span className="fx-card-copy"><strong>{effect.name}</strong><em>{effect.vendor} · {effect.category}</em></span>
+                </button>
+                <button
+                  aria-label={`${likes.has(effect.key) ? 'Unlike' : 'Like'} ${effect.name}`}
+                  className={likes.has(effect.key) ? 'fx-like active' : 'fx-like'}
+                  onClick={() => props.onToggleLike(effect.key, !likes.has(effect.key))}
+                >♥</button>
+              </article>
+            ))}
+            {showChains && visibleChains.map(chain => (
+              <article className="fx-library-card chain" key={chain.id} data-chain-id={chain.id}>
+                {renamingId === chain.id ? (
+                  <div className="fx-chain-rename">
+                    <input aria-label="Rename FX chain" value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { props.onRenameChain(chain, renameValue); setRenamingId(null) } if (event.key === 'Escape') setRenamingId(null) }} autoFocus />
+                    <button onClick={() => { props.onRenameChain(chain, renameValue); setRenamingId(null) }}>Save</button>
+                    <button onClick={() => setRenamingId(null)}>Cancel</button>
+                  </div>
+                ) : (
+                  <button className="fx-card-main" onClick={() => props.onApplyChain(chain)}>
+                    <span className="fx-card-icon chain">FX</span>
+                    <span className="fx-card-copy"><strong>{chain.name}</strong><em>{chain.vendor} · {chain.effects.length} insert{chain.effects.length === 1 ? '' : 's'}</em><small>{chain.description || 'User-saved chain preset'}</small></span>
+                  </button>
+                )}
+                {chain.source === 'user' && renamingId !== chain.id && (
+                  <div className="fx-chain-actions">
+                    <button aria-label={`Rename ${chain.name}`} onClick={() => { setRenamingId(chain.id); setRenameValue(chain.name); setConfirmDeleteId(null) }}>Rename</button>
+                    <button aria-label={`Delete ${chain.name}`} className={confirmDeleteId === chain.id ? 'danger confirm' : 'danger'} onClick={() => {
+                      if (confirmDeleteId === chain.id) props.onDeleteChain(chain)
+                      else setConfirmDeleteId(chain.id)
+                    }}>{confirmDeleteId === chain.id ? 'Confirm' : 'Delete'}</button>
+                  </div>
+                )}
+              </article>
+            ))}
+            {props.library && ((showEffects && visibleEffects.length === 0) || (showChains && visibleChains.length === 0 && tab === 'chains') || (tab === 'all' && visibleEffects.length + visibleChains.length === 0)) && (
+              <div className="fx-library-empty">No matching effects or chains.</div>
+            )}
+          </div>
+        </div>
+        <footer className="fx-library-truth">OpenACE-authored built-ins/starting-point chains. User chains are stored locally in <code>{props.library?.path || 'data/fx_library'}</code>. Type filtering of built-ins is an explicit OpenACE extension; ACE proprietary presets and VST3/AU hosting are not copied or faked.</footer>
+      </section>
+    </div>
+  )
+}
+
 function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
   const [focusedEqBands, setFocusedEqBands] = useState<Record<string, EqBandKey>>({})
   const [selectedFxIds, setSelectedFxIds] = useState<string[]>([])
@@ -469,6 +594,10 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
   const [chipMenu, setChipMenu] = useState<{ x: number; y: number; effectId: string } | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
   const [collapsedFx, setCollapsedFx] = useState<Record<string, boolean>>({})
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [fxLibrary, setFxLibrary] = useState<FxLibraryState | null>(null)
+  const [libraryError, setLibraryError] = useState('')
+  const [saveChainDraft, setSaveChainDraft] = useState<{ name: string; effects: EffectInstance[]; error: string; saving: boolean } | null>(null)
   const dragEffectId = useRef<string | null>(null)
   useEffect(() => {
     setSelectedFxIds([])
@@ -487,6 +616,60 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
       window.removeEventListener('keydown', key)
     }
   }, [chipMenu])
+  useEffect(() => {
+    if (!libraryOpen) return
+    let cancelled = false
+    setLibraryError('')
+    api.fxLibrary().then(library => {
+      if (!cancelled) setFxLibrary(library)
+    }).catch(error => {
+      if (!cancelled) setLibraryError(error?.message || String(error))
+    })
+    return () => { cancelled = true }
+  }, [libraryOpen])
+  const blurLibraryFocus = () => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  }
+  const insertLibraryEffect = (kind: EffectInstance['type']) => {
+    props.onChange([...props.effects, effectFactories[kind]()])
+    blurLibraryFocus()
+    setLibraryOpen(false)
+    api.recordFxRecent(kind).then(setFxLibrary).catch(() => {})
+  }
+  const applyLibraryChain = (chain: FxChainPreset) => {
+    const additions = chain.effects.map(effect => ({
+      ...(JSON.parse(JSON.stringify(effect)) as EffectInstance),
+      id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    }))
+    props.onChange([...props.effects, ...additions])
+    blurLibraryFocus()
+    setLibraryOpen(false)
+  }
+  const toggleLibraryLike = (kind: EffectInstance['type'], liked: boolean) => {
+    api.setFxLike(kind, liked).then(setFxLibrary).catch(error => setLibraryError(error?.message || String(error)))
+  }
+  const renameLibraryChain = (chain: FxChainPreset, name: string) => {
+    api.renameFxChain(chain.id, name).then(() => api.fxLibrary()).then(setFxLibrary).catch(error => setLibraryError(error?.message || String(error)))
+  }
+  const deleteLibraryChain = (chain: FxChainPreset) => {
+    api.deleteFxChain(chain.id).then(() => api.fxLibrary()).then(setFxLibrary).catch(error => setLibraryError(error?.message || String(error)))
+  }
+  const saveSelectedChain = () => {
+    if (!saveChainDraft || saveChainDraft.saving) return
+    const name = saveChainDraft.name.trim()
+    if (!name) {
+      setSaveChainDraft({ ...saveChainDraft, error: 'Name the FX chain before saving.' })
+      return
+    }
+    setSaveChainDraft({ ...saveChainDraft, saving: true, error: '' })
+    api.saveFxChain(name, saveChainDraft.effects).then(() => api.fxLibrary()).then(library => {
+      setFxLibrary(library)
+      setSaveChainDraft(null)
+    }).catch(error => {
+      setSaveChainDraft(current => current ? { ...current, saving: false, error: error?.message || String(error) } : current)
+    })
+  }
+
   const patchEffect = (effectId: string, patch: Partial<EffectInstance>) => {
     props.onChange(props.effects.map(effect => effect.id === effectId ? { ...effect, ...patch } : effect))
   }
@@ -839,13 +1022,42 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
         {!props.effects.length && <div className="fx-empty">No inserts. Audio passes through unchanged.</div>}
       </div>
       <div className="fx-add-row">
-        <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultEq3()])}>+ EQ 3</button>
-        <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultCompressor()])}>+ Little Comp</button>
-        <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultReverb()])}>+ Reverb</button>
-        <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultDeEsser()])}>+ De-Esser</button>
-        <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultVocalEq()])}>+ Vocal EQ</button>
-        <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultLimiter()])}>+ Limiter</button>
+        <button className="fx-add insert-library" aria-label="Open FX library" onClick={() => setLibraryOpen(true)}>+ Insert</button>
       </div>
+      {libraryOpen && (
+        <FxLibraryModal
+          library={fxLibrary}
+          error={libraryError}
+          onClose={() => { blurLibraryFocus(); setLibraryOpen(false) }}
+          onInsertEffect={insertLibraryEffect}
+          onApplyChain={applyLibraryChain}
+          onToggleLike={toggleLibraryLike}
+          onRenameChain={renameLibraryChain}
+          onDeleteChain={deleteLibraryChain}
+        />
+      )}
+      {saveChainDraft && (
+        <div className="fx-save-backdrop" role="presentation" onClick={() => !saveChainDraft.saving && setSaveChainDraft(null)}>
+          <section className="fx-save-dialog" role="dialog" aria-label="Save FX Chain" onClick={event => event.stopPropagation()}>
+            <strong>Save FX Chain</strong>
+            <span>{saveChainDraft.effects.length} selected insert{saveChainDraft.effects.length === 1 ? '' : 's'} will be stored locally and shared across projects.</span>
+            <input
+              aria-label="FX chain name"
+              placeholder="Chain name"
+              value={saveChainDraft.name}
+              disabled={saveChainDraft.saving}
+              onChange={event => setSaveChainDraft({ ...saveChainDraft, name: event.target.value, error: '' })}
+              onKeyDown={event => { if (event.key === 'Enter') saveSelectedChain(); if (event.key === 'Escape' && !saveChainDraft.saving) setSaveChainDraft(null) }}
+              autoFocus
+            />
+            {saveChainDraft.error && <div className="fx-library-error">{saveChainDraft.error}</div>}
+            <div className="fx-save-actions">
+              <button disabled={saveChainDraft.saving} onClick={() => setSaveChainDraft(null)}>Cancel</button>
+              <button className="primary" disabled={saveChainDraft.saving} onClick={saveSelectedChain}>{saveChainDraft.saving ? 'Saving…' : 'Save Chain'}</button>
+            </div>
+          </section>
+        </div>
+      )}
       {chipMenu && (() => {
         const target = props.effects.find(effect => effect.id === chipMenu.effectId)
         const hasSelection = orderedSelectedEffects().length > 0
@@ -859,6 +1071,11 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
             <button onClick={() => { setSelectedFxIds(props.effects.map(effect => effect.id)); setSelectionAnchorId(props.effects[0]?.id || null); setChipMenu(null) }}>Select All</button>
             <button disabled={!hasSelection} onClick={() => { mutateSelection(effect => ({ ...effect, bypassed: nextBypassed })); setChipMenu(null) }}>{nextBypassed ? 'Bypass' : 'Clear Bypass'}</button>
             <button disabled={!hasSelection} onClick={() => { mutateSelection(effect => ({ ...effect, active: nextActive })); setChipMenu(null) }}>{nextActive ? 'Activate' : 'Deactivate'}</button>
+            <button disabled={!hasSelection} onClick={() => {
+              const selected = orderedSelectedEffects().map(effect => JSON.parse(JSON.stringify(effect)) as EffectInstance)
+              setSaveChainDraft({ name: '', effects: selected, error: '', saving: false })
+              setChipMenu(null)
+            }}>Save FX Chain</button>
           </div>
         )
       })()}

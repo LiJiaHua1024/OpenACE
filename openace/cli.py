@@ -14,6 +14,7 @@ from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, 
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media, upsert_smart_collection
+from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
@@ -204,6 +205,43 @@ def cmd_delete_effect(args) -> None:
     editing.delete_effect(project, args.effect, _effect_target(args))
     save_and_notify(store, project)
     emit({"deleted": True, "effect": args.effect})
+
+
+def cmd_list_fx_library(args) -> None:
+    emit(library_payload(library_root(DATA)))
+
+
+def cmd_like_fx(args) -> None:
+    set_effect_like(library_root(DATA), args.type, not args.unlike)
+    emit(library_payload(library_root(DATA)))
+
+
+def cmd_save_fx_chain(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    chain = chain_for_target(project, _effect_target(args))
+    if args.effect_ids:
+        wanted = {item.strip() for item in args.effect_ids.split(",") if item.strip()}
+        chain = [effect for effect in chain if effect.id in wanted]
+    preset = save_user_chain(library_root(DATA), args.name, [effect.model_dump(mode="json") for effect in chain])
+    emit(preset)
+
+
+def cmd_apply_fx_chain(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    additions = apply_chain_to_project(project, _effect_target(args), args.chain, library_root(DATA))
+    save_and_notify(store, project)
+    emit({"effects": [effect.model_dump(mode="json") for effect in additions]})
+
+
+def cmd_rename_fx_chain(args) -> None:
+    emit(rename_user_chain(library_root(DATA), args.chain, args.name))
+
+
+def cmd_delete_fx_chain(args) -> None:
+    delete_user_chain(library_root(DATA), args.chain)
+    emit({"deleted": True, "chain": args.chain})
 
 
 def cmd_duplicate_track(args) -> None:
@@ -809,6 +847,29 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("delete-effect")
     p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("effect")
     p.set_defaults(func=cmd_delete_effect)
+
+    p = sub.add_parser("list-fx-library")
+    p.set_defaults(func=cmd_list_fx_library)
+
+    p = sub.add_parser("like-fx")
+    p.add_argument("type", choices=["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"]); p.add_argument("--unlike", action="store_true")
+    p.set_defaults(func=cmd_like_fx)
+
+    p = sub.add_parser("save-fx-chain")
+    p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("name"); p.add_argument("--effect-ids", help="comma-separated selected effect ids; defaults to whole chain")
+    p.set_defaults(func=cmd_save_fx_chain)
+
+    p = sub.add_parser("apply-fx-chain")
+    p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("chain")
+    p.set_defaults(func=cmd_apply_fx_chain)
+
+    p = sub.add_parser("rename-fx-chain")
+    p.add_argument("chain"); p.add_argument("name")
+    p.set_defaults(func=cmd_rename_fx_chain)
+
+    p = sub.add_parser("delete-fx-chain")
+    p.add_argument("chain")
+    p.set_defaults(func=cmd_delete_fx_chain)
 
     p = sub.add_parser("duplicate-track")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("--name")

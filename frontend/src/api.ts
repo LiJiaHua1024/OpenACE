@@ -1,4 +1,4 @@
-import type { AudioClip, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, EffectInstance, FxLibraryState, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, VoiceProfile, WarpMarker } from './types'
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
@@ -58,6 +58,12 @@ export const api = {
   deleteSmartMediaCollection: (collectionId: string) => request<any>(`/api/media/smart-collections/${encodeURIComponent(collectionId)}`, { method: 'DELETE' }),
   deleteMedia: (mediaName: string) => request<any>(`/api/media/${encodeURIComponent(mediaName)}`, { method: 'DELETE' }),
   placeMediaClip: (projectId: string, mediaName: string, startTicks: number, trackId?: string) => request<{ project: Project; track: Track; clip: AudioClip }>(`/api/projects/${projectId}/media/clip`, json({ method: 'POST', body: JSON.stringify({ media_name: mediaName, start_ticks: Math.max(0, Math.round(startTicks)), track_id: trackId || null }) })),
+  fxLibrary: () => request<FxLibraryState>('/api/fx-library'),
+  setFxLike: (effectType: string, liked: boolean) => request<FxLibraryState>(`/api/fx-library/likes/${encodeURIComponent(effectType)}`, json({ method: 'PUT', body: JSON.stringify({ liked }) })),
+  recordFxRecent: (effectType: string) => request<FxLibraryState>(`/api/fx-library/recent/${encodeURIComponent(effectType)}`, json({ method: 'POST' })),
+  saveFxChain: (name: string, effects: EffectInstance[]) => request<any>('/api/fx-library/chains', json({ method: 'POST', body: JSON.stringify({ name, effects }) })),
+  renameFxChain: (chainId: string, name: string) => request<any>(`/api/fx-library/chains/${encodeURIComponent(chainId)}`, json({ method: 'PATCH', body: JSON.stringify({ name }) })),
+  deleteFxChain: (chainId: string) => request<any>(`/api/fx-library/chains/${encodeURIComponent(chainId)}`, { method: 'DELETE' }),
   exportUrl: (projectId: string, fmt: string, range?: { start: number; end: number } | null) => `/api/projects/${projectId}/export/${fmt}${range ? `?start_ticks=${Math.round(range.start)}&end_ticks=${Math.round(range.end)}` : ''}`,
 }
 

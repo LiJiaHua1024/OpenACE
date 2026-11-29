@@ -265,6 +265,33 @@ export interface MediaFile {
   display_name?: string
 }
 
+export interface FxLibraryEffect {
+  key: EffectInstance['type']
+  name: string
+  vendor: string
+  category: string
+}
+
+export interface FxChainPreset {
+  id: string
+  name: string
+  vendor: string
+  source: 'openace' | 'user'
+  description?: string
+  created_at?: number
+  updated_at?: number
+  effects: EffectInstance[]
+}
+
+export interface FxLibraryState {
+  effects: FxLibraryEffect[]
+  likes: string[]
+  recent: { key: EffectInstance['type']; at: number }[]
+  chains: FxChainPreset[]
+  truth?: string
+  path?: string
+}
+
 export interface SmartMediaRule {
   field: 'name' | 'file_name' | 'tag' | 'folder' | 'duration_seconds' | 'sample_rate' | 'channels' | 'size' | 'valid'
   operator: string
