@@ -1753,13 +1753,29 @@ export default function PianoRoll(props: Props) {
       nextNote = ordered[index + advance] || null
     }
     const currentLyric = props.track?.notes.find(note => note.id === noteId)?.lyric ?? ''
-    if (value !== currentLyric) {
+    const ordered = props.track ? [...props.track.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch) : []
+    const startIndex = ordered.findIndex(note => note.id === noteId)
+    const tokens = props.track ? batchLyricTokens(value, props.track.language) : []
+    const changed = tokens.length > 1
+      ? tokens.slice(0, Math.max(0, ordered.length - startIndex)).some((token, index) => ordered[startIndex + index]?.lyric !== token)
+      : value !== currentLyric
+    if (changed) {
       props.beginTransaction()
       mutateTrack(track => {
-        const note = track.notes.find(n => n.id === noteId)
-        if (note) {
-          note.lyric = value
-          note.phonemes = []
+        const mutableOrdered = [...track.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+        const mutableStart = mutableOrdered.findIndex(note => note.id === noteId)
+        if (mutableStart < 0) return
+        if (tokens.length > 1) {
+          for (let index = 0; index < tokens.length && mutableStart + index < mutableOrdered.length; index++) {
+            mutableOrdered[mutableStart + index].lyric = tokens[index]
+            mutableOrdered[mutableStart + index].phonemes = []
+          }
+        } else {
+          const note = track.notes.find(n => n.id === noteId)
+          if (note) {
+            note.lyric = value
+            note.phonemes = []
+          }
         }
       }, true)
       props.endTransaction()
