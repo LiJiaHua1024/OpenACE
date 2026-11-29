@@ -752,13 +752,19 @@ def delete_audio_clip(project: Project, track_id: str, clip_id: str) -> bool:
 
 def set_tempo_map(project: Project, bpm: Optional[float], points: List[Dict[str, Any]]) -> List[TempoPoint]:
     if bpm is not None:
-        if bpm <= 0:
-            raise ValueError("bpm must be positive")
+        if bpm < 1 or bpm > 360:
+            raise ValueError("bpm must be between 1 and 360")
         project.bpm = float(bpm)
+    for point in points:
+        raw_bpm = float(point.get("bpm", 120.0))
+        if raw_bpm < 1 or raw_bpm > 360:
+            raise ValueError("tempo point bpm must be between 1 and 360")
     parsed = [TempoPoint.model_validate(point) for point in points]
     deduped: dict[int, float] = {}
     for point in parsed:
         if point.ticks > 0:
+            if point.bpm < 1 or point.bpm > 360:
+                raise ValueError("tempo point bpm must be between 1 and 360")
             deduped[point.ticks] = point.bpm
     project.tempo_map = [TempoPoint(ticks=ticks, bpm=point_bpm) for ticks, point_bpm in sorted(deduped.items())]
     # Force conversion evaluation so malformed maps cannot be saved silently.

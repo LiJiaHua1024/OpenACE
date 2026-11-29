@@ -2277,3 +2277,12 @@ Implemented the documented transport position model truthfully. Normal Space/Pla
 Validation: production frontend build passed. Automated production-browser QA used real transport time and verified ruler seek to tick `480`, forward motion under normal playback, exact return to `480` after normal stop, a paused position beyond `480` after Shift+Space stop, normal restart constrained near the original anchor rather than the paused position, exact return after that stop, relocation to a new `960` anchor, button and Enter back-to-start behavior, and zero console errors. Evidence: `artifacts/e2e_screenshots/transport_semantics_qa/`.
 
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+
+
+## Iteration 256 — ACE section tempo editing and range validation
+
+Implemented the documented transport tempo slice: project and positive tempo-point BPM values are validated in the exact ACE 1–360 range, and transport tempo editing applies to the section at the current marker. In the first section it updates canonical tick-zero project BPM; at/after a positive tempo point it updates only that governing point without rewriting earlier sections. Zero/out-of-range UI input clamps truthfully instead of being ignored.
+
+Validation: production frontend build passed. Focused backend tests passed exact 1/360 acceptance and below/above-range rejection. Automated production-browser QA verified first-section edit `1`, later-section edit `360` without changing tick-zero, returning to the first section without altering the later point, `999→360` and `0→1` clamping, persistence, and zero console errors. Evidence: `artifacts/e2e_screenshots/tempo_section_transport_qa/`.
+
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

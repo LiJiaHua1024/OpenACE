@@ -2422,7 +2422,13 @@ export default function App() {
         metronomeEnabled={metronomeEnabled}
         onMetronomeToggle={() => setMetronomeEnabled(value => { const next = !value; window.localStorage.setItem('openace_metronome', next ? 'on' : 'off'); return next })}
         onTitleChange={title => updateProject(next => { next.title = title }, false)}
-        onBpmChange={bpm => updateProject(next => { next.bpm = Math.max(30, Math.min(300, bpm)) }, false)}
+        onBpmChange={bpm => updateProject(next => {
+          const clamped = Math.max(1, Math.min(360, bpm))
+          const playhead = Math.max(0, Math.round(playheadTicks))
+          const section = (next.tempo_map || []).filter(point => point.ticks > 0 && point.ticks <= playhead).sort((a, b) => a.ticks - b.ticks).pop()
+          if (section) section.bpm = clamped
+          else next.bpm = clamped
+        }, false)}
         onTimeSignatureChange={(numerator, denominator) => updateProject(next => { next.time_signature = { numerator, denominator } }, false)}
         onUndo={undo}
         onRedo={redo}

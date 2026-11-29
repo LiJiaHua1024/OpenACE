@@ -50,6 +50,12 @@ def test_automation_breath_tempo_and_voice_validation(tmp_path):
     assert tempo_map[0].bpm == 70
     assert editing.set_tempo_map(project, None, []) == []
     assert project.tempo_map == []
+    editing.set_tempo_map(project, 1.0, [{"ticks": 960, "bpm": 360.0}])
+    assert project.bpm == 1.0 and project.tempo_map[0].bpm == 360.0
+    with pytest.raises(ValueError, match="between 1 and 360"):
+        editing.set_tempo_map(project, 0.5, [])
+    with pytest.raises(ValueError, match="between 1 and 360"):
+        editing.set_tempo_map(project, None, [{"ticks": 960, "bpm": 361}])
 
     reference = tmp_path / "voice.wav"
     sf.write(reference, np.zeros(2400, dtype=np.float32), 24000)

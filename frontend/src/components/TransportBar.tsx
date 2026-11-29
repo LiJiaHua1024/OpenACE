@@ -588,7 +588,7 @@ export default function TransportBar(props: Props) {
         <span>{formatTime(props.project, props.playheadTicks)}</span>
       </div>
       <label className="tempo-box">BPM
-        <input type="number" min="30" max="300" step="0.1" value={props.project.bpm} onChange={e => props.onBpmChange(Number(e.target.value) || props.project.bpm)} />
+        <input type="number" min="1" max="360" step="0.1" value={props.project.bpm} onChange={e => { const value = Number(e.target.value); if (Number.isFinite(value)) props.onBpmChange(value) }} />
       </label>
       <select
         className="time-signature-select"

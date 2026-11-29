@@ -437,7 +437,7 @@ class TimeSignature(BaseModel):
 
 class TempoPoint(BaseModel):
     ticks: int = Field(default=0, ge=0)
-    bpm: float = Field(default=120.0, gt=0)
+    bpm: float = Field(default=120.0, ge=1.0, le=360.0)
     # `linear` means the tempo ramps into this point across the preceding segment.
     curve: str = "step"
 
@@ -456,7 +456,7 @@ class Project(BaseModel):
     schema_version: int = 1
     title: str = "Untitled OpenACE Project"
     ppq: int = PPQ
-    bpm: float = 120.0
+    bpm: float = Field(default=120.0, ge=1.0, le=360.0)
     tempo_map: List[TempoPoint] = Field(default_factory=lambda: [TempoPoint()])
     time_signature: TimeSignature = Field(default_factory=TimeSignature)
     tracks: List[Track] = Field(default_factory=list)
@@ -502,7 +502,7 @@ class Project(BaseModel):
         points = sorted((point for point in (self.tempo_map or []) if point.ticks > 0), key=lambda point: point.ticks)
         deduped: List[TempoPoint] = []
         for point in points:
-            bpm = max(1.0, float(point.bpm))
+            bpm = min(360.0, max(1.0, float(point.bpm)))
             if deduped and deduped[-1].ticks == point.ticks:
                 deduped[-1] = TempoPoint(ticks=int(point.ticks), bpm=bpm, curve=point.curve)
             else:
@@ -510,7 +510,7 @@ class Project(BaseModel):
         # Project.bpm is the editing surface's canonical tick-zero tempo. Later
         # tempo points automate after that anchor; this preserves existing projects
         # whose default tempo map was not updated when the BPM transport changed.
-        return [TempoPoint(ticks=0, bpm=max(1.0, float(self.bpm)))] + deduped
+        return [TempoPoint(ticks=0, bpm=min(360.0, max(1.0, float(self.bpm))))] + deduped
 
     def _segment_seconds(self, start_ticks: float, end_ticks: float, start_bpm: float, end_bpm: float, linear: bool) -> float:
         span = end_ticks - start_ticks
