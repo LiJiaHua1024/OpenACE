@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { LoudnessReading, Project, Track } from '../types'
 import LevelMeter from './LevelMeter'
 import LoudnessMeter from './LoudnessMeter'
@@ -8,7 +8,7 @@ interface Props {
   project: Project
   selectedTrackId?: string
   onSelect(trackId: string): void
-  onAddTrack(type: 'vocal' | 'accompaniment'): void
+  onAddTrack(type: 'vocal' | 'accompaniment' | 'audio', afterTrackId?: string): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
   updateProject(mutator: (project: Project) => void, transient?: boolean): void
   getTrackLevel?(trackId: string): number
@@ -42,6 +42,7 @@ function duplicateTrackModel(track: Track): Track {
 
 export default function TrackList(props: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null)
+  const nameInputs = useRef<Record<string, HTMLInputElement | null>>({})
 
   useEffect(() => {
     if (!menu) return
@@ -54,6 +55,32 @@ export default function TrackList(props: Props) {
       window.removeEventListener('keydown', key)
     }
   }, [menu])
+
+  function focusTrackName(trackId: string) {
+    const input = nameInputs.current[trackId]
+    if (!input) return
+    input.focus()
+    input.select()
+    setMenu(null)
+  }
+
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
+      const keyName = event.key.toLowerCase()
+      if (keyName === 't') {
+        event.preventDefault()
+        event.stopPropagation()
+        props.onAddTrack('audio', props.selectedTrackId)
+      } else if (keyName === 'r' && props.selectedTrackId) {
+        event.preventDefault()
+        event.stopPropagation()
+        focusTrackName(props.selectedTrackId)
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
 
   function openMenu(event: React.MouseEvent, trackId: string) {
     event.preventDefault()
@@ -108,7 +135,7 @@ export default function TrackList(props: Props) {
   const menuTrack = menu ? props.project.tracks.find(track => track.id === menu.trackId) : undefined
   const menuIndex = menuTrack ? props.project.tracks.findIndex(track => track.id === menuTrack.id) : -1
   const menuWidth = 176
-  const menuHeight = 190
+  const menuHeight = 220
   const menuLeft = menu ? Math.max(6, Math.min(menu.x, window.innerWidth - menuWidth - 6)) : 0
   const menuTop = menu ? Math.max(6, Math.min(menu.y, window.innerHeight - menuHeight - 6)) : 0
 
@@ -131,7 +158,7 @@ export default function TrackList(props: Props) {
             <div className="track-main">
               <div className="track-title-row">
                 {track.id === props.selectedTrackId && <span className="record-arm-dot" title="Selected track is armed for recording" />}
-                <input className="track-name" value={track.name} onClick={e => e.stopPropagation()} onChange={e => props.onPatchTrack(track.id, { name: e.target.value })} />
+                <input ref={element => { nameInputs.current[track.id] = element }} className="track-name" value={track.name} onClick={e => e.stopPropagation()} onChange={e => props.onPatchTrack(track.id, { name: e.target.value })} />
                 <button className="track-menu-button" title="Track operations" onClick={event => openMenu(event, track.id)}>⋯</button>
               </div>
               <div className="track-meta">{track.type} · {track.language} · {track.notes.length} notes {vocalRenderIsStale(props.project, track) && <span className="stale-render-badge" title="Notes/expression/tempo/voice changed after this render">stale render</span>}</div>
@@ -177,6 +204,7 @@ export default function TrackList(props: Props) {
           onPointerDown={event => event.stopPropagation()}
           onContextMenu={event => event.preventDefault()}
         >
+          <button onClick={() => focusTrackName(menuTrack.id)}>Rename track</button>
           <button onClick={() => duplicateTrack(menuTrack.id)}>Duplicate track</button>
           <button disabled={menuIndex <= 0} onClick={() => moveTrack(menuTrack.id, -1)}>Move up</button>
           <button disabled={menuIndex < 0 || menuIndex >= props.project.tracks.length - 1} onClick={() => moveTrack(menuTrack.id, 1)}>Move down</button>

@@ -452,6 +452,7 @@ function undoSemanticSignature(project: Project): string {
     if ((track as any).midi_channel === undefined) (track as any).midi_channel = null
     if ((track as any).midi_program === undefined) (track as any).midi_program = null
     if ((track as any).created_by_job_id === undefined) (track as any).created_by_job_id = null
+    if ((track as any).effects === undefined) (track as any).effects = []
     const automation = (track as any).automation || ((track as any).automation = {})
     for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'volume', 'pan']) {
       if (automation[lane] === undefined) automation[lane] = []
@@ -718,7 +719,7 @@ export default function App() {
     return () => window.clearInterval(timer)
   }, [])
 
-  const updateProject = useCallback((mutator: (next: Project) => void, transient = true, skipSave = false) => {
+  const updateProject = useCallback((mutator: (next: Project) => void, transient = true, skipSave = false, undoKey?: string) => {
     const current = projectRef.current
     if (!current) return
     const next = clone(current)
@@ -726,7 +727,7 @@ export default function App() {
     next.updated_at = skipSave ? current.updated_at : Date.now() / 1000
     if (!transient) {
       const now = performance.now()
-      const key = mutator.toString()
+      const key = undoKey || mutator.toString()
       if (key !== lastDirectEdit.current.key || now - lastDirectEdit.current.time > 900) {
         setPast(items => [...items.slice(-80), clone(current)])
         setFuture([])
@@ -1185,17 +1186,20 @@ export default function App() {
     else setError('')
   }
 
-  function toggleMidiRecording() {
+  function toggleMidiRecording(trackIdOverride?: string) {
     if (midiSessionRef.current) {
       finishMidiRecording()
       return
     }
-    if (!selectedTrack || selectedTrack.type !== 'vocal') {
+    const targetTrack = trackIdOverride
+      ? projectRef.current?.tracks.find(track => track.id === trackIdOverride)
+      : selectedTrack
+    if (!targetTrack || targetTrack.type !== 'vocal') {
       setError('Select a vocal track to record MIDI')
       return
     }
     midiSessionRef.current = {
-      trackId: selectedTrack.id,
+      trackId: targetTrack.id,
       startTicks: Math.max(0, Math.round(playheadTicks)),
       startMs: performance.now(),
       playbackWasRunning: playing,
@@ -1204,6 +1208,20 @@ export default function App() {
     }
     setMidiRecording(true)
     setError('')
+  }
+
+  function prepareRecordingMode(trackId: string, mode: 'audio' | 'midi') {
+    updateProject(next => {
+      const track = next.tracks.find(item => item.id === trackId)
+      if (!track) return
+      if (mode === 'midi') {
+        track.type = 'vocal'
+        if (!track.voice_id) track.voice_id = 'zero-shot-reference'
+        if (!track.language) track.language = 'zh'
+      } else {
+        track.type = 'audio'
+      }
+    }, false)
   }
 
   function toggleVirtualKeyboard() {
@@ -2191,6 +2209,9 @@ export default function App() {
         onImportUstx={file => void handleImportedProject(importUstx(file))}
         onImportAudio={handleImportAudio}
         importingAudio={importingAudio}
+        armedTrackId={selectedTrack?.id}
+        recordingTrackEmpty={Boolean(selectedTrack && !selectedTrack.notes.length && !selectedTrack.clips.length)}
+        onRecordingMode={prepareRecordingMode}
         recordingTrackId={selectedTrack?.type !== 'vocal' ? selectedTrack?.id : undefined}
         recordingTrackType={selectedTrack?.type}
         recordingInputDeviceId={selectedTrack?.type !== 'vocal' ? audioInputForTrack(selectedTrack?.id) : ''}
@@ -2212,15 +2233,15 @@ export default function App() {
           project={project}
           selectedTrackId={selectedTrack?.id}
           onSelect={setSelectedTrackId}
-          onAddTrack={type => {
+          onAddTrack={(type, afterTrackId) => {
             const id = `track_${crypto.randomUUID().slice(0, 12)}`
             updateProject(next => {
             const index = next.tracks.length + 1
-            next.tracks.push({
+            const track = {
               id,
-              name: type === 'vocal' ? `Vocal ${index}` : `BGM ${index}`,
+              name: type === 'vocal' ? `Vocal ${index}` : type === 'audio' ? `Track ${index}` : `BGM ${index}`,
               type,
-              color: type === 'vocal' ? '#7c5cff' : '#2fb996',
+              color: type === 'vocal' ? '#7c5cff' : type === 'audio' ? '#ff8f5a' : '#2fb996',
               voice_id: 'zero-shot-reference',
               reference_voice_path: null,
               language: 'zh',
@@ -2228,14 +2249,18 @@ export default function App() {
               clips: [],
               automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] },
               breaths: [],
+              effects: [],
               mute: false,
               solo: false,
               volume: 0.8,
               pan: 0,
               render_path: null,
               render_revision: 0,
-            })
-            }, false)
+            }
+            const insertAfter = afterTrackId ? next.tracks.findIndex(item => item.id === afterTrackId) : -1
+            if (insertAfter >= 0) next.tracks.splice(insertAfter + 1, 0, track)
+            else next.tracks.push(track)
+            }, false, false, `insert-track-${id}`)
             setSelectedTrackId(id)
           }}
           onPatchTrack={patchTrack}

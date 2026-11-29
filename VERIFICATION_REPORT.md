@@ -2202,3 +2202,12 @@ Validation: production frontend build passed; focused backend regression verifie
 - Evidence: `artifacts/e2e_screenshots/eq3_graph_qa/`; recordings `/home/ubuntu/screencasts/eq3-graph-qa/eq3-graph-qa-edited.mp4`, `/home/ubuntu/screencasts/eq3-graph-fix-retest/eq3-graph-fix-retest-edited.mp4`.
 - Truth boundary: the spectrum is real input-spectrum analysis, not a certified loudness/transfer measurement; shelf Q remains fixed because playback/export use fixed-slope shelves.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+
+## Iteration 248 — ACE track workflow parity
+
+- Production frontend build passed after implementing Ctrl/⌘+T empty-track insertion below selection, Ctrl/⌘+R/context-menu rename focus, empty-track Audio/MIDI recording choice, truthful type conversion, and override-safe same-track recording starts.
+- Independent visible-Chrome QA passed insertion order/type/name/color/selection, Ctrl/Meta variants, rename full-selection/persistence/undo, zero-mutation cancel, same-track audio conversion with real finite PCM, same-track MIDI conversion with exact C4 capture, pre-count smoke, joint R/Space stop, non-empty direct recording regressions, and clean console/network.
+- Initial QA exposed two real defects: autosave echoes cleared inserted-track undo because backend/default effect metadata differed, and the choice dialog opened clipped above the viewport. Fixes normalized effect metadata, made repeated insertions discrete undo transactions, and fixed dialog positioning. Retest passed exact post-echo undo/redo, one-at-a-time rapid-insert undo/redo, fully visible normal/narrow dialogs (`y=76`), cancel immutability, and audio/MIDI smoke with zero console/network failures.
+- Evidence: `artifacts/e2e_screenshots/track_workflow_qa/`; recordings `/home/ubuntu/screencasts/track-workflow-qa-clean/track-workflow-qa-clean-edited.mp4`, `/home/ubuntu/screencasts/track-workflow-fix-retest/track-workflow-fix-retest-edited.mp4`.
+- Truth boundary: ACE does not document the exact insert position, so below-selection insertion is an explicit OpenACE interpretation; blank tracks are represented as audio-capable tracks until the first recording choice converts them when needed.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

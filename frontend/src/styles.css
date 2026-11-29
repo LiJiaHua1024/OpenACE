@@ -1116,6 +1116,13 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .recording-prefs-popover select, .recording-prefs-popover input { min-width: 0; background: #0d111b; color: #eef3ff; border: 1px solid #30384f; border-radius: 6px; padding: 5px 6px; }
 .recording-prefs-popover p { margin: 7px 0 0; color: #8f9bb8; line-height: 1.35; }
 
+
+.record-choice-popover { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); }
+.record-choice-popover strong { display: block; color: #f1f5ff; margin-bottom: 6px; }
+.record-choice-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.record-choice-actions button { border: 1px solid #49618e; border-radius: 8px; background: #15243a; color: #dce8ff; padding: 8px; font-weight: 750; }
+.record-choice-actions button:hover, .record-choice-actions button:focus { border-color: #78a8ff; background: #1b3152; outline: none; }
+
 .mixer-fx-drawer { flex: 0 0 auto; max-height: 52%; margin: 0 8px 8px; overflow-y: auto; border: 1px solid #38435f; border-radius: 11px; background: #101622; box-shadow: 0 10px 28px rgba(0,0,0,.32); padding: 10px; }
 .mixer-fx-head { display: flex; align-items: center; justify-content: space-between; color: #f1f5ff; font-size: 12px; margin-bottom: 8px; }
 .mixer-fx-chain { display: flex; flex-direction: column; gap: 8px; }

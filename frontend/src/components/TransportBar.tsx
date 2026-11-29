@@ -29,12 +29,15 @@ interface Props {
   onImportUstx(file: File): void
   onImportAudio(file: File): void
   importingAudio?: boolean
+  armedTrackId?: string
+  recordingTrackEmpty?: boolean
+  onRecordingMode?(trackId: string, mode: 'audio' | 'midi'): void
   recordingTrackId?: string
   recordingTrackType?: string
   recordingInputDeviceId?: string
   onAudioInputRefresh?(): void
   midiRecording?: boolean
-  onMidiRecordToggle?(): void
+  onMidiRecordToggle?(trackIdOverride?: string): void
   virtualKeyboardActive?: boolean
   virtualKeyboardOctave?: number
   virtualKeyboardVelocity?: number
@@ -177,6 +180,7 @@ export default function TransportBar(props: Props) {
   const [recordError, setRecordError] = useState('')
   const [recordElapsed, setRecordElapsed] = useState(0)
   const [recordPrefsOpen, setRecordPrefsOpen] = useState(false)
+  const [recordChoiceOpen, setRecordChoiceOpen] = useState(false)
   const [preCounting, setPreCounting] = useState(false)
   const [countInBeat, setCountInBeat] = useState('')
   const [preCountBars, setPreCountBars] = useState(() => {
@@ -221,7 +225,7 @@ export default function TransportBar(props: Props) {
     }
   }
 
-  async function startRecording() {
+  async function startRecording(targetTrackIdOverride?: string) {
     setRecordError('')
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setRecordError('This browser does not expose microphone recording.')
@@ -238,7 +242,7 @@ export default function TransportBar(props: Props) {
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
       const chunks: Blob[] = []
       const startTicks = Math.max(0, Math.round(props.playheadTicks))
-      const targetTrackId = props.recordingTrackId
+      const targetTrackId = targetTrackIdOverride || props.recordingTrackId
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
       recorder.onstop = () => {
         stream.getTracks().forEach(track => track.stop())
@@ -306,11 +310,11 @@ export default function TransportBar(props: Props) {
     if (props.playing) props.onPlayToggle()
   }
 
-  async function startMidiRecording() {
+  async function startMidiRecording(trackIdOverride?: string) {
     const beginCapture = () => {
       setPreCounting(false)
       setCountInBeat('')
-      propsRef.current.onMidiRecordToggle?.()
+      propsRef.current.onMidiRecordToggle?.(trackIdOverride)
       if (!propsRef.current.playing) propsRef.current.onPlayToggle()
     }
     if (preCountBars <= 0) {
@@ -332,8 +336,33 @@ export default function TransportBar(props: Props) {
     beginCapture()
   }
 
+  function chooseRecordingMode(mode: 'audio' | 'midi') {
+    const trackId = props.armedTrackId
+    setRecordChoiceOpen(false)
+    if (!trackId) return
+    props.onRecordingMode?.(trackId, mode)
+    if (mode === 'midi') void startMidiRecording(trackId)
+    else void startRecording(trackId)
+  }
+
+  useEffect(() => {
+    if (!recordChoiceOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setRecordChoiceOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [recordChoiceOpen])
+
   function toggleRecording() {
-    if (recordBusy) return
+    if (recordBusy || recordChoiceOpen) return
+    if (!recording && !preCounting && !props.midiRecording && props.recordingTrackEmpty && props.armedTrackId) {
+      setRecordChoiceOpen(true)
+      return
+    }
     if (props.recordingTrackType === 'vocal') {
       if (preCounting) {
         stopRecordingAndPlayback()
@@ -530,6 +559,19 @@ export default function TransportBar(props: Props) {
               </label>
               <p>Positive compensation trims that many milliseconds from the start of captured audio, moving recorded transients earlier.</p>
               <p>Pre-count plays forced clicks first, then recording and playback begin at the marker; ACE’s documentation does not specify pre-roll playback during count-in.</p>
+            </div>
+          </>
+        )}
+        {recordChoiceOpen && (
+          <>
+            <div className="recording-prefs-backdrop" onClick={() => setRecordChoiceOpen(false)} />
+            <div className="recording-prefs-popover record-choice-popover" role="dialog" aria-label="Choose recording type" onClick={event => event.stopPropagation()}>
+              <strong>Record to empty track</strong>
+              <p>This track is empty. Choose whether to capture microphone audio or MIDI notes.</p>
+              <div className="record-choice-actions">
+                <button autoFocus onClick={() => chooseRecordingMode('audio')}>Audio</button>
+                <button onClick={() => chooseRecordingMode('midi')}>MIDI</button>
+              </div>
             </div>
           </>
         )}
