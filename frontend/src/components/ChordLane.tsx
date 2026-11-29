@@ -1,0 +1,369 @@
+import { useEffect, useRef, useState } from 'react'
+import type { ChordClip, ChordEvent, Project, TimelineState } from '../types'
+import { barForTick, ticksForBar } from '../tempo'
+import { zoomTimelineAt } from '../timelineZoom'
+import { chordLabel, chordTrack, makeDefaultChordClip, CHORD_QUALITY_INTERVALS, CHORD_ROOT_NAMES } from '../chords'
+
+const HEIGHT = 58
+const LABEL_WIDTH = 64
+const CLIP_TOP = 16
+const CLIP_HEIGHT = 32
+
+interface Props {
+  project: Project
+  timeline: TimelineState
+  playheadTicks: number
+  onTimelineChange(timeline: TimelineState): void
+  beginTransaction(): void
+  endTransaction(): void
+  updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
+}
+
+interface DragState {
+  kind: 'chord-end' | 'clip-end' | 'loop-end'
+  clipId: string
+  chordId?: string
+  startX: number
+  originalDuration: number
+  originalLoops: number
+  moved: boolean
+}
+
+function sortedChords(clip: ChordClip) {
+  return [...clip.chords].sort((a, b) => a.start_ticks - b.start_ticks)
+}
+
+function clipEnd(clip: ChordClip) {
+  return clip.start_ticks + clip.duration_ticks * ((clip.loop_count || 0) + 1)
+}
+
+export default function ChordLane(props: Props) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const dragRef = useRef<DragState | null>(null)
+  const [selected, setSelected] = useState<{ clipId: string; chordId: string } | null>(null)
+  const [error, setError] = useState('')
+  const ppq = props.project.ppq
+  const scrollTicks = props.timeline.scrollTicks
+  const pxPerBeat = props.timeline.pxPerBeat
+  const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
+  const tickForX = (x: number) => Math.max(0, scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
+  const state = props.project.chord_track || { visible: true, mute: false, volume: 0.8, clips: [] }
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const parent = canvas.parentElement!
+    const draw = () => {
+      const rect = parent.getBoundingClientRect()
+      const dpr = window.devicePixelRatio || 1
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr))
+      canvas.height = Math.max(1, Math.floor(HEIGHT * dpr))
+      canvas.style.width = `${rect.width}px`
+      canvas.style.height = `${HEIGHT}px`
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.save(); ctx.scale(dpr, dpr)
+      const width = rect.width
+      ctx.fillStyle = '#0d1119'; ctx.fillRect(0, 0, width, HEIGHT)
+      const endTick = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
+      for (let bar = Math.max(0, barForTick(props.project, scrollTicks) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
+        const x = xForTick(ticksForBar(props.project, bar))
+        ctx.strokeStyle = '#30394f'
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
+        ctx.fillStyle = '#6e799a'; ctx.font = '8px Inter'; ctx.fillText(String(bar + 1), x + 3, 10)
+      }
+      for (const clip of state.clips) {
+        const repetitions = (clip.loop_count || 0) + 1
+        const baseX = xForTick(clip.start_ticks)
+        const cycleW = Math.max(8, (clip.duration_ticks / ppq) * pxPerBeat)
+        const totalW = cycleW * repetitions
+        if (baseX + totalW < LABEL_WIDTH || baseX > width) continue
+        for (let repeat = 0; repeat < repetitions; repeat++) {
+          const x = baseX + repeat * cycleW
+          ctx.fillStyle = repeat ? '#31534288' : '#285d69cc'
+          ctx.strokeStyle = repeat ? '#65c49f88' : '#6be0d0'
+          ctx.lineWidth = 1.2
+          ctx.beginPath(); ctx.roundRect(x + 1, CLIP_TOP, cycleW - 2, CLIP_HEIGHT, 5); ctx.fill(); ctx.stroke()
+          if (repeat) {
+            ctx.setLineDash([4, 3]); ctx.strokeStyle = '#8ee7c580'; ctx.strokeRect(x + 3.5, CLIP_TOP + 3.5, cycleW - 7, CLIP_HEIGHT - 7); ctx.setLineDash([])
+          }
+          for (const chord of sortedChords(clip)) {
+            const cx = x + (chord.start_ticks / clip.duration_ticks) * cycleW
+            const cw = Math.max(3, (chord.duration_ticks / clip.duration_ticks) * cycleW)
+            const isSelected = selected?.clipId === clip.id && selected.chordId === chord.id
+            ctx.fillStyle = isSelected ? '#8cf5e7cc' : '#b9fff033'
+            ctx.fillRect(cx + 1, CLIP_TOP + 4, Math.max(1, cw - 2), CLIP_HEIGHT - 8)
+            ctx.strokeStyle = isSelected ? '#ffffff' : '#d1fff54c'
+            ctx.strokeRect(cx + .5, CLIP_TOP + 4.5, Math.max(1, cw - 1), CLIP_HEIGHT - 9)
+            if (cw > 26 && repeat === 0) {
+              ctx.fillStyle = isSelected ? '#062a2b' : '#dbfff6'
+              ctx.font = 'bold 9px Inter'
+              ctx.fillText(chordLabel(chord), cx + 5, CLIP_TOP + 21, cw - 8)
+            }
+            const boundary = cx + cw
+            const next = sortedChords(clip).find(item => item.start_ticks >= boundary)
+            if (cw > 18 && (!next || next.start_ticks > boundary + 1) && repeat === 0) {
+              ctx.fillStyle = '#ffffffaa'; ctx.font = 'bold 10px Inter'; ctx.fillText('+', boundary + 2, CLIP_TOP + 15)
+            }
+          }
+        }
+        const loopX = Math.min(baseX + totalW - 35, width - 45)
+        if ((clip.loop_count || 0) === 0 && totalW > 52) {
+          ctx.fillStyle = '#17202e'; ctx.strokeStyle = '#6be0d0aa'
+          ctx.beginPath(); ctx.roundRect(loopX, 2, 34, 12, 4); ctx.fill(); ctx.stroke()
+          ctx.fillStyle = '#a6fff1'; ctx.font = '7px Inter'; ctx.fillText('Loop +', loopX + 4, 11)
+        } else if ((clip.loop_count || 0) > 0) {
+          ctx.fillStyle = '#a6fff1'; ctx.font = '7px Inter'; ctx.fillText(`×${(clip.loop_count || 0) + 1}`, baseX + totalW - 18, 11)
+        }
+      }
+      const playheadX = xForTick(props.playheadTicks)
+      if (playheadX >= LABEL_WIDTH && playheadX < width) {
+        ctx.strokeStyle = '#ff4f78'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke(); ctx.lineWidth = 1
+      }
+      ctx.fillStyle = '#151927'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
+      ctx.strokeStyle = '#333b54'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
+      ctx.fillStyle = '#aee9df'; ctx.font = '9px Inter'; ctx.fillText('CHORD', 8, 16)
+      ctx.restore()
+    }
+    draw()
+    const observer = new ResizeObserver(draw)
+    observer.observe(parent)
+    return () => observer.disconnect()
+  }, [props.project, props.playheadTicks, scrollTicks, pxPerBeat, selected, ppq, state.clips])
+
+  function pointer(event: React.PointerEvent | React.MouseEvent) {
+    const rect = canvasRef.current!.getBoundingClientRect()
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+  }
+
+  function findClipAt(x: number, y: number) {
+    if (y > 14 && (y < CLIP_TOP - 5 || y > CLIP_TOP + CLIP_HEIGHT + 6)) return null
+    for (const clip of state.clips) {
+      const x1 = xForTick(clip.start_ticks)
+      const x2 = xForTick(clipEnd(clip))
+      if (x >= x1 - 3 && x <= x2 + 3) return clip
+    }
+    return null
+  }
+
+  function findChordAt(clip: ChordClip, x: number) {
+    const tick = tickForX(x)
+    const cycle = Math.max(1, clip.duration_ticks)
+    if (tick < clip.start_ticks || tick >= clipEnd(clip)) return null
+    const local = (tick - clip.start_ticks) % cycle
+    return sortedChords(clip).find(chord => chord.start_ticks <= local && local < chord.start_ticks + chord.duration_ticks) || null
+  }
+
+  function hitTest(x: number, y: number): { kind: 'loop-button' | 'chord-end' | 'clip-end' | 'loop-end' | 'insert' | 'chord' | 'clip'; clip: ChordClip; chord?: ChordEvent } | null {
+    const clip = findClipAt(x, y)
+    if (!clip) return null
+    const baseX = xForTick(clip.start_ticks)
+    const cycleW = Math.max(8, (clip.duration_ticks / ppq) * pxPerBeat)
+    const totalW = cycleW * ((clip.loop_count || 0) + 1)
+    const laneWidth = canvasRef.current?.getBoundingClientRect().width || 0
+    const loopX = Math.min(baseX + totalW - 35, laneWidth - 45)
+    if ((clip.loop_count || 0) === 0 && y <= 14 && x >= loopX && x <= loopX + 34) return { kind: 'loop-button', clip }
+    if (Math.abs(x - (baseX + totalW)) <= 6) return { kind: (clip.loop_count || 0) ? 'loop-end' : 'clip-end', clip }
+    const chord = findChordAt(clip, x)
+    if (chord) {
+      const repeatIndex = Math.floor((tickForX(x) - clip.start_ticks) / clip.duration_ticks)
+      const occurrenceX = baseX + repeatIndex * cycleW
+      const chordEndX = occurrenceX + ((chord.start_ticks + chord.duration_ticks) / clip.duration_ticks) * cycleW
+      if (repeatIndex === 0 && Math.abs(x - chordEndX) <= 5) return { kind: 'chord-end', clip, chord }
+      const next = sortedChords(clip).find(item => item.start_ticks >= chord.start_ticks + chord.duration_ticks)
+      if (repeatIndex === 0 && (!next || next.start_ticks > chord.start_ticks + chord.duration_ticks + 1) && x >= chordEndX && x <= chordEndX + 16) return { kind: 'insert', clip, chord }
+      return { kind: 'chord', clip, chord }
+    }
+    return { kind: 'clip', clip }
+  }
+
+  function createClipAt(x: number) {
+    const measure = ticksForBar(props.project, barForTick(props.project, tickForX(x)))
+    const candidate = makeDefaultChordClip(props.project, measure)
+    const overlap = state.clips.some(clip => measure < clipEnd(clip) && measure + candidate.duration_ticks > clip.start_ticks)
+    if (overlap) {
+      setError('Chord clips cannot overlap; choose an empty timeline range')
+      return
+    }
+    setError('')
+    props.updateProject(project => {
+      chordTrack(project).clips.push(candidate)
+    }, false)
+    setSelected({ clipId: candidate.id, chordId: candidate.chords[0].id })
+  }
+
+  function onPointerDown(event: React.PointerEvent) {
+    const pos = pointer(event)
+    if (pos.x < LABEL_WIDTH || event.button !== 0) return
+    const hit = hitTest(pos.x, pos.y)
+    if (!hit) {
+      setSelected(null)
+      return
+    }
+    if (hit.kind === 'loop-button') {
+      props.updateProject(project => {
+        const clip = chordTrack(project).clips.find(item => item.id === hit.clip.id)
+        if (clip) clip.loop_count = Math.max(1, (clip.loop_count || 0) + 1)
+      }, false)
+      return
+    }
+    if (hit.kind === 'insert' && hit.chord) {
+      props.updateProject(project => {
+        const clip = chordTrack(project).clips.find(item => item.id === hit.clip.id)
+        if (!clip) return
+        const ordered = sortedChords(clip)
+        const index = ordered.findIndex(item => item.id === hit.chord!.id)
+        const anchor = ordered[index]
+        const start = anchor.start_ticks + anchor.duration_ticks
+        const nextStart = index + 1 < ordered.length ? ordered[index + 1].start_ticks : clip.duration_ticks
+        let insertStart = start
+        let duration = Math.min(anchor.duration_ticks, nextStart - start)
+        if (duration <= 0) {
+          if (anchor.duration_ticks >= 2) {
+            const original = anchor.duration_ticks
+            anchor.duration_ticks = Math.floor(original / 2)
+            insertStart = anchor.start_ticks + anchor.duration_ticks
+            duration = original - anchor.duration_ticks
+          } else if (index + 1 === ordered.length) {
+            duration = project.ppq
+            clip.duration_ticks = Math.max(clip.duration_ticks, start + duration)
+          } else return
+        }
+        const chord = { ...JSON.parse(JSON.stringify(anchor)), id: `chord_${crypto.randomUUID().slice(0, 12)}`, start_ticks: insertStart, duration_ticks: duration }
+        clip.chords.push(chord)
+        setSelected({ clipId: clip.id, chordId: chord.id })
+      }, false)
+      return
+    }
+    if ((hit.kind === 'chord-end' || hit.kind === 'clip-end' || hit.kind === 'loop-end')) {
+      props.beginTransaction()
+      dragRef.current = {
+        kind: hit.kind,
+        clipId: hit.clip.id,
+        chordId: hit.chord?.id,
+        startX: pos.x,
+        originalDuration: hit.kind === 'chord-end' ? hit.chord!.duration_ticks : hit.clip.duration_ticks,
+        originalLoops: hit.clip.loop_count || 0,
+        moved: false,
+      }
+      canvasRef.current?.setPointerCapture(event.pointerId)
+      return
+    }
+    if (hit.chord) setSelected({ clipId: hit.clip.id, chordId: hit.chord.id })
+  }
+
+  function onDoubleClick(event: React.MouseEvent) {
+    const pos = pointer(event)
+    if (pos.x < LABEL_WIDTH) return
+    if (!findClipAt(pos.x, pos.y)) createClipAt(pos.x)
+  }
+
+  function onPointerMove(event: React.PointerEvent) {
+    const pos = pointer(event)
+    const drag = dragRef.current
+    if (!drag) {
+      const hit = hitTest(pos.x, pos.y)
+      if (canvasRef.current) canvasRef.current.style.cursor = hit?.kind.endsWith('end') ? 'ew-resize' : hit?.kind === 'insert' || hit?.kind === 'loop-button' ? 'copy' : hit ? 'pointer' : 'default'
+      return
+    }
+    const deltaTicks = Math.round(((pos.x - drag.startX) / pxPerBeat) * ppq)
+    if (Math.abs(deltaTicks) > 2) drag.moved = true
+    if (!drag.moved) return
+    props.updateProject(project => {
+      const clip = chordTrack(project).clips.find(item => item.id === drag.clipId)
+      if (!clip) return
+      if (drag.kind === 'chord-end' && drag.chordId) {
+        const ordered = sortedChords(clip)
+        const index = ordered.findIndex(item => item.id === drag.chordId)
+        const chord = ordered[index]
+        if (!chord) return
+        const nextStart = index + 1 < ordered.length ? ordered[index + 1].start_ticks : clip.duration_ticks
+        const maxDuration = Math.max(1, nextStart - chord.start_ticks)
+        chord.duration_ticks = Math.max(1, Math.min(maxDuration, drag.originalDuration + deltaTicks))
+      } else if (drag.kind === 'clip-end') {
+        const lastEnd = Math.max(...clip.chords.map(chord => chord.start_ticks + chord.duration_ticks))
+        clip.duration_ticks = Math.max(lastEnd, drag.originalDuration + deltaTicks)
+      } else if (drag.kind === 'loop-end') {
+        clip.loop_count = Math.max(1, Math.min(128, drag.originalLoops + Math.round(deltaTicks / Math.max(1, clip.duration_ticks))))
+      }
+    }, true)
+  }
+
+  function onPointerUp(event: React.PointerEvent) {
+    if (dragRef.current) {
+      dragRef.current = null
+      props.endTransaction()
+    }
+    canvasRef.current?.releasePointerCapture(event.pointerId)
+  }
+
+  function onWheel(event: React.WheelEvent) {
+    if (event.ctrlKey || event.metaKey) {
+      const rect = event.currentTarget.getBoundingClientRect()
+      props.onTimelineChange(zoomTimelineAt(props.timeline, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
+    } else {
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
+    }
+  }
+
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input,textarea,select,[contenteditable="true"]') || !selected) return
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return
+      props.updateProject(project => {
+        const track = chordTrack(project)
+        track.clips = track.clips.filter(clip => clip.id !== selected.clipId)
+      }, false)
+      setSelected(null)
+      event.preventDefault(); event.stopPropagation()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [selected, props.updateProject])
+
+  const selectedClip = selected ? state.clips.find(clip => clip.id === selected.clipId) : undefined
+  const selectedChord = selectedClip?.chords.find(chord => chord.id === selected?.chordId)
+
+  return (
+    <div className="chord-lane">
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onWheel={onWheel} />
+      <div className="chord-lane-controls" onPointerDown={event => event.stopPropagation()}>
+        <button className={state.mute ? 'toggle active' : 'toggle'} title="Mute chord track" onClick={() => props.updateProject(project => { chordTrack(project).mute = !chordTrack(project).mute }, false)}>M</button>
+        <input title="Chord volume" type="range" min="0" max="1.5" step="0.01" value={state.volume} onChange={event => props.updateProject(project => { chordTrack(project).volume = Number(event.target.value) }, false, undefined, 'chord-volume')} />
+      </div>
+      {error && <div className="chord-lane-error" onClick={() => setError('')}>{error}</div>}
+      {selectedClip && selectedChord && (
+        <div className="chord-editor-panel">
+          <div className="chord-editor-title"><strong>Chord</strong><span>{chordLabel(selectedChord)}</span><button onClick={() => setSelected(null)}>×</button></div>
+          <label>Root
+            <select aria-label="Chord root" value={selectedChord.root} onChange={event => props.updateProject(project => {
+              const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
+              if (chord) chord.root = Number(event.target.value)
+            }, false)}>
+              {CHORD_ROOT_NAMES.map((name, index) => <option key={name} value={index}>{name}</option>)}
+            </select>
+          </label>
+          <label>Quality
+            <select aria-label="Chord quality" value={selectedChord.quality} onChange={event => props.updateProject(project => {
+              const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
+              if (chord) chord.quality = event.target.value
+            }, false)}>
+              {Object.keys(CHORD_QUALITY_INTERVALS).map(quality => <option key={quality} value={quality}>{quality}</option>)}
+            </select>
+          </label>
+          <label>Bass
+            <select aria-label="Chord bass" value={selectedChord.bass_pc ?? ''} onChange={event => props.updateProject(project => {
+              const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
+              if (chord) chord.bass_pc = event.target.value === '' ? null : Number(event.target.value)
+            }, false)}>
+              <option value="">Root position</option>
+              {CHORD_ROOT_NAMES.map((name, index) => <option key={name} value={index}>{name}</option>)}
+            </select>
+          </label>
+          <span className="chord-editor-hint">OpenACE piano approximation · exact ACE voicings/instrument internals are undocumented</span>
+        </div>
+      )}
+    </div>
+  )
+}

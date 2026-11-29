@@ -8,12 +8,14 @@ import TrackList from './components/TrackList'
 import MixerPanel from './components/MixerPanel'
 import TempoLane from './components/TempoLane'
 import SignatureLane from './components/SignatureLane'
+import ChordLane from './components/ChordLane'
 import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals } from './crossfade'
 import { canonicalJson } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
 import type { AudioClip, EffectInstance, LoudnessReading, Note, Project, RenderJob, TimelineState, Track } from './types'
 import { projectMasterVolume } from './types'
+import { chordTrack, renderChordPlaybackBuffer } from './chords'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -370,6 +372,7 @@ function playbackAudioSnapshot(project: Project): string {
     tempo_map: project.tempo_map,
     master_effects: project.master_effects || [],
     room_size: project.room_size || 'studio_8',
+    chord_track: project.chord_track || null,
     tracks: project.tracks.map(track => ({
       id: track.id,
       room_x: track.room_x || 0,
@@ -1773,6 +1776,11 @@ export default function App() {
       } catch { return null }
     })))
     if (playback.current.generation !== generation) return false
+    const chordState = targetProject.chord_track
+    const chordBuffer = chordState && !chordState.mute && chordState.clips?.length
+      ? await renderChordPlaybackBuffer(ctx, targetProject)
+      : null
+    if (playback.current.generation !== generation) return false
     const nextAnalysers: Record<string, AnalyserNode> = {}
     const meterOwner = {}
     const masterInput = ctx.createGain()
@@ -1938,6 +1946,28 @@ export default function App() {
       }
       nextSources.push(source)
       nextTransitionGains.push(transitionGain)
+    }
+    if (chordBuffer && chordState) {
+      const source = ctx.createBufferSource()
+      source.buffer = chordBuffer
+      const transitionGain = ctx.createGain()
+      transitionGain.gain.value = transitionFadeInSeconds > 0.001 ? 0.0001 : 1
+      const gain = ctx.createGain()
+      gain.gain.value = Math.max(0, Math.min(2, chordState.volume ?? 0.8))
+      source.connect(transitionGain).connect(gain).connect(masterPreFader)
+      const localOffset = scheduleOffsetSeconds
+      if (localOffset >= 0 && localOffset < chordBuffer.duration) {
+        pendingSourceStarts.push({ source, when: baseClock, offset: Math.min(Math.max(0, chordBuffer.duration - 0.03), localOffset), duration: Math.max(0.01, chordBuffer.duration - localOffset) })
+      } else if (localOffset < 0) {
+        pendingSourceStarts.push({ source, when: baseClock - localOffset, offset: 0, duration: Math.max(0.01, chordBuffer.duration) })
+      }
+      nextSources.push(source)
+      nextTransitionGains.push(transitionGain)
+      if (transitionFadeInSeconds > 0.001) {
+        const curve = new Float32Array(17)
+        for (let step = 0; step < curve.length; step++) curve[step] = Math.max(0.0001, Math.sin((step / (curve.length - 1)) * Math.PI / 2))
+        transitionGain.gain.setValueCurveAtTime(curve, baseClock, transitionFadeInSeconds)
+      }
     }
     if (playback.current.generation !== generation) {
       unregisterCompressorMeters(meterOwner)
@@ -2555,6 +2585,8 @@ export default function App() {
           onSoloTrack={soloTrackAce}
           globalTracksVisible={globalTracksVisible}
           onGlobalTracksToggle={() => setGlobalTracksVisible(value => { const next = !value; window.localStorage.setItem('openace_global_tracks', next ? 'on' : 'off'); return next })}
+          chordTrackVisible={project.chord_track?.visible !== false}
+          onChordTrackToggle={() => updateProject(next => { chordTrack(next).visible = !chordTrack(next).visible }, false)}
         />
         {mixerOpen && (
           <MixerPanel
@@ -2601,6 +2633,17 @@ export default function App() {
                 endTransaction={endTransaction}
                 updateProject={updateProject}
               />
+              {project.chord_track?.visible !== false && (
+                <ChordLane
+                  project={project}
+                  timeline={timeline}
+                  playheadTicks={playheadTicks}
+                  onTimelineChange={handleUserTimelineChange}
+                  beginTransaction={beginTransaction}
+                  endTransaction={endTransaction}
+                  updateProject={updateProject}
+                />
+              )}
             </>
           )}
           <ArrangementView

@@ -218,6 +218,31 @@ export function snapTicksToStep(ticks: number, step: number | null): number {
   return Math.max(0, Math.round(ticks / step) * step)
 }
 
+
+export interface ChordEvent {
+  id: string
+  start_ticks: number
+  duration_ticks: number
+  root: number
+  quality: string
+  bass_pc?: number | null
+}
+
+export interface ChordClip {
+  id: string
+  start_ticks: number
+  duration_ticks: number
+  chords: ChordEvent[]
+  loop_count: number
+}
+
+export interface ChordTrackState {
+  visible: boolean
+  mute: boolean
+  volume: number
+  clips: ChordClip[]
+}
+
 export interface Project {
   id: string
   schema_version: number
@@ -227,6 +252,7 @@ export interface Project {
   tempo_map?: { ticks: number; bpm: number; curve?: 'step' | 'linear'; curve_mid_bpm?: number | null }[]
   time_signature: { numerator: number; denominator: number }
   signature_map?: { bar: number; numerator: number; denominator: number }[]
+  chord_track?: ChordTrackState
   tracks: Track[]
   master_effects?: EffectInstance[]
   room_size?: 'studio_8' | 'choir_16' | 'church_30'

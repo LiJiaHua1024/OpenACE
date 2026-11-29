@@ -15,6 +15,7 @@ from openace.core.audio import export_video_with_lyrics, mix_tracks, read_audio,
 from openace.core.crossfade import apply_automatic_crossfades
 from openace.core.expression import _seconds_to_ticks_array
 from openace.core.effects import apply_effect_chain, apply_room_effect
+from openace.core.chords import render_chord_track_audio
 from openace.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
 
 
@@ -306,6 +307,10 @@ def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48
     buffers: List[Tuple[np.ndarray, int]] = []
     for track in audible_tracks(project):
         buffers.extend(_track_audio_buffers(project, track, sample_rate))
+    if not project.chord_track.mute and project.chord_track.clips:
+        chord_audio = render_chord_track_audio(project, sample_rate)
+        if len(chord_audio):
+            buffers.append((chord_audio * project.chord_track.volume, sample_rate))
     mixed = mix_tracks(buffers, sample_rate=sample_rate)
     mixed = apply_effect_chain(mixed, sample_rate, project.master_effects)
     mixed = _slice_timeline_mix(mixed, sample_rate, _validated_export_range_seconds(project, start_ticks, end_ticks))

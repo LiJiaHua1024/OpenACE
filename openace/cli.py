@@ -10,6 +10,7 @@ from typing import Any
 
 from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
+from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
@@ -151,6 +152,32 @@ def cmd_delete_project(args) -> None:
         raise SystemExit("project not found")
     notify_project_deleted(args.project)
     emit({"deleted": True, "project": args.project})
+
+
+def cmd_chord_track(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    operation = args.operation
+    if operation == "configure":
+        result = configure_chord_track(project, args.visible, args.mute, args.volume).model_dump(mode="json")
+    elif operation == "create":
+        result = create_default_chord_clip(project, args.start_ticks).model_dump(mode="json")
+    elif operation == "insert":
+        result = insert_chord_after(project, args.clip, args.after).model_dump(mode="json")
+    elif operation == "update":
+        result = update_chord_event(project, args.clip, args.chord, args.root, args.quality, args.bass_pc if args.bass_pc is not None else ...).model_dump(mode="json")
+    elif operation == "resize-chord":
+        result = resize_chord_event(project, args.clip, args.chord, args.duration_ticks).model_dump(mode="json")
+    elif operation == "resize-clip":
+        result = resize_chord_clip(project, args.clip, args.duration_ticks).model_dump(mode="json")
+    elif operation == "loops":
+        result = set_chord_clip_loops(project, args.clip, args.loop_count).model_dump(mode="json")
+    elif operation == "delete-clip":
+        result = {"deleted": delete_chord_clip(project, args.clip)}
+    else:
+        raise ValueError(f"unsupported chord operation: {operation}")
+    save_and_notify(store, project)
+    emit(result)
 
 
 def cmd_import_audio(args) -> None:
@@ -1183,6 +1210,23 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("assign-voice")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("voice_id"); p.add_argument("--reference-voice")
     p.set_defaults(func=cmd_assign_voice)
+
+    p = sub.add_parser("chord-track")
+    p.add_argument("project")
+    p.add_argument("operation", choices=["configure", "create", "insert", "update", "resize-chord", "resize-clip", "loops", "delete-clip"])
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--visible", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--mute", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--volume", type=float, default=None)
+    p.add_argument("--clip", default="")
+    p.add_argument("--chord", default="")
+    p.add_argument("--after", default=None)
+    p.add_argument("--root", type=int, default=None)
+    p.add_argument("--quality", default=None)
+    p.add_argument("--bass-pc", type=int, default=None)
+    p.add_argument("--duration-ticks", type=int, default=0)
+    p.add_argument("--loop-count", type=int, default=0)
+    p.set_defaults(func=cmd_chord_track)
 
     p = sub.add_parser("import-audio")
     p.add_argument("path"); p.add_argument("--title")

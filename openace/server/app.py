@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.consolidation import consolidate_track_clips
+from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event, validate_chord_track
 from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
@@ -172,6 +173,30 @@ class VocalDoublesRequest(BaseModel):
     similarity: float = 87.5
     randomize_user_pitch: bool = False
     seed: Optional[int] = None
+
+
+class ChordTrackConfigRequest(BaseModel):
+    visible: Optional[bool] = None
+    mute: Optional[bool] = None
+    volume: Optional[float] = None
+
+
+class ChordClipCreateRequest(BaseModel):
+    start_ticks: int = 0
+
+
+class ChordEventUpdateRequest(BaseModel):
+    root: Optional[int] = None
+    quality: Optional[str] = None
+    bass_pc: Optional[int] = None
+
+
+class ChordResizeRequest(BaseModel):
+    duration_ticks: int
+
+
+class ChordLoopRequest(BaseModel):
+    loop_count: int
 
 
 class PhonemeTimingRequest(BaseModel):
@@ -570,6 +595,10 @@ def update_project(project_id: str, payload: Dict[str, Any]):
         raise HTTPException(400, "project id mismatch")
     validate_project_editing_invariants(project)
     try:
+        validate_chord_track(project)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    try:
         current = store.get(project_id)
         project = merge_unacknowledged_render_outputs(current, project)
         try:
@@ -650,6 +679,92 @@ def patch_track(project_id: str, track_id: str, payload: Dict[str, Any]):
     store.save(project)
     publish_project(project)
     return track.model_dump(mode="json")
+
+
+def _chord_error(exc: Exception):
+    if isinstance(exc, KeyError):
+        return HTTPException(404, str(exc))
+    return HTTPException(422, str(exc))
+
+
+@app.patch("/api/projects/{project_id}/chord-track")
+def patch_chord_track(project_id: str, request: ChordTrackConfigRequest):
+    project = get_project(project_id)
+    try:
+        state = configure_chord_track(project, request.visible, request.mute, request.volume)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "chord_track": state.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/chord-track/clips")
+def create_chord_clip_endpoint(project_id: str, request: ChordClipCreateRequest):
+    project = get_project(project_id)
+    try:
+        clip = create_default_chord_clip(project, request.start_ticks)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.patch("/api/projects/{project_id}/chord-track/clips/{clip_id}")
+def patch_chord_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        if "duration_ticks" in payload:
+            clip = resize_chord_clip(project, clip_id, int(payload["duration_ticks"]))
+        elif "loop_count" in payload:
+            clip = set_chord_clip_loops(project, clip_id, int(payload["loop_count"]))
+        else:
+            raise ValueError("chord clip patch requires duration_ticks or loop_count")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _chord_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.delete("/api/projects/{project_id}/chord-track/clips/{clip_id}")
+def delete_chord_clip_endpoint(project_id: str, clip_id: str):
+    project = get_project(project_id)
+    try:
+        delete_chord_clip(project, clip_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "deleted": True}
+
+
+@app.post("/api/projects/{project_id}/chord-track/clips/{clip_id}/chords")
+def insert_chord_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        chord = insert_chord_after(project, clip_id, payload.get("after_chord_id"))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _chord_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "chord": chord.model_dump(mode="json")}
+
+
+@app.patch("/api/projects/{project_id}/chord-track/clips/{clip_id}/chords/{chord_id}")
+def patch_chord_endpoint(project_id: str, clip_id: str, chord_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        if "duration_ticks" in payload:
+            chord = resize_chord_event(project, clip_id, chord_id, int(payload["duration_ticks"]))
+        else:
+            chord = update_chord_event(project, clip_id, chord_id, payload.get("root"), payload.get("quality"), payload.get("bass_pc") if "bass_pc" in payload else ...)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _chord_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "chord": chord.model_dump(mode="json")}
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-doubles")

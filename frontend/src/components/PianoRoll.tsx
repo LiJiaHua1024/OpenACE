@@ -5,6 +5,7 @@ import { effectiveGridDivision, snapTicksToStep, type GridSnapMode } from '../ty
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, secondsToTicks, tickDurationSeconds, ticksForBar, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { vocalRenderIsStale } from '../renderFingerprint'
+import { chordPitchClasses, expandedChordEvents } from '../chords'
 
 const KEY_WIDTH = 64
 const RULER_HEIGHT = 30
@@ -169,6 +170,7 @@ export default function PianoRoll(props: Props) {
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const [tool, setTool] = useState<Tool>('pencil')
   const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('openace_note_audition') !== 'off')
+  const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('openace_scale_mode') === 'chord' ? 'chord' : 'scale')
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
   const newlyCreatedNoteIdRef = useRef<string | null>(null)
   const [view, setView] = useState<ViewState>({ rowHeight: 15, topPitch: 79 })
@@ -307,6 +309,22 @@ export default function PianoRoll(props: Props) {
         ctx.fillText(noteName(pitch), 8, y + view.rowHeight * 0.72)
         ctx.fillStyle = blackKey(pitch) ? '#1a1c27' : '#f2f4fb'
         ctx.fillRect(32, y, 30, view.rowHeight)
+      }
+
+      if (scaleMode === 'chord') {
+        for (const event of expandedChordEvents(props.project)) {
+          const x1 = xForTick(event.startTicks)
+          const x2 = xForTick(event.startTicks + event.durationTicks)
+          if (x2 < KEY_WIDTH || x1 > width) continue
+          const pcs = new Set(chordPitchClasses(event.chord))
+          for (let pitch = MIN_PITCH; pitch <= MAX_PITCH; pitch++) {
+            if (!pcs.has(pitch % 12)) continue
+            const y = yForPitch(pitch)
+            if (y < RULER_HEIGHT - view.rowHeight || y > velocityTop) continue
+            ctx.fillStyle = '#3ddbbd1f'
+            ctx.fillRect(Math.max(KEY_WIDTH, x1), y, Math.min(width, x2) - Math.max(KEY_WIDTH, x1), view.rowHeight)
+          }
+        }
       }
 
       const step = Math.max(1, Math.round(ppq / gridDivision))
@@ -671,7 +689,7 @@ export default function PianoRoll(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(wrap)
     return () => observer.disconnect()
-  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0])
+  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, scaleMode])
 
   useEffect(() => {
     const canvas = playheadCanvasRef.current
@@ -2328,6 +2346,16 @@ export default function PianoRoll(props: Props) {
             title="ACE-style per-note lyric language; blank inherits the track language"
           >
             <option value="">Track language</option><option value="zh">Mandarin</option><option value="en">English</option><option value="yue">Cantonese</option>
+          </select>
+        </label>
+        <label>Scale Mode
+          <select aria-label="Scale mode" value={scaleMode} onChange={event => {
+            const value = event.target.value
+            setScaleMode(value)
+            window.localStorage.setItem('openace_scale_mode', value)
+          }}>
+            <option value="scale">Scale</option>
+            <option value="chord">Chord</option>
           </select>
         </label>
         <label>Grid

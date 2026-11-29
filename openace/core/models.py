@@ -476,6 +476,36 @@ class TempoPoint(BaseModel):
         return value
 
 
+class ChordEvent(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("chord"))
+    # Musical position relative to the owning chord clip.
+    start_ticks: int = Field(ge=0)
+    duration_ticks: int = Field(gt=0)
+    # Pitch class: C=0 through B=11.
+    root: int = Field(ge=0, le=11)
+    quality: str = "major"
+    # Optional inversion bass pitch class; null means root position.
+    bass_pc: Optional[int] = Field(default=None, ge=0, le=11)
+
+
+class ChordClip(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("chordclip"))
+    start_ticks: int = Field(ge=0)
+    # One progression cycle. Repeated loops use this exact length as documented.
+    duration_ticks: int = Field(gt=0)
+    chords: List[ChordEvent] = Field(default_factory=list)
+    # Number of additional repetitions after the base progression; Loop+ creates 1.
+    loop_count: int = Field(default=0, ge=0, le=128)
+
+
+class ChordTrackState(BaseModel):
+    visible: bool = True
+    mute: bool = False
+    volume: float = Field(default=0.8, ge=0.0, le=2.0)
+    clips: List[ChordClip] = Field(default_factory=list)
+
+
+
 class Project(BaseModel):
     model_config = ConfigDict(validate_assignment=True)
 
@@ -487,6 +517,7 @@ class Project(BaseModel):
     tempo_map: List[TempoPoint] = Field(default_factory=lambda: [TempoPoint()])
     time_signature: TimeSignature = Field(default_factory=TimeSignature)
     signature_map: List[TimeSignaturePoint] = Field(default_factory=list)
+    chord_track: ChordTrackState = Field(default_factory=ChordTrackState)
     tracks: List[Track] = Field(default_factory=list)
     master_effects: List[EffectInstance] = Field(default_factory=list)
     room_size: Literal["studio_8", "choir_16", "church_30"] = "studio_8"
@@ -513,6 +544,8 @@ class Project(BaseModel):
 
     def duration_ticks(self) -> int:
         ends = [note.end_ticks for track in self.tracks for note in track.notes]
+        for clip in self.chord_track.clips:
+            ends.append(clip.start_ticks + clip.duration_ticks * (clip.loop_count + 1))
         for track in self.tracks:
             for clip in track.clips:
                 if clip.duration_ticks is not None:

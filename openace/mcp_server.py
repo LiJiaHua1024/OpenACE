@@ -9,6 +9,7 @@ from typing import List, Optional
 
 from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
+from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
@@ -265,6 +266,44 @@ def delete_fx_chain(chain_id: str) -> str:
     """Delete a user-saved FX-chain preset without touching projects that already applied it."""
     delete_user_chain(library_root(DATA), chain_id)
     return dumps({"deleted": True, "chain": chain_id})
+
+
+def configure_chord_track_tool(project_id: str, visible: Optional[bool] = None, mute: Optional[bool] = None, volume: Optional[float] = None) -> str:
+    """Configure the global Chord Track visibility, mute state, and volume."""
+    project = store.get(project_id)
+    state = configure_chord_track(project, visible, mute, volume)
+    store.save(project); notify_web(project)
+    return dumps(state.model_dump(mode="json"))
+
+
+def create_chord_clip(project_id: str, start_ticks: int = 0) -> str:
+    """Create an ACE-style chord clip prefilled with four bounded default progression chords."""
+    project = store.get(project_id)
+    clip = create_default_chord_clip(project, start_ticks)
+    store.save(project); notify_web(project)
+    return dumps(clip.model_dump(mode="json"))
+
+
+def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: str = "", after_chord_id: str = "", root: Optional[int] = None, quality: Optional[str] = None, bass_pc: Optional[int] = None, duration_ticks: int = 0, loop_count: int = 0) -> str:
+    """Atomically insert/update/resize/loop a chord or chord clip.
+
+    operation is one of insert, update, resize-chord, resize-clip, or loops.
+    """
+    project = store.get(project_id)
+    if operation == "insert":
+        result = insert_chord_after(project, clip_id, after_chord_id or None)
+    elif operation == "update":
+        result = update_chord_event(project, clip_id, chord_id, root, quality, bass_pc if bass_pc is not None else ...)
+    elif operation == "resize-chord":
+        result = resize_chord_event(project, clip_id, chord_id, duration_ticks)
+    elif operation == "resize-clip":
+        result = resize_chord_clip(project, clip_id, duration_ticks)
+    elif operation == "loops":
+        result = set_chord_clip_loops(project, clip_id, loop_count)
+    else:
+        raise ValueError(f"unsupported chord operation: {operation}")
+    store.save(project); notify_web(project)
+    return dumps(result.model_dump(mode="json"))
 
 
 def create_vocal_doubles(project_id: str, track_id: str, count: int = 2, similarity: float = 87.5, randomize_user_pitch: bool = False, seed: Optional[int] = None) -> str:
@@ -779,6 +818,9 @@ def build_mcp_server():
     mcp.tool()(apply_fx_chain)
     mcp.tool()(rename_fx_chain)
     mcp.tool()(delete_fx_chain)
+    mcp.tool()(configure_chord_track_tool)
+    mcp.tool()(create_chord_clip)
+    mcp.tool()(edit_chord_track)
     mcp.tool()(create_vocal_doubles)
     mcp.tool()(duplicate_track)
     mcp.tool()(delete_track)

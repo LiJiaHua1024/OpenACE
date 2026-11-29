@@ -2,7 +2,7 @@
 
 Status legend: **Done** (implemented and exercised end-to-end in this repository), **Partial** (real implementation exists but production depth or validation is incomplete), **Gap** (missing). This is an adversarial living audit, not marketing copy.
 
-Last audit iteration: 2026-11-30, after truthful vocal doubles workflow.
+Last audit iteration: 2026-11-30, after truthful ACE Chord Track vertical slice.
 
 ## P0 — synthesis cores and acoustic invariants
 
@@ -282,3 +282,9 @@ Validation: production build passed. Automated production-browser QA verified fo
 Implemented the documented ACE-style transport tempo gesture: dragging the BPM value vertically adjusts the same section-aware tempo target as typed edits (up increases, down decreases), while double-click preserves exact numeric entry. Drag sensitivity is an explicit OpenACE UI choice of 0.25 BPM per pixel because ACE does not publish a pixel-to-BPM factor. Continuous pointer movement is coalesced through the existing direct-edit undo mechanism so one drag does not flood undo with intermediate values.
 
 Validation: production frontend build passed. Automated production-browser QA verified exact 120→130 upward drag, 130→110 downward drag, one-undo restoration of a continuous 110→115 drag to 110, exact double-click entry 127.5, persistence, and zero console errors. Evidence: `artifacts/e2e_screenshots/tempo_drag_qa/`.
+
+## Iteration 264 — Truthful ACE Chord Track vertical slice
+
+Implemented the documented global Chord Track as a real project subsystem rather than a static lane. Backend models validate non-overlapping loop-aware chord clips/events; a deterministic additive/modeled piano renderer produces stereo timeline audio with inharmonic partials and damper release, and master export mixes it pre-master-effects at lane volume. Browser playback uses the same explicit OpenACE approximation through the master bus with mute/volume. The fixed lane supports separate visibility, double-click four-chord clip creation, bottom root/quality/bass editor, mute/volume, bounded chord/clip resizing, insertion, Loop+ repetitions, loop-end editing, deletion, undo/save/reload, and synchronized piano-roll chord-tone background. API/CLI/MCP expose shared atoms.
+
+Validation: focused backend/API/CLI/MCP/export tests passed. Production-browser QA verified creation, exact default roots/cycle duration, Dm7/F edit persistence, Loop+ persistence, volume/mute persistence, piano-roll pixel changes in Chord mode, muted-vs-unmuted AudioBufferSource scheduling, screenshots in `artifacts/e2e_screenshots/chord_track_qa/`, and zero console errors. TypeScript build passed. Remaining truthful gaps: no ACE proprietary piano, exact default progression/complete quality list/collision semantics, mixer channel strip, or clip copy/move semantics are claimed.
