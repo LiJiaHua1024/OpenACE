@@ -99,10 +99,31 @@ export default function ArrangementView(props: Props) {
     return () => window.removeEventListener('pointerdown', close)
   }, [clipEditorMenu])
 
+  function insertWarpMarkerAtPlayhead(targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number) {
+    if (!clip.warp_active) return
+    const graphOriginTicks = clip.start_ticks - outputCropOffsetTicks(clip)
+    const cropStartSeconds = secondsBetweenTicks(props.project, graphOriginTicks, clip.start_ticks)
+    const targetSeconds = ticksToSeconds(props.project, props.playheadTicks) - ticksToSeconds(props.project, graphOriginTicks)
+    if (targetSeconds < cropStartSeconds - 0.001 || targetSeconds > cropStartSeconds + visibleSeconds + 0.001) return
+    insertWarpMarker(targetItem, clip, visibleSeconds, targetSeconds)
+  }
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Delete' && event.key !== 'Backspace') return
       const targetElement = event.target as HTMLElement | null
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'i') {
+        if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+        if (!clipEditorTarget) return
+        const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
+        const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
+        if (!clip) return
+        event.preventDefault()
+        event.stopPropagation()
+        const visibleSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks || 0)
+        insertWarpMarkerAtPlayhead(clipEditorTarget, clip, visibleSeconds)
+        return
+      }
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return
       if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
       if (!clipEditorTarget || !warpMarkerSelection || warpMarkerSelection.clipId !== clipEditorTarget.clipId || !warpMarkerSelection.ids.length) return
       const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
@@ -115,7 +136,7 @@ export default function ArrangementView(props: Props) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [clipEditorTarget, warpMarkerSelection, props.project])
+  }, [clipEditorTarget, warpMarkerSelection, props.project, props.playheadTicks])
 
   useEffect(() => {
     const element = clipEditorRef.current
@@ -1796,7 +1817,7 @@ export default function ArrangementView(props: Props) {
               }}>{clipProcessing === 'warp_sync' ? 'Syncing…' : 'Sync to Project'}</button>
               <label>Stem<select className="clip-extract-stem-select" value={clipExtractTrack} onChange={event => setClipExtractTrack(event.target.value)}>{ACESTEP_STEM_TRACKS.map(name => <option key={name} value={name}>{name.replace('_', ' ')}</option>)}</select><button disabled={busy} onClick={() => { void extractStemFromClip(target, clip) }}>{clipProcessing === 'extract_stem' ? 'Queueing…' : 'Extract'}</button></label>
             </div>
-            <div className="audio-clip-editor-note">Warp is non-destructive proxy warping: use the ruler to pan/zoom, double-click the waveform to add markers, drag them horizontally, drag a lone start marker to slide the whole unwarped audio without stretching, drag the end marker to change the rendered clip boundary, and double-click an interior marker to delete. Other bake operations are blocked while warp is active. Double-click creation is exact; click a beat suggestion above the waveform or use the right-click menu to insert/delete/reset markers or set the clicked position as clip start. Marker drags snap to the project grid; hold Ctrl/⌘ while dragging to disable snapping, click/Ctrl-click/Shift-click to select markers, and press Delete/Backspace to delete selected interior markers. Sync to Project maps analyzed downbeats onto project bars inside the visible clip boundaries. Warp mode selects real Rubber Band crisp/mixed/smooth transient handling (not a claim of proprietary ACE algorithm parity). Stem extraction sends the exact currently audible clip segment to the ACE-Step extract job and creates a separate aligned lane.</div>
+            <div className="audio-clip-editor-note">Warp is non-destructive proxy warping: use the ruler to pan/zoom, double-click the waveform or press Ctrl/⌘+I at the marker line to add markers, drag them horizontally, drag a lone start marker to slide the whole unwarped audio without stretching, drag the end marker to change the rendered clip boundary, and double-click an interior marker to delete. Other bake operations are blocked while warp is active. Double-click creation is exact; click a beat suggestion above the waveform or use the right-click menu to insert/delete/reset markers or set the clicked position as clip start. Marker drags snap to the project grid; hold Ctrl/⌘ while dragging to disable snapping, click/Ctrl-click/Shift-click to select markers, and press Delete/Backspace to delete selected interior markers. Sync to Project maps analyzed downbeats onto project bars inside the visible clip boundaries. Warp mode selects real Rubber Band crisp/mixed/smooth transient handling (not a claim of proprietary ACE algorithm parity). Stem extraction sends the exact currently audible clip segment to the ACE-Step extract job and creates a separate aligned lane.</div>
             {clipEditorMenu && clipEditorMenu.clipId === clip.id && clipEditorMenu.trackId === track.id ? <div className="warp-context-menu" style={{ left: clipEditorMenu.x, top: clipEditorMenu.y }} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
               <button type="button" onClick={() => { insertWarpMarker(target, clip, visibleSeconds, clipEditorMenu.targetSeconds); setClipEditorMenu(null) }}>Insert warp marker</button>
               {clipEditorMenu.markerId && (() => {
