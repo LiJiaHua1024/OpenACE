@@ -105,7 +105,7 @@ def _replace_effect_chain(project: Project, track_id: Optional[str], chain: List
 
 def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> EffectInstance:
     """Append a validated built-in insert to a track or the master bus."""
-    if kind not in {"eq3", "little_compressor", "little_reverb", "little_deesser"}:
+    if kind not in {"eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq"}:
         raise ValueError("unsupported built-in effect type: " + str(kind))
     chain = list(_effect_chain(project, track_id))
     effect = EffectInstance(type=kind)
@@ -116,7 +116,7 @@ def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> E
 
 def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track_id: Optional[str] = None) -> EffectInstance:
     """Update EQ state/bypass/active/order atomically on a track or master insert chain."""
-    allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reverb", "deesser", "reorder_index"}
+    allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reverb", "deesser", "vocal_eq", "reorder_index"}
     unknown = sorted(set(patch) - allowed)
     if unknown:
         raise ValueError("unsupported effect patch fields: " + ", ".join(unknown))
@@ -165,6 +165,16 @@ def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track
         if data.get("type") != "little_deesser" or not isinstance(data.get("little_deesser"), dict):
             raise ValueError("deesser patch requires a little_deesser effect")
         data["little_deesser"].update(patch["deesser"])
+    if "vocal_eq" in patch:
+        if not isinstance(patch["vocal_eq"], dict):
+            raise ValueError("vocal_eq patch must be an object")
+        allowed_vocal_eq = {"preset"}
+        unknown_vocal_eq = sorted(set(patch["vocal_eq"]) - allowed_vocal_eq)
+        if unknown_vocal_eq:
+            raise ValueError("unsupported vocal_eq fields: " + ", ".join(unknown_vocal_eq))
+        if data.get("type") != "vocal_eq" or not isinstance(data.get("vocal_eq"), dict):
+            raise ValueError("vocal_eq patch requires a vocal_eq effect")
+        data["vocal_eq"].update(patch["vocal_eq"])
     if "active" in patch:
         data["active"] = bool(patch["active"])
     if "bypassed" in patch:

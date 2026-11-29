@@ -297,6 +297,57 @@ def test_little_deesser_validation_edit_and_export(tmp_path):
     assert _tone_amplitude(stem, 7000, sr) < 0.09
 
 
+def test_vocal_eq_presets_have_real_frequency_dependent_shapes_and_export(tmp_path):
+    sr = 48000
+    t = np.arange(sr) / sr
+    low_tone = (0.1 * np.sin(2 * np.pi * 180 * t)).astype(np.float32)[:, None]
+    high_tone = (0.1 * np.sin(2 * np.pi * 8000 * t)).astype(np.float32)[:, None]
+
+    def shaped(data, preset):
+        effect = EffectInstance(type="vocal_eq")
+        effect.vocal_eq.preset = preset
+        return apply_effect_chain(data, sr, [effect])
+
+    bright_high = shaped(high_tone, "bright")
+    backing_high = shaped(high_tone, "backing")
+    assert np.sqrt(np.mean(bright_high[len(bright_high)//2:] ** 2)) > np.sqrt(np.mean(high_tone[len(high_tone)//2:] ** 2)) * 1.3
+    assert np.sqrt(np.mean(backing_high[len(backing_high)//2:] ** 2)) < np.sqrt(np.mean(high_tone[len(high_tone)//2:] ** 2)) * 0.8
+    choir_low = shaped(low_tone, "choir")
+    backing_low = shaped(low_tone, "backing")
+    assert np.sqrt(np.mean(choir_low[len(choir_low)//2:] ** 2)) > np.sqrt(np.mean(backing_low[len(backing_low)//2:] ** 2)) * 1.2
+
+    effect = EffectInstance(type="vocal_eq")
+    effect.bypassed = True
+    assert np.allclose(apply_effect_chain(high_tone, sr, [effect]), high_tone, atol=1e-6)
+    with pytest.raises(ValueError, match="preset"):
+        EffectInstance(type="vocal_eq", vocal_eq={"preset": "airy"})
+
+    from openace.core.editing import add_effect, update_effect
+    project = Project(title="Vocal EQ")
+    track = project.add_track(Track(name="Lead", type=TrackType.VOCAL))
+    created = add_effect(project, "vocal_eq", track.id)
+    updated = update_effect(project, created.id, {"vocal_eq": {"preset": "bright"}}, track.id)
+    assert updated.vocal_eq.preset == "bright"
+    with pytest.raises(ValueError, match="unsupported vocal_eq"):
+        update_effect(project, created.id, {"vocal_eq": {"gain_db": 2}}, track.id)
+
+    source = tmp_path / "air.wav"
+    sf.write(source, np.column_stack([high_tone[:, 0], high_tone[:, 0]]), sr)
+    export_project = Project(title="Vocal EQ export", bpm=120)
+    export_track = export_project.add_track(Track(name="Air", type=TrackType.VOCAL, volume=1.0))
+    export_track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=960))
+    bright = EffectInstance(type="vocal_eq")
+    bright.vocal_eq.preset = "bright"
+    export_track.effects.append(bright)
+    output = tmp_path / "veq-stems.zip"
+    export_stems_zip(export_project, output, sample_rate=sr)
+    extract = tmp_path / "veq-extract"
+    with zipfile.ZipFile(output) as archive:
+        archive.extractall(extract)
+    stem, _ = sf.read(extract / "01_Air.wav", always_2d=True)
+    assert np.sqrt(np.mean(stem[len(stem)//2:] ** 2)) > np.sqrt(np.mean(high_tone[len(high_tone)//2:] ** 2)) * 1.2
+
+
 def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     import json
     import os
@@ -333,6 +384,11 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     deesser_patch = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{deesser.json()['id']}", json={"deesser": {"threshold_db": -36, "frequency_hz": 6800, "listen": True}})
     assert deesser_patch.status_code == 200, deesser_patch.text
     assert deesser_patch.json()["little_deesser"]["frequency_hz"] == 6800
+    vocal_eq = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "vocal_eq"})
+    assert vocal_eq.status_code == 200, vocal_eq.text
+    vocal_patch = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{vocal_eq.json()['id']}", json={"vocal_eq": {"preset": "choir"}})
+    assert vocal_patch.status_code == 200, vocal_patch.text
+    assert vocal_patch.json()["vocal_eq"]["preset"] == "choir"
 
     env = os.environ.copy()
     env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")

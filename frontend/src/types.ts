@@ -114,6 +114,10 @@ export interface CompressorSettings {
   knee_db: number
 }
 
+export interface VocalEQSettings {
+  preset: 'choir' | 'backing' | 'lead' | 'bright'
+}
+
 export interface DeEsserSettings {
   threshold_db: number
   frequency_hz: number
@@ -127,13 +131,14 @@ export interface ReverbSettings {
 
 export interface EffectInstance {
   id: string
-  type: 'eq3' | 'little_compressor' | 'little_reverb' | 'little_deesser'
+  type: 'eq3' | 'little_compressor' | 'little_reverb' | 'little_deesser' | 'vocal_eq'
   active: boolean
   bypassed: boolean
   eq3?: EQ3Settings | null
   little_compressor?: CompressorSettings | null
   little_reverb?: ReverbSettings | null
   little_deesser?: DeEsserSettings | null
+  vocal_eq?: VocalEQSettings | null
 }
 
 export interface Track {

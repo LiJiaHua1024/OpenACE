@@ -125,6 +125,47 @@ def apply_little_compressor(data: np.ndarray, sample_rate: int, effect: EffectIn
     return np.asarray(source * gain[:, None], dtype=np.float32)
 
 
+# ACE documents only the intent of these one-click vocal curves, not their
+# coefficients. These are explicit OpenACE approximations made from stable RBJ
+# shelves/bells; they are real processing, not proprietary-curve clones.
+_VOCAL_EQ_PRESETS = {
+    "choir": (
+        ("lowshelf", 180.0, 2.2, 0.707),
+        ("peaking", 380.0, 1.2, 0.9),
+        ("highshelf", 7800.0, -1.0, 0.707),
+    ),
+    "backing": (
+        ("lowshelf", 180.0, -1.5, 0.707),
+        ("peaking", 2600.0, -2.2, 0.9),
+        ("highshelf", 7600.0, -3.0, 0.707),
+    ),
+    "lead": (
+        ("lowshelf", 150.0, -0.8, 0.707),
+        ("peaking", 2800.0, 2.4, 0.85),
+        ("highshelf", 7200.0, 1.3, 0.707),
+    ),
+    "bright": (
+        ("lowshelf", 170.0, -1.0, 0.707),
+        ("peaking", 4800.0, 1.2, 0.8),
+        ("highshelf", 7000.0, 3.8, 0.707),
+    ),
+}
+
+
+def apply_vocal_eq(data: np.ndarray, sample_rate: int, effect: EffectInstance) -> np.ndarray:
+    if data.ndim == 1:
+        data = data[:, None]
+    if not len(data):
+        return data.astype(np.float32, copy=False)
+    assert effect.vocal_eq is not None
+    processed = data.astype(np.float64, copy=False)
+    for kind, frequency, gain, q in _VOCAL_EQ_PRESETS[effect.vocal_eq.preset]:
+        band = EQ3Band(frequency_hz=frequency, gain_db=gain, q=q)
+        b, a = _rbj_peaking(sample_rate, band) if kind == "peaking" else _rbj_shelf(sample_rate, band, kind == "highshelf")
+        processed = lfilter(b, a, processed, axis=0)
+    return np.asarray(processed, dtype=np.float32)
+
+
 def _rbj_crossover(sample_rate: int, frequency_hz: float, high: bool) -> Tuple[np.ndarray, np.ndarray]:
     frequency = min(float(frequency_hz), sample_rate * 0.45)
     omega = 2.0 * math.pi * frequency / sample_rate
@@ -245,6 +286,8 @@ def apply_effect_chain(data: np.ndarray, sample_rate: int, effects: Iterable[Eff
             processed = apply_little_reverb(processed, sample_rate, effect)
         elif effect.type == "little_deesser":
             processed = apply_little_deesser(processed, sample_rate, effect)
+        elif effect.type == "vocal_eq":
+            processed = apply_vocal_eq(processed, sample_rate, effect)
         else:
             raise ValueError(f"unsupported built-in effect type: {effect.type}")
     return processed

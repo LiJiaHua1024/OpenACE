@@ -213,6 +213,10 @@ class CompressorSettings(BaseModel):
         return float(value)
 
 
+class VocalEQSettings(BaseModel):
+    preset: Literal["choir", "backing", "lead", "bright"] = "lead"
+
+
 class DeEsserSettings(BaseModel):
     threshold_db: float = -30.0
     frequency_hz: float = 6000.0
@@ -247,13 +251,14 @@ class ReverbSettings(BaseModel):
 
 class EffectInstance(BaseModel):
     id: str = Field(default_factory=lambda: new_id("fx"))
-    type: Literal["eq3", "little_compressor", "little_reverb", "little_deesser"] = "eq3"
+    type: Literal["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq"] = "eq3"
     active: bool = True
     bypassed: bool = False
     eq3: Optional[EQ3Settings] = None
     little_compressor: Optional[CompressorSettings] = None
     little_reverb: Optional[ReverbSettings] = None
     little_deesser: Optional[DeEsserSettings] = None
+    vocal_eq: Optional[VocalEQSettings] = None
 
     @model_validator(mode="after")
     def settings_match_type(self):
@@ -265,6 +270,8 @@ class EffectInstance(BaseModel):
             self.little_reverb = ReverbSettings()
         if self.type == "little_deesser" and self.little_deesser is None:
             self.little_deesser = DeEsserSettings()
+        if self.type == "vocal_eq" and self.vocal_eq is None:
+            self.vocal_eq = VocalEQSettings()
         return self
 
 

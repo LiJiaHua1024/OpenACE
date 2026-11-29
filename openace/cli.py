@@ -799,7 +799,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("add-effect")
     p.add_argument("project"); p.add_argument("target", help="track id or master")
-    p.add_argument("--type", default="eq3", choices=["eq3", "little_compressor", "little_reverb", "little_deesser"])
+    p.add_argument("--type", default="eq3", choices=["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq"])
     p.set_defaults(func=cmd_add_effect)
 
     p = sub.add_parser("update-effect")

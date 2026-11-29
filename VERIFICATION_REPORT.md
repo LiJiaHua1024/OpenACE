@@ -2184,3 +2184,12 @@ Validation: production frontend build passed; focused backend regression verifie
 - Truth boundary: fixed ratio/attack/release/knee are explicit OpenACE internals because ACE documents no such controls.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
 
+## Iteration 246 — Vocal EQ preset effect
+
+- Production frontend build passed after implementing Choir/Backing/Lead/Bright Vocal EQ preset processing across playback/input monitoring/export and FastAPI/CLI/MCP atoms.
+- Focused pytest passed frequency-dependent preset shaping, validation/edit atoms, bypass transparency, quantitative stem integration, and HTTP coverage.
+- Independent visible-Chrome QA passed exact labels/default state, preset persistence/undo/redo/reload/reorder, exact three-filter series coefficients for all presets, bypass/deactivate/delete/re-add, input-monitor chain, independent track/master chains, layouts, export spectral tilt within `0.00449%` of theory, and zero console/network failures.
+- Evidence: `artifacts/e2e_screenshots/vocal_eq_qa/`; recording `/home/ubuntu/screencasts/vocal-eq-qa/vocal-eq-qa-edited.mp4`.
+- Truth boundary: preset coefficients are explicit OpenACE approximations because ACE does not publish proprietary curves.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+

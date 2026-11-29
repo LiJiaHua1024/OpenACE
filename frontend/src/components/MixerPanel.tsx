@@ -68,6 +68,19 @@ function defaultDeEsser(): EffectInstance {
   }
 }
 
+
+function defaultVocalEq(): EffectInstance {
+  return {
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    type: 'vocal_eq',
+    active: true,
+    bypassed: false,
+    vocal_eq: { preset: 'lead' },
+  }
+}
+
+const vocalEqPresets = ['choir', 'backing', 'lead', 'bright'] as const
+
 const reverbPresets = ['room', 'hall', 'church', 'cinematic'] as const
 
 function numberValue(value: string, min: number, max: number, fallback: number): number {
@@ -165,6 +178,10 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
     if (!effect.little_deesser) return
     patchEffect(effect.id, { little_deesser: { ...effect.little_deesser, [key]: value } })
   }
+  const patchVocalEq = (effect: EffectInstance, preset: 'choir' | 'backing' | 'lead' | 'bright') => {
+    if (!effect.vocal_eq) return
+    patchEffect(effect.id, { vocal_eq: { preset } })
+  }
   const move = (index: number, delta: number) => {
     const target = index + delta
     if (target < 0 || target >= props.effects.length) return
@@ -188,7 +205,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 title={effect.active ? 'Deactivate — removes EQ from the signal path' : 'Activate EQ'}
                 onClick={() => patchEffect(effect.id, { active: !effect.active })}
               >●</button>
-              <span className="fx-name">{effect.type === 'little_compressor' ? 'Little Comp' : effect.type === 'little_reverb' ? 'Little Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : 'EQ 3'}</span>
+              <span className="fx-name">{effect.type === 'little_compressor' ? 'Little Comp' : effect.type === 'little_reverb' ? 'Little Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : effect.type === 'vocal_eq' ? 'Vocal EQ' : 'EQ 3'}</span>
               <button className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} title="Bypass — keep settings but skip processing" onClick={() => patchEffect(effect.id, { bypassed: !effect.bypassed })}>Byp</button>
               <button className="fx-mini" disabled={index === 0} title="Move earlier in series" onClick={() => move(index, -1)}>↑</button>
               <button className="fx-mini" disabled={index === props.effects.length - 1} title="Move later in series" onClick={() => move(index, 1)}>↓</button>
@@ -308,6 +325,21 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 <button className={effect.little_deesser.listen ? 'fx-mini active deesser-listen' : 'fx-mini deesser-listen'} title="Listen — solo the sibilance after the crossover" onClick={() => patchDeEsser(effect, 'listen', !effect.little_deesser!.listen)}>Listen</button>
               </div>
             )}
+            {effect.type === 'vocal_eq' && effect.vocal_eq && (
+              <div className="fx-band vocal-eq-band">
+                <span className="fx-band-name">Voice shape</span>
+                <div className="vocal-eq-grid">
+                  {vocalEqPresets.map(preset => (
+                    <button
+                      key={preset}
+                      aria-label={`vocal eq ${preset}`}
+                      className={effect.vocal_eq!.preset === preset ? 'vocal-eq-preset active' : 'vocal-eq-preset'}
+                      onClick={() => patchVocalEq(effect, preset)}
+                    >{preset[0].toUpperCase() + preset.slice(1)}</button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ))}
         {!props.effects.length && <div className="fx-empty">No inserts. Audio passes through unchanged.</div>}
@@ -317,8 +349,9 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultCompressor()])}>+ Little Comp</button>
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultReverb()])}>+ Reverb</button>
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultDeEsser()])}>+ De-Esser</button>
+        <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultVocalEq()])}>+ Vocal EQ</button>
       </div>
-      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q, Vocal EQ, limiter, and plug-ins are not faked yet. Reverb spaces and fixed de-esser ratio/envelope internals are explicit OpenACE approximations, not ACE proprietary DSP.</div>
+      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q, limiter, and plug-ins are not faked yet. Reverb spaces, Vocal EQ curves, and fixed de-esser ratio/envelope internals are explicit OpenACE approximations, not ACE proprietary DSP.</div>
     </div>
   )
 }

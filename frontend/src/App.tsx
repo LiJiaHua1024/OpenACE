@@ -72,6 +72,30 @@ function decodePlaybackBuffer(ctx: BaseAudioContext, url: string): Promise<Audio
 }
 
 
+
+const VOCAL_EQ_PRESETS = {
+  choir: [
+    ['lowshelf', 180, 2.2, 0.707],
+    ['peaking', 380, 1.2, 0.9],
+    ['highshelf', 7800, -1.0, 0.707],
+  ],
+  backing: [
+    ['lowshelf', 180, -1.5, 0.707],
+    ['peaking', 2600, -2.2, 0.9],
+    ['highshelf', 7600, -3.0, 0.707],
+  ],
+  lead: [
+    ['lowshelf', 150, -0.8, 0.707],
+    ['peaking', 2800, 2.4, 0.85],
+    ['highshelf', 7200, 1.3, 0.707],
+  ],
+  bright: [
+    ['lowshelf', 170, -1.0, 0.707],
+    ['peaking', 4800, 1.2, 0.8],
+    ['highshelf', 7000, 3.8, 0.707],
+  ],
+} as const
+
 const REVERB_PRESETS = {
   room: { duration: 0.45, decay: 5.0, damping: 0.62, seed: 7101 },
   hall: { duration: 1.6, decay: 2.9, damping: 0.48, seed: 7102 },
@@ -181,6 +205,17 @@ function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: Effe
       wet.connect(merge)
       nodes?.push(dry, convolver, wet, merge)
       tail = merge
+    } else if (effect.type === 'vocal_eq' && effect.vocal_eq) {
+      for (const [type, frequency, gain, q] of VOCAL_EQ_PRESETS[effect.vocal_eq.preset]) {
+        const filter = ctx.createBiquadFilter()
+        filter.type = type
+        filter.frequency.value = frequency
+        filter.gain.value = gain
+        filter.Q.value = q
+        tail.connect(filter)
+        nodes?.push(filter)
+        tail = filter
+      }
     } else if (effect.type === 'little_deesser' && effect.little_deesser) {
       const settings = effect.little_deesser
       const low = ctx.createBiquadFilter()
