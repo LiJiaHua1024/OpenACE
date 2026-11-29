@@ -1819,7 +1819,19 @@ export default function App() {
       scheduleTrackMixAutomation(panner.pan, ctx, targetProject, track, 'pan', track.pan, scheduleOffsetSeconds, baseClock)
       const analyser = ctx.createAnalyser()
       analyser.fftSize = 512
-      const roomTail = roomEffectTail(ctx, input, targetProject, track)
+      const roomNodes: AudioNode[] = []
+      const roomTail = roomEffectTail(ctx, input, targetProject, track, roomNodes)
+      if (new URLSearchParams(window.location.search).has('openace_playback_diagnostics')) {
+        const diagnostics = ((window as any).__openaceRoomPlaybackDiagnostics ||= {})
+        diagnostics[track.id] = {
+          nodeTypes: roomNodes.map(node => node.constructor.name),
+          wetDelaySeconds: roomNodes[1] instanceof DelayNode ? roomNodes[1].delayTime.value : 0,
+          wetGain: roomNodes[3] instanceof GainNode ? roomNodes[3].gain.value : 0,
+          distanceGain: roomNodes[5] instanceof GainNode ? roomNodes[5].gain.value : 1,
+          spatialPan: roomNodes[6] instanceof StereoPannerNode ? roomNodes[6].pan.value : 0,
+          returnsSpatialPanner: roomNodes.length === 7 && roomTail === roomNodes[6],
+        }
+      }
       effectChainTail(ctx, roomTail, track.effects, undefined, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(targetProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(volume)
       volume.connect(panner).connect(analyser)
       analyser.connect(masterPreFader)

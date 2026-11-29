@@ -8,6 +8,9 @@ from pathlib import Path
 
 import httpx
 import pytest
+import numpy as np
+
+from openace.core.audio import write_wav
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/room_effect_qa"
@@ -46,6 +49,12 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
         track_id = project["tracks"][0]["id"]
         second = httpx.post(f"{base}/api/projects/{project_id}/tracks", json={"name": "Harmony", "type": "vocal", "language": "zh", "color": "#ff7a90"}).json()
         httpx.patch(f"{base}/api/projects/{project_id}/tracks/{second['id']}", json={"room_x": 0.5, "room_distance": 0.2}).raise_for_status()
+        renders = tmp_path / "data" / "renders"
+        renders.mkdir(parents=True, exist_ok=True)
+        fixture_wav = renders / "room_vocal_fixture.wav"
+        t = np.arange(48000, dtype=np.float32) / 48000
+        fixture = (0.18 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)[:, None]
+        write_wav(fixture_wav, fixture, 48000, normalize=False)
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
@@ -53,7 +62,7 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
             failed_responses = []
             page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
             page.on("response", lambda response: failed_responses.append(f"{response.status} {response.url}") if response.status >= 400 else None)
-            page.goto(base + "?roomqa=1", wait_until="networkidle")
+            page.goto(base + "?roomqa=1&openace_playback_diagnostics=1", wait_until="networkidle")
             page.wait_for_selector(".track-card")
             if page.locator(".mixer-panel").count() == 0:
                 page.locator(".mixer-toggle").click()
@@ -140,6 +149,33 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
             assert overflow["room"][0] == overflow["room"][1]
             page.screenshot(path=str(ARTIFACTS / "03_room_narrow.png"))
 
+            # Browser playback smoke: a real PCM rendered-vocal fixture flows through the
+            # nonzero room-position WebAudio chain and the diagnostics-only node registry
+            # reflects the exact wet delay/gain/distance/pan values.
+            current = httpx.get(f"{base}/api/projects/{project_id}").json()
+            current["tracks"][0]["clips"] = [{"path": str(fixture_wav), "start_ticks": 0, "duration_ticks": 480, "label": "room vocal fixture"}]
+            put = httpx.put(f"{base}/api/projects/{project_id}", json=current)
+            assert put.status_code == 200, put.text[:300]
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector(".track-card")
+            page.locator(".play-button").click()
+            page.wait_for_selector(".play-button.playing", timeout=5000)
+            page.wait_for_timeout(700)
+            diagnostics = page.evaluate("window.__openaceRoomPlaybackDiagnostics || {}")
+            lead_diag = diagnostics.get(track_id)
+            assert lead_diag, diagnostics
+            assert lead_diag["returnsSpatialPanner"] is True
+            assert lead_diag["nodeTypes"] == ["GainNode", "DelayNode", "ConvolverNode", "GainNode", "GainNode", "GainNode", "StereoPannerNode"]
+            expected_delay = distance * 30.0 / 343.0
+            assert lead_diag["wetDelaySeconds"] == pytest.approx(expected_delay, abs=0.002)
+            assert lead_diag["wetGain"] == pytest.approx(0.30 * distance, abs=0.002)
+            assert lead_diag["distanceGain"] == pytest.approx(10 ** ((-8.0 * distance) / 20.0), rel=0.002)
+            assert lead_diag["spatialPan"] == pytest.approx(x * (1 - 0.35 * distance), abs=0.002)
+            page.locator(".play-button.playing").click()
+            page.wait_for_timeout(250)
+            page.screenshot(path=str(ARTIFACTS / "04_room_playback_diagnostics.png"))
+            (ARTIFACTS / "playback_diagnostics.json").write_text(json.dumps(lead_diag, indent=2), encoding="utf-8")
+
             assert console_errors == []
             assert failed_responses == []
             (ARTIFACTS / "results.json").write_text(json.dumps({
@@ -148,6 +184,7 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
                 "dragged_x": x,
                 "dragged_distance": distance,
                 "room_size": "church_30",
+                "playback_diagnostics": lead_diag,
                 "console_errors": console_errors,
                 "failed_responses": failed_responses,
             }, indent=2), encoding="utf-8")
