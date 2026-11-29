@@ -64,6 +64,7 @@ export default function RenderPanel(props: Props) {
   const [trimStart, setTrimStart] = useState(0)
   const [trimEnd, setTrimEnd] = useState(0)
   const [lyricsError, setLyricsError] = useState('')
+  const [lyricsNotice, setLyricsNotice] = useState('')
   const [lyricScrollTop, setLyricScrollTop] = useState(0)
   const [clockNow, setClockNow] = useState(() => Date.now())
   const [autoRender, setAutoRender] = useState(() => window.localStorage.getItem('openace.autoRender') === '1')
@@ -314,11 +315,38 @@ export default function RenderPanel(props: Props) {
   }, [props.project.id, props.track?.id, sortedNotes.length])
 
   function lyricTokens(text: string): string[] {
-    return text.trim().split(/\s+/).filter(Boolean).flatMap(chunk => {
-      // Continuous CJK input is one syllable per character; whitespace can still be
-      // used to force a multi-character word/romanized syllable onto one note.
-      return /[\u3400-\u9fff\uf900-\ufaff]/.test(chunk) ? Array.from(chunk) : [chunk]
-    })
+    const source = text.replace(/\r/g, ' ').trim()
+    if (!source) return []
+    if (props.track?.language.toLowerCase().startsWith('en')) return source.split(/\s+/).filter(Boolean)
+    const tokens: string[] = []
+    let latin = ''
+    const flushLatin = () => {
+      if (latin) tokens.push(latin)
+      latin = ''
+    }
+    for (const char of Array.from(source)) {
+      if (/\s/u.test(char)) {
+        flushLatin()
+        continue
+      }
+      if (char === '-' || char === '_') {
+        flushLatin()
+        tokens.push(char)
+        continue
+      }
+      if (/[\u3400-\u9fff]/u.test(char)) {
+        flushLatin()
+        tokens.push(char)
+        continue
+      }
+      if (/[\p{Script=Latin}\p{Number}']/u.test(char)) {
+        latin += char
+        continue
+      }
+      flushLatin()
+    }
+    flushLatin()
+    return tokens
   }
 
   function commitLyric(note: Note, value: string) {
@@ -335,22 +363,28 @@ export default function RenderPanel(props: Props) {
     if (!props.track) return
     const tokens = lyricTokens(batchLyrics)
     if (!tokens.length) {
-      setLyricsError('Paste lyrics before applying batch correction.')
+      setLyricsError('Paste lyrics before applying line-by-line correction.')
+      setLyricsNotice('')
       return
     }
-    if (tokens.length !== sortedNotes.length) {
-      setLyricsError(`Lyric token count ${tokens.length} does not match note count ${sortedNotes.length}; nothing was changed.`)
-      return
-    }
+    const syllabicTargets = sortedNotes.filter(note => note.lyric !== '-')
+    const melismaticTargets = sortedNotes.filter(note => note.lyric === '-')
+    const targets = [...syllabicTargets, ...melismaticTargets]
+    if (!targets.length) return
+    const targetIds = new Map(targets.map((note, index) => [note.id, index]))
     const trackId = props.track.id
     props.onPatchTrack(trackId, {
       notes: props.track.notes.map(note => {
-        const index = sortedNotes.findIndex(item => item.id === note.id)
-        return index >= 0 ? { ...note, lyric: tokens[index], phonemes: [] } : note
+        const targetIndex = targetIds.get(note.id)
+        return targetIndex !== undefined && targetIndex < tokens.length
+          ? { ...note, lyric: tokens[targetIndex] === '_' ? '' : tokens[targetIndex], phonemes: [] }
+          : note
       }),
     })
+    const discarded = Math.max(0, tokens.length - targets.length)
     setBatchLyrics('')
     setLyricsError('')
+    setLyricsNotice(discarded ? `${discarded} excess syllable${discarded === 1 ? '' : 's'} discarded after using all syllabic and existing melismatic notes.` : '')
   }
 
   function updateClipLyric(clipId: string, index: number, patch: Partial<{ text: string; start: number; end: number }>) {
@@ -534,11 +568,12 @@ export default function RenderPanel(props: Props) {
               className="batch-lyrics-input"
               rows={2}
               value={batchLyrics}
-              placeholder="Paste lyrics: continuous Chinese maps one character per note; use spaces for multi-letter syllables"
+              placeholder="Paste line lyrics: syllables fill syllabic notes first; excess syllables use existing - notes; _ means empty"
               onChange={event => setBatchLyrics(event.target.value)}
             />
-            <button className="wide-action secondary" onClick={applyBatchLyrics}>Apply batch lyrics</button>
+            <button className="wide-action secondary" onClick={applyBatchLyrics}>Apply line lyrics</button>
             {lyricsError && <div className="inline-error">{lyricsError}</div>}
+            {lyricsNotice && <div className="batch-lyric-warning">{lyricsNotice}</div>}
             <div ref={lyricListRef} className="lyric-correction-list" onScroll={event => setLyricScrollTop((event.target as HTMLDivElement).scrollTop)}>
               <div style={{ height: sortedNotes.length * lyricRowHeight, position: 'relative' }}>
                 <div className="lyric-correction-window" style={{ transform: `translateY(${lyricStart * lyricRowHeight}px)` }}>
