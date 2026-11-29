@@ -1138,6 +1138,19 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .fx-mini { min-width: 25px; border: 1px solid #38435c; border-radius: 5px; background: #101726; color: #cbd5ef; font-size: 10px; padding: 3px 4px; }
 .fx-mini.active { color: #ffd36e; border-color: #d8a332; }
 .fx-mini.danger { color: #ff8f9a; }
+
+.fx-chip.selected { border-color: #77b6ff; box-shadow: inset 0 0 0 1px rgba(119,182,255,.72), 0 0 0 1px rgba(58,125,220,.28); }
+.fx-chip-head { gap: 3px; cursor: grab; user-select: none; }
+.fx-chip-head:active { cursor: grabbing; }
+.fx-collapse { min-width: 18px; width: 18px; padding: 2px 0; }
+.fx-drop-line { flex: 0 0 2px; height: 2px; margin: -5px 2px; border-radius: 2px; background: transparent; pointer-events: none; }
+.fx-drop-line.end { margin-top: -4px; }
+.fx-drop-line.active { background: #f4f8ff; box-shadow: 0 0 7px rgba(216,232,255,.85); }
+.fx-chip-menu { position: fixed; z-index: 90; min-width: 148px; display: flex; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid #44506e; border-radius: 8px; background: #101827; box-shadow: 0 12px 30px rgba(0,0,0,.48); }
+.fx-chip-menu button { border: 0; border-radius: 5px; background: transparent; color: #dce5f8; font-size: 11px; padding: 6px 8px; text-align: left; }
+.fx-chip-menu button:hover:not(:disabled), .fx-chip-menu button:focus-visible { background: #263858; outline: none; }
+.fx-chip-menu button:disabled { color: #59637a; cursor: default; }
+
 .fx-band { display: flex; flex-wrap: wrap; gap: 5px 7px; align-items: center; padding: 5px 0; border-top: 1px solid #263049; color: #8f9bb8; font-size: 10px; }
 .fx-band-name { color: #dce4f8; font-weight: 750; flex: 0 0 100%; }
 .fx-band label { flex: 1 1 116px; display: flex; align-items: center; gap: 5px; min-width: 0; }

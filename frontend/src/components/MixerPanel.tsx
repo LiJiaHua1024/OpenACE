@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { EffectInstance, Project, Track } from '../types'
 import { projectMasterVolume } from '../types'
 import LevelMeter from './LevelMeter'
@@ -94,6 +94,8 @@ function defaultLimiter(): EffectInstance {
 const vocalEqPresets = ['choir', 'backing', 'lead', 'bright'] as const
 
 const reverbPresets = ['room', 'hall', 'church', 'cinematic'] as const
+
+let effectChainClipboard: EffectInstance[] = []
 
 function numberValue(value: string, min: number, max: number, fallback: number): number {
   const parsed = Number(value)
@@ -462,6 +464,29 @@ function CompressorMonitor(props: {
 
 function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
   const [focusedEqBands, setFocusedEqBands] = useState<Record<string, EqBandKey>>({})
+  const [selectedFxIds, setSelectedFxIds] = useState<string[]>([])
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null)
+  const [chipMenu, setChipMenu] = useState<{ x: number; y: number; effectId: string } | null>(null)
+  const [dropIndex, setDropIndex] = useState<number | null>(null)
+  const [collapsedFx, setCollapsedFx] = useState<Record<string, boolean>>({})
+  const dragEffectId = useRef<string | null>(null)
+  useEffect(() => {
+    setSelectedFxIds([])
+    setSelectionAnchorId(null)
+    setChipMenu(null)
+    setDropIndex(null)
+  }, [props.title])
+  useEffect(() => {
+    if (!chipMenu) return
+    const close = () => setChipMenu(null)
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') setChipMenu(null) }
+    window.addEventListener('click', close)
+    window.addEventListener('keydown', key)
+    return () => {
+      window.removeEventListener('click', close)
+      window.removeEventListener('keydown', key)
+    }
+  }, [chipMenu])
   const patchEffect = (effectId: string, patch: Partial<EffectInstance>) => {
     props.onChange(props.effects.map(effect => effect.id === effectId ? { ...effect, ...patch } : effect))
   }
@@ -493,6 +518,66 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
     if (!effect.little_limiter) return
     patchEffect(effect.id, { little_limiter: { ...effect.little_limiter, [key]: value } })
   }
+  const orderedSelectedEffects = () => {
+    const selected = new Set(selectedFxIds)
+    return props.effects.filter(effect => selected.has(effect.id))
+  }
+  const selectEffect = (effect: EffectInstance, index: number, event: React.MouseEvent) => {
+    if (event.shiftKey && selectionAnchorId) {
+      const anchorIndex = props.effects.findIndex(item => item.id === selectionAnchorId)
+      if (anchorIndex >= 0) {
+        const [start, end] = anchorIndex <= index ? [anchorIndex, index] : [index, anchorIndex]
+        setSelectedFxIds(props.effects.slice(start, end + 1).map(item => item.id))
+        return
+      }
+    }
+    if (event.ctrlKey || event.metaKey) {
+      const selected = new Set(selectedFxIds)
+      if (selected.has(effect.id)) selected.delete(effect.id)
+      else selected.add(effect.id)
+      const ordered = props.effects.filter(item => selected.has(item.id)).map(item => item.id)
+      setSelectedFxIds(ordered)
+    } else {
+      setSelectedFxIds([effect.id])
+    }
+    setSelectionAnchorId(effect.id)
+  }
+  const cloneWithFreshIds = (effects: EffectInstance[]) => effects.map(effect => ({
+    ...JSON.parse(JSON.stringify(effect)) as EffectInstance,
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+  }))
+  const copySelection = () => {
+    effectChainClipboard = JSON.parse(JSON.stringify(orderedSelectedEffects()))
+  }
+  const pasteClipboard = () => {
+    if (!effectChainClipboard.length) return
+    const clones = cloneWithFreshIds(effectChainClipboard)
+    const selected = new Set(selectedFxIds)
+    const lastSelectedIndex = Math.max(...props.effects.map((effect, index) => selected.has(effect.id) ? index : -1), -1)
+    const next = [...props.effects]
+    next.splice(lastSelectedIndex >= 0 ? lastSelectedIndex + 1 : next.length, 0, ...clones)
+    props.onChange(next)
+    setSelectedFxIds(clones.map(effect => effect.id))
+    setSelectionAnchorId(clones[0]?.id || null)
+  }
+  const mutateSelection = (mutator: (effect: EffectInstance) => EffectInstance) => {
+    const selected = new Set(selectedFxIds)
+    props.onChange(props.effects.map(effect => selected.has(effect.id) ? mutator({ ...effect }) : effect))
+  }
+  const deleteSelection = () => {
+    const selected = new Set(selectedFxIds)
+    props.onChange(props.effects.filter(effect => !selected.has(effect.id)))
+    setSelectedFxIds([])
+    setSelectionAnchorId(null)
+  }
+  const moveTo = (fromIndex: number, rawInsertIndex: number) => {
+    if (fromIndex < 0) return
+    const next = [...props.effects]
+    const [item] = next.splice(fromIndex, 1)
+    const insertIndex = rawInsertIndex > fromIndex ? rawInsertIndex - 1 : rawInsertIndex
+    next.splice(Math.max(0, Math.min(next.length, insertIndex)), 0, item)
+    props.onChange(next)
+  }
   const move = (index: number, delta: number) => {
     const target = index + delta
     if (target < 0 || target >= props.effects.length) return
@@ -507,22 +592,80 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
         <strong>{props.title} FX</strong>
         <button className="icon-button" title="Close FX panel" onClick={props.onClose}>×</button>
       </div>
-      <div className="mixer-fx-chain">
+      <div
+        className="mixer-fx-chain"
+        onDragOver={event => {
+          if (dragEffectId.current && event.target === event.currentTarget) {
+            event.preventDefault()
+            setDropIndex(props.effects.length)
+          }
+        }}
+        onDrop={event => {
+          if (dragEffectId.current && event.target === event.currentTarget) {
+            event.preventDefault()
+            const fromIndex = props.effects.findIndex(item => item.id === dragEffectId.current)
+            moveTo(fromIndex, props.effects.length)
+            dragEffectId.current = null
+            setDropIndex(null)
+          }
+        }}
+      >
         {props.effects.map((effect, index) => (
-          <div key={effect.id} className={`fx-chip ${effect.active ? effect.bypassed ? 'bypassed' : 'active' : 'deactivated'}`}>
-            <div className="fx-chip-head">
+          <Fragment key={effect.id}>
+            <div className={dropIndex === index ? 'fx-drop-line active' : 'fx-drop-line'} aria-hidden="true" />
+            <div
+              className={`fx-chip ${selectedFxIds.includes(effect.id) ? 'selected' : ''} ${effect.active ? effect.bypassed ? 'bypassed' : 'active' : 'deactivated'}`}
+              onClick={event => { selectEffect(effect, index, event); setChipMenu(null) }}
+              onContextMenu={event => {
+                event.preventDefault()
+                event.stopPropagation()
+                if (!selectedFxIds.includes(effect.id)) {
+                  setSelectedFxIds([effect.id])
+                  setSelectionAnchorId(effect.id)
+                }
+                setChipMenu({ x: event.clientX, y: event.clientY, effectId: effect.id })
+              }}
+              onDragOver={event => {
+                if (!dragEffectId.current) return
+                event.preventDefault()
+                const rect = event.currentTarget.getBoundingClientRect()
+                setDropIndex(event.clientY < rect.top + rect.height / 2 ? index : index + 1)
+              }}
+              onDrop={event => {
+                event.preventDefault()
+                const fromIndex = props.effects.findIndex(item => item.id === dragEffectId.current)
+                if (dropIndex !== null) moveTo(fromIndex, dropIndex)
+                dragEffectId.current = null
+                setDropIndex(null)
+              }}
+            >
+            <div
+              className="fx-chip-head"
+              draggable
+              onDragStart={event => {
+                dragEffectId.current = effect.id
+                event.dataTransfer.effectAllowed = 'move'
+                event.dataTransfer.setData('text/plain', effect.id)
+              }}
+              onDragEnd={() => { dragEffectId.current = null; setDropIndex(null) }}
+            >
               <button
                 className="fx-power"
-                title={effect.active ? 'Deactivate — removes EQ from the signal path' : 'Activate EQ'}
-                onClick={() => patchEffect(effect.id, { active: !effect.active })}
+                title={effect.active ? 'Deactivate — removes the effect from the signal path' : 'Activate effect'}
+                onClick={event => { event.stopPropagation(); patchEffect(effect.id, { active: !effect.active }) }}
               >●</button>
+              <button
+                className="fx-mini fx-collapse"
+                title={collapsedFx[effect.id] ? 'Expand effect controls' : 'Collapse effect controls'}
+                onClick={event => { event.stopPropagation(); setCollapsedFx(current => ({ ...current, [effect.id]: !current[effect.id] })) }}
+              >{collapsedFx[effect.id] ? '▸' : '▾'}</button>
               <span className="fx-name">{effect.type === 'little_compressor' ? 'Little Comp' : effect.type === 'little_reverb' ? 'Little Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : effect.type === 'vocal_eq' ? 'Vocal EQ' : effect.type === 'little_limiter' ? 'Limiter' : 'EQ 3'}</span>
-              <button className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} title="Bypass — keep settings but skip processing" onClick={() => patchEffect(effect.id, { bypassed: !effect.bypassed })}>Byp</button>
-              <button className="fx-mini" disabled={index === 0} title="Move earlier in series" onClick={() => move(index, -1)}>↑</button>
-              <button className="fx-mini" disabled={index === props.effects.length - 1} title="Move later in series" onClick={() => move(index, 1)}>↓</button>
-              <button className="fx-mini danger" title="Delete effect" onClick={() => props.onChange(props.effects.filter(item => item.id !== effect.id))}>×</button>
+              <button className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} title="Bypass — keep settings but skip processing" onClick={event => { event.stopPropagation(); patchEffect(effect.id, { bypassed: !effect.bypassed }) }}>Byp</button>
+              <button className="fx-mini" disabled={index === 0} title="Move earlier in series" onClick={event => { event.stopPropagation(); move(index, -1) }}>↑</button>
+              <button className="fx-mini" disabled={index === props.effects.length - 1} title="Move later in series" onClick={event => { event.stopPropagation(); move(index, 1) }}>↓</button>
+              <button className="fx-mini danger" title="Delete effect" onClick={event => { event.stopPropagation(); props.onChange(props.effects.filter(item => item.id !== effect.id)) }}>×</button>
             </div>
-            {effect.type === 'eq3' && effect.eq3 && (() => {
+            {!collapsedFx[effect.id] && effect.type === 'eq3' && effect.eq3 && (() => {
               const band = focusedEqBands[effect.id] || 'mid'
               return (
                 <>
@@ -580,7 +723,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 </>
               )
             })()}
-            {effect.type === 'little_compressor' && effect.little_compressor && (
+            {!collapsedFx[effect.id] && effect.type === 'little_compressor' && effect.little_compressor && (
               <div className="fx-band compressor-band">
                 <span className="fx-band-name">Dynamics</span>
                 <CompressorMonitor
@@ -611,7 +754,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 ))}
               </div>
             )}
-            {effect.type === 'little_reverb' && effect.little_reverb && (
+            {!collapsedFx[effect.id] && effect.type === 'little_reverb' && effect.little_reverb && (
               <div className="fx-band reverb-band">
                 <span className="fx-band-name">Space</span>
                 <div className="reverb-preset-row">
@@ -632,7 +775,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 </label>
               </div>
             )}
-            {effect.type === 'little_deesser' && effect.little_deesser && (
+            {!collapsedFx[effect.id] && effect.type === 'little_deesser' && effect.little_deesser && (
               <div className="fx-band deesser-band">
                 <span className="fx-band-name">Sibilance</span>
                 <CompressorMonitor
@@ -648,7 +791,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 <button className={effect.little_deesser.listen ? 'fx-mini active deesser-listen' : 'fx-mini deesser-listen'} title="Listen — solo the sibilance after the crossover" onClick={() => patchDeEsser(effect, 'listen', !effect.little_deesser!.listen)}>Listen</button>
               </div>
             )}
-            {effect.type === 'little_limiter' && effect.little_limiter && (
+            {!collapsedFx[effect.id] && effect.type === 'little_limiter' && effect.little_limiter && (
               <div className="fx-band limiter-band">
                 <span className="fx-band-name">Peak ceiling</span>
                 <LimiterMonitor effect={effect} getMeter={props.getLimiterMeter} />
@@ -674,7 +817,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 ))}
               </div>
             )}
-            {effect.type === 'vocal_eq' && effect.vocal_eq && (
+            {!collapsedFx[effect.id] && effect.type === 'vocal_eq' && effect.vocal_eq && (
               <div className="fx-band vocal-eq-band">
                 <span className="fx-band-name">Voice shape</span>
                 <div className="vocal-eq-grid">
@@ -690,7 +833,9 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
               </div>
             )}
           </div>
+          </Fragment>
         ))}
+        <div className={dropIndex === props.effects.length ? 'fx-drop-line active end' : 'fx-drop-line end'} aria-hidden="true" />
         {!props.effects.length && <div className="fx-empty">No inserts. Audio passes through unchanged.</div>}
       </div>
       <div className="fx-add-row">
@@ -701,6 +846,22 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultVocalEq()])}>+ Vocal EQ</button>
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultLimiter()])}>+ Limiter</button>
       </div>
+      {chipMenu && (() => {
+        const target = props.effects.find(effect => effect.id === chipMenu.effectId)
+        const hasSelection = orderedSelectedEffects().length > 0
+        const nextBypassed = target ? !target.bypassed : true
+        const nextActive = target ? !target.active : true
+        return (
+          <div className="fx-chip-menu" style={{ left: chipMenu.x, top: chipMenu.y }} role="menu" onClick={event => event.stopPropagation()}>
+            <button disabled={!hasSelection} onClick={() => { copySelection(); setChipMenu(null) }}>Copy</button>
+            <button disabled={!effectChainClipboard.length} onClick={() => { pasteClipboard(); setChipMenu(null) }}>Paste</button>
+            <button disabled={!hasSelection} onClick={() => { deleteSelection(); setChipMenu(null) }}>Delete</button>
+            <button onClick={() => { setSelectedFxIds(props.effects.map(effect => effect.id)); setSelectionAnchorId(props.effects[0]?.id || null); setChipMenu(null) }}>Select All</button>
+            <button disabled={!hasSelection} onClick={() => { mutateSelection(effect => ({ ...effect, bypassed: nextBypassed })); setChipMenu(null) }}>{nextBypassed ? 'Bypass' : 'Clear Bypass'}</button>
+            <button disabled={!hasSelection} onClick={() => { mutateSelection(effect => ({ ...effect, active: nextActive })); setChipMenu(null) }}>{nextActive ? 'Activate' : 'Deactivate'}</button>
+          </div>
+        )
+      })()}
       <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q and plug-ins are not faked yet. Reverb spaces, Vocal EQ curves, and fixed de-esser ratio/envelope internals are explicit OpenACE approximations, not ACE proprietary DSP. Limiter uses a nominal 5ms lookahead (quantized to whole samples) with exact delay compensation; its meter is live output/reduction history, not certified loudness.</div>
     </div>
   )
