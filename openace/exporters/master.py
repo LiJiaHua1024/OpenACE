@@ -225,16 +225,16 @@ def _apply_track_mix(project: Project, track, data: np.ndarray, sample_rate: int
     panned = _apply_stereo_panner_series(data, pans)
     return panned * volume[:, None]
 
-def _track_audio_buffers(project: Project, track, sample_rate: int) -> List[Tuple[np.ndarray, int]]:
+def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_mixdown: bool = True, clip_ids: Optional[set[str]] = None) -> List[Tuple[np.ndarray, int]]:
     """Decode one track's render/clips into timeline-positioned export buffers."""
     buffers: List[Tuple[np.ndarray, int]] = []
     clip_paths = {str(_resolve(clip.path)) for clip in track.clips}
     sources: List[Tuple[Path, AudioClip | None]] = []
-    if track.render_path:
+    if track.render_path and clip_ids is None:
         render_path = _resolve(track.render_path)
         if str(render_path) not in clip_paths:
             sources.append((render_path, None))
-    sources.extend((_resolve(clip.path), clip) for clip in track.clips if not clip.disabled)
+    sources.extend((_resolve(clip.path), clip) for clip in track.clips if not clip.disabled and (clip_ids is None or clip.id in clip_ids))
     for path, clip in sources:
         if not path.exists():
             continue
@@ -264,7 +264,8 @@ def _track_audio_buffers(project: Project, track, sample_rate: int) -> List[Tupl
             padding = np.zeros((timeline_offset, data.shape[1]), dtype=data.dtype)
             data = np.concatenate([padding, data], axis=0)
         clip_gain = 10.0 ** ((getattr(clip, "gain_db", 0.0) if clip is not None else 0.0) / 20.0)
-        buffers.append((_apply_track_mix(project, track, data, sample_rate) * clip_gain, sr))
+        processed = _apply_track_mix(project, track, data, sample_rate) if apply_track_mixdown else data
+        buffers.append((processed * clip_gain, sr))
     return buffers
 
 def _validated_export_range_seconds(project: Project, start_ticks: Optional[int], end_ticks: Optional[int]) -> Optional[Tuple[float, float, int, int]]:

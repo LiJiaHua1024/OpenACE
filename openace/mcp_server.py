@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from openace.core import editing
+from openace.core.consolidation import consolidate_track_clips
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
@@ -454,6 +455,17 @@ def upsert_audio_clip(project_id: str, track_id: str, clip: dict, clip_id: Optio
     return dumps(item.model_dump(mode="json"))
 
 
+def consolidate_clips(project_id: str, track_id: str, clip_ids: list[str]) -> str:
+    """Consolidate selected same-track audio clips into one real pre-fader PCM clip, baking trims/gain/fades/selected-clip crossfades/rendered warp output while preserving gaps."""
+    project = store.get(project_id)
+    track = project.track(track_id)
+    consolidated, output = consolidate_track_clips(project, track, clip_ids, DATA / "uploads")
+    save_and_notify(project)
+    media = core_media_entry(output)
+    notify_media(media, "created")
+    return dumps({"clip": consolidated.model_dump(mode="json"), "media": media})
+
+
 def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, pitch_semitones: float = 0.0, formant_semitones: float = 0.0, tempo_factor: Optional[float] = None) -> str:
     """Analyze, normalize, reverse, pitch-shift, time-stretch, or tempo-align the exact visible segment of an arrangement audio clip."""
     project = store.get(project_id)
@@ -678,6 +690,7 @@ def build_mcp_server():
     mcp.tool()(delete_breath)
     mcp.tool()(upsert_audio_clip)
     mcp.tool()(process_clip)
+    mcp.tool()(consolidate_clips)
     mcp.tool()(warp_clip)
     mcp.tool()(clip_vocal_to_midi)
     mcp.tool()(set_clip_bpm)

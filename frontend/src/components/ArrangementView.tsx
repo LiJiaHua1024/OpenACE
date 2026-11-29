@@ -109,6 +109,19 @@ export default function ArrangementView(props: Props) {
   }
 
   useEffect(() => {
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      const targetElement = event.target as HTMLElement | null
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'j' || !selectedClips.length) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      void consolidateClips({ trackId: selectedClips[0].trackId, clipId: selectedClips[0].clipId })
+    }
+    window.addEventListener('keydown', onKeyDownCapture, true)
+    return () => window.removeEventListener('keydown', onKeyDownCapture, true)
+  }, [selectedClips, props.project])
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'i') {
@@ -136,7 +149,7 @@ export default function ArrangementView(props: Props) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [clipEditorTarget, warpMarkerSelection, props.project, props.playheadTicks])
+  }, [clipEditorTarget, warpMarkerSelection, selectedClips, props.project, props.playheadTicks])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1081,6 +1094,36 @@ export default function ArrangementView(props: Props) {
     setMenu(null)
   }
 
+  async function consolidateClips(menuItem: { trackId: string; clipId: string | null }) {
+    const items = operationClips(menuItem)
+    setClipToolError('')
+    setClipToolNotice('')
+    if (!items.length) return
+    const trackIds = Array.from(new Set(items.map(item => item.trackId)))
+    if (trackIds.length !== 1) {
+      setClipToolError('Consolidation currently requires clips from one audio/accompaniment track at a time')
+      return
+    }
+    setClipProcessing('consolidate')
+    props.beginTransaction()
+    try {
+      const result = await api.consolidateClips(props.project.id, trackIds[0], items.map(item => item.clip.id))
+      props.updateProject(project => {
+        const index = project.tracks.findIndex(item => item.id === trackIds[0])
+        if (index >= 0) project.tracks[index] = result.track
+      }, true)
+      setSelectedClips([{ trackId: trackIds[0], clipId: result.clip.id }])
+      setClipToolNotice(`Consolidated ${items.length} clip${items.length === 1 ? '' : 's'} into real PCM audio`)
+      setMenu(null)
+    } catch (error: any) {
+      const raw = error?.message || String(error)
+      setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+    } finally {
+      props.endTransaction()
+      setClipProcessing('')
+    }
+  }
+
   async function processClip(menuItem: { trackId: string; clipId: string }, operation: string, options: { pitchSemitones?: number; formantSemitones?: number; tempoFactor?: number } = {}) {
     setClipToolError('')
     setClipToolNotice('')
@@ -1773,6 +1816,7 @@ export default function ArrangementView(props: Props) {
         <div className="piano-context-menu arrangement-context-menu" style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>
           {menu.clipId && <button onClick={() => toggleClipsDisabled(operationClips(menu))}>{operationClips(menu).every(item => item.clip.disabled) ? 'Enable clip' : 'Disable clip'} <span className="shortcut-hint">0</span></button>}
           {menu.clipId && <button onClick={() => splitClip(menu)}>Split at cursor</button>}
+          {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title="Consolidate selected clips on one audio/accompaniment track into a real PCM clip" onClick={() => void consolidateClips(menu)}>Consolidate <span className="shortcut-hint">Ctrl/⌘+J</span></button>}
           {menu.clipId && <button onClick={() => copyClip(menu)}>Copy</button>}
           <button disabled={!clipClipboardRef.current.length} onClick={() => pasteClip(menu)}>Paste at cursor</button>
           <button className="wide-menu-action" disabled={!(props.repaintRange.end > props.repaintRange.start)} onClick={() => { void rippleDeleteSelectedTimeRange() }}>Ripple delete time range</button>

@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from openace.core import editing
-from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language
+from openace.core.consolidation import consolidate_track_clips
+from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media, upsert_smart_collection
@@ -164,7 +165,7 @@ def cmd_import_audio(args) -> None:
 def cmd_add_track(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    track = project.add_track(Track(name=args.name, language=args.language))
+    track = project.add_track(Track(name=args.name, type=TrackType(args.type), language=args.language))
     save_and_notify(store, project)
     emit(track.model_dump(mode="json"))
 
@@ -530,6 +531,21 @@ def cmd_upsert_clip(args) -> None:
     emit(clip.model_dump(mode="json"))
 
 
+def cmd_consolidate_clips(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    track = project.track(args.track)
+    clip_ids = [item for item in str(args.clip_ids).split(",") if item]
+    try:
+        consolidated, output = consolidate_track_clips(project, track, clip_ids, DATA / "uploads")
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    media = core_media_entry(output)
+    notify_media(media, "created")
+    emit({"clip": consolidated.model_dump(mode="json"), "media": media})
+
+
 def cmd_process_clip(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -734,6 +750,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("project")
     p.add_argument("--name", required=True)
     p.add_argument("--language", default="zh")
+    p.add_argument("--type", choices=[item.value for item in TrackType], default=TrackType.VOCAL.value)
     p.set_defaults(func=cmd_add_track)
 
 
@@ -933,6 +950,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("upsert-clip")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("clip_json"); p.add_argument("--clip-id")
     p.set_defaults(func=cmd_upsert_clip)
+
+    p = sub.add_parser("consolidate-clips")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip_ids", help="comma-separated clip ids on this track")
+    p.set_defaults(func=cmd_consolidate_clips)
 
     p = sub.add_parser("process-clip")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("operation", choices=["analyze_tempo", "normalize", "reverse", "pitch_shift", "formant_shift", "time_stretch", "align_tempo"])

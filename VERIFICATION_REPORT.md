@@ -2081,3 +2081,11 @@ Validation: production frontend build passed; focused backend regression verifie
 - Independent browser QA passed with no product defects: independent assignments `{track_1968180e-0a3: fake-mic-1, track_eebf02b3-3ef: fake-mic-2}`, undo/redo/reload persistence, System-default constraints omitting `deviceId`, exact selected-input constraints, valid nonzero recordings (`1.079977s`/`0.959977s`, 44100Hz mono, max `0.450958`), unavailable-input no-clip bounded failure, devicechange restoration, no vocal audio-input selector, normal/narrow layout fit, and zero console/network failures.
 - Evidence: `artifacts/e2e_screenshots/audio_input_selection_qa/`; recording `/home/ubuntu/screencasts/audio-input-selection-qa/`.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+## Iteration 233 — truthful clip consolidation
+
+- Production frontend build passed after implementing same-track arrangement consolidation through context menu/Ctrl+⌘+J, FastAPI, CLI `consolidate-clips`, MCP `consolidate_clips`, real PCM rendering, provenance, and validation failures.
+- Focused pytest passed for gap-preserving geometry/audio, gain/fade baking without track volume/pan, disabled/lyric/unselected-overlap rejection, CLI roundtrip, and HTTP endpoint persistence.
+- Independent visible-Chrome QA verified exact replacement `(0,2400)` ticks, one selected clip, sources removed, first/gap/second RMS `0.159477/0/0.318199`, correct 440Hz/880Hz regions, undo/redo/reload persistence, playback through the post-gap second segment, explicit cross-track/disabled failures, and clean console/network.
+- Initial adversarial QA exposed Ctrl+J leaking into piano-roll note merge (`notes/merge` 404). The arrangement shortcut was moved to capture-phase routing; focused retest verified zero merge requests/errors during clip consolidation and preserved Ctrl+J note merging when clips are not selected.
+- Evidence: `artifacts/e2e_screenshots/clip_consolidation_qa/`; recordings `/home/ubuntu/screencasts/clip-consolidation-clean/clip-consolidation-clean-edited.mp4`, `/home/ubuntu/screencasts/clip-consolidation-ctrlj-fix/clip-consolidation-ctrlj-fix-edited.mp4`.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
+from openace.core.consolidation import consolidate_track_clips
 from openace.core.editing import insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
@@ -117,6 +118,10 @@ class PlaceMediaClipRequest(BaseModel):
     media_name: str
     start_ticks: int = 0
     track_id: Optional[str] = None
+
+
+class ConsolidateClipsRequest(BaseModel):
+    clip_ids: List[str]
 
 
 class AudioClipProcessRequest(BaseModel):
@@ -1005,6 +1010,30 @@ def place_media_clip(project_id: str, request: PlaceMediaClipRequest):
     store.save(project)
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/clips/consolidate")
+def consolidate_clips(project_id: str, track_id: str, request: ConsolidateClipsRequest):
+    project = get_project(project_id)
+    try:
+        track = project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    try:
+        consolidated, output = consolidate_track_clips(project, track, request.clip_ids, UPLOADS)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    validate_project_editing_invariants(project)
+    store.save(project)
+    publish_project(project)
+    media = media_entry(output)
+    publish_media_library("created", media)
+    return {
+        "project": project.model_dump(mode="json"),
+        "track": track.model_dump(mode="json"),
+        "clip": consolidated.model_dump(mode="json"),
+        "media": media,
+    }
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/clips/{clip_id}/process")
