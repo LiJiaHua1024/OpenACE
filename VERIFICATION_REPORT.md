@@ -2123,3 +2123,11 @@ Validation: production frontend build passed; focused backend regression verifie
 - Initial QA exposed the FX drawer covering mixer targets. The docked in-panel fix was retested: direct track↔master switching, clickable master/track controls, internal drawer scrolling, no horizontal overflow, and persistence all passed.
 - Evidence: `artifacts/e2e_screenshots/eq3_effects_qa/`; recordings `/home/ubuntu/screencasts/eq3-effects-qa/eq3-effects-qa-edited.mp4`, `/home/ubuntu/screencasts/eq3-drawer-fix-retest/eq3-drawer-fix-retest-edited.mp4`.
 - Final full automated suite passed after the drawer fix and documentation update (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+## Iteration 239 — input-monitor insert routing
+
+- Production frontend build passed after routing input-monitor MediaStream audio through the persistent track EQ3 chain and rebuilding live filter segments on insert edits without reacquiring the microphone.
+- Initial independent QA exposed a real stale-chain defect when monitoring began before transport playback; the shared AudioContext fix was implemented and retested.
+- Retest verified exact live biquad counts/order/settings across add, frequency/gain/Q edits, bypass/unbypass, deactivate/reactivate, two-EQ ordering, single delete, and delete-all direct source→gain. `getUserMedia` count stayed exactly `1`; stream remained live; cleanup passed; console/network errors were zero.
+- A separate narrow-layout defect was corrected and retested: 1024×768 gain sliders measured about 78px and positive dragging increased gain; 1400×900 measured about 128px; frequency/Q and reset behavior passed.
+- Evidence: `artifacts/e2e_screenshots/input_monitor_effects_qa/`; recordings `/home/ubuntu/screencasts/input-monitor-effects-qa/`, `/home/ubuntu/screencasts/input-monitor-effects-fix-retest/`, `/home/ubuntu/screencasts/eq-gain-layout-fix-retest/`.
+- Final full automated suite passed after the shared-context and narrow-layout fixes (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

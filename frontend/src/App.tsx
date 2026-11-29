@@ -71,7 +71,7 @@ function decodePlaybackBuffer(ctx: BaseAudioContext, url: string): Promise<Audio
   return cached
 }
 
-function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: EffectInstance[]): AudioNode {
+function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: EffectInstance[], nodes?: AudioNode[]): AudioNode {
   let tail = input
   for (const effect of effects || []) {
     if (!effect.active || effect.bypassed || effect.type !== 'eq3') continue
@@ -91,6 +91,7 @@ function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: Effe
     tail.connect(low)
     low.connect(mid)
     mid.connect(high)
+    nodes?.push(low, mid, high)
     tail = high
   }
   return tail
@@ -324,7 +325,7 @@ export default function App() {
   const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('openace_mixer_open') === 'on')
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
   const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
-  const inputMonitorGraphsRef = useRef<Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode }>>(new Map())
+  const inputMonitorGraphsRef = useRef<Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string }>>(new Map())
   const inputMonitorRequestsRef = useRef<Map<string, number>>(new Map())
   const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number }[] } | null>(null)
   const virtualKeysDownRef = useRef<Map<string, number>>(new Map())
@@ -742,6 +743,7 @@ export default function App() {
       inputMonitorGraphsRef.current.delete(trackId)
       graph.stream.getTracks().forEach(track => track.stop())
       try { graph.source.disconnect() } catch {}
+      graph.effectNodes.forEach(node => { try { node.disconnect() } catch {} })
       try { graph.gain.disconnect() } catch {}
       try { graph.panner.disconnect() } catch {}
       try { graph.analyser.disconnect() } catch {}
@@ -790,9 +792,11 @@ export default function App() {
         const soloed = Boolean(currentProject?.tracks.some(item => item.solo))
         const audible = !track.mute && (!soloed || track.solo)
         gain.gain.value = audible && currentProject ? track.volume * projectMasterVolume(currentProject) : 0
-        source.connect(gain).connect(panner).connect(analyser)
+        const effectNodes: AudioNode[] = []
+        effectChainTail(ctx, source, track.effects, effectNodes).connect(gain)
+        gain.connect(panner).connect(analyser)
         analyser.connect(ctx.destination)
-        inputMonitorGraphsRef.current.set(trackId, { stream, source, gain, panner, analyser })
+        inputMonitorGraphsRef.current.set(trackId, { stream, source, gain, panner, analyser, effectNodes, effectSignature: JSON.stringify(track.effects || []) })
         stream.getAudioTracks().forEach(item => item.addEventListener('ended', () => stopInputMonitor(trackId)))
         setInputMonitorStates(current => ({ ...current, [trackId]: { active: true, error: '' } }))
       } catch (error: any) {
@@ -807,11 +811,22 @@ export default function App() {
   useEffect(() => {
     const current = project
     if (!current) return
-    const ctx = playback.current.ctx
+    const ctx = inputMonitorGraphsRef.current.size ? playbackContext() : playback.current.ctx
     const soloed = current.tracks.some(track => track.solo)
     for (const [trackId, graph] of inputMonitorGraphsRef.current.entries()) {
       const track = current.tracks.find(item => item.id === trackId)
       if (!track) continue
+      if (ctx) {
+        const signature = JSON.stringify(track.effects || [])
+        if (signature !== graph.effectSignature) {
+          try { graph.source.disconnect() } catch {}
+          graph.effectNodes.forEach(node => { try { node.disconnect() } catch {} })
+          const effectNodes: AudioNode[] = []
+          effectChainTail(ctx, graph.source, track.effects, effectNodes).connect(graph.gain)
+          graph.effectNodes = effectNodes
+          graph.effectSignature = signature
+        }
+      }
       const audible = !track.mute && (!soloed || track.solo)
       const gainValue = audible ? track.volume * projectMasterVolume(current) : 0
       if (ctx) {
