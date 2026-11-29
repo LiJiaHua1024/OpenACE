@@ -16,6 +16,7 @@ interface Props {
   canRedo: boolean
   onPlayToggle(): void
   onStop(): void
+  onBackToStart?(): void
   onSeek(ticks: number): void
   onLoopToggle?(): void
   onFollowToggle?(): void
@@ -514,6 +515,7 @@ export default function TransportBar(props: Props) {
       <div className="transport-controls">
         <button className="icon-button" title="Undo Ctrl+Z" disabled={!props.canUndo} onClick={props.onUndo}>↶</button>
         <button className="icon-button" title="Redo Ctrl+Y" disabled={!props.canRedo} onClick={props.onRedo}>↷</button>
+        <button className="icon-button back-start-button" title="Back to start — Enter" onClick={props.onBackToStart}>⏮</button>
         <button className="icon-button" title="Stop" onClick={props.onStop}>■</button>
         <button className={props.loopEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} data-short="Lp" title="Loop playback" onClick={props.onLoopToggle}>Loop</button>
         <button className={props.followPlayback ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} data-short="Flw" title="Follow playhead during playback" onClick={props.onFollowToggle}>Follow</button>

@@ -2268,3 +2268,12 @@ Validation: production frontend build passed; focused backend regression verifie
 - Existing single-track context regression also passed duplicate/reorder/color/delete/undo/redo/menu Escape behavior. Evidence: `artifacts/e2e_screenshots/track_multiselect_qa/`.
 - Truth boundary: Copy/Cut/Paste is session-local browser clipboard state, not an OS clipboard serialization; group move is deliberately disabled because ACE documents track copy/cut/paste but not non-contiguous group reorder semantics.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+
+
+## Iteration 255 — ACE transport playback-anchor semantics
+
+Implemented the documented transport position model truthfully. Normal Space/Play now treats the original playback marker as the session anchor: stopping returns there and a later normal start restarts there even after Shift+Space paused elsewhere. Shift+Space is the documented continue control, so stopping with it preserves the paused position and pressing it again continues from that position. Relocating the marker deliberately creates a new anchor; Enter and the dedicated back-to-start button jump the transport to tick zero, with Enter guarded so native button/dialog activation is not hijacked. Playback recovery, loop graph scheduling, and output-clock watchdog behavior remain on the same audio-clock path.
+
+Validation: production frontend build passed. Automated production-browser QA used real transport time and verified ruler seek to tick `480`, forward motion under normal playback, exact return to `480` after normal stop, a paused position beyond `480` after Shift+Space stop, normal restart constrained near the original anchor rather than the paused position, exact return after that stop, relocation to a new `960` anchor, button and Enter back-to-start behavior, and zero console errors. Evidence: `artifacts/e2e_screenshots/transport_semantics_qa/`.
+
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).

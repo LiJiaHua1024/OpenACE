@@ -695,6 +695,7 @@ export default function App() {
   const playbackRecoveryAttempts = useRef(0)
   const playbackRecoveryGeneration = useRef(0)
   const playToggleRef = useRef<(() => void) | null>(null)
+  const playbackAnchorTicksRef = useRef<number | null>(null)
   loopRangeRef.current = loopRange
   loopEnabledRef.current = loopEnabled
 
@@ -1959,6 +1960,7 @@ export default function App() {
 
   const seekTransport = useCallback((ticks: number) => {
     const target = Math.max(0, Math.floor(ticks))
+    playbackAnchorTicksRef.current = target
     setPlayheadTicks(target)
     if (!playing) return
     const current = projectRef.current
@@ -2040,7 +2042,11 @@ export default function App() {
     }
   }, [metronomeEnabled, playing, project, clearMetronome, scheduleMetronome])
 
-  const playToggle = useCallback(async () => {
+  useEffect(() => {
+    playbackAnchorTicksRef.current = null
+  }, [project?.id])
+
+  const playToggle = useCallback(async (continueFromPause = false) => {
     if (!project) return
     if (playbackRecoveryTimer.current !== null) {
       window.clearTimeout(playbackRecoveryTimer.current)
@@ -2054,6 +2060,7 @@ export default function App() {
       setPlaying(false)
       stopPlaybackAudio()
       cancelAnimationFrame(playback.current.raf)
+      if (!continueFromPause && playbackAnchorTicksRef.current !== null) setPlayheadTicks(playbackAnchorTicksRef.current)
       return
     }
     if (playback.current.starting) return
@@ -2062,7 +2069,16 @@ export default function App() {
     playback.current.starting = true
     try {
       playbackSnapshotRef.current = playbackAudioSnapshot(project)
-      const scheduled = await schedulePlayback(project, playheadTicks)
+      const startTicks = continueFromPause
+        ? Math.max(0, Math.round(playheadTicks))
+        : Math.max(0, Math.round(playbackAnchorTicksRef.current ?? playheadTicks))
+      if (continueFromPause) {
+        if (playbackAnchorTicksRef.current === null) playbackAnchorTicksRef.current = startTicks
+      } else {
+        playbackAnchorTicksRef.current = startTicks
+      }
+      if (startTicks !== Math.round(playheadTicks)) setPlayheadTicks(startTicks)
+      const scheduled = await schedulePlayback(project, startTicks)
       if (recoveryGeneration !== null && playbackRecoveryGeneration.current !== recoveryGeneration) {
         stopPlaybackAudio()
         cancelAnimationFrame(playback.current.raf)
@@ -2170,6 +2186,13 @@ export default function App() {
 
   playToggleRef.current = () => { void playToggle() }
 
+  const continuePlayToggle = useCallback(() => { void playToggle(true) }, [playToggle])
+
+  const backToStart = useCallback(() => {
+    playbackAnchorTicksRef.current = 0
+    seekTransport(0)
+  }, [seekTransport])
+
   const stop = useCallback(() => {
     if (playbackRecoveryTimer.current !== null) {
       window.clearTimeout(playbackRecoveryTimer.current)
@@ -2178,7 +2201,7 @@ export default function App() {
     playbackRecoveryInFlight.current = false
     playbackRecoveryGeneration.current += 1
     setPlaying(false)
-    setPlayheadTicks(0)
+    if (playbackAnchorTicksRef.current !== null) setPlayheadTicks(playbackAnchorTicksRef.current)
     stopPlaybackAudio()
     cancelAnimationFrame(playback.current.raf)
     setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
@@ -2307,7 +2330,8 @@ export default function App() {
         }
         return
       }
-      if (event.code === 'Space') { event.preventDefault(); playToggle() }
+      if (event.code === 'Space') { event.preventDefault(); event.shiftKey ? continuePlayToggle() : playToggle() }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === 'Enter' && !target.closest('button, [role="dialog"]')) { event.preventDefault(); backToStart() }
       if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'l') { event.preventDefault(); toggleLoop() }
       if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'm') { event.preventDefault(); toggleMixer() }
       if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 's' && selectedTrack) { event.preventDefault(); soloTrackAce(selectedTrack.id, false) }
@@ -2316,7 +2340,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [playToggle, toggleLoop, undo, redo, selectedTrack, soloTrackAce])
+  }, [playToggle, continuePlayToggle, backToStart, toggleLoop, undo, redo, selectedTrack, soloTrackAce])
 
   function effectsUndoKey(effects: EffectInstance[] | undefined, prefix: string): string | undefined {
     return Array.isArray(effects) ? `${prefix}:${effects.map(effect => `${effect.id}:${effect.type}`).join('|')}` : undefined
@@ -2389,6 +2413,7 @@ export default function App() {
         canRedo={future.length > 0}
         onPlayToggle={playToggle}
         onStop={stop}
+        onBackToStart={backToStart}
         onSeek={seekTransport}
         loopEnabled={loopEnabled}
         onLoopToggle={toggleLoop}
