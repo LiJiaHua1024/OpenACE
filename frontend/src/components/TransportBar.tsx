@@ -247,7 +247,9 @@ export default function TransportBar(props: Props) {
       const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(candidate => MediaRecorder.isTypeSupported(candidate))
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
       const chunks: Blob[] = []
-      const startTicks = Math.max(0, Math.round(props.playheadTicks))
+      // Capture the live position after asynchronous input-device acquisition, not the
+      // stale position from the click that merely requested microphone access.
+      const startTicks = Math.max(0, Math.round(propsRef.current.playheadTicks))
       const targetTrackId = targetTrackIdOverride || props.recordingTrackId
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
       recorder.onstop = () => {
