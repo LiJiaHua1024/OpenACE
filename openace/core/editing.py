@@ -6,7 +6,7 @@ import math
 import re
 from typing import Any, Dict, List, Optional
 
-from openace.core.models import AudioClip, Breath, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, Track, Vibrato, new_id
+from openace.core.models import AudioClip, Breath, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, Track, Vibrato, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes, ensure_ordered_note_phonemes, phonemes_for_text
 from openace.core.timing import validate_absolute_beat_anchor
 
@@ -232,7 +232,7 @@ def split_note(project: Project, track_id: str, note_id: str, split_ticks: int) 
     right_ticks = note.start_ticks + note.duration_ticks - split_ticks
     original_duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
     if note.lyric.strip() or note.phonemes:
-        ensure_note_phonemes(note, track.language, original_duration_ms)
+        ensure_note_phonemes(note, effective_note_language(note, track), original_duration_ms)
     split_ms = project.tick_duration_seconds(note.start_ticks, left_ticks) * 1000.0
     first_phonemes, second_phonemes = _split_phonemes_at_vowel(note.phonemes, split_ms) if note.phonemes else ([], [])
     first_pitch, second_pitch = _split_pitch_curve(note.pitch_curve, split_ms)
@@ -460,13 +460,15 @@ def merge_notes(project: Project, track_id: str, note_ids: List[str]) -> Note:
         raise ValueError("notes with different pitch-snap behavior cannot be merged truthfully")
     if len({round(note.pitch_modulation, 4) for note in notes}) != 1:
         raise ValueError("notes with different pitch modulation cannot be merged truthfully")
+    if len({effective_note_language(note, track) for note in notes if note.lyric.strip() and note.lyric.strip() != "-"}) > 1:
+        raise ValueError("notes with different per-note languages cannot be merged truthfully")
     continuation_chain = all((note.lyric == "-" or not note.lyric.strip()) and "continuation" in note.techniques for note in notes[1:])
     if any(note.vibrato for note in notes) and not continuation_chain:
         raise ValueError("vibrato-bearing notes can only be merged when they are split continuations of one vibrato span")
     if not continuation_chain:
         for note in notes:
             if note.phonemes and note.lyric.strip() and note.lyric.strip() != "-":
-                default_symbols = [token.symbol for token in phonemes_for_text(note.lyric, track.language)]
+                default_symbols = [token.symbol for token in phonemes_for_text(note.lyric, effective_note_language(note, track))]
                 if [phoneme.symbol for phoneme in note.phonemes] != default_symbols:
                     raise ValueError("notes with custom phoneme overrides cannot be merged yet; reset phonemes first rather than losing pronunciation edits")
 
@@ -483,7 +485,7 @@ def merge_notes(project: Project, track_id: str, note_ids: List[str]) -> Note:
     for index, note in enumerate(notes):
         note_duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
         if note.lyric.strip() or note.phonemes:
-            ensure_note_phonemes(note, track.language, note_duration_ms)
+            ensure_note_phonemes(note, effective_note_language(note, track), note_duration_ms)
         note_offset_ms = project.seconds_between_ticks(first.start_ticks, note.start_ticks) * 1000.0
         if continuation_chain:
             for phoneme in sorted(note.phonemes, key=lambda item: item.start_ms):

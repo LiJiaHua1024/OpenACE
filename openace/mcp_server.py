@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from openace.core import editing
-from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id
+from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, list_media, media_entry as core_media_entry, place_media_clip, rename_media as rename_media_entry
@@ -203,7 +203,7 @@ def add_note(project_id: str, track_id: str, start_ticks: int, duration_ticks: i
     project = store.get(project_id)
     track = project.track(track_id)
     note = track.add_note(Note(start_ticks=start_ticks, duration_ticks=duration_ticks, pitch=pitch, lyric=lyric, velocity=velocity))
-    ensure_note_phonemes(note, track.language, project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
+    ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
     validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
     store.save(project)
     notify_web(project)

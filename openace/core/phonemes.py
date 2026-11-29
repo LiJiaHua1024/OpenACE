@@ -7,7 +7,7 @@ from typing import List
 
 from pypinyin import Style, lazy_pinyin
 
-from .models import Note, Phoneme
+from .models import Note, Phoneme, effective_note_language
 
 
 class PhonemeError(ValueError):
@@ -447,13 +447,14 @@ def ensure_note_phonemes(note: Note, language: str, duration_ms: float | None = 
     return note.phonemes
 
 
-def ensure_ordered_note_phonemes(notes: List[Note], language: str, duration_ms_for_note) -> None:
+def ensure_ordered_note_phonemes(notes: List[Note], language, duration_ms_for_note) -> None:
     """Validate a monophonic note sequence, deriving melisma continuations truthfully.
 
     A '-' continuation has no new onset or coda. It sustains the final vowel of the
     nearest preceding sung lyric and is invalid before any sung lyric.
     """
     ordered = sorted(notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
+    language_for_note = language if callable(language) else lambda _note: language
     sustained_vowel: str | None = None
     for note in ordered:
         lyric = note.lyric.strip()
@@ -462,7 +463,7 @@ def ensure_ordered_note_phonemes(notes: List[Note], language: str, duration_ms_f
                 raise PhonemeError("melisma continuation '-' cannot appear before a sung lyric note")
             note.phonemes = timed_phonemes([PhonemeToken(symbol=sustained_vowel, is_vowel=True)], duration_ms_for_note(note))
         elif lyric:
-            ensure_note_phonemes(note, language, duration_ms_for_note(note))
+            ensure_note_phonemes(note, language_for_note(note), duration_ms_for_note(note))
         vowels = [phoneme for phoneme in note.phonemes if phoneme.is_vowel]
         if vowels:
             sustained_vowel = vowels[-1].symbol

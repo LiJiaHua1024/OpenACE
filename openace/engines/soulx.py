@@ -13,7 +13,7 @@ from typing import Iterable, List, Optional, Sequence, Tuple
 import numpy as np
 from pypinyin import Style, lazy_pinyin
 
-from openace.core.models import Note, Project, Track
+from openace.core.models import Note, Project, Track, effective_note_language
 from openace.core.phonemes import PhonemeError, cantonese_jyutping_syllables, ensure_note_phonemes, phonemes_for_text
 from openace.core.pitch import midi_to_hz, note_expression_cents, pitch_envelope_state
 from openace.core.timing import validate_absolute_beat_anchor
@@ -427,7 +427,7 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
         raise ValueError("cannot render an empty vocal track")
     for note in notes:
         if note.lyric.strip() != "-":
-            ensure_note_phonemes(note, track.language, project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
+            ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
     validate_absolute_beat_anchor(notes, project.ppq, project.bpm, project=project)
     phoneset = set(json.loads(phoneset_path.read_text(encoding="utf-8")))
 
@@ -485,14 +485,14 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
             note_type = 3
             preonset_s = 0.0
         else:
-            tokens = _soulx_tokens_for_note(note, track.language, phoneset)
+            tokens = _soulx_tokens_for_note(note, effective_note_language(note, track), phoneset)
             text_value = note.lyric
             note_type = 2
             continuation_token = tokens[-1]
             continuation_lyric = note.lyric
             negative_onsets = [p.start_ms for p in note.phonemes if not p.is_vowel and p.start_ms < 0]
             internal_preonset_ms = abs(min(negative_onsets)) if negative_onsets else 0.0
-            preonset_s = max(internal_preonset_ms, _upstream_token_preonset_ms(tokens, track.language)) / 1000.0
+            preonset_s = max(internal_preonset_ms, _upstream_token_preonset_ms(tokens, effective_note_language(note, track))) / 1000.0
 
         # Symbolic note onset is the first-vowel anchor. SoulX's public score format
         # only exposes syllable/word token durations, so the token onset is shifted

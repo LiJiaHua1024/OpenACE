@@ -156,3 +156,6 @@ The MCP tools mirror the atomic CLI: create/duplicate/delete projects, create tr
 - `scripts` — one-command model bootstrap and real GPU verification
 - `PARITY_MATRIX.md` — living ACE Studio parity audit
 - `VERIFICATION_REPORT.md` — current verification evidence and limitations
+
+
+Notes can override the track lyric language individually through the piano-roll Note language selector; empty inheritance, Mandarin, English, and Cantonese are supported where the underlying phoneme/SoulX inventory supports them. Per-note overrides regenerate automatic phonemes, participate in mismatch warnings and render fingerprints, and prevent cross-language note merges that would misrepresent pronunciation. SoulX's upstream score metadata still exposes only one global language label, so mixed-language scores use explicit per-note phoneme tokens plus truthful dominant-language metadata rather than pretending upstream has per-note metadata.

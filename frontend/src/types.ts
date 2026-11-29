@@ -14,6 +14,7 @@ export interface Note {
   duration_ticks: number
   pitch: number
   lyric: string
+  language?: string | null
   velocity: number
   phonemes: Phoneme[]
   pitch_curve: { offset_ms: number; cents: number }[]

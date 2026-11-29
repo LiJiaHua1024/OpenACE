@@ -93,3 +93,5 @@ Last audit iteration: 2026-11-29, after warp marker grid snapping and multi-sele
 4. **Arrangement operational depth**: deeper smart media collections, full proprietary ACE warp semantics, live unrendered warp graphs remain (proxies are re-rendered after tempo/marker edits); independent dragging, trim, split, fades, clip gain, automatic crossfades, clip clipboard/ripple operations, track management, real waveform analysis, and boundary-capable non-destructive warp markers and warp-aware output trimming are implemented.
 5. **Commercial host validation**: `.ustx` now has real OpenUtau opening evidence and `.svp` has real OpenUtau SVP-importer evidence; still open `.svp` and `.vpr` in the real target applications and deepen OpenUtau playback/save-roundtrip validation.
 6. **Language coverage**: Cantonese is now validated end-to-end; Japanese remains unavailable because the current SoulX phone set has no Japanese inventory and must not be faked.
+
+- Per-note language inheritance/override is implemented for Mandarin/English/Cantonese phoneme routing; upstream SoulX global score-language metadata remains an explicit limitation.

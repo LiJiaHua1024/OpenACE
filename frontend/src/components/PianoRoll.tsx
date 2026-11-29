@@ -488,7 +488,7 @@ export default function PianoRoll(props: Props) {
             ctx.fillStyle = '#f7f8ff'
             ctx.font = `${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
             if (note.lyric) ctx.fillText(note.lyric, x + 5, y + view.rowHeight * 0.68)
-            if (props.track && lyricLanguageMismatch(note.lyric, props.track.language) && w > 18) {
+            if (props.track && lyricLanguageMismatch(note.lyric, note.language || props.track.language) && w > 18) {
               ctx.fillStyle = '#ff596d'
               ctx.font = `bold ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
               ctx.fillText('!', x + 4, Math.max(10, y - 3))
@@ -2010,6 +2010,19 @@ export default function PianoRoll(props: Props) {
     props.endTransaction()
   }
 
+  function setSelectedNoteLanguage(language: string) {
+    if (!props.track || !selectedNoteIds.length) return
+    props.beginTransaction()
+    mutateTrack(track => {
+      for (const note of track.notes) {
+        if (!selectedSet.has(note.id)) continue
+        note.language = language || null
+        note.phonemes = []
+      }
+    }, true)
+    props.endTransaction()
+  }
+
   function quantizeSelection() {
     if (!props.track) return
     const ids = selectedNoteIds.length ? selectedNoteIds : props.track.notes.map(note => note.id)
@@ -2305,6 +2318,16 @@ export default function PianoRoll(props: Props) {
           <button className="tool" onClick={() => openVibratoEditor()} disabled={selectedNoteIds.length !== 1} title="Edit vibrato numerically for selected note">Vibrato…</button>
           <button className="tool" onClick={openLyricsPanel} disabled={!props.track?.notes.length} title="Open the ACE-style lyrics panel (Ctrl/⌘+E)">Lyrics…</button>
         </div>
+        <label>Note language
+          <select
+            disabled={!selectedNoteIds.length}
+            value={selectedNoteIds.length === 1 ? (props.track?.notes.find(note => note.id === selectedNoteIds[0])?.language || '') : ''}
+            onChange={event => setSelectedNoteLanguage(event.target.value)}
+            title="ACE-style per-note lyric language; blank inherits the track language"
+          >
+            <option value="">Track language</option><option value="zh">Mandarin</option><option value="en">English</option><option value="yue">Cantonese</option>
+          </select>
+        </label>
         <label>Grid
           <select value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(gridDivision) : (props.timeline.gridMode ?? 'fixed')} onChange={e => {
             const value = e.target.value

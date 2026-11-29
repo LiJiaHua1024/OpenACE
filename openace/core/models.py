@@ -66,6 +66,8 @@ class Note(BaseModel):
     duration_ticks: int
     pitch: int
     lyric: str = ""
+    # Optional ACE-style per-note language override; null inherits the track language.
+    language: Optional[str] = None
     velocity: int = 90
     phonemes: List[Phoneme] = Field(default_factory=list)
     pitch_curve: List[PitchPoint] = Field(default_factory=list)
@@ -91,6 +93,10 @@ class Note(BaseModel):
     @property
     def end_ticks(self) -> int:
         return self.start_ticks + self.duration_ticks
+
+
+def effective_note_language(note: Note, track: "Track") -> str:
+    return str(note.language or track.language)
 
 
 class EnvelopePoint(BaseModel):

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from openace.core import editing
-from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id
+from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, list_media, media_entry as core_media_entry, place_media_clip, rename_media
@@ -215,7 +215,7 @@ def cmd_add_note(args) -> None:
         )
     )
     if args.lyric:
-        ensure_note_phonemes(note, track.language, project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
+        ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
     validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
     save_and_notify(store, project)
     emit(note.model_dump(mode="json"))
@@ -228,7 +228,7 @@ def cmd_validate(args) -> None:
     for track in project.tracks:
         for note in track.notes:
             if note.lyric:
-                ensure_note_phonemes(note, track.language, project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
+                ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
         anchors = validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
         result["tracks"].append({"track": track.id, "notes": len(track.notes), "anchors": len(anchors)})
     store.save(project)

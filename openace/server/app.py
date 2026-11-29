@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, new_id
+from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.editing import insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, project_tempo_signature, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
@@ -188,7 +188,7 @@ def validate_project_editing_invariants(project: Project) -> None:
                     raise ValueError("vocal notes may not overlap on a monophonic track; trim or move the conflicting note")
             ensure_ordered_note_phonemes(
                 track.notes,
-                track.language,
+                lambda note: effective_note_language(note, track),
                 lambda note: project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0,
             )
             validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
