@@ -11,7 +11,7 @@ from openace.core import editing
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
-from openace.core.media_library import delete_media_file, list_media, media_entry as core_media_entry, place_media_clip, rename_media as rename_media_entry
+from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media as rename_media_entry, upsert_smart_collection
 from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
@@ -137,6 +137,31 @@ def delete_project(project_id: str) -> str:
 
 def list_media_files() -> str:
     return dumps(list_media(DATA / "uploads"))
+
+
+def list_smart_collections() -> str:
+    """List persistent user-defined smart media collections and their validated rules."""
+    return dumps(load_smart_collections(DATA / "uploads"))
+
+
+def save_smart_collection(name: str, rules: list[dict], match: str = "all", collection_id: Optional[str] = None) -> str:
+    """Create or update a smart media collection over real media metadata rules."""
+    collection = upsert_smart_collection(DATA / "uploads", {"name": name, "match": match, "rules": rules}, collection_id)
+    notify_media(collection, "smart_collection_updated")
+    return dumps(collection)
+
+
+def delete_smart_media_collection(collection_id: str) -> str:
+    collection = delete_smart_collection(DATA / "uploads", collection_id)
+    notify_media(collection, "smart_collection_deleted")
+    return dumps({"deleted": True, "collection": collection})
+
+
+def filter_media_by_smart_collection(collection_id: str) -> str:
+    collection = next((item for item in load_smart_collections(DATA / "uploads") if item.get("id") == collection_id), None)
+    if collection is None:
+        raise KeyError("smart collection not found")
+    return dumps(filter_media_smart_collection(list_media(DATA / "uploads"), collection))
 
 
 def place_media(project_id: str, media_name: str, start_ticks: int = 0, track_id: Optional[str] = None) -> str:
@@ -616,6 +641,10 @@ def build_mcp_server():
     mcp.tool()(organize_project)
     mcp.tool()(delete_project)
     mcp.tool()(list_media_files)
+    mcp.tool()(list_smart_collections)
+    mcp.tool()(save_smart_collection)
+    mcp.tool()(delete_smart_media_collection)
+    mcp.tool()(filter_media_by_smart_collection)
     mcp.tool()(place_media)
     mcp.tool()(rename_media)
     mcp.tool()(delete_media)

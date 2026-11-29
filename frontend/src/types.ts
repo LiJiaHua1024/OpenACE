@@ -206,6 +206,21 @@ export interface MediaFile {
   display_name?: string
 }
 
+export interface SmartMediaRule {
+  field: 'name' | 'file_name' | 'tag' | 'folder' | 'duration_seconds' | 'sample_rate' | 'channels' | 'size' | 'valid'
+  operator: string
+  value: string
+}
+
+export interface SmartMediaCollection {
+  id: string
+  name: string
+  match: 'all' | 'any'
+  rules: SmartMediaRule[]
+  created_at?: number
+  updated_at?: number
+}
+
 export interface RenderJob {
   id: string
   project_id: string

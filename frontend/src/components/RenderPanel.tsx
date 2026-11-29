@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
 import { barTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
-import type { MediaFile, Note, Project, RenderJob, Track, VoiceProfile } from '../types'
+import type { MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, VoiceProfile } from '../types'
 import { vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 
 interface Props {
@@ -58,6 +58,8 @@ export default function RenderPanel(props: Props) {
   const [error, setError] = useState('')
   const [voices, setVoices] = useState<VoiceProfile[]>([])
   const [mediaFiles, setMediaFiles] = useState<MediaFile[]>([])
+  const [smartMediaCollections, setSmartMediaCollections] = useState<SmartMediaCollection[]>([])
+  const [smartEditor, setSmartEditor] = useState<{ id?: string; name: string; match: 'all' | 'any'; rules: SmartMediaRule[] } | null>(null)
   const [mediaSearch, setMediaSearch] = useState('')
   const [mediaFolderFilter, setMediaFolderFilter] = useState('')
   const [mediaCollection, setMediaCollection] = useState('all')
@@ -87,6 +89,7 @@ export default function RenderPanel(props: Props) {
     const refresh = () => {
       api.listVoices().then(setVoices).catch(() => {})
       api.listMedia().then(setMediaFiles).catch(() => {})
+      api.listSmartMediaCollections().then(setSmartMediaCollections).catch(() => {})
     }
     refresh()
     const events = new EventSource('/api/events')
@@ -241,7 +244,34 @@ export default function RenderPanel(props: Props) {
   const mediaFolders = Array.from(new Set(mediaFiles.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
   const usedMediaPaths = new Set(props.project.tracks.flatMap(track => (track.clips || []).map(clip => clip.path)))
   const mediaInUse = (item: MediaFile) => usedMediaPaths.has(item.path)
-  const smartCollections = [
+  const mediaRuleMatches = (item: MediaFile, rule: SmartMediaRule): boolean => {
+    if (rule.field === 'name' || rule.field === 'file_name') {
+      const actual = String(item[rule.field] || '').toLowerCase()
+      const expected = rule.value.toLowerCase()
+      if (rule.operator === 'contains') return actual.includes(expected)
+      if (rule.operator === 'not_contains') return !actual.includes(expected)
+      return actual === expected
+    }
+    if (rule.field === 'tag' || rule.field === 'folder') {
+      const values = (rule.field === 'tag' ? item.tags : item.folders) || []
+      const present = values.some(value => value.toLowerCase() === rule.value.toLowerCase())
+      return rule.operator === 'includes' ? present : !present
+    }
+    if (rule.field === 'valid') return item.valid === (rule.value.toLowerCase() === 'true')
+    const actual = Number(item[rule.field] || 0)
+    const expected = Number(rule.value)
+    if (!Number.isFinite(expected)) return false
+    if (rule.operator === 'eq') return actual === expected
+    if (rule.operator === 'gt') return actual > expected
+    if (rule.operator === 'gte') return actual >= expected
+    if (rule.operator === 'lt') return actual < expected
+    return actual <= expected
+  }
+  const smartRuleCollectionMatches = (item: MediaFile, collection: SmartMediaCollection): boolean => {
+    const results = collection.rules.map(rule => mediaRuleMatches(item, rule))
+    return collection.match === 'any' ? results.some(Boolean) : results.every(Boolean)
+  }
+  const builtInSmartCollections = [
     { id: 'all', label: 'All media', match: (_item: MediaFile) => true },
     { id: 'valid', label: 'Valid audio', match: (item: MediaFile) => item.valid },
     { id: 'invalid', label: 'Invalid files', match: (item: MediaFile) => !item.valid },
@@ -252,7 +282,15 @@ export default function RenderPanel(props: Props) {
     { id: 'tagged', label: 'Tagged', match: (item: MediaFile) => Boolean(item.tags?.length) },
     { id: 'untagged', label: 'Untagged', match: (item: MediaFile) => !item.tags?.length },
   ]
+  const userSmartCollections = smartMediaCollections.map(collection => ({
+    id: `custom:${collection.id}`,
+    label: collection.name,
+    match: (item: MediaFile) => smartRuleCollectionMatches(item, collection),
+    source: collection,
+  }))
+  const smartCollections = [...builtInSmartCollections, ...userSmartCollections]
   const activeCollection = smartCollections.find(item => item.id === mediaCollection) || smartCollections[0]
+  const activeUserCollection = (activeCollection as { source?: SmartMediaCollection }).source || null
   const collectionMedia = mediaFiles.filter(item => activeCollection.match(item))
   const visibleMedia = collectionMedia.filter(item => {
     const query = mediaSearch.trim().toLowerCase()
@@ -283,6 +321,39 @@ export default function RenderPanel(props: Props) {
       })
       setMediaFiles(current => current.map(candidate => candidate.file_name === item.file_name ? updated : candidate))
     } catch (e: any) { setError(readableError(e)) }
+  }
+
+  function newSmartEditor() {
+    setSmartEditor({ name: '', match: 'all', rules: [{ field: 'duration_seconds', operator: 'gte', value: '60' }] })
+  }
+
+  function editSmartCollection(collection: SmartMediaCollection) {
+    setSmartEditor({ id: collection.id, name: collection.name, match: collection.match, rules: collection.rules.map(rule => ({ ...rule })) })
+  }
+
+  async function saveSmartEditor() {
+    if (!smartEditor) return
+    setError('')
+    try {
+      const saved = await api.saveSmartMediaCollection({ name: smartEditor.name, match: smartEditor.match, rules: smartEditor.rules.filter(rule => rule.value.trim()) }, smartEditor.id)
+      setSmartMediaCollections(current => smartEditor.id ? current.map(item => item.id === saved.id ? saved : item) : [...current, saved])
+      setMediaCollection(`custom:${saved.id}`)
+      setSmartEditor(null)
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  async function deleteActiveSmartCollection() {
+    if (!activeUserCollection || !window.confirm(`Delete smart collection "${activeUserCollection.name}"?`)) return
+    setError('')
+    try {
+      await api.deleteSmartMediaCollection(activeUserCollection.id)
+      setSmartMediaCollections(current => current.filter(item => item.id !== activeUserCollection.id))
+      setMediaCollection('all')
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  function updateSmartRule(index: number, patch: Partial<SmartMediaRule>) {
+    setSmartEditor(current => current ? { ...current, rules: current.rules.map((rule, ruleIndex) => ruleIndex === index ? { ...rule, ...patch } : rule) } : current)
   }
 
   function toggleBgmTrack(name: string) {
@@ -743,6 +814,45 @@ export default function RenderPanel(props: Props) {
         <div className="panel-title">Media bin</div>
         <div className="media-filter-row"><input className="media-search" placeholder="Search uploaded audio" value={mediaSearch} onChange={event => setMediaSearch(event.target.value)} /><select value={mediaFolderFilter} onChange={event => setMediaFolderFilter(event.target.value)} title="Filter media folder"><option value="">All folders</option>{mediaFolders.map(folder => <option key={folder} value={folder}>{folder}</option>)}</select></div>
         <div className="media-smart-collections" title="Truthful derived media collections; no files are copied or duplicated">{smartCollections.map(collection => <button type="button" key={collection.id} className={mediaCollection === collection.id ? 'active' : ''} onClick={() => setMediaCollection(collection.id)}>{collection.label} <b>{mediaFiles.filter(collection.match).length}</b></button>)}</div>
+        <div className="media-smart-actions">
+          <button type="button" onClick={newSmartEditor}>New smart</button>
+          {activeUserCollection && <button type="button" onClick={() => editSmartCollection(activeUserCollection)}>Edit rules</button>}
+          {activeUserCollection && <button type="button" className="danger" onClick={() => void deleteActiveSmartCollection()}>Delete smart</button>}
+        </div>
+        {smartEditor && (
+          <div className="media-smart-editor">
+            <div className="media-smart-editor-head">
+              <input placeholder="Smart collection name" value={smartEditor.name} onChange={event => setSmartEditor({ ...smartEditor, name: event.target.value })} />
+              <select value={smartEditor.match} onChange={event => setSmartEditor({ ...smartEditor, match: event.target.value as 'all' | 'any' })}><option value="all">Match all rules</option><option value="any">Match any rule</option></select>
+            </div>
+            {smartEditor.rules.map((rule, index) => (
+              <div className="media-smart-rule" key={index}>
+                <select value={rule.field} onChange={event => {
+                  const field = event.target.value as SmartMediaRule['field']
+                  const operator = field === 'valid' ? 'is' : (field === 'tag' || field === 'folder') ? 'includes' : (field === 'name' || field === 'file_name') ? 'contains' : 'gte'
+                  updateSmartRule(index, { field, operator, value: field === 'valid' ? 'true' : rule.value })
+                }}>
+                  <option value="name">Name</option><option value="file_name">File name</option><option value="tag">Tag</option><option value="folder">Folder</option><option value="duration_seconds">Duration seconds</option><option value="sample_rate">Sample rate</option><option value="channels">Channels</option><option value="size">File bytes</option><option value="valid">Valid audio</option>
+                </select>
+                <select value={rule.operator} onChange={event => updateSmartRule(index, { operator: event.target.value })}>
+                  {(rule.field === 'name' || rule.field === 'file_name') && <><option value="contains">contains</option><option value="not_contains">does not contain</option><option value="equals">equals</option></>}
+                  {(rule.field === 'tag' || rule.field === 'folder') && <><option value="includes">includes</option><option value="excludes">excludes</option></>}
+                  {!(rule.field === 'name' || rule.field === 'file_name' || rule.field === 'tag' || rule.field === 'folder' || rule.field === 'valid') && <><option value="gte">≥</option><option value="gt">&gt;</option><option value="lte">≤</option><option value="lt">&lt;</option><option value="eq">=</option></>}
+                  {rule.field === 'valid' && <option value="is">is</option>}
+                </select>
+                {rule.field === 'valid'
+                  ? <select value={rule.value} onChange={event => updateSmartRule(index, { value: event.target.value })}><option value="true">true</option><option value="false">false</option></select>
+                  : <input value={rule.value} onChange={event => updateSmartRule(index, { value: event.target.value })} />}
+                <button type="button" disabled={smartEditor.rules.length <= 1} onClick={() => setSmartEditor({ ...smartEditor, rules: smartEditor.rules.filter((_item, ruleIndex) => ruleIndex !== index) })}>×</button>
+              </div>
+            ))}
+            <div className="media-smart-editor-actions">
+              <button type="button" disabled={smartEditor.rules.length >= 8} onClick={() => setSmartEditor({ ...smartEditor, rules: [...smartEditor.rules, { field: 'tag', operator: 'includes', value: '' }] })}>Add rule</button>
+              <button type="button" disabled={!smartEditor.name.trim() || !smartEditor.rules.some(rule => rule.value.trim())} onClick={() => void saveSmartEditor()}>Save smart collection</button>
+              <button type="button" onClick={() => setSmartEditor(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
         {!visibleMedia.length && <div className="empty-state">No uploaded audio</div>}
         <div className="media-list">
           {visibleMedia.map(item => {

@@ -23,6 +23,7 @@ from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ord
 from openace.core.editing import insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
+from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.voice_library import VoiceLibrary
@@ -706,6 +707,12 @@ class MediaOrganizationRequest(BaseModel):
     display_name: Optional[str] = None
 
 
+class SmartCollectionRequest(BaseModel):
+    name: str
+    match: str = "all"
+    rules: List[Dict[str, str]]
+
+
 @app.get("/api/voices")
 def list_voices():
     return [voice.model_dump(mode="json") for voice in voice_library.list()]
@@ -885,6 +892,43 @@ def list_media_files():
         if path.is_file() and path.suffix.lower() in AUDIO_MEDIA_EXTENSIONS:
             files.append(media_entry(path))
     return files
+
+
+@app.get("/api/media/smart-collections")
+def list_media_smart_collections():
+    return load_smart_collections(UPLOADS)
+
+
+@app.post("/api/media/smart-collections")
+def create_media_smart_collection(request: SmartCollectionRequest):
+    try:
+        collection = upsert_smart_collection(UPLOADS, request.model_dump())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    publish_media_library("smart_collection_updated", collection)
+    return collection
+
+
+@app.patch("/api/media/smart-collections/{collection_id}")
+def update_media_smart_collection(collection_id: str, request: SmartCollectionRequest):
+    try:
+        collection = upsert_smart_collection(UPLOADS, request.model_dump(), collection_id)
+    except KeyError as exc:
+        raise HTTPException(404, "smart collection not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    publish_media_library("smart_collection_updated", collection)
+    return collection
+
+
+@app.delete("/api/media/smart-collections/{collection_id}")
+def delete_media_smart_collection(collection_id: str):
+    try:
+        collection = delete_smart_collection(UPLOADS, collection_id)
+    except KeyError as exc:
+        raise HTTPException(404, "smart collection not found") from exc
+    publish_media_library("smart_collection_deleted", collection)
+    return {"ok": True, "deleted": collection}
 
 
 @app.patch("/api/media/{media_name}/organization")

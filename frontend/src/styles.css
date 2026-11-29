@@ -1038,3 +1038,12 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   cursor: pointer;
 }
 .warp-context-menu button:hover { background: #26314f; }
+.media-smart-actions { display: flex; gap: 5px; margin: -3px 0 7px; }
+.media-smart-actions button, .media-smart-editor button { background: #151b2c; color: #aeb7d4; border: 1px solid #35405c; border-radius: 5px; padding: 3px 7px; font-size: 10px; }
+.media-smart-actions button:hover, .media-smart-editor button:hover { color: #e9fbff; border-color: #54e6c7; }
+.media-smart-actions button.danger { color: #ff9a9a; }
+.media-smart-editor { border: 1px solid #35405c; border-radius: 7px; background: #101625; padding: 7px; margin-bottom: 8px; display: grid; gap: 6px; }
+.media-smart-editor-head, .media-smart-rule, .media-smart-editor-actions { display: flex; gap: 5px; align-items: center; }
+.media-smart-editor input, .media-smart-editor select { min-width: 0; flex: 1; background: #0a0f1c; color: #e9fbff; border: 1px solid #35405c; border-radius: 4px; padding: 4px 5px; font-size: 10px; }
+.media-smart-rule select:first-child { flex: 0.9; }
+.media-smart-rule select:nth-child(2) { flex: 0.8; }

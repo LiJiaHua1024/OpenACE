@@ -189,3 +189,50 @@ def test_vocal_clip_to_midi_endpoint_creates_aligned_vocal_track(tmp_path, monke
     stored = store.get(project.id)
     assert any(item.id == payload["track"]["id"] for item in stored.tracks)
     assert stored.metadata["vocal_midi_conversions"][0]["note_count"] == 1
+
+
+def test_user_smart_collections_crud_validation_and_rule_evaluation(tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    monkeypatch.setattr(app_module, "UPLOADS", uploads)
+    monkeypatch.setattr(app_module, "store", ProjectStore(tmp_path / "projects"))
+    client = TestClient(app_module.app)
+    source = tmp_path / "long lead.wav"
+    sf.write(source, np.zeros(24000 * 2, dtype=np.float32), 24000)
+    with source.open("rb") as handle:
+        upload = client.post("/api/upload", files={"file": ("long lead.wav", handle, "audio/wav")})
+    media_name = Path(upload.json()["path"]).name
+    client.patch(f"/api/media/{media_name}/organization", json={"tags": ["lead"], "folders": ["demos"]})
+
+    payload = {
+        "name": "Long leads",
+        "match": "all",
+        "rules": [
+            {"field": "duration_seconds", "operator": "gte", "value": "1.5"},
+            {"field": "tag", "operator": "includes", "value": "lead"},
+            {"field": "valid", "operator": "is", "value": "true"},
+        ],
+    }
+    created = client.post("/api/media/smart-collections", json=payload)
+    assert created.status_code == 200, created.text
+    collection = created.json()
+    assert collection["id"].startswith("smart_")
+    assert client.get("/api/media/smart-collections").json()[0]["name"] == "Long leads"
+
+    from openace.core.media_library import filter_media_smart_collection, list_media
+    matches = filter_media_smart_collection(list_media(uploads), collection)
+    assert [item["file_name"] for item in matches] == [media_name]
+
+    payload["name"] = "Any leads"
+    payload["match"] = "any"
+    updated = client.patch(f"/api/media/smart-collections/{collection['id']}", json=payload)
+    assert updated.status_code == 200
+    assert updated.json()["match"] == "any"
+    assert updated.json()["created_at"] == collection["created_at"]
+
+    invalid = dict(payload, rules=[{"field": "duration_seconds", "operator": "contains", "value": "x"}])
+    assert client.post("/api/media/smart-collections", json=invalid).status_code == 422
+    deleted = client.delete(f"/api/media/smart-collections/{collection['id']}")
+    assert deleted.status_code == 200
+    assert client.get("/api/media/smart-collections").json() == []
+    assert client.delete(f"/api/media/smart-collections/{collection['id']}").status_code == 404

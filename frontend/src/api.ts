@@ -1,4 +1,4 @@
-import type { AudioClip, MediaFile, Note, Project, RenderJob, Track, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, VoiceProfile, WarpMarker } from './types'
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
@@ -52,6 +52,9 @@ export const api = {
   jobs: () => request<RenderJob[]>('/api/jobs'),
   cancelJob: (jobId: string) => request<RenderJob>(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }),
   listMedia: () => request<MediaFile[]>('/api/media'),
+  listSmartMediaCollections: () => request<SmartMediaCollection[]>('/api/media/smart-collections'),
+  saveSmartMediaCollection: (payload: { name: string; match: string; rules: SmartMediaRule[] }, collectionId?: string) => request<SmartMediaCollection>(`/api/media/smart-collections${collectionId ? `/${encodeURIComponent(collectionId)}` : ''}`, json({ method: collectionId ? 'PATCH' : 'POST', body: JSON.stringify(payload) })),
+  deleteSmartMediaCollection: (collectionId: string) => request<any>(`/api/media/smart-collections/${encodeURIComponent(collectionId)}`, { method: 'DELETE' }),
   deleteMedia: (mediaName: string) => request<any>(`/api/media/${encodeURIComponent(mediaName)}`, { method: 'DELETE' }),
   placeMediaClip: (projectId: string, mediaName: string, startTicks: number, trackId?: string) => request<{ project: Project; track: Track; clip: AudioClip }>(`/api/projects/${projectId}/media/clip`, json({ method: 'POST', body: JSON.stringify({ media_name: mediaName, start_ticks: Math.max(0, Math.round(startTicks)), track_id: trackId || null }) })),
   exportUrl: (projectId: string, fmt: string, range?: { start: number; end: number } | null) => `/api/projects/${projectId}/export/${fmt}${range ? `?start_ticks=${Math.round(range.start)}&end_ticks=${Math.round(range.end)}` : ''}`,

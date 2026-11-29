@@ -12,7 +12,7 @@ from openace.core import editing
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
-from openace.core.media_library import delete_media_file, list_media, media_entry as core_media_entry, place_media_clip, rename_media
+from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media, upsert_smart_collection
 from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
@@ -471,6 +471,36 @@ def cmd_list_media(args) -> None:
     emit(list_media(DATA / "uploads"))
 
 
+def cmd_list_smart_collections(args) -> None:
+    emit(load_smart_collections(DATA / "uploads"))
+
+
+def cmd_save_smart_collection(args) -> None:
+    payload = {"name": args.name, "match": args.match, "rules": json_payload(args.rules_json)}
+    try:
+        collection = upsert_smart_collection(DATA / "uploads", payload, args.collection_id)
+    except (KeyError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    notify_media(collection, "smart_collection_updated")
+    emit(collection)
+
+
+def cmd_delete_smart_collection(args) -> None:
+    try:
+        collection = delete_smart_collection(DATA / "uploads", args.collection_id)
+    except KeyError as exc:
+        raise SystemExit(str(exc)) from exc
+    notify_media(collection, "smart_collection_deleted")
+    emit({"ok": True, "deleted": collection})
+
+
+def cmd_filter_media_smart_collection(args) -> None:
+    collection = next((item for item in load_smart_collections(DATA / "uploads") if item.get("id") == args.collection_id), None)
+    if collection is None:
+        raise SystemExit("smart collection not found")
+    emit(filter_media_smart_collection(list_media(DATA / "uploads"), collection))
+
+
 def cmd_place_media_clip(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -831,6 +861,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("list-media")
     p.set_defaults(func=cmd_list_media)
+
+    p = sub.add_parser("list-smart-collections")
+    p.set_defaults(func=cmd_list_smart_collections)
+
+    p = sub.add_parser("save-smart-collection")
+    p.add_argument("name")
+    p.add_argument("rules_json", help='JSON list such as [{"field":"duration_seconds","operator":"gte","value":"60"}]')
+    p.add_argument("--match", choices=["all", "any"], default="all")
+    p.add_argument("--collection-id", help="update an existing smart collection")
+    p.set_defaults(func=cmd_save_smart_collection)
+
+    p = sub.add_parser("delete-smart-collection")
+    p.add_argument("collection_id")
+    p.set_defaults(func=cmd_delete_smart_collection)
+
+    p = sub.add_parser("filter-media-smart-collection")
+    p.add_argument("collection_id")
+    p.set_defaults(func=cmd_filter_media_smart_collection)
 
     p = sub.add_parser("place-media-clip")
     p.add_argument("project")
