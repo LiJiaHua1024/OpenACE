@@ -5,7 +5,7 @@ import pytest
 import soundfile as sf
 
 from openace.core.effects import apply_effect_chain
-from openace.core.models import AudioClip, EQ3Band, EQ3Settings, EffectInstance, Project, Track, TrackType
+from openace.core.models import AudioClip, CompressorSettings, EQ3Band, EQ3Settings, EffectInstance, Project, Track, TrackType
 from openace.exporters.master import export_master_wav, export_stems_zip
 
 
@@ -97,6 +97,87 @@ def test_track_eq3_is_exported_in_stems_and_master_eq_in_master_only(tmp_path, m
     assert float(np.sqrt(np.mean(mastered_cut[steady] ** 2))) == pytest.approx(0.1 / np.sqrt(2), rel=0.08)
 
 
+def test_little_compressor_reduces_sustained_peak_and_honors_bypass():
+    sr = 48000
+    t = np.arange(sr) / sr
+    data = (np.sin(2 * np.pi * 1000 * t) * 0.5).astype(np.float32)[:, None]
+    effect = EffectInstance(type="little_compressor", little_compressor=CompressorSettings(
+        threshold_db=-24.0,
+        ratio=4.0,
+        attack_ms=1.0,
+        release_ms=100.0,
+        makeup_db=0.0,
+        knee_db=0.0,
+    ))
+    processed = apply_effect_chain(data, sr, [effect])
+    steady_in = np.max(np.abs(data[-4800:]))
+    steady_out = np.max(np.abs(processed[-4800:]))
+    reduction_db = 20 * np.log10(steady_in / steady_out)
+    assert reduction_db == pytest.approx(13.5, abs=0.8)
+
+    effect.little_compressor.makeup_db = 6.0
+    louder = apply_effect_chain(data, sr, [effect])
+    assert np.max(np.abs(louder[-4800:])) > steady_out * 1.8
+    effect.bypassed = True
+    assert np.allclose(apply_effect_chain(data, sr, [effect]), data, atol=1e-6)
+
+
+def test_little_compressor_validation_and_edit_patch():
+    with pytest.raises(ValueError, match="threshold"):
+        CompressorSettings(threshold_db=-61)
+    with pytest.raises(ValueError, match="ratio"):
+        CompressorSettings(ratio=0.5)
+    with pytest.raises(ValueError, match="attack"):
+        CompressorSettings(attack_ms=0.01)
+    with pytest.raises(ValueError, match="release"):
+        CompressorSettings(release_ms=5)
+    with pytest.raises(ValueError, match="makeup"):
+        CompressorSettings(makeup_db=25)
+
+    from openace.core.editing import add_effect, update_effect
+    project = Project(title="Comp")
+    track = project.add_track(Track(name="Comp", type=TrackType.VOCAL))
+    effect = add_effect(project, "little_compressor", track.id)
+    updated = update_effect(project, effect.id, {"compressor": {"threshold_db": -30, "ratio": 6, "attack_ms": 4, "release_ms": 90, "makeup_db": 3}}, track.id)
+    assert updated.little_compressor.threshold_db == -30
+    assert updated.little_compressor.ratio == 6
+    with pytest.raises(ValueError, match="unsupported compressor"):
+        update_effect(project, effect.id, {"compressor": {"sidechain": "bad"}}, track.id)
+    with pytest.raises(ValueError, match="unsupported compressor"):
+        update_effect(project, effect.id, {"compressor": {"knee_db": 3}}, track.id)
+
+
+def test_little_compressor_is_exported_in_stems_and_master_insert_chain(tmp_path, monkeypatch):
+    sr = 48000
+    source = tmp_path / "loud-tone.wav"
+    sine(source, 1000, sr, seconds=1.0, amplitude=0.5)
+    project = Project(title="Comp export", bpm=120)
+    track = project.add_track(Track(name="Comp", type=TrackType.VOCAL, volume=1.0))
+    track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=960))
+    track.effects.append(EffectInstance(type="little_compressor", little_compressor=CompressorSettings(
+        threshold_db=-24.0, ratio=4.0, attack_ms=1.0, release_ms=100.0, makeup_db=0.0, knee_db=0.0
+    )))
+
+    output = tmp_path / "comp-stems.zip"
+    export_stems_zip(project, output, sample_rate=sr)
+    extract = tmp_path / "comp-extract"
+    with zipfile.ZipFile(output) as archive:
+        archive.extractall(extract)
+    stem, _ = sf.read(extract / "01_Comp.wav", always_2d=True)
+    steady_in = 0.5
+    steady_out = float(np.max(np.abs(stem[-4800:])))
+    assert 20 * np.log10(steady_in / steady_out) == pytest.approx(13.5, abs=1.0)
+
+    captured = {}
+    def capture(samples, output_path, sample_rate):
+        captured["samples"] = samples.copy()
+        return output_path
+    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    export_master_wav(project, tmp_path / "comp-master.wav", sample_rate=sr)
+    mastered_peak = float(np.max(np.abs(captured["samples"][-4800:])))
+    assert mastered_peak < steady_in * 0.35
+
+
 def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     import json
     import os
@@ -113,12 +194,12 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     project = store.create("FX HTTP")
     track = project.tracks[0]
     client = TestClient(app_module.app)
-    response = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "eq3"})
+    response = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "little_compressor"})
     assert response.status_code == 200, response.text
     effect = response.json()
-    patch = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{effect['id']}", json={"mid": {"gain_db": 9.5, "frequency_hz": 1400, "q": 2.0}, "bypassed": True})
+    patch = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{effect['id']}", json={"compressor": {"threshold_db": -30, "ratio": 5, "attack_ms": 5, "release_ms": 100, "makeup_db": 2}, "bypassed": True})
     assert patch.status_code == 200, patch.text
-    assert patch.json()["eq3"]["mid"]["gain_db"] == 9.5
+    assert patch.json()["little_compressor"]["threshold_db"] == -30
     assert patch.json()["bypassed"] is True
     invalid = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{effect['id']}", json={"mid": {"gain_db": 99}})
     assert invalid.status_code == 422
@@ -138,9 +219,9 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
         return json.loads(result.stdout)
     cli_project = cli("create-project", "--title", "FX CLI")
     cli_track = cli("add-track", cli_project["id"], "--name", "FX track")
-    cli_effect = cli("add-effect", cli_project["id"], cli_track["id"])
-    updated = cli("update-effect", cli_project["id"], cli_track["id"], cli_effect["id"], '{"mid":{"gain_db":6},"active":true}')
-    assert updated["eq3"]["mid"]["gain_db"] == 6
+    cli_effect = cli("add-effect", cli_project["id"], cli_track["id"], "--type", "little_compressor")
+    updated = cli("update-effect", cli_project["id"], cli_track["id"], cli_effect["id"], '{"compressor":{"threshold_db":-28},"active":true}')
+    assert updated["little_compressor"]["threshold_db"] == -28
     removed = cli("delete-effect", cli_project["id"], cli_track["id"], cli_effect["id"])
     assert removed["deleted"] is True
 

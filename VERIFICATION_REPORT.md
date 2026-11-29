@@ -2146,3 +2146,13 @@ Validation: production frontend build passed; focused backend regression verifie
 - Cancellation retest proved Stop 39ms into the 400ms window created zero replacement contexts/source starts and remained stopped; project switching canceled recovery without stale error; console/network errors were zero.
 - Evidence: `artifacts/e2e_screenshots/playback_recovery_qa/`; recordings `/home/ubuntu/screencasts/playback-recovery-qa/`, `/home/ubuntu/screencasts/playback-stop-cancel-400ms-retest/`.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+
+## Iteration 242 — Little Compressor insert effect
+
+- Production frontend build passed after adding typed Little Compressor models/UI/WebAudio routing, fixed internal knee, scipy/numba export processing, and CLI atom support.
+- Focused pytest passed steady-state quantitative gain reduction, makeup direction, bypass transparency, validation, stem/master export integration, HTTP/CLI/MCP roundtrips, and rejection of unsupported knee patching.
+- Independent visible-Chrome QA passed exact settings `-24dB / 4.5:1 / 25ms / 250ms / +6dB`, keyboard editing, undo/redo, reload/reorder, exact DynamicsCompressor node parameters and series position, bypass/deactivate/delete behavior, input-monitor routing, independent master chain, normal/narrow layouts, and zero console/network failures.
+- Evidence: `artifacts/e2e_screenshots/little_compressor_qa/`; recording `/home/ubuntu/screencasts/little-compressor-qa/little-compressor-qa-edited.mp4`.
+- Interactive compressor input/gain-reduction monitoring and draggable threshold visualization remain intentionally absent; other ACE dynamics/reverb effects remain absent.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+

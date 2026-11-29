@@ -105,12 +105,22 @@ export interface EQ3Settings {
   high: EQ3Band
 }
 
+export interface CompressorSettings {
+  threshold_db: number
+  ratio: number
+  attack_ms: number
+  release_ms: number
+  makeup_db: number
+  knee_db: number
+}
+
 export interface EffectInstance {
   id: string
-  type: 'eq3'
+  type: 'eq3' | 'little_compressor'
   active: boolean
   bypassed: boolean
-  eq3: EQ3Settings
+  eq3?: EQ3Settings | null
+  little_compressor?: CompressorSettings | null
 }
 
 export interface Track {

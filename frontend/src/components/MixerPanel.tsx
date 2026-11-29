@@ -35,6 +35,16 @@ function defaultEq3(): EffectInstance {
   }
 }
 
+function defaultCompressor(): EffectInstance {
+  return {
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    type: 'little_compressor',
+    active: true,
+    bypassed: false,
+    little_compressor: { threshold_db: -18, ratio: 3, attack_ms: 12, release_ms: 180, makeup_db: 0, knee_db: 12 },
+  }
+}
+
 function numberValue(value: string, min: number, max: number, fallback: number): number {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback
@@ -45,7 +55,12 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
     props.onChange(props.effects.map(effect => effect.id === effectId ? { ...effect, ...patch } : effect))
   }
   const patchBand = (effect: EffectInstance, band: 'low' | 'mid' | 'high', key: 'frequency_hz' | 'gain_db' | 'q', value: number) => {
+    if (!effect.eq3) return
     patchEffect(effect.id, { eq3: { ...effect.eq3, [band]: { ...effect.eq3[band], [key]: value } } })
+  }
+  const patchCompressor = (effect: EffectInstance, key: 'threshold_db' | 'ratio' | 'attack_ms' | 'release_ms' | 'makeup_db', value: number) => {
+    if (!effect.little_compressor) return
+    patchEffect(effect.id, { little_compressor: { ...effect.little_compressor, [key]: value } })
   }
   const move = (index: number, delta: number) => {
     const target = index + delta
@@ -70,13 +85,13 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 title={effect.active ? 'Deactivate — removes EQ from the signal path' : 'Activate EQ'}
                 onClick={() => patchEffect(effect.id, { active: !effect.active })}
               >●</button>
-              <span className="fx-name">EQ 3</span>
+              <span className="fx-name">{effect.type === 'little_compressor' ? 'Little Comp' : 'EQ 3'}</span>
               <button className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} title="Bypass — keep settings but skip processing" onClick={() => patchEffect(effect.id, { bypassed: !effect.bypassed })}>Byp</button>
               <button className="fx-mini" disabled={index === 0} title="Move earlier in series" onClick={() => move(index, -1)}>↑</button>
               <button className="fx-mini" disabled={index === props.effects.length - 1} title="Move later in series" onClick={() => move(index, 1)}>↓</button>
               <button className="fx-mini danger" title="Delete effect" onClick={() => props.onChange(props.effects.filter(item => item.id !== effect.id))}>×</button>
             </div>
-            {(['low', 'mid', 'high'] as const).map(band => (
+            {effect.type === 'eq3' && effect.eq3 && (['low', 'mid', 'high'] as const).map(band => (
               <div className="fx-band" key={band}>
                 <span className="fx-band-name">{band === 'low' ? 'Low shelf' : band === 'mid' ? 'Mid bell' : 'High shelf'}</span>
                 <label>
@@ -87,8 +102,8 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                     min="20"
                     max="20000"
                     step="1"
-                    value={Math.round(effect.eq3[band].frequency_hz)}
-                    onChange={event => patchBand(effect, band, 'frequency_hz', numberValue(event.target.value, 20, 20000, effect.eq3[band].frequency_hz))}
+                    value={Math.round(effect.eq3![band].frequency_hz)}
+                    onChange={event => patchBand(effect, band, 'frequency_hz', numberValue(event.target.value, 20, 20000, effect.eq3![band].frequency_hz))}
                   />
                 </label>
                 <label className="fx-gain-row">
@@ -99,11 +114,11 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                     min="-24"
                     max="24"
                     step="0.1"
-                    value={effect.eq3[band].gain_db}
+                    value={effect.eq3![band].gain_db}
                     onChange={event => patchBand(effect, band, 'gain_db', numberValue(event.target.value, -24, 24, 0))}
                     onDoubleClick={() => patchBand(effect, band, 'gain_db', 0)}
                   />
-                  <em>{effect.eq3[band].gain_db.toFixed(1)}dB</em>
+                  <em>{effect.eq3![band].gain_db.toFixed(1)}dB</em>
                 </label>
                 {band === 'mid' && (
                   <label>
@@ -114,20 +129,49 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                       min="0.1"
                       max="18"
                       step="0.1"
-                      value={effect.eq3.mid.q}
-                      onChange={event => patchBand(effect, band, 'q', numberValue(event.target.value, 0.1, 18, effect.eq3.mid.q))}
+                      value={effect.eq3!.mid.q}
+                      onChange={event => patchBand(effect, band, 'q', numberValue(event.target.value, 0.1, 18, effect.eq3!.mid.q))}
                       onDoubleClick={() => patchBand(effect, band, 'q', 0.9)}
                     />
                   </label>
                 )}
               </div>
             ))}
+            {effect.type === 'little_compressor' && effect.little_compressor && (
+              <div className="fx-band compressor-band">
+                <span className="fx-band-name">Dynamics</span>
+                {([
+                  ['Threshold', 'threshold_db', -60, 0, 0.5, 'dB'],
+                  ['Ratio', 'ratio', 1, 20, 0.1, ':1'],
+                  ['Attack', 'attack_ms', 0.1, 250, 0.1, 'ms'],
+                  ['Release', 'release_ms', 10, 1000, 1, 'ms'],
+                  ['Gain', 'makeup_db', 0, 24, 0.1, 'dB'],
+                ] as const).map(([label, key, min, max, step, unit]) => (
+                  <label className="fx-gain-row" key={key}>
+                    <span>{label}</span>
+                    <input
+                      aria-label={`compressor ${label.toLowerCase()}`}
+                      type="range"
+                      min={min}
+                      max={max}
+                      step={step}
+                      value={effect.little_compressor![key]}
+                      onChange={event => patchCompressor(effect, key, numberValue(event.target.value, min, max, effect.little_compressor![key]))}
+                    />
+                    <em>{effect.little_compressor![key].toFixed(key === 'release_ms' ? 0 : 1)}{unit}</em>
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
         ))}
         {!props.effects.length && <div className="fx-empty">No inserts. Audio passes through unchanged.</div>}
       </div>
-      <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultEq3()])}>+ Insert EQ 3</button>
-      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; shelf Q, interactive spectrum, Vocal EQ, dynamics, reverb, and plug-ins are not faked yet.</div>
+      <div className="fx-add-row">
+        <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultEq3()])}>+ EQ 3</button>
+        <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultCompressor()])}>+ Little Comp</button>
+      </div>
+      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q, interactive input/gain-reduction monitor, Vocal EQ, de-esser, limiter, reverb, and plug-ins are not faked yet.</div>
     </div>
   )
 }

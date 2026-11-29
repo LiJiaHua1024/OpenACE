@@ -105,10 +105,10 @@ def _replace_effect_chain(project: Project, track_id: Optional[str], chain: List
 
 def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> EffectInstance:
     """Append a validated built-in insert to a track or the master bus."""
-    if kind != "eq3":
+    if kind not in {"eq3", "little_compressor"}:
         raise ValueError("unsupported built-in effect type: " + str(kind))
     chain = list(_effect_chain(project, track_id))
-    effect = EffectInstance(type="eq3")
+    effect = EffectInstance(type=kind)
     chain.append(effect)
     _replace_effect_chain(project, track_id, chain)
     return effect
@@ -116,7 +116,7 @@ def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> E
 
 def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track_id: Optional[str] = None) -> EffectInstance:
     """Update EQ state/bypass/active/order atomically on a track or master insert chain."""
-    allowed = {"active", "bypassed", "low", "mid", "high", "reorder_index"}
+    allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reorder_index"}
     unknown = sorted(set(patch) - allowed)
     if unknown:
         raise ValueError("unsupported effect patch fields: " + ", ".join(unknown))
@@ -132,7 +132,19 @@ def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track
             unknown_band = sorted(set(patch[band]) - {"frequency_hz", "gain_db", "q"})
             if unknown_band:
                 raise ValueError(f"unsupported {band} band fields: " + ", ".join(unknown_band))
+            if data.get("type") != "eq3" or not isinstance(data.get("eq3"), dict):
+                raise ValueError(f"{band} band patch requires an eq3 effect")
             data["eq3"][band].update(patch[band])
+    if "compressor" in patch:
+        if not isinstance(patch["compressor"], dict):
+            raise ValueError("compressor patch must be an object")
+        allowed_compressor = {"threshold_db", "ratio", "attack_ms", "release_ms", "makeup_db"}
+        unknown_compressor = sorted(set(patch["compressor"]) - allowed_compressor)
+        if unknown_compressor:
+            raise ValueError("unsupported compressor fields: " + ", ".join(unknown_compressor))
+        if data.get("type") != "little_compressor" or not isinstance(data.get("little_compressor"), dict):
+            raise ValueError("compressor patch requires a little_compressor effect")
+        data["little_compressor"].update(patch["compressor"])
     if "active" in patch:
         data["active"] = bool(patch["active"])
     if "bypassed" in patch:

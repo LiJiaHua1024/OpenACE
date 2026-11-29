@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 PPQ = 480
 MIN_PITCH = 41  # F2, lower guard for malformed MIDI input only
@@ -160,12 +160,74 @@ class EQ3Settings(BaseModel):
     high: EQ3Band = Field(default_factory=lambda: EQ3Band(frequency_hz=6000.0, gain_db=0.0, q=0.707))
 
 
+class CompressorSettings(BaseModel):
+    threshold_db: float = -18.0
+    ratio: float = 3.0
+    attack_ms: float = 12.0
+    release_ms: float = 180.0
+    makeup_db: float = 0.0
+    # ACE documents no knee control. Keep a fixed moderate knee so playback/export
+    # behavior is explicit instead of pretending proprietary internal curves are known.
+    knee_db: float = 12.0
+
+    @field_validator("threshold_db")
+    @classmethod
+    def threshold_in_range(cls, value: float) -> float:
+        if not -60.0 <= float(value) <= 0.0:
+            raise ValueError("compressor threshold must be within -60–0 dB")
+        return float(value)
+
+    @field_validator("ratio")
+    @classmethod
+    def ratio_in_range(cls, value: float) -> float:
+        if not 1.0 <= float(value) <= 20.0:
+            raise ValueError("compressor ratio must be within 1–20:1")
+        return float(value)
+
+    @field_validator("attack_ms")
+    @classmethod
+    def attack_in_range(cls, value: float) -> float:
+        if not 0.1 <= float(value) <= 250.0:
+            raise ValueError("compressor attack must be within 0.1–250 ms")
+        return float(value)
+
+    @field_validator("release_ms")
+    @classmethod
+    def release_in_range(cls, value: float) -> float:
+        if not 10.0 <= float(value) <= 1000.0:
+            raise ValueError("compressor release must be within 10–1000 ms")
+        return float(value)
+
+    @field_validator("makeup_db")
+    @classmethod
+    def makeup_in_range(cls, value: float) -> float:
+        if not 0.0 <= float(value) <= 24.0:
+            raise ValueError("compressor makeup gain must be within 0–24 dB")
+        return float(value)
+
+    @field_validator("knee_db")
+    @classmethod
+    def knee_in_range(cls, value: float) -> float:
+        if not 0.0 <= float(value) <= 40.0:
+            raise ValueError("compressor knee must be within 0–40 dB")
+        return float(value)
+
+
 class EffectInstance(BaseModel):
     id: str = Field(default_factory=lambda: new_id("fx"))
-    type: Literal["eq3"] = "eq3"
+    type: Literal["eq3", "little_compressor"] = "eq3"
     active: bool = True
     bypassed: bool = False
-    eq3: EQ3Settings = Field(default_factory=EQ3Settings)
+    eq3: Optional[EQ3Settings] = None
+    little_compressor: Optional[CompressorSettings] = None
+
+    @model_validator(mode="after")
+    def settings_match_type(self):
+        if self.type == "eq3" and self.eq3 is None:
+            self.eq3 = EQ3Settings()
+        if self.type == "little_compressor" and self.little_compressor is None:
+            self.little_compressor = CompressorSettings()
+        return self
 
 
 class Breath(BaseModel):

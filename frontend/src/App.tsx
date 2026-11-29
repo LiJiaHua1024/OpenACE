@@ -74,25 +74,41 @@ function decodePlaybackBuffer(ctx: BaseAudioContext, url: string): Promise<Audio
 function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: EffectInstance[], nodes?: AudioNode[]): AudioNode {
   let tail = input
   for (const effect of effects || []) {
-    if (!effect.active || effect.bypassed || effect.type !== 'eq3') continue
-    const low = ctx.createBiquadFilter()
-    low.type = 'lowshelf'
-    low.frequency.value = effect.eq3.low.frequency_hz
-    low.gain.value = effect.eq3.low.gain_db
-    const mid = ctx.createBiquadFilter()
-    mid.type = 'peaking'
-    mid.frequency.value = effect.eq3.mid.frequency_hz
-    mid.Q.value = effect.eq3.mid.q
-    mid.gain.value = effect.eq3.mid.gain_db
-    const high = ctx.createBiquadFilter()
-    high.type = 'highshelf'
-    high.frequency.value = effect.eq3.high.frequency_hz
-    high.gain.value = effect.eq3.high.gain_db
-    tail.connect(low)
-    low.connect(mid)
-    mid.connect(high)
-    nodes?.push(low, mid, high)
-    tail = high
+    if (!effect.active || effect.bypassed) continue
+    if (effect.type === 'eq3' && effect.eq3) {
+      const low = ctx.createBiquadFilter()
+      low.type = 'lowshelf'
+      low.frequency.value = effect.eq3.low.frequency_hz
+      low.gain.value = effect.eq3.low.gain_db
+      const mid = ctx.createBiquadFilter()
+      mid.type = 'peaking'
+      mid.frequency.value = effect.eq3.mid.frequency_hz
+      mid.Q.value = effect.eq3.mid.q
+      mid.gain.value = effect.eq3.mid.gain_db
+      const high = ctx.createBiquadFilter()
+      high.type = 'highshelf'
+      high.frequency.value = effect.eq3.high.frequency_hz
+      high.gain.value = effect.eq3.high.gain_db
+      tail.connect(low)
+      low.connect(mid)
+      mid.connect(high)
+      nodes?.push(low, mid, high)
+      tail = high
+    } else if (effect.type === 'little_compressor' && effect.little_compressor) {
+      const settings = effect.little_compressor
+      const compressor = ctx.createDynamicsCompressor()
+      compressor.threshold.value = settings.threshold_db
+      compressor.ratio.value = settings.ratio
+      compressor.attack.value = settings.attack_ms / 1000
+      compressor.release.value = settings.release_ms / 1000
+      compressor.knee.value = settings.knee_db
+      const makeup = ctx.createGain()
+      makeup.gain.value = Math.pow(10, settings.makeup_db / 20)
+      tail.connect(compressor)
+      compressor.connect(makeup)
+      nodes?.push(compressor, makeup)
+      tail = makeup
+    }
   }
   return tail
 }
