@@ -60,6 +60,7 @@ export default function RenderPanel(props: Props) {
   const [mediaFiles, setMediaFiles] = useState<MediaFile[]>([])
   const [mediaSearch, setMediaSearch] = useState('')
   const [mediaFolderFilter, setMediaFolderFilter] = useState('')
+  const [mediaCollection, setMediaCollection] = useState('all')
   const [batchLyrics, setBatchLyrics] = useState('')
   const [trimStart, setTrimStart] = useState(0)
   const [trimEnd, setTrimEnd] = useState(0)
@@ -238,7 +239,22 @@ export default function RenderPanel(props: Props) {
 
 
   const mediaFolders = Array.from(new Set(mediaFiles.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
-  const visibleMedia = mediaFiles.filter(item => {
+  const usedMediaPaths = new Set(props.project.tracks.flatMap(track => (track.clips || []).map(clip => clip.path)))
+  const mediaInUse = (item: MediaFile) => usedMediaPaths.has(item.path)
+  const smartCollections = [
+    { id: 'all', label: 'All media', match: (_item: MediaFile) => true },
+    { id: 'valid', label: 'Valid audio', match: (item: MediaFile) => item.valid },
+    { id: 'invalid', label: 'Invalid files', match: (item: MediaFile) => !item.valid },
+    { id: 'in-use', label: 'In use', match: mediaInUse },
+    { id: 'unused', label: 'Unused', match: (item: MediaFile) => !mediaInUse(item) },
+    { id: 'long', label: 'Long-form ≥60s', match: (item: MediaFile) => item.valid && (item.duration_seconds || 0) >= 60 },
+    { id: 'short', label: 'Short clips <60s', match: (item: MediaFile) => item.valid && (item.duration_seconds || 0) < 60 },
+    { id: 'tagged', label: 'Tagged', match: (item: MediaFile) => Boolean(item.tags?.length) },
+    { id: 'untagged', label: 'Untagged', match: (item: MediaFile) => !item.tags?.length },
+  ]
+  const activeCollection = smartCollections.find(item => item.id === mediaCollection) || smartCollections[0]
+  const collectionMedia = mediaFiles.filter(item => activeCollection.match(item))
+  const visibleMedia = collectionMedia.filter(item => {
     const query = mediaSearch.trim().toLowerCase()
     const matchesFolder = !mediaFolderFilter || (item.folders || []).includes(mediaFolderFilter)
     return matchesFolder && (!query || item.name.toLowerCase().includes(query) || item.file_name.toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query)) || (item.folders || []).some(folder => folder.toLowerCase().includes(query)))
@@ -726,6 +742,7 @@ export default function RenderPanel(props: Props) {
       <section className="side-section media-bin-section">
         <div className="panel-title">Media bin</div>
         <div className="media-filter-row"><input className="media-search" placeholder="Search uploaded audio" value={mediaSearch} onChange={event => setMediaSearch(event.target.value)} /><select value={mediaFolderFilter} onChange={event => setMediaFolderFilter(event.target.value)} title="Filter media folder"><option value="">All folders</option>{mediaFolders.map(folder => <option key={folder} value={folder}>{folder}</option>)}</select></div>
+        <div className="media-smart-collections" title="Truthful derived media collections; no files are copied or duplicated">{smartCollections.map(collection => <button type="button" key={collection.id} className={mediaCollection === collection.id ? 'active' : ''} onClick={() => setMediaCollection(collection.id)}>{collection.label} <b>{mediaFiles.filter(collection.match).length}</b></button>)}</div>
         {!visibleMedia.length && <div className="empty-state">No uploaded audio</div>}
         <div className="media-list">
           {visibleMedia.map(item => {

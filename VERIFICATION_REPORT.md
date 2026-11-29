@@ -2002,3 +2002,9 @@ Validation: focused integration tests passed for exact BPM inheritance, `1–3s`
 Corrected warp editor hit geometry so double-click insertion, right-click target calculation, and marker drags use the editor's true full waveform duration/visible viewport rather than the shorter audible clip crop. This is a real interaction fix for cropped or boundary-extended warp sessions; uncropped behavior is unchanged.
 
 Validation: production build passed. Independent browser QA verified cropped zoom/pan interior drag tracking, double-click insertion exactly at x50/target `1.999988805s`, context insertion at x25/target `1.508559025s`, end-marker proxy duration `3.598083s` vs target `3.598079319s`, uncropped regression insertion/dragging, and zero console/network failures. Evidence: `artifacts/e2e_screenshots/warp_coordinate_fix_qa/`, recording `/home/ubuntu/screencasts/warp-coordinate-fix-qa/`.
+
+## Iteration 220 — truthful smart media collections
+
+Implemented derived Media bin collections with live truthful counts: all media, valid audio, invalid files, in use, unused, long-form ≥60s, short clips <60s, tagged, and untagged. In-use state derives from current project clip paths; collections are views over the same files and never copy media or invent AI metadata. Search and folder filters compose with the active collection.
+
+Validation: production frontend build passed. Independent browser QA verified exact API/project-derived counts (`326/324/2/0/326/3/321/1/325`), filtering, tag/folder live count updates, placement-driven in-use updates without reload, reload persistence, composed filters, wrapped layout, and zero console/network failures. Evidence: `artifacts/e2e_screenshots/media_smart_collections_qa/`, recording `/home/ubuntu/screencasts/media-smart-collections-qa/`.
