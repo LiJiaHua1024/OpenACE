@@ -30,19 +30,43 @@ function uid(prefix: string) {
   return `${prefix}_${crypto.randomUUID().slice(0, 12)}`
 }
 
-function duplicateTrackModel(track: Track): Track {
+function cloneTrackModel(track: Track, copiedName = false): Track {
   const copy = JSON.parse(JSON.stringify(track)) as Track
   copy.id = uid('track')
-  copy.name = `${track.name} copy`
+  if (copiedName) copy.name = `${track.name} copy`
   copy.notes = copy.notes.map(note => ({ ...note, id: uid('note') }))
-  copy.clips = copy.clips.map(clip => ({ ...clip, id: uid('clip') }))
+  copy.clips = copy.clips.map(clip => ({
+    ...clip,
+    id: uid('clip'),
+    warp_markers: (clip.warp_markers || []).map(marker => ({ ...marker, id: uid('warp') })),
+  }))
   copy.breaths = copy.breaths.map((breath: any) => ({ ...breath, id: uid('br') }))
+  copy.effects = (copy.effects || []).map(effect => ({ ...effect, id: uid('fx') }))
+  copy.created_by_job_id = null
+  copy.render_path = null
+  copy.render_revision = 0
+  copy.render_fingerprint = null
+  copy.clips = copy.clips.map(clip => ({ ...clip, created_by_job_id: null, updated_by_job_id: null }))
   return copy
 }
 
 export default function TrackList(props: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null)
+  const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>([])
   const nameInputs = useRef<Record<string, HTMLInputElement | null>>({})
+  const trackClipboardRef = useRef<Track[]>([])
+
+  const orderedSelection = (ids: string[] = selectedTrackIds) => props.project.tracks.filter(track => ids.includes(track.id)).map(track => track.id)
+
+  useEffect(() => {
+    const validIds = new Set(props.project.tracks.map(track => track.id))
+    setSelectedTrackIds(previous => {
+      let next = previous.filter(id => validIds.has(id))
+      if (props.selectedTrackId && validIds.has(props.selectedTrackId) && !next.includes(props.selectedTrackId)) next = [props.selectedTrackId]
+      if (!next.length && props.selectedTrackId && validIds.has(props.selectedTrackId)) next = [props.selectedTrackId]
+      return next.join('|') === previous.join('|') ? previous : next
+    })
+  })
 
   useEffect(() => {
     if (!menu) return
@@ -82,23 +106,79 @@ export default function TrackList(props: Props) {
     return () => window.removeEventListener('keydown', key)
   })
 
+  function selectTrack(event: React.MouseEvent, trackId: string) {
+    if (event.shiftKey) event.preventDefault()
+    if (event.shiftKey && props.selectedTrackId && props.selectedTrackId !== trackId) {
+      const anchorIndex = props.project.tracks.findIndex(track => track.id === props.selectedTrackId)
+      const targetIndex = props.project.tracks.findIndex(track => track.id === trackId)
+      if (anchorIndex >= 0 && targetIndex >= 0) {
+        const [from, to] = anchorIndex < targetIndex ? [anchorIndex, targetIndex] : [targetIndex, anchorIndex]
+        setSelectedTrackIds(props.project.tracks.slice(from, to + 1).map(track => track.id))
+      }
+    } else {
+      setSelectedTrackIds([trackId])
+    }
+    props.onSelect(trackId)
+  }
+
   function openMenu(event: React.MouseEvent, trackId: string) {
     event.preventDefault()
     event.stopPropagation()
+    if (!orderedSelection().includes(trackId)) setSelectedTrackIds([trackId])
     props.onSelect(trackId)
     setMenu({ trackId, x: event.clientX, y: event.clientY })
   }
 
-  function duplicateTrack(trackId: string) {
-    let duplicatedId: string | undefined
+  function selectionForMenu(menuTrackId: string) {
+    const ordered = orderedSelection()
+    return ordered.includes(menuTrackId) ? ordered : [menuTrackId]
+  }
+
+  function copyTracks(ids: string[]) {
+    const ordered = orderedSelection(ids)
+    trackClipboardRef.current = props.project.tracks.filter(track => ordered.includes(track.id)).map(track => JSON.parse(JSON.stringify(track)) as Track)
+    setMenu(null)
+  }
+
+  function cutTracks(ids: string[]) {
+    const ordered = orderedSelection(ids)
+    trackClipboardRef.current = props.project.tracks.filter(track => ordered.includes(track.id)).map(track => JSON.parse(JSON.stringify(track)) as Track)
+    deleteTracks(ordered, false)
+    setMenu(null)
+  }
+
+  function pasteTracksBelow(targetTrackId: string) {
+    if (!trackClipboardRef.current.length) return
+    const pastedIds: string[] = []
     props.updateProject(project => {
-      const index = project.tracks.findIndex(track => track.id === trackId)
+      const index = project.tracks.findIndex(track => track.id === targetTrackId)
       if (index < 0) return
-      const copy = duplicateTrackModel(project.tracks[index])
-      duplicatedId = copy.id
-      project.tracks.splice(index + 1, 0, copy)
+      const pasted = trackClipboardRef.current.map(track => cloneTrackModel(track, false))
+      pastedIds.push(...pasted.map(track => track.id))
+      project.tracks.splice(index + 1, 0, ...pasted)
     }, false)
-    if (duplicatedId) props.onSelect(duplicatedId)
+    if (pastedIds.length) {
+      setSelectedTrackIds(pastedIds)
+      props.onSelect(pastedIds[pastedIds.length - 1])
+    }
+    setMenu(null)
+  }
+
+  function duplicateTracks(ids: string[]) {
+    const ordered = orderedSelection(ids)
+    const duplicatedIds: string[] = []
+    props.updateProject(project => {
+      const sourceTracks = project.tracks.filter(track => ordered.includes(track.id))
+      if (!sourceTracks.length) return
+      const copies = sourceTracks.map(track => cloneTrackModel(track, true))
+      duplicatedIds.push(...copies.map(track => track.id))
+      const lastIndex = Math.max(...sourceTracks.map(source => project.tracks.findIndex(track => track.id === source.id)))
+      project.tracks.splice(lastIndex + 1, 0, ...copies)
+    }, false)
+    if (duplicatedIds.length) {
+      setSelectedTrackIds(duplicatedIds)
+      props.onSelect(duplicatedIds[duplicatedIds.length - 1])
+    }
     setMenu(null)
   }
 
@@ -113,29 +193,31 @@ export default function TrackList(props: Props) {
     setMenu(null)
   }
 
-  function deleteTrack(trackId: string) {
-    const index = props.project.tracks.findIndex(track => track.id === trackId)
-    const fallback = props.project.tracks[index + 1] || props.project.tracks[index - 1]
+  function deleteTracks(ids: string[], closeMenu = true) {
+    const ordered = orderedSelection(ids)
+    const firstIndex = props.project.tracks.findIndex(track => track.id === ordered[0])
+    const fallback = props.project.tracks.find((track, index) => index >= firstIndex && !ordered.includes(track.id)) || [...props.project.tracks].reverse().find(track => !ordered.includes(track.id))
     props.updateProject(project => {
-      const current = project.tracks.findIndex(track => track.id === trackId)
-      if (current >= 0) project.tracks.splice(current, 1)
+      project.tracks = project.tracks.filter(track => !ordered.includes(track.id))
     }, false)
-    if (trackId === props.selectedTrackId && fallback) props.onSelect(fallback.id)
-    setMenu(null)
+    if (props.selectedTrackId && ordered.includes(props.selectedTrackId) && fallback) props.onSelect(fallback.id)
+    setSelectedTrackIds(fallback ? [fallback.id] : [])
+    if (closeMenu) setMenu(null)
   }
 
-  function setTrackColor(trackId: string, color: string) {
+  function setTrackColor(ids: string[], color: string) {
+    const ordered = orderedSelection(ids)
     props.updateProject(project => {
-      const track = project.tracks.find(item => item.id === trackId)
-      if (track) track.color = color
+      for (const track of project.tracks) if (ordered.includes(track.id)) track.color = color
     }, false)
     setMenu(null)
   }
 
   const menuTrack = menu ? props.project.tracks.find(track => track.id === menu.trackId) : undefined
   const menuIndex = menuTrack ? props.project.tracks.findIndex(track => track.id === menuTrack.id) : -1
-  const menuWidth = 176
-  const menuHeight = 220
+  const menuSelection = menuTrack ? selectionForMenu(menuTrack.id) : []
+  const menuWidth = 196
+  const menuHeight = 316
   const menuLeft = menu ? Math.max(6, Math.min(menu.x, window.innerWidth - menuWidth - 6)) : 0
   const menuTop = menu ? Math.max(6, Math.min(menu.y, window.innerHeight - menuHeight - 6)) : 0
 
@@ -150,8 +232,9 @@ export default function TrackList(props: Props) {
         {props.project.tracks.map(track => (
           <div
             key={track.id}
-            className={`track-card ${track.id === props.selectedTrackId ? 'selected' : ''}`}
-            onClick={() => props.onSelect(track.id)}
+            data-track-id={track.id}
+            className={`track-card ${orderedSelection().includes(track.id) ? 'multi-selected' : ''} ${track.id === props.selectedTrackId ? 'selected' : ''}`}
+            onClick={event => selectTrack(event, track.id)}
             onContextMenu={event => openMenu(event, track.id)}
           >
             <div className="track-color" style={{ background: track.color }} />
@@ -204,10 +287,14 @@ export default function TrackList(props: Props) {
           onPointerDown={event => event.stopPropagation()}
           onContextMenu={event => event.preventDefault()}
         >
+          {menuSelection.length > 1 && <div className="track-selection-count">{menuSelection.length} tracks selected</div>}
           <button onClick={() => focusTrackName(menuTrack.id)}>Rename track</button>
-          <button onClick={() => duplicateTrack(menuTrack.id)}>Duplicate track</button>
-          <button disabled={menuIndex <= 0} onClick={() => moveTrack(menuTrack.id, -1)}>Move up</button>
-          <button disabled={menuIndex < 0 || menuIndex >= props.project.tracks.length - 1} onClick={() => moveTrack(menuTrack.id, 1)}>Move down</button>
+          <button onClick={() => copyTracks(menuSelection)}>{menuSelection.length > 1 ? `Copy ${menuSelection.length} tracks` : 'Copy track'}</button>
+          <button onClick={() => cutTracks(menuSelection)}>{menuSelection.length > 1 ? `Cut ${menuSelection.length} tracks` : 'Cut track'}</button>
+          <button disabled={!trackClipboardRef.current.length} onClick={() => pasteTracksBelow(menuTrack.id)}>Paste tracks below</button>
+          <button onClick={() => duplicateTracks(menuSelection)}>{menuSelection.length > 1 ? `Duplicate ${menuSelection.length} tracks` : 'Duplicate track'}</button>
+          <button disabled={menuSelection.length !== 1 || menuIndex <= 0} title={menuSelection.length !== 1 ? 'Move one track at a time' : undefined} onClick={() => moveTrack(menuTrack.id, -1)}>Move up</button>
+          <button disabled={menuSelection.length !== 1 || menuIndex < 0 || menuIndex >= props.project.tracks.length - 1} title={menuSelection.length !== 1 ? 'Move one track at a time' : undefined} onClick={() => moveTrack(menuTrack.id, 1)}>Move down</button>
           <div className="track-color-row">
             {TRACK_COLORS.map(color => (
               <button
@@ -215,11 +302,11 @@ export default function TrackList(props: Props) {
                 className={`track-color-swatch ${menuTrack.color === color ? 'active' : ''}`}
                 style={{ background: color }}
                 title={`Color ${color}`}
-                onClick={() => setTrackColor(menuTrack.id, color)}
+                onClick={() => setTrackColor(menuSelection, color)}
               />
             ))}
           </div>
-          <button className="danger" onClick={() => deleteTrack(menuTrack.id)}>Delete track</button>
+          <button className="danger" onClick={() => deleteTracks(menuSelection)}>{menuSelection.length > 1 ? `Delete ${menuSelection.length} tracks` : 'Delete track'}</button>
         </div>
       )}
     </aside>
