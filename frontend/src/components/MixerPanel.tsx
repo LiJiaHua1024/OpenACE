@@ -14,6 +14,9 @@ interface Props {
   audioInputDevices?: MediaDeviceInfo[]
   audioInputForTrack?(trackId: string): string
   onAudioInputChange?(trackId: string, deviceId: string): void
+  inputMonitorActive?(trackId: string): boolean
+  inputMonitorError?(trackId: string): string
+  onInputMonitorToggle?(trackId: string): void
 }
 
 function volumeDb(volume: number): string {
@@ -111,7 +114,15 @@ export default function MixerPanel(props: Props) {
             <div className="mixer-buttons" onClick={event => event.stopPropagation()}>
               <button className={track.mute ? 'toggle active' : 'toggle'} title="Mute" onClick={() => props.onPatchTrack(track.id, { mute: !track.mute })}>M</button>
               <button className={track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => props.onSoloTrack(track.id, event.ctrlKey || event.metaKey)}>S</button>
+              {track.type !== 'vocal' && props.onInputMonitorToggle && (
+                <button
+                  className={props.inputMonitorActive?.(track.id) ? 'toggle active monitor' : 'toggle monitor'}
+                  title="Input monitoring — off by default; enable only with headphones to avoid feedback"
+                  onClick={() => props.onInputMonitorToggle!(track.id)}
+                >In</button>
+              )}
             </div>
+            {props.inputMonitorError?.(track.id) && <div className="mixer-monitor-error">{props.inputMonitorError(track.id)}</div>}
             {props.getTrackLevel && <LevelMeter compact getLevel={() => props.getTrackLevel!(track.id)} />}
           </div>
         ))}

@@ -296,6 +296,9 @@ export default function App() {
   const [midiRecording, setMidiRecording] = useState(false)
   const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('openace_mixer_open') === 'on')
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
+  const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
+  const inputMonitorGraphsRef = useRef<Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode }>>(new Map())
+  const inputMonitorRequestsRef = useRef<Map<string, number>>(new Map())
   const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number }[] } | null>(null)
   const virtualKeysDownRef = useRef<Map<string, number>>(new Map())
   const projectRef = useRef<Project | null>(null)
@@ -693,6 +696,7 @@ export default function App() {
   }, [])
 
   const setTrackAudioInput = useCallback((trackId: string, deviceId: string) => {
+    stopInputMonitor(trackId)
     updateProject(next => {
       const metadata = { ...(next.metadata || {}) }
       const inputs = { ...((metadata.audio_inputs && typeof metadata.audio_inputs === 'object') ? metadata.audio_inputs : {}) }
@@ -703,6 +707,106 @@ export default function App() {
       next.metadata = metadata
     }, false)
   }, [updateProject])
+
+  const stopInputMonitor = useCallback((trackId: string) => {
+    inputMonitorRequestsRef.current.set(trackId, (inputMonitorRequestsRef.current.get(trackId) || 0) + 1)
+    const graph = inputMonitorGraphsRef.current.get(trackId)
+    if (graph) {
+      inputMonitorGraphsRef.current.delete(trackId)
+      graph.stream.getTracks().forEach(track => track.stop())
+      try { graph.source.disconnect() } catch {}
+      try { graph.gain.disconnect() } catch {}
+      try { graph.panner.disconnect() } catch {}
+      try { graph.analyser.disconnect() } catch {}
+    }
+    setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: '' } }))
+  }, [])
+
+  const toggleInputMonitor = useCallback((trackId: string) => {
+    const existing = inputMonitorGraphsRef.current.get(trackId)
+    if (existing) {
+      stopInputMonitor(trackId)
+      return
+    }
+    const track = projectRef.current?.tracks.find(item => item.id === trackId)
+    if (!track || track.type === 'vocal') {
+      setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: 'Input monitoring is only available on audio/accompaniment tracks' } }))
+      return
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: 'This browser does not expose audio input devices' } }))
+      return
+    }
+    const requestId = (inputMonitorRequestsRef.current.get(trackId) || 0) + 1
+    inputMonitorRequestsRef.current.set(trackId, requestId)
+    setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: '' } }))
+    void (async () => {
+      let stream: MediaStream | null = null
+      try {
+        const constraints: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+        const deviceId = audioInputForTrack(trackId)
+        if (deviceId) constraints.deviceId = { exact: deviceId }
+        stream = await navigator.mediaDevices.getUserMedia({ audio: constraints })
+        if (inputMonitorRequestsRef.current.get(trackId) !== requestId || inputMonitorGraphsRef.current.has(trackId)) {
+          stream.getTracks().forEach(item => item.stop())
+          return
+        }
+        const ctx = playbackContext()
+        const source = ctx.createMediaStreamSource(stream)
+        const gain = ctx.createGain()
+        gain.gain.value = 1
+        const analyser = ctx.createAnalyser()
+        analyser.fftSize = 512
+        const panner = ctx.createStereoPanner()
+        panner.pan.value = track.pan
+        const currentProject = projectRef.current
+        const soloed = Boolean(currentProject?.tracks.some(item => item.solo))
+        const audible = !track.mute && (!soloed || track.solo)
+        gain.gain.value = audible && currentProject ? track.volume * projectMasterVolume(currentProject) : 0
+        source.connect(gain).connect(panner).connect(analyser)
+        analyser.connect(ctx.destination)
+        inputMonitorGraphsRef.current.set(trackId, { stream, source, gain, panner, analyser })
+        stream.getAudioTracks().forEach(item => item.addEventListener('ended', () => stopInputMonitor(trackId)))
+        setInputMonitorStates(current => ({ ...current, [trackId]: { active: true, error: '' } }))
+      } catch (error: any) {
+        stream?.getTracks().forEach(item => item.stop())
+        if (inputMonitorRequestsRef.current.get(trackId) === requestId) {
+          setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: error?.message || String(error) } }))
+        }
+      }
+    })()
+  }, [audioInputForTrack, stopInputMonitor])
+
+  useEffect(() => {
+    const current = project
+    if (!current) return
+    const ctx = playback.current.ctx
+    const soloed = current.tracks.some(track => track.solo)
+    for (const [trackId, graph] of inputMonitorGraphsRef.current.entries()) {
+      const track = current.tracks.find(item => item.id === trackId)
+      if (!track) continue
+      const audible = !track.mute && (!soloed || track.solo)
+      const gainValue = audible ? track.volume * projectMasterVolume(current) : 0
+      if (ctx) {
+        graph.gain.gain.setTargetAtTime(gainValue, ctx.currentTime, 0.02)
+        graph.panner.pan.setTargetAtTime(track.pan, ctx.currentTime, 0.02)
+      } else {
+        graph.gain.gain.value = gainValue
+        graph.panner.pan.value = track.pan
+      }
+    }
+  }, [project, inputMonitorStates])
+
+  useEffect(() => {
+    const activeIds = Object.entries(inputMonitorStates).filter(([, state]) => state.active).map(([trackId]) => trackId)
+    for (const trackId of activeIds) {
+      if (!project?.tracks.some(track => track.id === trackId && track.type !== 'vocal')) stopInputMonitor(trackId)
+    }
+  }, [project?.id, project?.tracks, inputMonitorStates, stopInputMonitor])
+
+  useEffect(() => () => {
+    for (const trackId of Array.from(inputMonitorGraphsRef.current.keys())) stopInputMonitor(trackId)
+  }, [stopInputMonitor])
 
   const selectedTrack = project?.tracks.find(t => t.id === selectedTrackId) || project?.tracks[0]
 
@@ -1787,6 +1891,9 @@ export default function App() {
             audioInputDevices={audioInputDevices}
             audioInputForTrack={audioInputForTrack}
             onAudioInputChange={setTrackAudioInput}
+            inputMonitorActive={trackId => Boolean(inputMonitorStates[trackId]?.active)}
+            inputMonitorError={trackId => inputMonitorStates[trackId]?.error || ''}
+            onInputMonitorToggle={toggleInputMonitor}
           />
         )}
         <main className="center-workspace">

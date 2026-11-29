@@ -2097,3 +2097,9 @@ Validation: production frontend build passed; focused backend regression verifie
 - QA exposed a pre-existing mixer-wide range-focus undo defect. The fix was browser-retested: focused Ctrl+Z/Ctrl+Y now works on master and track faders while text inputs retain local undo protection.
 - Evidence: `artifacts/e2e_screenshots/master_volume_qa/`; recordings `/home/ubuntu/screencasts/master-volume-verified/master-volume-verified-edited.mp4`, `/home/ubuntu/screencasts/master-volume-undo-fix/master-volume-undo-fix-edited.mp4`.
 - Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
+## Iteration 235 — truthful audio input monitoring
+
+- Production frontend build passed after implementing session-local non-vocal mixer `In` monitoring, raw exact-device capture, live track/master mixer routing, per-strip errors, feedback-safe non-persistence, and cleanup on toggle/reroute/track loss.
+- Independent visible-Chrome QA verified default constraints exactly `{echoCancellation:false,noiseSuppression:false,autoGainControl:false}`, routed `deviceId:{exact:"fake-mic-1"}`, active/inactive behavior, stream-track stop cleanup, reroute shutdown, unavailable-device error without leaks, measured graph responses (track `0.8` baseline, mute/master zero, pan `0.5`, live volume `1.42`), no post-reload microphone reopen, concurrent recording success (`1.74s`, 44.1kHz mono, max `0.441498`, RMS `0.268764`), layouts, and zero console/network failures.
+- Evidence: `artifacts/e2e_screenshots/input_monitoring_qa/`; recording `/home/ubuntu/screencasts/input-monitoring-qa/input-monitoring-qa-edited.mp4`.
+- Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, exit 0).
