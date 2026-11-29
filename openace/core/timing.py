@@ -79,8 +79,7 @@ def stepped_tempo_events(project: Project, resolution_ticks: int = 120) -> list[
             step = max(1, min(int(resolution_ticks), point.ticks - previous.ticks))
             positions = list(range(previous.ticks + step, point.ticks, step)) + [point.ticks]
             for position in positions:
-                ratio = (position - previous.ticks) / (point.ticks - previous.ticks)
-                events[int(position)] = float(previous.bpm + (point.bpm - previous.bpm) * ratio)
+                events[int(position)] = float(project.bpm_at(position))
         else:
             events[int(point.ticks)] = float(point.bpm)
     return sorted(events.items())

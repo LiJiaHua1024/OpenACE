@@ -760,13 +760,13 @@ def set_tempo_map(project: Project, bpm: Optional[float], points: List[Dict[str,
         if raw_bpm < 1 or raw_bpm > 360:
             raise ValueError("tempo point bpm must be between 1 and 360")
     parsed = [TempoPoint.model_validate(point) for point in points]
-    deduped: dict[int, float] = {}
+    deduped: dict[int, TempoPoint] = {}
     for point in parsed:
         if point.ticks > 0:
             if point.bpm < 1 or point.bpm > 360:
                 raise ValueError("tempo point bpm must be between 1 and 360")
-            deduped[point.ticks] = point.bpm
-    project.tempo_map = [TempoPoint(ticks=ticks, bpm=point_bpm) for ticks, point_bpm in sorted(deduped.items())]
+            deduped[point.ticks] = point
+    project.tempo_map = [deduped[ticks] for ticks in sorted(deduped)]
     # Force conversion evaluation so malformed maps cannot be saved silently.
     project.ticks_to_seconds(project.duration_ticks())
     return project.tempo_map

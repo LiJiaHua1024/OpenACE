@@ -188,3 +188,32 @@ def test_linear_tempo_ramp_exports_dense_stepped_events_without_fake_native_supp
 def test_tempo_point_schema_rejects_unknown_curve():
     with pytest.raises(Exception, match="curve"):
         TempoPoint(ticks=480, bpm=120, curve="exponential")
+
+
+def test_curved_linear_transition_roundtrips_and_exports_shaped_events(tmp_path):
+    project = Project(title="Curved Ramp", bpm=120.0, ppq=480)
+    project.tempo_map = [TempoPoint(ticks=960, bpm=60.0, curve="linear", curve_mid_bpm=120.0)]
+    assert project.bpm_at(480) == pytest.approx(120.0)
+    assert project.bpm_at(960) == pytest.approx(60.0)
+    for ticks in [1, 240, 480, 777, 960, 1200]:
+        seconds = project.ticks_to_seconds(ticks)
+        assert project.seconds_to_ticks_float(seconds) == pytest.approx(ticks, abs=2e-4)
+    midi_path = export_midi(project, tmp_path / "curved-ramp.mid")
+    events = []
+    absolute = 0
+    for message in mido.merge_tracks(mido.MidiFile(str(midi_path)).tracks):
+        absolute += message.time
+        if message.type == "set_tempo":
+            events.append((absolute, mido.tempo2bpm(message.tempo)))
+    midpoint = min(events, key=lambda item: abs(item[0] - 480))
+    assert midpoint[0] == 480
+    assert midpoint[1] == pytest.approx(120.0)
+
+
+def test_set_tempo_map_preserves_curve_metadata():
+    from openace.core.editing import set_tempo_map
+    project = Project(title="Metadata", bpm=120.0, ppq=480)
+    set_tempo_map(project, None, [{"ticks": 960, "bpm": 60.0, "curve": "linear", "curve_mid_bpm": 120.0}])
+    point = project.tempo_map[0]
+    assert point.curve == "linear"
+    assert point.curve_mid_bpm == pytest.approx(120.0)

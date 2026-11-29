@@ -130,7 +130,7 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
     project = Project(title=title or str(raw.get("name") or path.stem), ppq=480)
     tempos = raw.get("tempos") or []
     if tempos:
-        project.tempo_map = [TempoPoint(ticks=int(item.get("position", 0)), bpm=float(item.get("bpm", 120.0))) for item in tempos]
+        project.tempo_map = [TempoPoint(ticks=int(item.get("position", 0)), bpm=float(item.get("bpm", 120.0)), curve="step") for item in tempos]
         project.bpm = project.tempo_map[0].bpm
     signatures = raw.get("time_signatures") or []
     if signatures:

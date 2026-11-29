@@ -2561,6 +2561,28 @@ export default function App() {
           />
         )}
         <main className="center-workspace">
+          {globalTracksVisible && (
+            <>
+              <TempoLane
+                project={project}
+                timeline={timeline}
+                playheadTicks={playheadTicks}
+                onTimelineChange={handleUserTimelineChange}
+                beginTransaction={beginTransaction}
+                endTransaction={endTransaction}
+                updateProject={updateProject}
+              />
+              <SignatureLane
+                project={project}
+                timeline={timeline}
+                playheadTicks={playheadTicks}
+                onTimelineChange={handleUserTimelineChange}
+                beginTransaction={beginTransaction}
+                endTransaction={endTransaction}
+                updateProject={updateProject}
+              />
+            </>
+          )}
           <ArrangementView
             project={project}
             selectedTrackId={selectedTrack?.id}
@@ -2580,28 +2602,6 @@ export default function App() {
             onLoopToggle={toggleLoop}
             onSelectClip={clip => changeSourceAudio(clip.path, clip.id)}
           />
-          {globalTracksVisible && (
-            <>
-              <SignatureLane
-                project={project}
-                timeline={timeline}
-                playheadTicks={playheadTicks}
-                onTimelineChange={handleUserTimelineChange}
-                beginTransaction={beginTransaction}
-                endTransaction={endTransaction}
-                updateProject={updateProject}
-              />
-              <TempoLane
-                project={project}
-                timeline={timeline}
-                playheadTicks={playheadTicks}
-                onTimelineChange={handleUserTimelineChange}
-                beginTransaction={beginTransaction}
-                endTransaction={endTransaction}
-                updateProject={updateProject}
-              />
-            </>
-          )}
           <PianoRoll
             project={project}
             track={selectedTrack}

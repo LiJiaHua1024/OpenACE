@@ -24,10 +24,10 @@ def import_midi(path: Path, title: str | None = None) -> Project:
         ordered = sorted(tempo_events.items())
         if ordered[0][0] != 0:
             ordered.insert(0, (0, 120.0))
-        project.tempo_map = [TempoPoint(ticks=ticks, bpm=bpm) for ticks, bpm in ordered]
+        project.tempo_map = [TempoPoint(ticks=ticks, bpm=bpm, curve="step") for ticks, bpm in ordered]
         project.bpm = project.tempo_map[0].bpm
     else:
-        project.tempo_map = [TempoPoint(ticks=0, bpm=120.0)]
+        project.tempo_map = [TempoPoint(ticks=0, bpm=120.0, curve="step")]
         project.bpm = 120.0
     for track_index, midi_track in enumerate(mid.tracks):
         active: Dict[tuple[int, int], Tuple[int, int, str]] = {}

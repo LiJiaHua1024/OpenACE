@@ -224,7 +224,7 @@ export interface Project {
   title: string
   ppq: number
   bpm: number
-  tempo_map?: { ticks: number; bpm: number; curve?: 'step' | 'linear' }[]
+  tempo_map?: { ticks: number; bpm: number; curve?: 'step' | 'linear'; curve_mid_bpm?: number | null }[]
   time_signature: { numerator: number; denominator: number }
   signature_map?: { bar: number; numerator: number; denominator: number }[]
   tracks: Track[]

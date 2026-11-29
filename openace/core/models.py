@@ -460,7 +460,13 @@ class TempoPoint(BaseModel):
     ticks: int = Field(default=0, ge=0)
     bpm: float = Field(default=120.0, ge=1.0, le=360.0)
     # `linear` means the tempo ramps into this point across the preceding segment.
+    # Step remains the schema default for backward compatibility with pre-curve
+    # projects; newly drawn lane points explicitly opt into ACE's linear default.
     curve: str = "step"
+    # Optional midpoint tempo of a curved linear transition. ACE does not publish
+    # its proprietary interpolation, so OpenACE uses an explicit quadratic Bezier
+    # approximation whose midpoint exactly matches this value.
+    curve_mid_bpm: float | None = Field(default=None, ge=1.0, le=360.0)
 
     @field_validator("curve")
     @classmethod
@@ -608,22 +614,79 @@ class Project(BaseModel):
         for point in points:
             bpm = min(360.0, max(1.0, float(point.bpm)))
             if deduped and deduped[-1].ticks == point.ticks:
-                deduped[-1] = TempoPoint(ticks=int(point.ticks), bpm=bpm, curve=point.curve)
+                deduped[-1] = TempoPoint(ticks=int(point.ticks), bpm=bpm, curve=point.curve, curve_mid_bpm=point.curve_mid_bpm)
             else:
-                deduped.append(TempoPoint(ticks=int(point.ticks), bpm=bpm, curve=point.curve))
+                deduped.append(TempoPoint(ticks=int(point.ticks), bpm=bpm, curve=point.curve, curve_mid_bpm=point.curve_mid_bpm))
         # Project.bpm is the editing surface's canonical tick-zero tempo. Later
         # tempo points automate after that anchor; this preserves existing projects
         # whose default tempo map was not updated when the BPM transport changed.
         return [TempoPoint(ticks=0, bpm=min(360.0, max(1.0, float(self.bpm))))] + deduped
 
-    def _segment_seconds(self, start_ticks: float, end_ticks: float, start_bpm: float, end_bpm: float, linear: bool) -> float:
-        span = end_ticks - start_ticks
-        if span == 0:
+    @staticmethod
+    def _raw_curve_bpm_at(start_bpm: float, end_bpm: float, ratio: float, curve_mid_bpm: float) -> float:
+        # Quadratic Bezier whose value at ratio 0.5 is exactly curve_mid_bpm.
+        control = 2.0 * curve_mid_bpm - 0.5 * (start_bpm + end_bpm)
+        control = min(360.0, max(1.0, control))
+        curved = (1.0 - ratio) ** 2 * start_bpm + 2.0 * (1.0 - ratio) * ratio * control + ratio ** 2 * end_bpm
+        return float(min(360.0, max(1.0, curved)))
+
+    @staticmethod
+    def _curve_bpm_at(start_bpm: float, end_bpm: float, ratio: float, curve_mid_bpm: float | None) -> float:
+        ratio = max(0.0, min(1.0, ratio))
+        linear = start_bpm + (end_bpm - start_bpm) * ratio
+        if curve_mid_bpm is None:
+            return float(linear)
+        # The public curve is the same 64-piece linear approximation that timing
+        # integrates, so BPM display/export and seconds conversion cannot diverge.
+        pieces = 64
+        position = ratio * pieces
+        index = min(pieces - 1, int(math.floor(position)))
+        local = position - index
+        piece_start = Project._raw_curve_bpm_at(start_bpm, end_bpm, index / pieces, curve_mid_bpm)
+        piece_end = Project._raw_curve_bpm_at(start_bpm, end_bpm, (index + 1) / pieces, curve_mid_bpm)
+        return float(piece_start + (piece_end - piece_start) * local)
+
+    def _linear_piece_seconds(self, tick_span: float, start_bpm: float, end_bpm: float) -> float:
+        if tick_span == 0:
             return 0.0
-        if not linear or abs(end_bpm - start_bpm) < 1e-9:
-            return span / self.ppq * 60.0 / start_bpm
-        # Integrate 1/bpm while BPM itself interpolates linearly across ticks.
-        return (60.0 / self.ppq) * span / (end_bpm - start_bpm) * math.log(end_bpm / start_bpm)
+        if abs(end_bpm - start_bpm) < 1e-9:
+            return tick_span / self.ppq * 60.0 / start_bpm
+        return (60.0 / self.ppq) * tick_span / (end_bpm - start_bpm) * math.log(end_bpm / start_bpm)
+
+    def _segment_shape_seconds(self, start_ticks: float, end_ticks: float, start_bpm: float, end_bpm: float, linear: bool, curve_mid_bpm: float | None = None, start_ratio: float = 0.0, end_ratio: float = 1.0) -> float:
+        full_span = end_ticks - start_ticks
+        if full_span == 0 or end_ratio <= start_ratio:
+            return 0.0
+        if not linear:
+            return full_span * (end_ratio - start_ratio) / self.ppq * 60.0 / start_bpm
+        if curve_mid_bpm is None:
+            ratio_span = end_ratio - start_ratio
+            piece_start = start_bpm + (end_bpm - start_bpm) * start_ratio
+            piece_end = start_bpm + (end_bpm - start_bpm) * end_ratio
+            return self._linear_piece_seconds(full_span * ratio_span, piece_start, piece_end)
+        # Integrate the explicit quadratic approximation as 64 fixed exactly integrated
+        # linear pieces across the full segment. Partial ranges stay aligned to the
+        # same global pieces so inversion is piecewise-exact.
+        pieces = 64
+        total = 0.0
+        for index in range(pieces):
+            piece_start_ratio = index / pieces
+            piece_end_ratio = (index + 1) / pieces
+            overlap_start = max(start_ratio, piece_start_ratio)
+            overlap_end = min(end_ratio, piece_end_ratio)
+            if overlap_end <= overlap_start:
+                continue
+            boundary_start = self._curve_bpm_at(start_bpm, end_bpm, piece_start_ratio, curve_mid_bpm)
+            boundary_end = self._curve_bpm_at(start_bpm, end_bpm, piece_end_ratio, curve_mid_bpm)
+            local_start = (overlap_start - piece_start_ratio) * pieces
+            local_end = (overlap_end - piece_start_ratio) * pieces
+            piece_start_bpm = boundary_start + (boundary_end - boundary_start) * local_start
+            piece_end_bpm = boundary_start + (boundary_end - boundary_start) * local_end
+            total += self._linear_piece_seconds(full_span * (overlap_end - overlap_start), piece_start_bpm, piece_end_bpm)
+        return total
+
+    def _segment_seconds(self, start_ticks: float, end_ticks: float, start_bpm: float, end_bpm: float, linear: bool, curve_mid_bpm: float | None = None) -> float:
+        return self._segment_shape_seconds(start_ticks, end_ticks, start_bpm, end_bpm, linear, curve_mid_bpm)
 
     def _invert_linear_segment(self, seconds: float, start_ticks: float, end_ticks: float, start_bpm: float, end_bpm: float) -> float:
         span = end_ticks - start_ticks
@@ -632,6 +695,26 @@ class Project(BaseModel):
         # Invert the exact logarithmic integral of reciprocal linear BPM.
         bpm = start_bpm * math.exp(seconds * self.ppq / 60.0 * (end_bpm - start_bpm) / span)
         return start_ticks + span * (bpm - start_bpm) / (end_bpm - start_bpm)
+
+    def _invert_curved_segment(self, seconds: float, start_ticks: float, end_ticks: float, start_bpm: float, end_bpm: float, curve_mid_bpm: float) -> float:
+        pieces = 64
+        full_span = end_ticks - start_ticks
+        elapsed = 0.0
+        previous_bpm = self._curve_bpm_at(start_bpm, end_bpm, 0.0, curve_mid_bpm)
+        for index in range(1, pieces + 1):
+            ratio = index / pieces
+            bpm = self._curve_bpm_at(start_bpm, end_bpm, ratio, curve_mid_bpm)
+            piece_seconds = self._linear_piece_seconds(full_span / pieces, previous_bpm, bpm)
+            if seconds <= elapsed + piece_seconds + 1e-12:
+                if abs(bpm - previous_bpm) < 1e-9:
+                    offset = (seconds - elapsed) * previous_bpm / 60.0 * self.ppq
+                else:
+                    local_bpm = previous_bpm * math.exp((seconds - elapsed) * self.ppq / 60.0 * (bpm - previous_bpm) / (full_span / pieces))
+                    offset = (full_span / pieces) * (local_bpm - previous_bpm) / (bpm - previous_bpm)
+                return start_ticks + full_span * (index - 1) / pieces + offset
+            elapsed += piece_seconds
+            previous_bpm = bpm
+        return end_ticks
 
     def bpm_at(self, ticks: float) -> float:
         """Return active tempo, linearly interpolating across ramp segments."""
@@ -644,7 +727,7 @@ class Project(BaseModel):
                 if ticks < point.ticks:
                     if point.curve == "linear" and point.ticks > previous.ticks:
                         ratio = (ticks - previous.ticks) / (point.ticks - previous.ticks)
-                        return float(previous.bpm + (point.bpm - previous.bpm) * max(0.0, min(1.0, ratio)))
+                        return self._curve_bpm_at(previous.bpm, point.bpm, ratio, point.curve_mid_bpm)
                     return float(previous.bpm)
                 return float(point.bpm)
         return float(points[-1].bpm)
@@ -661,10 +744,9 @@ class Project(BaseModel):
             if ticks <= point.ticks:
                 if point.curve == "linear":
                     ratio = (ticks - previous.ticks) / max(1e-9, point.ticks - previous.ticks)
-                    end_bpm = previous.bpm + (point.bpm - previous.bpm) * ratio
-                    return elapsed + self._segment_seconds(previous.ticks, ticks, previous.bpm, end_bpm, True)
+                    return elapsed + self._segment_shape_seconds(previous.ticks, point.ticks, previous.bpm, point.bpm, True, point.curve_mid_bpm, 0.0, ratio)
                 return elapsed + (ticks - previous.ticks) / self.ppq * 60.0 / previous.bpm
-            elapsed += self._segment_seconds(previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve == "linear")
+            elapsed += self._segment_seconds(previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve == "linear", point.curve_mid_bpm)
             previous = point
         return elapsed + (ticks - previous.ticks) / self.ppq * 60.0 / previous.bpm
 
@@ -677,10 +759,12 @@ class Project(BaseModel):
         elapsed = 0.0
         previous = first
         for point in points[1:]:
-            segment_seconds = self._segment_seconds(previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve == "linear")
+            segment_seconds = self._segment_seconds(previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve == "linear", point.curve_mid_bpm)
             if seconds <= elapsed + segment_seconds:
                 if point.curve == "linear":
-                    return float(self._invert_linear_segment(seconds - elapsed, previous.ticks, point.ticks, previous.bpm, point.bpm))
+                    if point.curve_mid_bpm is None:
+                        return float(self._invert_linear_segment(seconds - elapsed, previous.ticks, point.ticks, previous.bpm, point.bpm))
+                    return float(self._invert_curved_segment(seconds - elapsed, previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve_mid_bpm))
                 return previous.ticks + (seconds - elapsed) * previous.bpm / 60.0 * self.ppq
             elapsed += segment_seconds
             previous = point

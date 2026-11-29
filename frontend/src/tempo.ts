@@ -2,6 +2,7 @@ export interface TempoPoint {
   ticks: number
   bpm: number
   curve?: 'step' | 'linear'
+  curve_mid_bpm?: number | null
 }
 
 export interface SignaturePoint {
@@ -27,6 +28,28 @@ export function normalizedTempoMap(project: TempoProject): TempoPoint[] {
   return [{ ticks: 0, bpm: Math.max(1, project.bpm || 120), curve: 'step' }, ...later]
 }
 
+function rawCurveBpmAt(startBpm: number, endBpm: number, ratio: number, curveMidBpm: number): number {
+  const x = Math.max(0, Math.min(1, ratio))
+  const control = Math.max(1, Math.min(360, 2 * curveMidBpm - 0.5 * (startBpm + endBpm)))
+  const curved = (1 - x) ** 2 * startBpm + 2 * (1 - x) * x * control + x ** 2 * endBpm
+  return Math.max(1, Math.min(360, curved))
+}
+
+export function curveBpmAt(startBpm: number, endBpm: number, ratio: number, curveMidBpm?: number | null): number {
+  const x = Math.max(0, Math.min(1, ratio))
+  const linear = startBpm + (endBpm - startBpm) * x
+  if (curveMidBpm == null) return linear
+  // The public curve is the same 64-piece linear approximation that timing
+  // integrates, so BPM display/export and seconds conversion cannot diverge.
+  const pieces = 64
+  const position = x * pieces
+  const index = Math.min(pieces - 1, Math.floor(position))
+  const local = position - index
+  const pieceStart = rawCurveBpmAt(startBpm, endBpm, index / pieces, curveMidBpm)
+  const pieceEnd = rawCurveBpmAt(startBpm, endBpm, (index + 1) / pieces, curveMidBpm)
+  return pieceStart + (pieceEnd - pieceStart) * local
+}
+
 export function bpmAt(project: TempoProject, ticks: number): number {
   const points = normalizedTempoMap(project)
   if (ticks <= points[0].ticks) return points[0].bpm
@@ -37,7 +60,7 @@ export function bpmAt(project: TempoProject, ticks: number): number {
       if (ticks < point.ticks) {
         if (point.curve === 'linear' && point.ticks > previous.ticks) {
           const ratio = Math.max(0, Math.min(1, (ticks - previous.ticks) / (point.ticks - previous.ticks)))
-          return previous.bpm + (point.bpm - previous.bpm) * ratio
+          return curveBpmAt(previous.bpm, point.bpm, ratio, point.curve_mid_bpm)
         }
         return previous.bpm
       }
@@ -47,11 +70,43 @@ export function bpmAt(project: TempoProject, ticks: number): number {
   return points[points.length - 1].bpm
 }
 
-function segmentSeconds(project: TempoProject, startTicks: number, endTicks: number, startBpm: number, endBpm: number, linear: boolean): number {
-  const span = endTicks - startTicks
-  if (!span) return 0
-  if (!linear || Math.abs(endBpm - startBpm) < 1e-9) return span / project.ppq * 60 / startBpm
-  return 60 / project.ppq * span / (endBpm - startBpm) * Math.log(endBpm / startBpm)
+function linearPieceSeconds(project: TempoProject, tickSpan: number, startBpm: number, endBpm: number): number {
+  if (!tickSpan) return 0
+  if (Math.abs(endBpm - startBpm) < 1e-9) return tickSpan / project.ppq * 60 / startBpm
+  return 60 / project.ppq * tickSpan / (endBpm - startBpm) * Math.log(endBpm / startBpm)
+}
+
+function segmentShapeSeconds(project: TempoProject, startTicks: number, endTicks: number, startBpm: number, endBpm: number, linear: boolean, curveMidBpm?: number | null, startRatio = 0, endRatio = 1): number {
+  const fullSpan = endTicks - startTicks
+  if (!fullSpan || endRatio <= startRatio) return 0
+  if (!linear) return fullSpan * (endRatio - startRatio) / project.ppq * 60 / startBpm
+  const ratioSpan = endRatio - startRatio
+  if (curveMidBpm == null) {
+    const pieceStart = startBpm + (endBpm - startBpm) * startRatio
+    const pieceEnd = startBpm + (endBpm - startBpm) * endRatio
+    return linearPieceSeconds(project, fullSpan * ratioSpan, pieceStart, pieceEnd)
+  }
+  const pieces = 64
+  let total = 0
+  for (let index = 0; index < pieces; index++) {
+    const pieceStartRatio = index / pieces
+    const pieceEndRatio = (index + 1) / pieces
+    const overlapStart = Math.max(startRatio, pieceStartRatio)
+    const overlapEnd = Math.min(endRatio, pieceEndRatio)
+    if (overlapEnd <= overlapStart) continue
+    const boundaryStart = curveBpmAt(startBpm, endBpm, pieceStartRatio, curveMidBpm)
+    const boundaryEnd = curveBpmAt(startBpm, endBpm, pieceEndRatio, curveMidBpm)
+    const localStart = (overlapStart - pieceStartRatio) * pieces
+    const localEnd = (overlapEnd - pieceStartRatio) * pieces
+    const pieceStartBpm = boundaryStart + (boundaryEnd - boundaryStart) * localStart
+    const pieceEndBpm = boundaryStart + (boundaryEnd - boundaryStart) * localEnd
+    total += linearPieceSeconds(project, fullSpan * (overlapEnd - overlapStart), pieceStartBpm, pieceEndBpm)
+  }
+  return total
+}
+
+function segmentSeconds(project: TempoProject, startTicks: number, endTicks: number, startBpm: number, endBpm: number, linear: boolean, curveMidBpm?: number | null): number {
+  return segmentShapeSeconds(project, startTicks, endTicks, startBpm, endBpm, linear, curveMidBpm)
 }
 
 function invertLinearSegment(project: TempoProject, seconds: number, startTicks: number, endTicks: number, startBpm: number, endBpm: number): number {
@@ -59,6 +114,30 @@ function invertLinearSegment(project: TempoProject, seconds: number, startTicks:
   if (Math.abs(endBpm - startBpm) < 1e-9) return startTicks + seconds * startBpm / 60 * project.ppq
   const bpm = startBpm * Math.exp(seconds * project.ppq / 60 * (endBpm - startBpm) / span)
   return startTicks + span * (bpm - startBpm) / (endBpm - startBpm)
+}
+
+function invertCurvedSegment(project: TempoProject, seconds: number, startTicks: number, endTicks: number, startBpm: number, endBpm: number, curveMidBpm: number): number {
+  const pieces = 64
+  const fullSpan = endTicks - startTicks
+  let elapsed = 0
+  let previousBpm = curveBpmAt(startBpm, endBpm, 0, curveMidBpm)
+  for (let index = 1; index <= pieces; index++) {
+    const ratio = index / pieces
+    const bpm = curveBpmAt(startBpm, endBpm, ratio, curveMidBpm)
+    const pieceSeconds = linearPieceSeconds(project, fullSpan / pieces, previousBpm, bpm)
+    if (seconds <= elapsed + pieceSeconds + 1e-12) {
+      let offset: number
+      if (Math.abs(bpm - previousBpm) < 1e-9) offset = (seconds - elapsed) * previousBpm / 60 * project.ppq
+      else {
+        const localBpm = previousBpm * Math.exp((seconds - elapsed) * project.ppq / 60 * (bpm - previousBpm) / (fullSpan / pieces))
+        offset = (fullSpan / pieces) * (localBpm - previousBpm) / (bpm - previousBpm)
+      }
+      return startTicks + fullSpan * (index - 1) / pieces + offset
+    }
+    elapsed += pieceSeconds
+    previousBpm = bpm
+  }
+  return endTicks
 }
 
 export function ticksToSeconds(project: TempoProject, ticks: number): number {
@@ -71,12 +150,11 @@ export function ticksToSeconds(project: TempoProject, ticks: number): number {
     if (ticks <= point.ticks) {
       if (point.curve === 'linear') {
         const ratio = (ticks - previous.ticks) / Math.max(1e-9, point.ticks - previous.ticks)
-        const endBpm = previous.bpm + (point.bpm - previous.bpm) * ratio
-        return elapsed + segmentSeconds(project, previous.ticks, ticks, previous.bpm, endBpm, true)
+        return elapsed + segmentShapeSeconds(project, previous.ticks, point.ticks, previous.bpm, point.bpm, true, point.curve_mid_bpm, 0, ratio)
       }
       return elapsed + (ticks - previous.ticks) / project.ppq * 60 / previous.bpm
     }
-    elapsed += segmentSeconds(project, previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve === 'linear')
+    elapsed += segmentSeconds(project, previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve === 'linear', point.curve_mid_bpm)
     previous = point
   }
   return elapsed + (ticks - previous.ticks) / project.ppq * 60 / previous.bpm
@@ -89,9 +167,12 @@ export function secondsToTicks(project: TempoProject, seconds: number): number {
   let elapsed = 0
   let previous = first
   for (const point of points.slice(1)) {
-    const segment = segmentSeconds(project, previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve === 'linear')
+    const segment = segmentSeconds(project, previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve === 'linear', point.curve_mid_bpm)
     if (seconds <= elapsed + segment) {
-      if (point.curve === 'linear') return invertLinearSegment(project, seconds - elapsed, previous.ticks, point.ticks, previous.bpm, point.bpm)
+      if (point.curve === 'linear') {
+        if (point.curve_mid_bpm == null) return invertLinearSegment(project, seconds - elapsed, previous.ticks, point.ticks, previous.bpm, point.bpm)
+        return invertCurvedSegment(project, seconds - elapsed, previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve_mid_bpm)
+      }
       return previous.ticks + (seconds - elapsed) * previous.bpm / 60 * project.ppq
     }
     elapsed += segment
