@@ -114,6 +114,13 @@ export interface CompressorSettings {
   knee_db: number
 }
 
+export interface LimiterSettings {
+  gain_db: number
+  ceiling_db: number
+  attack_ms: number
+  release_ms: number
+}
+
 export interface VocalEQSettings {
   preset: 'choir' | 'backing' | 'lead' | 'bright'
 }
@@ -131,7 +138,7 @@ export interface ReverbSettings {
 
 export interface EffectInstance {
   id: string
-  type: 'eq3' | 'little_compressor' | 'little_reverb' | 'little_deesser' | 'vocal_eq'
+  type: 'eq3' | 'little_compressor' | 'little_reverb' | 'little_deesser' | 'vocal_eq' | 'little_limiter'
   active: boolean
   bypassed: boolean
   eq3?: EQ3Settings | null
@@ -139,6 +146,7 @@ export interface EffectInstance {
   little_reverb?: ReverbSettings | null
   little_deesser?: DeEsserSettings | null
   vocal_eq?: VocalEQSettings | null
+  little_limiter?: LimiterSettings | null
 }
 
 export interface Track {

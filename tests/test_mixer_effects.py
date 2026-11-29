@@ -5,7 +5,7 @@ import pytest
 import soundfile as sf
 
 from openace.core.effects import apply_effect_chain
-from openace.core.models import AudioClip, CompressorSettings, DeEsserSettings, EQ3Band, ReverbSettings, EQ3Settings, EffectInstance, Project, Track, TrackType
+from openace.core.models import AudioClip, CompressorSettings, DeEsserSettings, EQ3Band, LimiterSettings, ReverbSettings, EQ3Settings, EffectInstance, Project, Track, TrackType
 from openace.exporters.master import export_master_wav, export_stems_zip
 
 
@@ -348,6 +348,80 @@ def test_vocal_eq_presets_have_real_frequency_dependent_shapes_and_export(tmp_pa
     assert np.sqrt(np.mean(stem[len(stem)//2:] ** 2)) > np.sqrt(np.mean(high_tone[len(high_tone)//2:] ** 2)) * 1.2
 
 
+def test_little_limiter_hard_ceiling_lookahead_release_and_bypass():
+    sr = 48000
+    t = np.arange(sr // 4) / sr
+    data = (np.sin(2 * np.pi * 440 * t) * 0.08).astype(np.float32)[:, None]
+    data[2200] = 0.7
+    effect = EffectInstance(type="little_limiter", little_limiter=LimiterSettings(
+        gain_db=12.0,
+        ceiling_db=-6.0,
+        attack_ms=5.0,
+        release_ms=120.0,
+    ))
+    processed = apply_effect_chain(data, sr, [effect])
+    ceiling = 10 ** (-6 / 20)
+    assert np.max(np.abs(processed)) <= ceiling + 1e-6
+    # Lookahead is intentional in offline rendering: reduction ramps in before the future transient,
+    # preserving the hard ceiling without adding any net output latency.
+    gain_linear = 10 ** (12 / 20)
+    assert np.max(np.abs(processed[2100:2195])) < np.max(np.abs(data[2100:2195])) * gain_linear * 0.96
+    # Release persists after the impulse instead of reopening instantaneously.
+    assert np.max(np.abs(processed[2210:2350])) < np.max(np.abs(data[2210:2350])) * gain_linear * 0.98
+    assert len(processed) == len(data)
+
+    effect.bypassed = True
+    assert np.allclose(apply_effect_chain(data, sr, [effect]), data, atol=1e-6)
+    effect.bypassed = False
+    effect.active = False
+    assert np.allclose(apply_effect_chain(data, sr, [effect]), data, atol=1e-6)
+
+
+def test_little_limiter_validation_edit_and_export(tmp_path, monkeypatch):
+    with pytest.raises(ValueError, match="0–24"):
+        LimiterSettings(gain_db=25)
+    with pytest.raises(ValueError, match="-12–0"):
+        LimiterSettings(ceiling_db=1)
+    with pytest.raises(ValueError, match="0.1–30"):
+        LimiterSettings(attack_ms=50)
+    with pytest.raises(ValueError, match="10–1000"):
+        LimiterSettings(release_ms=5)
+
+    project = Project(title="Limiter")
+    track = project.add_track(Track(name="Limiter track", type=TrackType.AUDIO))
+    from openace.core.editing import add_effect, update_effect
+    created = add_effect(project, "little_limiter", track.id)
+    updated = update_effect(project, created.id, {"limiter": {"gain_db": 6, "ceiling_db": -3, "attack_ms": 2, "release_ms": 160}}, track.id)
+    assert updated.little_limiter.ceiling_db == -3
+    assert updated.little_limiter.release_ms == 160
+    with pytest.raises(ValueError, match="unsupported limiter fields"):
+        update_effect(project, created.id, {"limiter": {"lookahead_ms": 10}}, track.id)
+
+    sr = 24000
+    source = tmp_path / "hot.wav"
+    sine(source, 440, sr, seconds=0.5, amplitude=0.5)
+    export_project = Project(title="Limiter export", bpm=120)
+    export_track = export_project.add_track(Track(name="Hot", type=TrackType.AUDIO, volume=1.0))
+    export_track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=480))
+    export_track.effects.append(EffectInstance(type="little_limiter", little_limiter=LimiterSettings(gain_db=12, ceiling_db=-6, attack_ms=1, release_ms=50)))
+    output = tmp_path / "limited-stems.zip"
+    export_stems_zip(export_project, output, sample_rate=sr)
+    extract = tmp_path / "limited-extract"
+    with zipfile.ZipFile(output) as archive:
+        archive.extractall(extract)
+    stem, stem_sr = sf.read(extract / "01_Hot.wav", always_2d=True)
+    assert stem_sr == sr
+    assert np.max(np.abs(stem)) <= 10 ** (-6 / 20) + 1e-5
+
+    captured = {}
+    def capture(samples, output_path, sample_rate):
+        captured["samples"] = samples.copy()
+        return output_path
+    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    export_master_wav(export_project, tmp_path / "limited-master.wav", sample_rate=sr)
+    assert np.max(np.abs(captured["samples"])) <= 10 ** (-6 / 20) + 1e-5
+
+
 def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     import json
     import os
@@ -389,6 +463,11 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     vocal_patch = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{vocal_eq.json()['id']}", json={"vocal_eq": {"preset": "choir"}})
     assert vocal_patch.status_code == 200, vocal_patch.text
     assert vocal_patch.json()["vocal_eq"]["preset"] == "choir"
+    limiter = client.post(f"/api/projects/{project.id}/tracks/{track.id}/effects", json={"type": "little_limiter"})
+    assert limiter.status_code == 200, limiter.text
+    limiter_patch = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/effects/{limiter.json()['id']}", json={"limiter": {"gain_db": 6, "ceiling_db": -3, "attack_ms": 2, "release_ms": 150}})
+    assert limiter_patch.status_code == 200, limiter_patch.text
+    assert limiter_patch.json()["little_limiter"]["ceiling_db"] == -3
 
     env = os.environ.copy()
     env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
@@ -404,6 +483,9 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     assert updated["little_compressor"]["threshold_db"] == -28
     removed = cli("delete-effect", cli_project["id"], cli_track["id"], cli_effect["id"])
     assert removed["deleted"] is True
+    cli_limiter = cli("add-effect", cli_project["id"], cli_track["id"], "--type", "little_limiter")
+    cli_limiter_updated = cli("update-effect", cli_project["id"], cli_track["id"], cli_limiter["id"], '{"limiter":{"ceiling_db":-4,"release_ms":180}}')
+    assert cli_limiter_updated["little_limiter"]["ceiling_db"] == -4
 
     mcp_store = ProjectStore(tmp_path / "mcp-projects")
     monkeypatch.setattr(mcp_server, "store", mcp_store)
@@ -413,3 +495,6 @@ def test_effect_http_cli_and_mcp_atoms(tmp_path, monkeypatch):
     patched = json.loads(mcp_server.update_effect(mcp_project.id, "master", added["id"], {"reverb": {"preset": "hall", "wet_percent": 30}}))
     assert patched["little_reverb"]["preset"] == "hall"
     assert json.loads(mcp_server.delete_effect(mcp_project.id, "master", added["id"]))["deleted"] is True
+    limiter_added = json.loads(mcp_server.add_effect(mcp_project.id, "master", "little_limiter"))
+    limiter_patched = json.loads(mcp_server.update_effect(mcp_project.id, "master", limiter_added["id"], {"limiter": {"gain_db": 3, "ceiling_db": -2}}))
+    assert limiter_patched["little_limiter"]["gain_db"] == 3

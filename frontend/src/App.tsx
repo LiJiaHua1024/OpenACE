@@ -148,7 +148,38 @@ function reverbImpulse(ctx: BaseAudioContext, preset: keyof typeof REVERB_PRESET
   return buffer
 }
 
-function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: EffectInstance[], nodes?: AudioNode[], meterOwner?: object): AudioNode {
+const LIMITER_LOOKAHEAD_MS = 5
+
+function limiterLatencySeconds(sampleRate: number): number {
+  const lookaheadSamples = Math.max(1, Math.round(sampleRate * LIMITER_LOOKAHEAD_MS / 1000))
+  return lookaheadSamples / sampleRate
+}
+
+function effectChainLatencySeconds(effects: EffectInstance[] | undefined, sampleRate: number): number {
+  return (effects || []).filter(effect => effect.active && !effect.bypassed && effect.type === 'little_limiter').length * limiterLatencySeconds(sampleRate)
+}
+
+function maxTrackEffectLatencySeconds(project: Project | null | undefined, sampleRate: number): number {
+  return Math.max(0, ...(project?.tracks || []).map(track => effectChainLatencySeconds(track.effects, sampleRate)))
+}
+
+function projectUsesLimiter(project?: Project | null): boolean {
+  return Boolean(project && ((project.master_effects || []).some(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed) || project.tracks.some(track => (track.effects || []).some(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed))))
+}
+
+const limiterWorkletLoads = new WeakMap<BaseAudioContext, Promise<void>>()
+
+function ensureLimiterWorklet(ctx: BaseAudioContext): Promise<void> {
+  let promise = limiterWorkletLoads.get(ctx)
+  if (!promise) {
+    if (!ctx.audioWorklet) return Promise.reject(new Error('This browser does not expose AudioWorklet'))
+    promise = ctx.audioWorklet.addModule('/limiter-worklet.js')
+    limiterWorkletLoads.set(ctx, promise)
+  }
+  return promise
+}
+
+function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: EffectInstance[], nodes?: AudioNode[], meterOwner?: object, compensationDelaySeconds = 0): AudioNode {
   let tail = input
   for (const effect of effects || []) {
     if (!effect.active || effect.bypassed) continue
@@ -255,7 +286,39 @@ function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: Effe
       nodes?.push(low, high, compressor, inputAnalyser, lowGain, listenGain, compressedGain, merge)
       if (meterOwner) registerCompressorMeter(effect.id, meterOwner, { input: inputAnalyser, compressor })
       tail = merge
+    } else if (effect.type === 'little_limiter' && effect.little_limiter) {
+      const settings = effect.little_limiter
+      const limiter = new AudioWorkletNode(ctx, 'openace-limiter', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        processorOptions: {
+          gain_db: settings.gain_db,
+          ceiling_db: settings.ceiling_db,
+          attack_ms: settings.attack_ms,
+          release_ms: settings.release_ms,
+          lookahead_ms: LIMITER_LOOKAHEAD_MS,
+        },
+      })
+      const outputAnalyser = ctx.createAnalyser()
+      outputAnalyser.fftSize = 256
+      tail.connect(limiter)
+      limiter.connect(outputAnalyser)
+      const meterState: LimiterMeterNodes = { output: outputAnalyser, reductionDb: 0 }
+      limiter.port.onmessage = event => {
+        meterState.reductionDb = Math.max(0, Number(event.data?.reductionDb || 0))
+      }
+      nodes?.push(limiter, outputAnalyser)
+      if (meterOwner) registerLimiterMeter(effect.id, meterOwner, meterState)
+      tail = limiter
     }
+  }
+  if (compensationDelaySeconds > 0.000001) {
+    const delay = ctx.createDelay(Math.max(0.05, compensationDelaySeconds + 0.01))
+    delay.delayTime.value = compensationDelaySeconds
+    tail.connect(delay)
+    nodes?.push(delay)
+    tail = delay
   }
   return tail
 }
@@ -340,7 +403,19 @@ interface CompressorMeterReading {
   gainReductionDb: number
 }
 
+interface LimiterMeterNodes {
+  output: AnalyserNode
+  reductionDb: number
+}
+
+interface LimiterMeterReading {
+  active: boolean
+  outputDb: number
+  gainReductionDb: number
+}
+
 const compressorMeterRegistry = new Map<string, Map<object, CompressorMeterNodes>>()
+const limiterMeterRegistry = new Map<string, Map<object, LimiterMeterNodes>>()
 const eqSpectrumRegistry = new Map<string, Map<object, AnalyserNode>>()
 
 function registerCompressorMeter(effectId: string, owner: object, nodes: CompressorMeterNodes) {
@@ -348,6 +423,15 @@ function registerCompressorMeter(effectId: string, owner: object, nodes: Compres
   if (!owners) {
     owners = new Map()
     compressorMeterRegistry.set(effectId, owners)
+  }
+  owners.set(owner, nodes)
+}
+
+function registerLimiterMeter(effectId: string, owner: object, nodes: LimiterMeterNodes) {
+  let owners = limiterMeterRegistry.get(effectId)
+  if (!owners) {
+    owners = new Map()
+    limiterMeterRegistry.set(effectId, owners)
   }
   owners.set(owner, nodes)
 }
@@ -366,6 +450,10 @@ function unregisterCompressorMeters(owner?: object) {
   for (const [effectId, owners] of compressorMeterRegistry.entries()) {
     owners.delete(owner)
     if (!owners.size) compressorMeterRegistry.delete(effectId)
+  }
+  for (const [effectId, owners] of limiterMeterRegistry.entries()) {
+    owners.delete(owner)
+    if (!owners.size) limiterMeterRegistry.delete(effectId)
   }
   for (const [effectId, owners] of eqSpectrumRegistry.entries()) {
     owners.delete(owner)
@@ -1011,6 +1099,11 @@ export default function App() {
           return
         }
         const ctx = playbackContext()
+        await ensureLimiterWorklet(ctx)
+        if (inputMonitorRequestsRef.current.get(trackId) !== requestId || inputMonitorGraphsRef.current.has(trackId)) {
+          stream.getTracks().forEach(item => item.stop())
+          return
+        }
         const source = ctx.createMediaStreamSource(stream)
         const gain = ctx.createGain()
         gain.gain.value = 1
@@ -1024,10 +1117,10 @@ export default function App() {
         gain.gain.value = audible && currentProject ? track.volume * projectMasterVolume(currentProject) : 0
         const effectNodes: AudioNode[] = []
         const meterOwner = {}
-        effectChainTail(ctx, source, track.effects, effectNodes, meterOwner).connect(gain)
+        effectChainTail(ctx, source, track.effects, effectNodes, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(currentProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(gain)
         gain.connect(panner).connect(analyser)
         analyser.connect(ctx.destination)
-        inputMonitorGraphsRef.current.set(trackId, { stream, source, gain, panner, analyser, effectNodes, effectSignature: JSON.stringify(track.effects || []), meterOwner })
+        inputMonitorGraphsRef.current.set(trackId, { stream, source, gain, panner, analyser, effectNodes, effectSignature: JSON.stringify((currentProject?.tracks || []).map(item => item.effects || [])), meterOwner })
         stream.getAudioTracks().forEach(item => item.addEventListener('ended', () => stopInputMonitor(trackId)))
         setInputMonitorStates(current => ({ ...current, [trackId]: { active: true, error: '' } }))
       } catch (error: any) {
@@ -1048,13 +1141,13 @@ export default function App() {
       const track = current.tracks.find(item => item.id === trackId)
       if (!track) continue
       if (ctx) {
-        const signature = JSON.stringify(track.effects || [])
+        const signature = JSON.stringify(current.tracks.map(item => item.effects || []))
         if (signature !== graph.effectSignature) {
           unregisterCompressorMeters(graph.meterOwner)
           try { graph.source.disconnect() } catch {}
           graph.effectNodes.forEach(node => { try { node.disconnect() } catch {} })
           const effectNodes: AudioNode[] = []
-          effectChainTail(ctx, graph.source, track.effects, effectNodes, graph.meterOwner).connect(graph.gain)
+          effectChainTail(ctx, graph.source, track.effects, effectNodes, graph.meterOwner, Math.max(0, maxTrackEffectLatencySeconds(current, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(graph.gain)
           graph.effectNodes = effectNodes
           graph.effectSignature = signature
         }
@@ -1445,6 +1538,18 @@ export default function App() {
     const inputDb = inputLevel > 0.000001 ? Math.max(-60, Math.min(0, 20 * Math.log10(inputLevel))) : -60
     return { active: true, inputDb, gainReductionDb: Math.min(60, reduction) }
   }, [])
+  const getLimiterMeter = useCallback((effectId: string): LimiterMeterReading => {
+    const owners = limiterMeterRegistry.get(effectId)
+    if (!owners?.size) return { active: false, outputDb: -60, gainReductionDb: 0 }
+    let outputLevel = 0
+    let reduction = 0
+    owners.forEach(nodes => {
+      outputLevel = Math.max(outputLevel, analyserPeakLevel(nodes.output))
+      reduction = Math.max(reduction, nodes.reductionDb)
+    })
+    const outputDb = outputLevel > 0.000001 ? Math.max(-60, Math.min(0, 20 * Math.log10(outputLevel))) : -60
+    return { active: true, outputDb, gainReductionDb: Math.min(60, reduction) }
+  }, [])
   const getEqSpectrum = useCallback((effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } => {
     const owners = eqSpectrumRegistry.get(effectId)
     const analyser = owners?.size ? owners.values().next().value as AnalyserNode : undefined
@@ -1567,6 +1672,14 @@ export default function App() {
       return false
     }
     playback.current.ctx = ctx
+    if (ctx && projectUsesLimiter(targetProject)) {
+      try {
+        await ensureLimiterWorklet(ctx)
+      } catch (error: any) {
+        setError(error?.message || 'Limiter AudioWorklet could not be loaded')
+        return false
+      }
+    }
     if (!deferred) {
       playback.current.startMs = performance.now()
       playback.current.startTicks = startTicks
@@ -1655,7 +1768,7 @@ export default function App() {
       scheduleTrackMixAutomation(panner.pan, ctx, targetProject, track, 'pan', track.pan, scheduleOffsetSeconds, baseClock)
       const analyser = ctx.createAnalyser()
       analyser.fftSize = 512
-      effectChainTail(ctx, input, track.effects, undefined, meterOwner).connect(volume)
+      effectChainTail(ctx, input, track.effects, undefined, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(targetProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(volume)
       volume.connect(panner).connect(analyser)
       analyser.connect(masterPreFader)
       nextAnalysers[track.id] = analyser
@@ -2283,6 +2396,7 @@ export default function App() {
             getTrackLevel={getTrackLevel}
             getMasterLevel={getMasterLevel}
             getCompressorMeter={getCompressorMeter}
+            getLimiterMeter={getLimiterMeter}
             getEqSpectrum={getEqSpectrum}
             audioInputDevices={audioInputDevices}
             audioInputForTrack={audioInputForTrack}

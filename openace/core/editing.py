@@ -105,7 +105,7 @@ def _replace_effect_chain(project: Project, track_id: Optional[str], chain: List
 
 def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> EffectInstance:
     """Append a validated built-in insert to a track or the master bus."""
-    if kind not in {"eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq"}:
+    if kind not in {"eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"}:
         raise ValueError("unsupported built-in effect type: " + str(kind))
     chain = list(_effect_chain(project, track_id))
     effect = EffectInstance(type=kind)
@@ -116,7 +116,7 @@ def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> E
 
 def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track_id: Optional[str] = None) -> EffectInstance:
     """Update EQ state/bypass/active/order atomically on a track or master insert chain."""
-    allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reverb", "deesser", "vocal_eq", "reorder_index"}
+    allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reverb", "deesser", "vocal_eq", "limiter", "reorder_index"}
     unknown = sorted(set(patch) - allowed)
     if unknown:
         raise ValueError("unsupported effect patch fields: " + ", ".join(unknown))
@@ -175,6 +175,16 @@ def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track
         if data.get("type") != "vocal_eq" or not isinstance(data.get("vocal_eq"), dict):
             raise ValueError("vocal_eq patch requires a vocal_eq effect")
         data["vocal_eq"].update(patch["vocal_eq"])
+    if "limiter" in patch:
+        if not isinstance(patch["limiter"], dict):
+            raise ValueError("limiter patch must be an object")
+        allowed_limiter = {"gain_db", "ceiling_db", "attack_ms", "release_ms"}
+        unknown_limiter = sorted(set(patch["limiter"]) - allowed_limiter)
+        if unknown_limiter:
+            raise ValueError("unsupported limiter fields: " + ", ".join(unknown_limiter))
+        if data.get("type") != "little_limiter" or not isinstance(data.get("little_limiter"), dict):
+            raise ValueError("limiter patch requires a little_limiter effect")
+        data["little_limiter"].update(patch["limiter"])
     if "active" in patch:
         data["active"] = bool(patch["active"])
     if "bypassed" in patch:

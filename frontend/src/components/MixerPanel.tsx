@@ -14,6 +14,7 @@ interface Props {
   getTrackLevel?(trackId: string): number
   getMasterLevel?(): number
   getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }
+  getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }
   getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number }
   audioInputDevices?: MediaDeviceInfo[]
   audioInputForTrack?(trackId: string): string
@@ -77,6 +78,16 @@ function defaultVocalEq(): EffectInstance {
     active: true,
     bypassed: false,
     vocal_eq: { preset: 'lead' },
+  }
+}
+
+function defaultLimiter(): EffectInstance {
+  return {
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    type: 'little_limiter',
+    active: true,
+    bypassed: false,
+    little_limiter: { gain_db: 0, ceiling_db: -0.3, attack_ms: 1, release_ms: 100 },
   }
 }
 
@@ -307,6 +318,78 @@ function EqGraph(props: {
   )
 }
 
+function LimiterMonitor(props: {
+  effect: EffectInstance
+  getMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const propsRef = useRef(props)
+  propsRef.current = props
+
+  useEffect(() => {
+    let raf = 0
+    const outputHistory: number[] = []
+    const reductionHistory: number[] = []
+    const draw = () => {
+      const canvas = canvasRef.current
+      if (!canvas) return
+      const width = Math.max(1, canvas.clientWidth || 180)
+      const height = 74
+      const dpr = Math.max(1, window.devicePixelRatio || 1)
+      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+        canvas.width = Math.round(width * dpr)
+        canvas.height = Math.round(height * dpr)
+      }
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.clearRect(0, 0, width, height)
+      ctx.fillStyle = '#080d16'
+      ctx.fillRect(0, 0, width, height)
+      const reading = propsRef.current.getMeter?.(propsRef.current.effect.id) || { active: false, outputDb: -60, gainReductionDb: 0 }
+      outputHistory.push(Math.max(-60, Math.min(0, reading.outputDb)))
+      reductionHistory.push(Math.max(0, Math.min(24, reading.gainReductionDb)))
+      const maxPoints = Math.max(12, Math.floor(width / 3))
+      while (outputHistory.length > maxPoints) outputHistory.shift()
+      while (reductionHistory.length > maxPoints) reductionHistory.shift()
+      const yForDb = (db: number) => (0 - Math.max(-60, Math.min(0, db))) / 60 * height
+      ctx.strokeStyle = 'rgba(112,130,170,.2)'
+      ctx.lineWidth = 1
+      for (const db of [-48, -36, -24, -12, 0]) {
+        const y = yForDb(db)
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
+      }
+      const step = width / Math.max(1, maxPoints - 1)
+      const offset = width - (outputHistory.length - 1) * step
+      for (let index = 0; index < outputHistory.length; index++) {
+        const x = offset + index * step
+        const outputY = yForDb(outputHistory[index])
+        ctx.fillStyle = 'rgba(87,157,255,.34)'
+        ctx.fillRect(x, outputY, Math.max(1, step - 0.5), height - outputY)
+        const reductionHeight = reductionHistory[index] / 24 * height
+        ctx.fillStyle = 'rgba(255,190,73,.36)'
+        ctx.fillRect(x, height - reductionHeight, Math.max(1, step - 0.5), reductionHeight)
+      }
+      const ceiling = propsRef.current.effect.little_limiter?.ceiling_db ?? -0.3
+      const ceilingY = yForDb(ceiling)
+      ctx.strokeStyle = '#ff6f8e'
+      ctx.lineWidth = 1.4
+      ctx.beginPath(); ctx.moveTo(0, ceilingY); ctx.lineTo(width, ceilingY); ctx.stroke()
+      ctx.fillStyle = '#ffc2cf'
+      ctx.font = '9px Inter, sans-serif'
+      ctx.fillText(`${ceiling.toFixed(1)}dB ceiling`, 4, Math.max(10, ceilingY - 3))
+      ctx.fillStyle = reading.active ? '#bfe0ff' : '#65708a'
+      const reduction = reading.gainReductionDb
+      ctx.fillText(reading.active ? `out ${reading.outputDb.toFixed(1)}dB · GR ${reduction.toFixed(1)}dB` : 'inactive', 4, height - 5)
+      raf = requestAnimationFrame(draw)
+    }
+    raf = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(raf)
+  }, [])
+
+  return <canvas ref={canvasRef} className="limiter-monitor" aria-label="limiter output and gain reduction monitor" />
+}
+
 function CompressorMonitor(props: {
   effect: EffectInstance
   getMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }
@@ -377,7 +460,7 @@ function CompressorMonitor(props: {
   )
 }
 
-function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
+function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
   const [focusedEqBands, setFocusedEqBands] = useState<Record<string, EqBandKey>>({})
   const patchEffect = (effectId: string, patch: Partial<EffectInstance>) => {
     props.onChange(props.effects.map(effect => effect.id === effectId ? { ...effect, ...patch } : effect))
@@ -406,6 +489,10 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
     if (!effect.vocal_eq) return
     patchEffect(effect.id, { vocal_eq: { preset } })
   }
+  const patchLimiter = (effect: EffectInstance, key: 'gain_db' | 'ceiling_db' | 'attack_ms' | 'release_ms', value: number) => {
+    if (!effect.little_limiter) return
+    patchEffect(effect.id, { little_limiter: { ...effect.little_limiter, [key]: value } })
+  }
   const move = (index: number, delta: number) => {
     const target = index + delta
     if (target < 0 || target >= props.effects.length) return
@@ -429,7 +516,7 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 title={effect.active ? 'Deactivate — removes EQ from the signal path' : 'Activate EQ'}
                 onClick={() => patchEffect(effect.id, { active: !effect.active })}
               >●</button>
-              <span className="fx-name">{effect.type === 'little_compressor' ? 'Little Comp' : effect.type === 'little_reverb' ? 'Little Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : effect.type === 'vocal_eq' ? 'Vocal EQ' : 'EQ 3'}</span>
+              <span className="fx-name">{effect.type === 'little_compressor' ? 'Little Comp' : effect.type === 'little_reverb' ? 'Little Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : effect.type === 'vocal_eq' ? 'Vocal EQ' : effect.type === 'little_limiter' ? 'Limiter' : 'EQ 3'}</span>
               <button className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} title="Bypass — keep settings but skip processing" onClick={() => patchEffect(effect.id, { bypassed: !effect.bypassed })}>Byp</button>
               <button className="fx-mini" disabled={index === 0} title="Move earlier in series" onClick={() => move(index, -1)}>↑</button>
               <button className="fx-mini" disabled={index === props.effects.length - 1} title="Move later in series" onClick={() => move(index, 1)}>↓</button>
@@ -561,6 +648,32 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
                 <button className={effect.little_deesser.listen ? 'fx-mini active deesser-listen' : 'fx-mini deesser-listen'} title="Listen — solo the sibilance after the crossover" onClick={() => patchDeEsser(effect, 'listen', !effect.little_deesser!.listen)}>Listen</button>
               </div>
             )}
+            {effect.type === 'little_limiter' && effect.little_limiter && (
+              <div className="fx-band limiter-band">
+                <span className="fx-band-name">Peak ceiling</span>
+                <LimiterMonitor effect={effect} getMeter={props.getLimiterMeter} />
+                {([
+                  ['Gain', 'gain_db', 0, 24, 0.1, 'dB'],
+                  ['Ceiling', 'ceiling_db', -12, 0, 0.1, 'dB'],
+                  ['Attack', 'attack_ms', 0.1, 30, 0.1, 'ms'],
+                  ['Release', 'release_ms', 10, 1000, 1, 'ms'],
+                ] as const).map(([label, key, min, max, step, unit]) => (
+                  <label className="fx-gain-row" key={key}>
+                    <span>{label}</span>
+                    <input
+                      aria-label={`limiter ${label.toLowerCase()}`}
+                      type="range"
+                      min={min}
+                      max={max}
+                      step={step}
+                      value={effect.little_limiter![key]}
+                      onChange={event => patchLimiter(effect, key, numberValue(event.target.value, min, max, effect.little_limiter![key]))}
+                    />
+                    <em>{effect.little_limiter![key].toFixed(key === 'release_ms' ? 0 : 1)}{unit}</em>
+                  </label>
+                ))}
+              </div>
+            )}
             {effect.type === 'vocal_eq' && effect.vocal_eq && (
               <div className="fx-band vocal-eq-band">
                 <span className="fx-band-name">Voice shape</span>
@@ -586,8 +699,9 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultReverb()])}>+ Reverb</button>
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultDeEsser()])}>+ De-Esser</button>
         <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultVocalEq()])}>+ Vocal EQ</button>
+        <button className="fx-add" onClick={() => props.onChange([...props.effects, defaultLimiter()])}>+ Limiter</button>
       </div>
-      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q, limiter, and plug-ins are not faked yet. Reverb spaces, Vocal EQ curves, and fixed de-esser ratio/envelope internals are explicit OpenACE approximations, not ACE proprietary DSP.</div>
+      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q and plug-ins are not faked yet. Reverb spaces, Vocal EQ curves, and fixed de-esser ratio/envelope internals are explicit OpenACE approximations, not ACE proprietary DSP. Limiter uses a nominal 5ms lookahead (quantized to whole samples) with exact delay compensation; its meter is live output/reduction history, not certified loudness.</div>
     </div>
   )
 }
@@ -718,6 +832,7 @@ export default function MixerPanel(props: Props) {
           onChange={changeFxEffects}
           onClose={() => setFxTarget(null)}
           getCompressorMeter={props.getCompressorMeter}
+          getLimiterMeter={props.getLimiterMeter}
           getEqSpectrum={props.getEqSpectrum}
         />
       )}

@@ -125,6 +125,41 @@ def apply_little_compressor(data: np.ndarray, sample_rate: int, effect: EffectIn
     return np.asarray(source * gain[:, None], dtype=np.float32)
 
 
+@njit(cache=True)
+def _limiter_reduction_envelope(required: np.ndarray, attack_coeff: float, release_coeff: float) -> np.ndarray:
+    backward = np.empty_like(required)
+    current = 0.0
+    for index in range(len(required) - 1, -1, -1):
+        value = required[index]
+        current = max(value, attack_coeff * current)
+        backward[index] = current
+    envelope = np.empty_like(required)
+    current = 0.0
+    for index in range(len(required)):
+        value = backward[index]
+        current = max(value, release_coeff * current)
+        envelope[index] = current
+    return envelope
+
+
+def apply_little_limiter(data: np.ndarray, sample_rate: int, effect: EffectInstance) -> np.ndarray:
+    if data.ndim == 1:
+        data = data[:, None]
+    if not len(data):
+        return data.astype(np.float32, copy=False)
+    assert effect.little_limiter is not None
+    settings = effect.little_limiter
+    gained = data.astype(np.float64, copy=False) * (10.0 ** (float(settings.gain_db) / 20.0))
+    peak = np.max(np.abs(gained), axis=1)
+    level_db = 20.0 * np.log10(np.maximum(peak, 1e-7))
+    required = np.maximum(0.0, level_db - float(settings.ceiling_db))
+    attack_coeff = math.exp(-1.0 / max(1.0, sample_rate * float(settings.attack_ms) / 1000.0))
+    release_coeff = math.exp(-1.0 / max(1.0, sample_rate * float(settings.release_ms) / 1000.0))
+    reduction = _limiter_reduction_envelope(np.asarray(required, dtype=np.float64), attack_coeff, release_coeff)
+    limited = gained * (10.0 ** (-reduction / 20.0))[:, None]
+    return np.asarray(limited, dtype=np.float32)
+
+
 # ACE documents only the intent of these one-click vocal curves, not their
 # coefficients. These are explicit OpenACE approximations made from stable RBJ
 # shelves/bells; they are real processing, not proprietary-curve clones.
@@ -288,6 +323,8 @@ def apply_effect_chain(data: np.ndarray, sample_rate: int, effects: Iterable[Eff
             processed = apply_little_deesser(processed, sample_rate, effect)
         elif effect.type == "vocal_eq":
             processed = apply_vocal_eq(processed, sample_rate, effect)
+        elif effect.type == "little_limiter":
+            processed = apply_little_limiter(processed, sample_rate, effect)
         else:
             raise ValueError(f"unsupported built-in effect type: {effect.type}")
     return processed

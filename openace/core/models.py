@@ -213,6 +213,41 @@ class CompressorSettings(BaseModel):
         return float(value)
 
 
+class LimiterSettings(BaseModel):
+    gain_db: float = 0.0
+    ceiling_db: float = -0.3
+    attack_ms: float = 1.0
+    release_ms: float = 100.0
+
+    @field_validator("gain_db")
+    @classmethod
+    def limiter_gain_in_range(cls, value: float) -> float:
+        if not 0.0 <= float(value) <= 24.0:
+            raise ValueError("limiter gain must be within 0–24 dB")
+        return float(value)
+
+    @field_validator("ceiling_db")
+    @classmethod
+    def limiter_ceiling_in_range(cls, value: float) -> float:
+        if not -12.0 <= float(value) <= 0.0:
+            raise ValueError("limiter ceiling must be within -12–0 dB")
+        return float(value)
+
+    @field_validator("attack_ms")
+    @classmethod
+    def limiter_attack_in_range(cls, value: float) -> float:
+        if not 0.1 <= float(value) <= 30.0:
+            raise ValueError("limiter attack must be within 0.1–30 ms")
+        return float(value)
+
+    @field_validator("release_ms")
+    @classmethod
+    def limiter_release_in_range(cls, value: float) -> float:
+        if not 10.0 <= float(value) <= 1000.0:
+            raise ValueError("limiter release must be within 10–1000 ms")
+        return float(value)
+
+
 class VocalEQSettings(BaseModel):
     preset: Literal["choir", "backing", "lead", "bright"] = "lead"
 
@@ -251,7 +286,7 @@ class ReverbSettings(BaseModel):
 
 class EffectInstance(BaseModel):
     id: str = Field(default_factory=lambda: new_id("fx"))
-    type: Literal["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq"] = "eq3"
+    type: Literal["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"] = "eq3"
     active: bool = True
     bypassed: bool = False
     eq3: Optional[EQ3Settings] = None
@@ -259,6 +294,7 @@ class EffectInstance(BaseModel):
     little_reverb: Optional[ReverbSettings] = None
     little_deesser: Optional[DeEsserSettings] = None
     vocal_eq: Optional[VocalEQSettings] = None
+    little_limiter: Optional[LimiterSettings] = None
 
     @model_validator(mode="after")
     def settings_match_type(self):
@@ -272,6 +308,8 @@ class EffectInstance(BaseModel):
             self.little_deesser = DeEsserSettings()
         if self.type == "vocal_eq" and self.vocal_eq is None:
             self.vocal_eq = VocalEQSettings()
+        if self.type == "little_limiter" and self.little_limiter is None:
+            self.little_limiter = LimiterSettings()
         return self
 
 
