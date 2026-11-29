@@ -452,7 +452,7 @@ def karaoke_style_settings(project: Project) -> dict[str, object]:
         "shadow_depth": _bounded_int(raw.get("shadow_depth", 1), 1, 0, 6),
         "letter_spacing": _bounded_int(raw.get("letter_spacing", 1), 1, 0, 8),
         "lane_font_step": _bounded_int(raw.get("lane_font_step", 5), 5, 0, 12),
-        "background_effect": str(raw.get("background_effect") or "clean") if str(raw.get("background_effect") or "clean") in {"clean", "texture", "grid"} else "clean",
+        "background_effect": str(raw.get("background_effect") or "clean") if str(raw.get("background_effect") or "clean") in {"clean", "texture", "grid", "stage", "aurora", "broadcast"} else "clean",
         "visualizer": str(raw.get("visualizer") or "off") if str(raw.get("visualizer") or "off") in {"off", "waveform", "spectrum"} else "off",
         "visualizer_color": _hex_color(raw.get("visualizer_color"), "#58a6ff"),
         "visualizer_height": _bounded_int(raw.get("visualizer_height", 140), 140, 72, 240),
@@ -558,6 +558,50 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
     background_chain = "[0:v]format=rgba" + ("," + ",".join(background_filters) if background_filters else "") + "[bg]"
     filter_chains = [background_chain]
     composite = "[bg]"
+    extra_inputs: list[str] = []
+    motion = bool(style["background_motion"])
+    effect = str(style["background_effect"])
+
+    def add_scene_layer(width: int, height: int, color: str) -> str:
+        input_index = len(extra_inputs) // 4 + 2
+        extra_inputs.extend(["-f", "lavfi", "-i", f"color=c={color}:s={width}x{height}:r=30:d={duration:.3f}"])
+        label = f"scene{input_index}"
+        filter_chains.append(f"[{input_index}:v]format=rgba[{label}]")
+        return label
+
+    if effect == "stage":
+        first = add_scene_layer(190, 1080, "0x67D8FF@0.085")
+        second = add_scene_layer(150, 1080, "0xFFB36B@0.075")
+        first_x = r"'mod(t*155\,2110)-190'" if motion else "260"
+        second_x = r"'1920-mod(t*112\,2070)+150'" if motion else "1390"
+        filter_chains.extend([
+            f"{composite}[{first}]overlay=x={first_x}:y=0:format=auto[stagea]",
+            f"[stagea][{second}]overlay=x={second_x}:y=0:format=auto[stageb]",
+            "[stageb]noise=alls=3:allf=t+u,vignette=PI/5.5[scenebg]",
+        ])
+        composite = "[scenebg]"
+    elif effect == "aurora":
+        first = add_scene_layer(1920, 126, "0x42FFC8@0.070")
+        second = add_scene_layer(1920, 96, "0x7AA8FF@0.060")
+        third = add_scene_layer(1920, 74, "0xD77AFF@0.045")
+        first_y = "'245+105*sin(t*0.52)'" if motion else "270"
+        second_y = "'430+135*sin(t*0.37+1.8)'" if motion else "450"
+        third_y = "'610+115*sin(t*0.44+3.4)'" if motion else "610"
+        filter_chains.extend([
+            f"{composite}[{first}]overlay=x=0:y={first_y}:format=auto[auroraa]",
+            f"[auroraa][{second}]overlay=x=0:y={second_y}:format=auto[aurorab]",
+            f"[aurorab][{third}]overlay=x=0:y={third_y}:format=auto[aurorac]",
+            "[aurorac]noise=alls=2:allf=t+u,vignette=PI/6[scenebg]",
+        ])
+        composite = "[scenebg]"
+    elif effect == "broadcast":
+        scan = add_scene_layer(1920, 4, "0xFFFFFF@0.075")
+        scan_y = r"'mod(t*96\,1160)-40'" if motion else "520"
+        filter_chains.extend([
+            f"{composite}drawbox=x=0:y=0:w=1920:h=64:color=black@0.28:t=fill,drawbox=x=0:y=1016:w=1920:h=64:color=black@0.28:t=fill,drawgrid=w=160:h=160:t=1:c=white@0.018[broadcastbase]",
+            f"[broadcastbase][{scan}]overlay=x=0:y={scan_y}:format=auto[scenebg]",
+        ])
+        composite = "[scenebg]"
     visualizer = str(style["visualizer"])
     if visualizer != "off":
         height = int(style["visualizer_height"])
@@ -583,6 +627,7 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
         "ffmpeg", "-y",
         "-f", "lavfi", "-i", gradient,
         "-i", str(master_wav),
+        *extra_inputs,
         "-t", f"{duration:.3f}",
         "-filter_complex", ";".join(filter_chains),
         "-map", "[vout]", "-map", "1:a",

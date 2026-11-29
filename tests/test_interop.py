@@ -841,3 +841,56 @@ def test_karaoke_spectrum_visualizer_exports_successfully(tmp_path):
     band = frame[72:220]
     green = int(((band[:, :, 1] > 50) & (band[:, :, 1] > band[:, :, 0] * 1.2) & (band[:, :, 1] > band[:, :, 2] * 1.2)).sum())
     assert green > 100
+
+
+@pytest.mark.parametrize("effect", ["stage", "aurora", "broadcast"])
+def test_karaoke_scene_effects_render_real_animated_video(tmp_path, effect):
+    from openace.core.audio import write_wav
+    from openace.exporters.master import export_lyrics_video, karaoke_style_settings
+
+    project = sample_project()
+    project.metadata = {"karaoke_style": {
+        "background_effect": effect,
+        "background_motion": True,
+        "show_title": False,
+        "show_brand": False,
+        "visualizer": "off",
+    }}
+    sr = 24000
+    wav = tmp_path / "scene.wav"
+    write_wav(wav, np.zeros(int(sr * 0.9), dtype=np.float32), sr)
+    out = export_lyrics_video(project, wav, tmp_path / f"{effect}.mp4")
+    assert out.exists() and out.stat().st_size > 1000
+    early = _mp4_frame_rgb(out, 0.10).astype(np.int16)
+    late = _mp4_frame_rgb(out, 0.70).astype(np.int16)
+    mean_difference = float(np.mean(np.abs(early - late)))
+    assert mean_difference > 0.8
+    style = karaoke_style_settings(project)
+    assert style["background_effect"] == effect
+
+
+def test_karaoke_scene_motion_toggle_freezes_scene_layers(tmp_path):
+    from openace.core.audio import write_wav
+    from openace.exporters.master import export_lyrics_video
+
+    project = sample_project()
+    project.metadata = {"karaoke_style": {
+        "background_effect": "stage",
+        "background_motion": False,
+        "show_title": False,
+        "show_brand": False,
+        "visualizer": "off",
+    }}
+    sr = 24000
+    wav = tmp_path / "scene-static.wav"
+    write_wav(wav, np.zeros(int(sr * 0.9), dtype=np.float32), sr)
+    out = export_lyrics_video(project, wav, tmp_path / "stage-static.mp4")
+    early = _mp4_frame_rgb(out, 0.10).astype(np.int16)
+    late = _mp4_frame_rgb(out, 0.70).astype(np.int16)
+    # Noise still animates slightly, but the large fixed cyan/orange light columns
+    # must remain in the same broad screen regions when scene motion is disabled.
+    def cyan_centroid(frame):
+      mask = (frame[:, :, 2] > frame[:, :, 0] + 8) & (frame[:, :, 1] > frame[:, :, 0] + 3)
+      xs = np.where(mask)[1]
+      return float(xs.mean()) if xs.size else 0.0
+    assert abs(cyan_centroid(early) - cyan_centroid(late)) < 80

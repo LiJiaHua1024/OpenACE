@@ -49,6 +49,29 @@ const ACESTEP_TRACK_NAMES = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'pe
 const DEFAULT_BGM_TRACKS = ['drums', 'bass', 'keyboard', 'guitar']
 const ACESTEP_LAYER_TRACKS = ACESTEP_TRACK_NAMES.filter(name => name !== 'vocals' && name !== 'backing_vocals')
 
+const KARAOKE_SCENE_TEMPLATES = [
+  {
+    id: 'stage-lights',
+    label: 'Stage lights',
+    settings: { scene_template: 'stage-lights', background_theme: 'midnight', background_effect: 'stage', background_motion: true, sung_color: '#ffd166', unsung_color: '#eaf4ff', font_size: 72, lane_spacing: 82, lyric_position: 'bottom', lyric_bold: true, outline_width: 5, shadow_depth: 2, letter_spacing: 1, visualizer: 'waveform', visualizer_color: '#67d8ff', visualizer_height: 170, visualizer_opacity: 0.38, visualizer_position: 'center', show_title: true, show_brand: true },
+  },
+  {
+    id: 'aurora-pop',
+    label: 'Aurora pop',
+    settings: { scene_template: 'aurora-pop', background_theme: 'forest', background_effect: 'aurora', background_motion: true, sung_color: '#8cffd6', unsung_color: '#edf7ff', font_size: 64, lane_spacing: 78, lyric_position: 'bottom', lyric_bold: true, outline_width: 4, shadow_depth: 2, letter_spacing: 2, visualizer: 'spectrum', visualizer_color: '#7aa8ff', visualizer_height: 150, visualizer_opacity: 0.44, visualizer_position: 'top', show_title: true, show_brand: true },
+  },
+  {
+    id: 'broadcast-clean',
+    label: 'Broadcast clean',
+    settings: { scene_template: 'broadcast-clean', background_theme: 'monochrome', background_effect: 'broadcast', background_motion: true, sung_color: '#ffffff', unsung_color: '#d5d9e0', font_size: 58, lane_spacing: 64, lyric_position: 'bottom', lyric_bold: false, outline_width: 3, shadow_depth: 1, letter_spacing: 0, visualizer: 'off', visualizer_color: '#58a6ff', visualizer_height: 140, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: true, show_brand: true },
+  },
+  {
+    id: 'minimal-focus',
+    label: 'Minimal focus',
+    settings: { scene_template: 'minimal-focus', background_theme: 'midnight', background_effect: 'clean', background_motion: false, sung_color: '#ffffff', unsung_color: '#aeb8c8', font_size: 64, lane_spacing: 76, lyric_position: 'center', lyric_bold: true, outline_width: 0, shadow_depth: 0, letter_spacing: 1, visualizer: 'off', visualizer_color: '#58a6ff', visualizer_height: 140, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: false, show_brand: false },
+  },
+]
+
 export default function RenderPanel(props: Props) {
   const sourceAudio = props.sourceAudio
   const [caption, setCaption] = useState('lush modern pop accompaniment, tight drums, warm bass, cinematic polish')
@@ -566,9 +589,10 @@ export default function RenderPanel(props: Props) {
   }
 
   function updateKaraokeStyle(patch: Record<string, unknown>) {
+    const truthfulPatch = 'scene_template' in patch ? patch : { ...patch, scene_template: 'custom' }
     props.updateProject(project => {
       project.metadata = { ...(project.metadata || {}) }
-      project.metadata.karaoke_style = { ...karaokeStyle, ...patch }
+      project.metadata.karaoke_style = { ...karaokeStyle, ...truthfulPatch }
     }, false)
   }
 
@@ -929,6 +953,10 @@ export default function RenderPanel(props: Props) {
         {exportRangeMode === 'loop' && !playbackLoop && <div className="export-range-hint warning">No valid playback loop range is saved in this project.</div>}
         <div className="karaoke-style-editor">
           <div className="panel-subtitle">Karaoke video style</div>
+          <div className="karaoke-template-row" title="Apply complete export-affecting scene presets; later manual edits mark the scene as custom">
+            {KARAOKE_SCENE_TEMPLATES.map(template => <button type="button" key={template.id} className={karaokeStyle.scene_template === template.id ? 'active' : ''} onClick={() => updateKaraokeStyle(template.settings)}>{template.label}</button>)}
+          </div>
+          {karaokeStyle.scene_template === 'custom' && <div className="export-range-hint">Custom scene: template presets remain available below.</div>}
           <label>Lyric font<input value={karaokeStyle.font_family} onChange={event => updateKaraokeStyle({ font_family: event.target.value })} /></label>
           <label>Font size<input type="number" min="36" max="96" value={karaokeStyle.font_size} onChange={event => updateKaraokeStyle({ font_size: Number(event.target.value) })} /></label>
           <label>Lane spacing<input type="number" min="52" max="112" value={karaokeStyle.lane_spacing} onChange={event => updateKaraokeStyle({ lane_spacing: Number(event.target.value) })} /></label>
@@ -953,6 +981,9 @@ export default function RenderPanel(props: Props) {
             <option value="clean">Clean gradient</option>
             <option value="texture">Animated texture</option>
             <option value="grid">Studio grid</option>
+            <option value="stage">Stage light beams</option>
+            <option value="aurora">Aurora ribbons</option>
+            <option value="broadcast">Broadcast scanline</option>
           </select></label>
           <label>Visualizer<select value={karaokeStyle.visualizer} onChange={event => updateKaraokeStyle({ visualizer: event.target.value })}>
             <option value="off">Off</option>
