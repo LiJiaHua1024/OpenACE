@@ -1213,6 +1213,33 @@ export default function ArrangementView(props: Props) {
     return markers.length === 2
   }
 
+  function naturalWarpEndTarget(markers: WarpMarker[], inputSeconds: number): number {
+    const constrained = [...markers].sort((a, b) => a.source_seconds - b.source_seconds)
+      .filter(item => item.source_seconds >= -0.0005 && item.source_seconds <= inputSeconds - 0.0005)
+    if (!constrained.length) return inputSeconds
+    const last = constrained[constrained.length - 1]
+    return last.target_seconds + inputSeconds - last.source_seconds
+  }
+
+  function isImplicitWarpEnd(markers: WarpMarker[], inputSeconds: number): boolean {
+    const ordered = [...markers].sort((a, b) => a.source_seconds - b.source_seconds)
+    const end = [...ordered].reverse().find(item => Math.abs(item.source_seconds - inputSeconds) <= 0.0005)
+    return Boolean(end && Math.abs(end.target_seconds - naturalWarpEndTarget(ordered, inputSeconds)) <= 0.0105)
+  }
+
+  function withNaturalWarpEnd(markers: WarpMarker[], inputSeconds: number): WarpMarker[] {
+    const ordered = [...markers].sort((a, b) => a.source_seconds - b.source_seconds)
+    let endIndex = -1
+    for (let index = ordered.length - 1; index >= 0; index--) {
+      if (Math.abs(ordered[index].source_seconds - inputSeconds) <= 0.0005) {
+        endIndex = index
+        break
+      }
+    }
+    if (endIndex < 0) return ordered
+    return ordered.map((item, index) => index === endIndex ? { ...item, target_seconds: naturalWarpEndTarget(ordered, inputSeconds) } : item)
+  }
+
   function displayWarpTarget(clip: AudioClip, marker: WarpMarker, index: number, markerCount: number): number {
     if (index === 0 && markerCount === 2) return clip.warp_slide_seconds || 0
     if (typeof marker.target_ticks === 'number') {
@@ -1345,6 +1372,9 @@ export default function ArrangementView(props: Props) {
   function beginWarpMarkerDrag(event: React.PointerEvent, targetItem: { trackId: string; clipId: string }, clip: AudioClip, marker: WarpMarker, visibleSeconds: number, totalSeconds = visibleSeconds) {
     if (!clip.warp_active) return
     const markers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
+    const inputSeconds = warpInputSeconds(clip, visibleSeconds)
+    const endIsImplicit = isImplicitWarpEnd(markers, inputSeconds)
+    const endMarkerId = markers.length ? markers[markers.length - 1].id : ''
     const index = markers.findIndex(item => item.id === marker.id)
     const singleMarkerSlide = index === 0 && isSingleWarpMarkerChain(markers)
     if ((index <= 0 && !singleMarkerSlide) || index > markers.length - 1) return
@@ -1363,7 +1393,8 @@ export default function ArrangementView(props: Props) {
       const deltaSeconds = ((clientX - initialClientX) / Math.max(1, waveform?.clientWidth || rect.width)) * editorBounds.span
       const isEndMarker = index === markers.length - 1
       const lower = singleMarkerSlide ? -visibleSeconds * 0.95 : markers[index - 1].target_seconds + 0.021
-      const upper = singleMarkerSlide ? visibleSeconds * 0.95 : (isEndMarker ? Math.max(visibleSeconds * 2, markers[markers.length - 1].source_seconds * 4, 20) : markers[index + 1].target_seconds - 0.021)
+      const freeTailDrag = endIsImplicit && index === markers.length - 2 && marker.id !== endMarkerId
+      const upper = singleMarkerSlide ? visibleSeconds * 0.95 : (isEndMarker || freeTailDrag ? Math.max(visibleSeconds * 2, markers[markers.length - 1].source_seconds * 4, 20) : markers[index + 1].target_seconds - 0.021)
       const initialTarget = singleMarkerSlide ? (clip.warp_slide_seconds || 0) : marker.target_seconds
       const rawTarget = Math.max(lower, Math.min(upper, initialTarget + deltaSeconds))
       const snappedTarget = snapWarpTargetToProjectGrid(clip, rawTarget, Boolean(nativeEvent?.ctrlKey || nativeEvent?.metaKey))
@@ -1383,7 +1414,8 @@ export default function ArrangementView(props: Props) {
         void applyWarp(targetItem, { slide: latest }, 'warp_slide')
         return
       }
-      const next = markers.map(item => item.id === marker.id ? { ...item, target_seconds: latest } : item)
+      let next = markers.map(item => item.id === marker.id ? { ...item, target_seconds: latest } : item)
+      if (endIsImplicit && marker.id !== endMarkerId) next = withNaturalWarpEnd(next, inputSeconds)
       void applyWarp(targetItem, { markers: warpPayloadPreservingOutsideMarkers(clip, visibleSeconds, next) }, 'warp_render')
     }
     window.addEventListener('pointermove', move)
@@ -1707,12 +1739,18 @@ export default function ArrangementView(props: Props) {
         const sourceEndSeconds = sourceOffsetSeconds + visibleSeconds
         const waveform = waveforms[clip.path]
         const activeWarpMarkers = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds)
+        const warpInputLength = warpInputSeconds(clip, visibleSeconds)
         const warpPreview = clip.warp_active && warpDragPreview?.clipId === clip.id ? warpDragPreview : null
         const warpPreviewIndex = warpPreview ? activeWarpMarkers.findIndex(item => item.id === warpPreview.markerId) : -1
         const singleSlidePreview = Boolean(warpPreview && warpPreviewIndex === 0 && isSingleWarpMarkerChain(activeWarpMarkers))
-        const previewWarpMarkers = warpPreview && !singleSlidePreview
+        const previewWarpMarkersBase = warpPreview && !singleSlidePreview
           ? activeWarpMarkers.map(item => item.id === warpPreview.markerId ? { ...item, target_seconds: warpPreview.targetSeconds } : item)
           : activeWarpMarkers
+        const previewEndIsImplicit = isImplicitWarpEnd(activeWarpMarkers, warpInputLength)
+        const previewEndMarkerId = activeWarpMarkers.length ? activeWarpMarkers[activeWarpMarkers.length - 1].id : ''
+        const previewWarpMarkers = warpPreview && !singleSlidePreview && previewEndIsImplicit && warpPreview.markerId !== previewEndMarkerId
+          ? withNaturalWarpEnd(previewWarpMarkersBase, warpInputLength)
+          : previewWarpMarkersBase
         const previewGraphEnd = warpPreview && !singleSlidePreview ? Math.max(0, ...previewWarpMarkers.map(item => item.target_seconds)) : 0
         const editorTotalSeconds = Math.max(0.001, waveform?.durationSeconds || sourceEndSeconds, previewGraphEnd)
         const editorBounds = clipEditorBounds(clip, editorTotalSeconds)
@@ -1751,7 +1789,6 @@ export default function ArrangementView(props: Props) {
         }
         const liveBeatTimes = (clip.beat_times || []).map(remapPreviewTime)
         const liveDownbeatTimes = (clip.downbeat_times || []).map(remapPreviewTime)
-        const warpInputLength = warpInputSeconds(clip, visibleSeconds)
         const suggestedWarpBeats = clip.warp_active ? unwarpedBeatSourceTimes(clip, warpInputLength)
           .filter(source => !activeWarpMarkers.some(item => Math.abs(item.source_seconds - source) < 0.025))
           .map(source => ({
@@ -1786,7 +1823,8 @@ export default function ArrangementView(props: Props) {
               {clip.warp_active && activeWarpMarkers.map(marker => {
                 const markerIndexForDisplay = activeWarpMarkers.findIndex(item => item.id === marker.id)
                 const baseTarget = displayWarpTarget(clip, marker, markerIndexForDisplay, activeWarpMarkers.length)
-                const preview = warpDragPreview?.clipId === clip.id && warpDragPreview.markerId === marker.id ? warpDragPreview.targetSeconds : baseTarget
+                const semanticTarget = warpPreview && !singleSlidePreview ? (previewWarpMarkers.find(item => item.id === marker.id)?.target_seconds ?? baseTarget) : baseTarget
+                const preview = warpDragPreview?.clipId === clip.id && warpDragPreview.markerId === marker.id ? warpDragPreview.targetSeconds : semanticTarget
                 const rawX = xForEditorTime(preview)
                 const x = Math.max(0, Math.min(100, rawX))
                 const index = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds).findIndex(item => item.id === marker.id)

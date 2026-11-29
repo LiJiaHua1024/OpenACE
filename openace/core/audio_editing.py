@@ -139,6 +139,54 @@ def _validate_warp_markers(markers: list[WarpMarker], input_seconds: float) -> l
     return ordered
 
 
+def _natural_warp_end_target(markers: list[WarpMarker], input_seconds: float) -> float:
+    """Target of the implicit clip end when the tail translates without stretching."""
+    tolerance = 0.0005
+    constrained = [
+        item for item in sorted(markers, key=lambda marker: marker.source_seconds)
+        if -tolerance <= float(item.source_seconds) <= float(input_seconds) - tolerance
+    ]
+    if not constrained:
+        return round(float(input_seconds), 6)
+    last = constrained[-1]
+    return round(float(last.target_seconds) + float(input_seconds) - float(last.source_seconds), 6)
+
+
+def _warp_end_is_implicit(markers: list[WarpMarker], input_seconds: float, *, include_initial_scaffold: bool = False) -> bool:
+    """Whether the stored end scaffold still represents ACE's translating tail.
+
+    OpenACE persists an end scaffold for crop/boundary editing, but ACE's documented
+    behavior is that audio after the last user marker moves with it without
+    stretching. While the scaffold equals that natural translation it is implicit:
+    interior edits move it. Once the user drags the end away from the natural value
+    it becomes an explicit end pin until reset/sync or an exact return to natural.
+    """
+    ordered = sorted(markers, key=lambda item: item.source_seconds)
+    tolerance = 0.0005
+    end = next((item for item in reversed(ordered) if abs(float(item.source_seconds) - float(input_seconds)) <= tolerance), None)
+    if end is None:
+        return False
+    constrained_count = sum(1 for item in ordered if -tolerance <= float(item.source_seconds) <= float(input_seconds) - tolerance)
+    if constrained_count < 2 and not include_initial_scaffold:
+        return False
+    return abs(float(end.target_seconds) - _natural_warp_end_target(ordered, input_seconds)) <= 0.0105
+
+
+def _retarget_implicit_warp_end(markers: list[WarpMarker], previous_markers: list[WarpMarker], input_seconds: float) -> list[WarpMarker]:
+    """Move an untouched implicit end scaffold with the last user marker."""
+    ordered = sorted((item.model_copy(deep=True) for item in markers), key=lambda item: item.source_seconds)
+    tolerance = 0.0005
+    end_index = next((index for index in range(len(ordered) - 1, -1, -1) if abs(float(ordered[index].source_seconds) - float(input_seconds)) <= tolerance), None)
+    if end_index is None or not _warp_end_is_implicit(previous_markers, input_seconds, include_initial_scaffold=True):
+        return ordered
+    previous_ordered = sorted(previous_markers, key=lambda item: item.source_seconds)
+    previous_end = next((item for item in reversed(previous_ordered) if abs(float(item.source_seconds) - float(input_seconds)) <= tolerance), None)
+    if previous_end is None or abs(float(ordered[end_index].target_seconds) - float(previous_end.target_seconds)) > 0.0005:
+        return ordered
+    ordered[end_index] = ordered[end_index].model_copy(update={"target_seconds": _natural_warp_end_target(ordered, input_seconds)})
+    return ordered
+
+
 def _warp_snapshot(project: Project, clip: AudioClip) -> dict:
     offset_ticks = int(clip.offset_ticks or 0)
     duration_ticks = _clip_duration(project, clip)
@@ -291,6 +339,9 @@ def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[Wa
             "follows_end": abs(crop_end_seconds - previous_output_end) <= 0.002,
         }
     slide = float(clip.warp_slide_seconds or 0.0)
+    previous_basis = list(previous_markers or clip.warp_markers or [])
+    if abs(slide) <= 1e-9 and previous_basis:
+        markers = _retarget_implicit_warp_end(list(markers), previous_basis, input_seconds)
     if abs(slide) > 1e-9:
         ordered_input = sorted(markers, key=lambda item: item.source_seconds)
         endpoint_identity = (
@@ -499,6 +550,10 @@ def project_sync_warp_markers(project: Project, clip: AudioClip) -> list[WarpMar
         raise ValueError("no analyzed downbeat can map inside the visible clip boundaries")
     markers = default_warp_markers(input_seconds, output_seconds)
     markers[1:1] = interior
+    # Sync creates markers only on detected downbeats. The clip-end scaffold is
+    # therefore implicit and must translate the tail at natural speed rather than
+    # pinning the tail to the old visible boundary.
+    markers[-1] = markers[-1].model_copy(update={"target_seconds": _natural_warp_end_target(markers, input_seconds)})
     return _validate_warp_markers(markers, input_seconds)
 
 
@@ -1094,6 +1149,8 @@ def retarget_warp_markers_for_tempo_change(old_project: Project, new_project: Pr
             slide_timing_changed = abs(new_slide_seconds - reference_slide) > 0.0005
             slide_metadata_refresh = old_clip.warp_slide_ticks != new_slide_ticks
 
+            input_seconds = _warp_input_seconds(new_project, clip)
+            end_was_implicit = _warp_end_is_implicit(old_clip.warp_markers, input_seconds)
             rebased: list[WarpMarker] = []
             timing_changed = slide_timing_changed
             metadata_refresh = slide_metadata_refresh
@@ -1112,6 +1169,13 @@ def retarget_warp_markers_for_tempo_change(old_project: Project, new_project: Pr
                     "target_seconds": round(target_seconds, 6),
                     "target_ticks": round(float(ticks), 6),
                 }))
+
+            if end_was_implicit:
+                end_index = next((index for index in range(len(rebased) - 1, -1, -1) if abs(float(rebased[index].source_seconds) - input_seconds) <= 0.0005), None)
+                if end_index is not None:
+                    natural_end = _natural_warp_end_target(rebased, input_seconds)
+                    timing_changed = timing_changed or abs(natural_end - float(rebased[end_index].target_seconds)) > 0.0005
+                    rebased[end_index] = rebased[end_index].model_copy(update={"target_seconds": natural_end})
 
             clip.warp_slide_seconds = new_slide_seconds
             clip.warp_slide_ticks = new_slide_ticks

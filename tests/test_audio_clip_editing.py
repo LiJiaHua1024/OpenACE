@@ -492,7 +492,49 @@ def test_set_as_clip_start_rebases_crop_and_preserves_out_of_range_markers(tmp_p
     assert disabled.duration_ticks == 3200
 
 
-def test_sync_to_project_aligns_analyzed_downbeats_inside_fixed_bounds(tmp_path):
+def test_implicit_warp_end_translates_tail_until_explicitly_pinned(tmp_path):
+    sr = 24000
+    samples = np.ones((sr * 3, 2), dtype=np.float32) * 0.08
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=2880)
+    initial = [
+        WarpMarker(source_seconds=0.0, target_seconds=0.0),
+        WarpMarker(source_seconds=3.0, target_seconds=3.0),
+    ]
+    warped, _ = update_clip_warp_markers(project, clip, initial, tmp_path / "uploads")
+
+    dragged = [
+        warped.warp_markers[0],
+        WarpMarker(source_seconds=1.0, target_seconds=1.5),
+        warped.warp_markers[1],
+    ]
+    translated, output = update_clip_warp_markers(project, warped, dragged, tmp_path / "uploads")
+    assert output is not None
+    assert [(item.source_seconds, item.target_seconds) for item in translated.warp_markers] == [
+        (0.0, 0.0),
+        (1.0, 1.5),
+        (3.0, 3.5),
+    ]
+    assert project.tick_duration_seconds(translated.start_ticks, translated.duration_ticks) == pytest.approx(3.5)
+
+    # Dragging the end away from that natural position makes it an explicit user
+    # pin: later interior edits no longer move it.
+    pinned = [
+        translated.warp_markers[0],
+        translated.warp_markers[1],
+        translated.warp_markers[2].model_copy(update={"target_seconds": 3.2}),
+    ]
+    pinned_clip, _ = update_clip_warp_markers(project, translated, pinned, tmp_path / "uploads")
+    dragged_again = [
+        pinned_clip.warp_markers[0],
+        pinned_clip.warp_markers[1].model_copy(update={"target_seconds": 1.4}),
+        pinned_clip.warp_markers[2],
+    ]
+    explicit, _ = update_clip_warp_markers(project, pinned_clip, dragged_again, tmp_path / "uploads")
+    assert explicit.warp_markers[-1].target_seconds == pytest.approx(3.2)
+    assert project.tick_duration_seconds(explicit.start_ticks, explicit.duration_ticks) == pytest.approx(3.2)
+
+
+def test_sync_to_project_aligns_downbeats_and_translates_tail(tmp_path):
     sr = 24000
     duration_ticks = 3840  # 4s at 120 BPM / 480 PPQ
     samples = np.zeros((sr * 4, 2), dtype=np.float32)
@@ -507,13 +549,14 @@ def test_sync_to_project_aligns_analyzed_downbeats_inside_fixed_bounds(tmp_path)
     assert updated.warp_active is True
     targets = [(item.source_seconds, item.target_seconds) for item in updated.warp_markers]
     assert targets[0] == (0.0, 0.0)
-    assert targets[-1] == (4.0, 4.0)
+    assert targets[-1] == (4.0, pytest.approx(3.9))
     assert targets[1][0] == pytest.approx(1.1)
     assert targets[1][1] == pytest.approx(1.0, abs=0.002)
     assert targets[2][0] == pytest.approx(3.1)
     assert targets[2][1] == pytest.approx(3.0, abs=0.002)
     processed, _ = read_audio(output)
-    assert len(processed) == sr * 4
+    assert len(processed) == int(round(sr * 3.9))
+    assert project.tick_duration_seconds(updated.start_ticks, updated.duration_ticks) == pytest.approx(3.9)
 
 
 def test_sync_to_project_rejects_missing_downbeats(tmp_path):
@@ -772,10 +815,12 @@ def test_tempo_change_retargets_warp_markers_musically_and_rerenders(tmp_path):
     project.bpm = 60.0
     outputs = retarget_warp_markers_for_tempo_change(before, project, tmp_path / "uploads")
     assert len(outputs) == 1
-    assert warped.warp_markers[-1].target_seconds == pytest.approx(8.0, abs=0.002)
-    assert warped.warp_markers[-1].target_ticks == pytest.approx(3840, abs=2)
-    assert warped.duration_ticks == pytest.approx(3840, abs=2)
-    assert len(read_audio(outputs[0])[0]) == sr * 8
+    # The interior marker follows musical time (2s -> 4s at 60 BPM), while the
+    # untransformed two-second tail translates behind it without stretching.
+    assert warped.warp_markers[-1].target_seconds == pytest.approx(6.0, abs=0.002)
+    assert warped.warp_markers[-1].target_ticks == pytest.approx(2880, abs=2)
+    assert warped.duration_ticks == pytest.approx(2880, abs=2)
+    assert len(read_audio(outputs[0])[0]) == sr * 6
 
 def test_retarget_hook_preserves_marker_edits_when_timing_geometry_is_unchanged(tmp_path):
     sr = 24000
