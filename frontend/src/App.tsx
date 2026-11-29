@@ -649,6 +649,7 @@ export default function App() {
   const [loopRange, setLoopRange] = useState<{ start: number; end: number } | null>(null)
   const [loopEnabled, setLoopEnabled] = useState(false)
   const [followPlayback, setFollowPlayback] = useState(() => window.localStorage.getItem('openace_follow_playback') !== 'off')
+  const [followSuspended, setFollowSuspended] = useState(false)
   const [metronomeEnabled, setMetronomeEnabled] = useState(() => window.localStorage.getItem('openace_metronome') === 'on')
   const metronomeEnabledRef = useRef(false)
   const metronomeTimer = useRef<number | null>(null)
@@ -2015,7 +2016,7 @@ export default function App() {
   }, [project, playing, schedulePlayback, stopPlaybackAudio, fadeOutPlaybackGraph])
 
   useEffect(() => {
-    if (!playing || !followPlayback || !project) return
+    if (!playing || !followPlayback || followSuspended || !project) return
     const workspace = document.querySelector<HTMLElement>('.center-workspace')
     const width = Math.max(240, (workspace?.clientWidth || 900) - 64)
     const visibleTicks = (width / Math.max(1, timeline.pxPerBeat)) * project.ppq
@@ -2028,7 +2029,7 @@ export default function App() {
         setTimeline(current => ({ ...current, scrollTicks: targetScroll }))
       }
     }
-  }, [playing, followPlayback, project, playheadTicks, timeline.pxPerBeat, timeline.scrollTicks])
+  }, [playing, followPlayback, followSuspended, project, playheadTicks, timeline.pxPerBeat, timeline.scrollTicks])
 
   const previousMetronomeEnabled = useRef(metronomeEnabled)
   useEffect(() => {
@@ -2041,6 +2042,11 @@ export default function App() {
       scheduleMetronome(project)
     }
   }, [metronomeEnabled, playing, project, clearMetronome, scheduleMetronome])
+
+  const handleUserTimelineChange = useCallback((next: TimelineState) => {
+    if (playing && next.scrollTicks !== timeline.scrollTicks && next.pxPerBeat === timeline.pxPerBeat) setFollowSuspended(true)
+    setTimeline(next)
+  }, [playing, timeline.scrollTicks])
 
   useEffect(() => {
     playbackAnchorTicksRef.current = null
@@ -2067,6 +2073,7 @@ export default function App() {
     if (!playbackRecoveryInFlight.current) playbackRecoveryAttempts.current = 0
     const recoveryGeneration = playbackRecoveryInFlight.current ? playbackRecoveryGeneration.current : null
     playback.current.starting = true
+    if (!playbackRecoveryInFlight.current) setFollowSuspended(false)
     try {
       playbackSnapshotRef.current = playbackAudioSnapshot(project)
       const startTicks = continueFromPause
@@ -2417,8 +2424,16 @@ export default function App() {
         onSeek={seekTransport}
         loopEnabled={loopEnabled}
         onLoopToggle={toggleLoop}
-        followPlayback={followPlayback}
-        onFollowToggle={() => setFollowPlayback(value => { const next = !value; window.localStorage.setItem('openace_follow_playback', next ? 'on' : 'off'); return next })}
+        followPlayback={followPlayback && !followSuspended}
+        onFollowToggle={() => {
+          if (followSuspended) {
+            setFollowSuspended(false)
+            setFollowPlayback(true)
+            window.localStorage.setItem('openace_follow_playback', 'on')
+            return
+          }
+          setFollowPlayback(value => { const next = !value; window.localStorage.setItem('openace_follow_playback', next ? 'on' : 'off'); return next })
+        }}
         metronomeEnabled={metronomeEnabled}
         onMetronomeToggle={() => setMetronomeEnabled(value => { const next = !value; window.localStorage.setItem('openace_metronome', next ? 'on' : 'off'); return next })}
         onTitleChange={title => updateProject(next => { next.title = title }, false)}
@@ -2539,7 +2554,7 @@ export default function App() {
             endTransaction={endTransaction}
             updateProject={updateProject}
             timeline={timeline}
-            onTimelineChange={setTimeline}
+            onTimelineChange={handleUserTimelineChange}
             repaintRange={repaintRange}
             onRepaintRange={setRepaintRange}
             loopRange={loopRange}
@@ -2552,7 +2567,7 @@ export default function App() {
             project={project}
             timeline={timeline}
             playheadTicks={playheadTicks}
-            onTimelineChange={setTimeline}
+            onTimelineChange={handleUserTimelineChange}
             beginTransaction={beginTransaction}
             endTransaction={endTransaction}
             updateProject={updateProject}
@@ -2568,7 +2583,7 @@ export default function App() {
             timeline={timeline}
             loopRange={loopRange}
             loopEnabled={loopEnabled}
-            onTimelineChange={setTimeline}
+            onTimelineChange={handleUserTimelineChange}
           />
           <AutomationLane
             project={project}
@@ -2578,7 +2593,7 @@ export default function App() {
             endTransaction={endTransaction}
             updateProject={updateProject}
             timeline={timeline}
-            onTimelineChange={setTimeline}
+            onTimelineChange={handleUserTimelineChange}
           />
         </main>
         <RenderPanel

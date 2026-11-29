@@ -266,3 +266,10 @@ Validation: production frontend build passed. Focused backend tests passed exact
 Implemented the documented loop-brace interaction slice. The ruler now draws a real brace/handles rather than only a shaded arrangement region. Dragging empty ruler space creates an enabled loop; clicking inside an existing brace without moving toggles loop mode; edge drags resize start/end independently with grid snapping and minimum-span clamping; interior drags move the whole brace by one shared musical delta. Ctrl/⌘+L exits an active loop, or when loop mode is off derives the brace from the union of currently selected clips. Since OpenACE still lacks ACE's full time-range selection model, selected-clip union is a truthful bounded interpretation and not claimed as exact host parity.
 
 Validation: production frontend build passed. Automated production-browser QA verified exact creation `{480,960,enabled}`, interior-click disable, end resize `{480,1440}`, start resize `{240,1440}`, interior move `{720,1920}`, Ctrl+L exit, selected-clip-derived `{0,1920,enabled}`, second Ctrl+L exit, persistence through project metadata, clean visuals, and zero console errors. Evidence: `artifacts/e2e_screenshots/loop_brace_qa/`.
+
+
+## Iteration 258 — playback follow manual-scroll suspension
+
+Implemented the documented ACE auto-scroll interaction. Horizontal wheel/trackpad scrolling during playback now suspends follow-playhead only for the current playback session; pressing Play again restores following. Scrolling while stopped does not alter follow preference, zooming does not count as manual scrolling, and the one-shot hidden audio-output recovery path no longer masquerades as a user-initiated restart that clears suspension.
+
+Validation: production build passed. Automated production-browser QA verified follow remains enabled after scrolling while stopped, becomes inactive immediately and remains inactive after horizontal scrolling during playback, does not become inactive after zooming during playback, and becomes active again on the next user-initiated playback start. Evidence: `artifacts/e2e_screenshots/follow_scroll_qa/`.
