@@ -27,6 +27,7 @@ interface Props {
   loopRange?: { start: number; end: number } | null
   loopEnabled?: boolean
   onLoopRange(range: { start: number; end: number } | null): void
+  onLoopToggle?(): void
   onSelectClip?(clip: AudioClip): void
 }
 
@@ -59,7 +60,7 @@ export default function ArrangementView(props: Props) {
   const pxPerBeat = props.timeline.pxPerBeat
   const dragRef = useRef<DragState | null>(null)
   const repaintDragRef = useRef<{ anchorTicks: number; currentTicks: number } | null>(null)
-  const loopDragRef = useRef<{ anchorTicks: number; startX: number; moved: boolean } | null>(null)
+  const loopDragRef = useRef<{ mode: 'create' | 'move' | 'resize-start' | 'resize-end'; anchorTicks: number; startX: number; moved: boolean; originalStart?: number; originalEnd?: number } | null>(null)
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({})
   const [menu, setMenu] = useState<{ x: number; y: number; trackId: string; clipId: string | null; ticks: number } | null>(null)
   const [clipEditorTarget, setClipEditorTarget] = useState<{ trackId: string; clipId: string } | null>(null)
@@ -98,6 +99,34 @@ export default function ArrangementView(props: Props) {
     window.addEventListener('pointerdown', close)
     return () => window.removeEventListener('pointerdown', close)
   }, [clipEditorMenu])
+
+  useEffect(() => {
+    const onLoopShortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'l') return
+      const targetElement = event.target as HTMLElement | null
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (props.loopEnabled) {
+        props.onLoopToggle?.()
+        return
+      }
+      if (selectedClips.length) {
+        const items = clipSelectionItems()
+        if (items.length) {
+          const start = Math.min(...items.map(item => item.clip.start_ticks))
+          const end = Math.max(...items.map(item => item.clip.start_ticks + clipDuration(item.clip)))
+          if (end > start) {
+            props.onLoopRange({ start, end })
+            return
+          }
+        }
+      }
+      props.onLoopToggle?.()
+    }
+    window.addEventListener('keydown', onLoopShortcut)
+    return () => window.removeEventListener('keydown', onLoopShortcut)
+  }, [selectedClips, props.project, props.loopEnabled, props.onLoopRange, props.onLoopToggle])
 
   function insertWarpMarkerAtPlayhead(targetItem: { trackId: string; clipId: string }, clip: AudioClip, visibleSeconds: number) {
     if (!clip.warp_active) return
@@ -421,14 +450,20 @@ export default function ArrangementView(props: Props) {
         const sx = xForTick(props.loopRange.start)
         const ex = xForTick(props.loopRange.end)
         if (ex >= LABEL_WIDTH && sx < width) {
-          ctx.fillStyle = props.loopEnabled ? '#55c7ff24' : '#55c7ff10'
+          ctx.fillStyle = props.loopEnabled ? '#55c7ff18' : '#55c7ff0c'
           ctx.fillRect(sx, RULER_HEIGHT, ex - sx, height - RULER_HEIGHT)
+          const rulerTop = arrangementScrollTop + 2
+          const rulerBottom = arrangementScrollTop + RULER_HEIGHT - 2
+          ctx.fillStyle = props.loopEnabled ? '#245f78' : '#26394a'
+          ctx.fillRect(sx, rulerTop, ex - sx, rulerBottom - rulerTop)
           ctx.strokeStyle = props.loopEnabled ? '#61d5ff' : '#61d5ff66'
           ctx.lineWidth = 1.5
-          ctx.strokeRect(sx, RULER_HEIGHT, ex - sx, height - RULER_HEIGHT)
-          ctx.fillStyle = '#a8eaff'
+          ctx.strokeRect(sx, rulerTop, ex - sx, rulerBottom - rulerTop)
+          ctx.fillStyle = props.loopEnabled ? '#a8eaff' : '#7c9bad'
+          ctx.fillRect(sx - 2, rulerTop, 4, rulerBottom - rulerTop)
+          ctx.fillRect(ex - 2, rulerTop, 4, rulerBottom - rulerTop)
           ctx.font = '10px Inter'
-          ctx.fillText(props.loopEnabled ? 'loop' : 'loop off', Math.max(LABEL_WIDTH + 5, sx + 5), RULER_HEIGHT + 26)
+          if (ex - sx > 42) ctx.fillText(props.loopEnabled ? 'loop' : 'loop off', Math.max(LABEL_WIDTH + 5, sx + 6), arrangementScrollTop + 16)
         }
       }
       if (props.repaintRange.end > props.repaintRange.start) {
@@ -582,7 +617,28 @@ export default function ArrangementView(props: Props) {
       return
     }
     if (pos.y >= arrangementScrollTop && pos.y < arrangementScrollTop + RULER_HEIGHT && pos.x >= LABEL_WIDTH) {
-      loopDragRef.current = { anchorTicks: tickForX(pos.x), startX: pos.x, moved: false }
+      const existing = props.loopRange && props.loopRange.end > props.loopRange.start ? props.loopRange : null
+      if (existing) {
+        const sx = xForTick(existing.start)
+        const ex = xForTick(existing.end)
+        const edgeSlop = 7
+        if (Math.abs(pos.x - sx) <= edgeSlop) {
+          loopDragRef.current = { mode: 'resize-start', anchorTicks: tickForX(pos.x), startX: pos.x, moved: false, originalStart: existing.start, originalEnd: existing.end }
+          canvasRef.current?.setPointerCapture(event.pointerId)
+          return
+        }
+        if (Math.abs(pos.x - ex) <= edgeSlop) {
+          loopDragRef.current = { mode: 'resize-end', anchorTicks: tickForX(pos.x), startX: pos.x, moved: false, originalStart: existing.start, originalEnd: existing.end }
+          canvasRef.current?.setPointerCapture(event.pointerId)
+          return
+        }
+        if (pos.x > sx && pos.x < ex) {
+          loopDragRef.current = { mode: 'move', anchorTicks: tickForX(pos.x), startX: pos.x, moved: false, originalStart: existing.start, originalEnd: existing.end }
+          canvasRef.current?.setPointerCapture(event.pointerId)
+          return
+        }
+      }
+      loopDragRef.current = { mode: 'create', anchorTicks: tickForX(pos.x), startX: pos.x, moved: false }
       canvasRef.current?.setPointerCapture(event.pointerId)
       return
     }
@@ -678,14 +734,32 @@ export default function ArrangementView(props: Props) {
     const pos = pointer(event)
     const loopDrag = loopDragRef.current
     if (loopDrag) {
-      if (Math.abs(pos.x - loopDrag.startX) > 4) {
-        loopDrag.moved = true
-        const snap = snapMusicalTicks
+      if (Math.abs(pos.x - loopDrag.startX) > 4) loopDrag.moved = true
+      if (!loopDrag.moved) return
+      const snap = snapMusicalTicks
+      const minimum = Math.max(1, snapGrid)
+      if (loopDrag.mode === 'create') {
         const currentTicks = snap(tickForX(pos.x))
         const anchorTicks = snap(loopDrag.anchorTicks)
         const start = Math.min(anchorTicks, currentTicks)
         const end = Math.max(anchorTicks, currentTicks)
-        if (end - start >= snapGrid) props.onLoopRange({ start, end })
+        if (end - start >= minimum) props.onLoopRange({ start, end })
+      } else if (loopDrag.originalStart !== undefined && loopDrag.originalEnd !== undefined) {
+        if (loopDrag.mode === 'move') {
+          const delta = snapMusicalDelta(((pos.x - loopDrag.startX) / pxPerBeat) * ppq)
+          const span = loopDrag.originalEnd - loopDrag.originalStart
+          const start = Math.max(0, loopDrag.originalStart + delta)
+          props.onLoopRange({ start, end: start + span })
+        } else {
+          const currentTicks = snap(tickForX(pos.x))
+          if (loopDrag.mode === 'resize-start') {
+            const start = Math.max(0, Math.min(loopDrag.originalEnd - minimum, currentTicks))
+            props.onLoopRange({ start, end: loopDrag.originalEnd })
+          } else {
+            const end = Math.max(loopDrag.originalStart + minimum, currentTicks)
+            props.onLoopRange({ start: loopDrag.originalStart, end })
+          }
+        }
       }
       return
     }
@@ -709,7 +783,14 @@ export default function ArrangementView(props: Props) {
       const hoverTrack = trackAt(pos.y)
       const edge = hoverTrack && pos.x >= LABEL_WIDTH ? clipEdgeAt(hoverTrack, pos.x) : null
       const hoverClip = hoverTrack && pos.x >= LABEL_WIDTH ? clipAt(hoverTrack, pos.x) : null
-      if (canvasRef.current) canvasRef.current.style.cursor = edge ? 'ew-resize' : hoverClip ? 'grab' : 'default'
+      let cursor = edge ? 'ew-resize' : hoverClip ? 'grab' : 'default'
+      if (!edge && pos.y >= arrangementScrollTop && pos.y < arrangementScrollTop + RULER_HEIGHT && props.loopRange) {
+        const sx = xForTick(props.loopRange.start)
+        const ex = xForTick(props.loopRange.end)
+        if (Math.abs(pos.x - sx) <= 7 || Math.abs(pos.x - ex) <= 7) cursor = 'ew-resize'
+        else if (pos.x > sx && pos.x < ex) cursor = 'grab'
+      }
+      if (canvasRef.current) canvasRef.current.style.cursor = cursor
       return
     }
     const deltaTicks = snapMusicalDelta(((pos.x - drag.startX) / pxPerBeat) * ppq)
@@ -804,7 +885,10 @@ export default function ArrangementView(props: Props) {
   function onPointerUp(event: React.PointerEvent) {
     const loopDrag = loopDragRef.current
     if (loopDrag) {
-      if (!loopDrag.moved) props.onSeek(loopDrag.anchorTicks)
+      if (!loopDrag.moved) {
+        if (loopDrag.mode === 'create') props.onSeek(loopDrag.anchorTicks)
+        else props.onLoopToggle?.()
+      }
       loopDragRef.current = null
       canvasRef.current?.releasePointerCapture(event.pointerId)
       return

@@ -2545,6 +2545,7 @@ export default function App() {
             loopRange={loopRange}
             loopEnabled={loopEnabled}
             onLoopRange={setArrangementLoop}
+            onLoopToggle={toggleLoop}
             onSelectClip={clip => changeSourceAudio(clip.path, clip.id)}
           />
           <TempoLane

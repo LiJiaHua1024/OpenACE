@@ -259,3 +259,10 @@ Validation: production frontend build passed. Automated production-browser QA us
 Implemented the documented transport tempo slice: project and positive tempo-point BPM values are validated in the exact ACE 1–360 range, and transport tempo editing applies to the section at the current marker. In the first section it updates canonical tick-zero project BPM; at/after a positive tempo point it updates only that governing point without rewriting earlier sections. Zero/out-of-range UI input clamps truthfully instead of being ignored.
 
 Validation: production frontend build passed. Focused backend tests passed exact 1/360 acceptance and below/above-range rejection. Automated production-browser QA verified first-section edit `1`, later-section edit `360` without changing tick-zero, returning to the first section without altering the later point, `999→360` and `0→1` clamping, persistence, and zero console errors. Evidence: `artifacts/e2e_screenshots/tempo_section_transport_qa/`.
+
+
+## Iteration 257 — ACE loop-brace interaction
+
+Implemented the documented loop-brace interaction slice. The ruler now draws a real brace/handles rather than only a shaded arrangement region. Dragging empty ruler space creates an enabled loop; clicking inside an existing brace without moving toggles loop mode; edge drags resize start/end independently with grid snapping and minimum-span clamping; interior drags move the whole brace by one shared musical delta. Ctrl/⌘+L exits an active loop, or when loop mode is off derives the brace from the union of currently selected clips. Since OpenACE still lacks ACE's full time-range selection model, selected-clip union is a truthful bounded interpretation and not claimed as exact host parity.
+
+Validation: production frontend build passed. Automated production-browser QA verified exact creation `{480,960,enabled}`, interior-click disable, end resize `{480,1440}`, start resize `{240,1440}`, interior move `{720,1920}`, Ctrl+L exit, selected-clip-derived `{0,1920,enabled}`, second Ctrl+L exit, persistence through project metadata, clean visuals, and zero console errors. Evidence: `artifacts/e2e_screenshots/loop_brace_qa/`.
