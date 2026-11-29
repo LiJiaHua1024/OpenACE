@@ -123,9 +123,9 @@ function batchLyricTokens(text: string, language: string): string[] {
       flushLatin()
       continue
     }
-    if (char === '-') {
+    if (char === '-' || char === '_') {
       flushLatin()
-      tokens.push('-')
+      tokens.push(char)
       continue
     }
     if (/[\u3400-\u9fff]/u.test(char)) {
@@ -133,7 +133,7 @@ function batchLyricTokens(text: string, language: string): string[] {
       tokens.push(char)
       continue
     }
-    if (/[\p{Script=Latin}\p{Number}'_]/u.test(char)) {
+    if (/[\p{Script=Latin}\p{Number}']/u.test(char)) {
       latin += char
       continue
     }
@@ -169,7 +169,7 @@ export default function PianoRoll(props: Props) {
   const [splitError, setSplitError] = useState<string | null>(null)
   const [vibratoEditor, setVibratoEditor] = useState<{ noteId: string; x: number; y: number } | null>(null)
   const [phonemeEditor, setPhonemeEditor] = useState<{ noteId: string; x: number; y: number; value: string; error?: string } | null>(null)
-  const [batchLyricEditor, setBatchLyricEditor] = useState<{ value: string } | null>(null)
+  const [batchLyricEditor, setBatchLyricEditor] = useState<{ value: string; skipTenuto: boolean; fillRest: boolean } | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const pitchDragRef = useRef<{ noteId: string; pointIndex: number; startX: number; startY: number; originals: { noteId: string; pointIndex: number; offset_ms: number; cents: number }[] } | null>(null)
   const anchorSessionRef = useRef<{ noteId: string } | null>(null)
@@ -1767,13 +1767,13 @@ export default function PianoRoll(props: Props) {
         if (mutableStart < 0) return
         if (tokens.length > 1) {
           for (let index = 0; index < tokens.length && mutableStart + index < mutableOrdered.length; index++) {
-            mutableOrdered[mutableStart + index].lyric = tokens[index]
+            mutableOrdered[mutableStart + index].lyric = tokens[index] === '_' ? '' : tokens[index]
             mutableOrdered[mutableStart + index].phonemes = []
           }
         } else {
           const note = track.notes.find(n => n.id === noteId)
           if (note) {
-            note.lyric = value
+            note.lyric = value === '_' ? '' : value
             note.phonemes = []
           }
         }
@@ -1799,18 +1799,43 @@ export default function PianoRoll(props: Props) {
     return (selected.length ? selected : [...props.track.notes]).sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
   }
 
+  function openLyricsPanel() {
+    if (!props.track) return
+    const targets = batchTargetNotes()
+    if (!targets.length) return
+    setBatchLyricEditor({
+      value: targets.map(note => note.lyric || '_').join(' '),
+      skipTenuto: false,
+      fillRest: false,
+    })
+  }
+
+  function lyricFillSlots(track: Track, skipTenuto: boolean, fillRest: boolean): Note[] {
+    const base = (selectedNoteIds.length ? track.notes.filter(note => selectedSet.has(note.id)) : [...track.notes])
+      .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+    const slots = base.filter(note => !(skipTenuto && note.lyric === '-'))
+    if (fillRest && base.length) {
+      const baseIds = new Set(base.map(note => note.id))
+      const lastSelectedEnd = Math.max(...base.map(note => note.start_ticks + note.duration_ticks))
+      const subsequent = track.notes
+        .filter(note => !baseIds.has(note.id) && note.start_ticks >= lastSelectedEnd)
+        .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+      slots.push(...subsequent.filter(note => !(skipTenuto && note.lyric === '-')))
+    }
+    return slots
+  }
+
   function applyBatchLyrics() {
     if (!batchLyricEditor || !props.track) return
     const tokens = batchLyricTokens(batchLyricEditor.value, props.track.language)
-    const targets = batchTargetNotes()
-    if (!tokens.length || !targets.length || tokens.length !== targets.length) return
+    const slots = lyricFillSlots(props.track, batchLyricEditor.skipTenuto, batchLyricEditor.fillRest)
+    if (!tokens.length || !slots.length) return
     if (['mixed', 'multilingual', 'zh-en', 'en-zh'].includes(props.track.language.toLowerCase()) && /[\u3040-\u30ff]/u.test(batchLyricEditor.value)) return
     props.beginTransaction()
     mutateTrack(track => {
-      const ordered = (selectedNoteIds.length ? track.notes.filter(note => selectedSet.has(note.id)) : [...track.notes])
-        .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+      const ordered = lyricFillSlots(track, batchLyricEditor.skipTenuto, batchLyricEditor.fillRest)
       for (let index = 0; index < Math.min(tokens.length, ordered.length); index++) {
-        ordered[index].lyric = tokens[index]
+        ordered[index].lyric = tokens[index] === '_' ? '' : tokens[index]
         ordered[index].phonemes = []
       }
     }, true)
@@ -2147,7 +2172,10 @@ export default function PianoRoll(props: Props) {
       return
     }
     if ((event.ctrlKey || event.metaKey) && key === 'e') {
-      event.preventDefault(); splitSelectedAtPlayhead(); return
+      event.preventDefault()
+      if (event.shiftKey) splitSelectedAtPlayhead()
+      else openLyricsPanel()
+      return
     }
     if ((event.ctrlKey || event.metaKey) && key === 'c') {
       event.preventDefault(); copySelection(); return
@@ -2252,11 +2280,11 @@ export default function PianoRoll(props: Props) {
           <button className="tool" onClick={() => pasteClipboard()} disabled={!clipboardCount} title="Paste at playhead (Ctrl+V)">Paste</button>
           <button className="tool" onClick={duplicateSelection} disabled={!selectedNoteIds.length} title="Duplicate (Ctrl+D)">Dup</button>
           <button className="tool" onClick={quantizeSelection} title="Quantize selection/all (Q)">Quant</button>
-          <button className="tool" onClick={splitSelectedAtPlayhead} disabled={!selectedNoteContainsPlayhead()} title="Split selected note at playhead (Ctrl+E)">Split</button>
+          <button className="tool" onClick={splitSelectedAtPlayhead} disabled={!selectedNoteContainsPlayhead()} title="Split selected note at playhead (Ctrl/⌘+Shift+E)">Split</button>
           <button className="tool" onClick={() => void mergeSelectedNotes()} disabled={selectedNoteIds.length < 2} title="Merge exactly contiguous selected notes (Ctrl+J)">Merge</button>
           <button className={tool === 'vibrato' ? 'tool active' : 'tool'} onClick={() => setTool('vibrato')} title="Vibrato tool (4); drag right-to-left on a note to reshape vibrato, drag blank space to marquee-select vibratos, Delete removes selected vibratos">∿ Vib</button>
           <button className="tool" onClick={() => openVibratoEditor()} disabled={selectedNoteIds.length !== 1} title="Edit vibrato numerically for selected note">Vibrato…</button>
-          <button className="tool" onClick={() => setBatchLyricEditor({ value: '' })} disabled={!props.track?.notes.length} title="Distribute a phrase across selected notes, or all notes when nothing is selected">Lyrics…</button>
+          <button className="tool" onClick={openLyricsPanel} disabled={!props.track?.notes.length} title="Open the ACE-style lyrics panel (Ctrl/⌘+E)">Lyrics…</button>
         </div>
         <label>Grid
           <select value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(gridDivision) : (props.timeline.gridMode ?? 'fixed')} onChange={e => {
@@ -2279,7 +2307,7 @@ export default function PianoRoll(props: Props) {
         <label>Row<input type="range" min="8" max="28" value={view.rowHeight} onChange={e => setView(v => ({ ...v, rowHeight: Number(e.target.value) }))} /></label>
         <div className="selection-count">{selectedNoteIds.length ? `${selectedNoteIds.length} selected` : ''}</div>
         <div className="pitch-readout">{pitchReadout || ''}</div>
-        <div className="editor-hint">V/B/X/E/P · arrows move · Shift+←/→ resize · Ctrl/Cmd bypasses snap · Ctrl+C/V/D/E/J · Tab lyric next</div>
+        <div className="editor-hint">V/B/X/E/P · arrows move · Shift+←/→ resize · Ctrl/Cmd bypasses snap · Ctrl+C/V/D/J · Ctrl+E lyrics · Ctrl+Shift+E split</div>
       </div>
       <div className="piano-roll-wrap" ref={wrapRef} tabIndex={0}>
         {splitError && <div className="split-error">{splitError}</div>}
@@ -2305,33 +2333,36 @@ export default function PianoRoll(props: Props) {
             <button disabled={selectedNoteIds.length < 2} onClick={() => menuAction(() => void mergeSelectedNotes())}>Merge contiguous</button>
             <button disabled={selectedNoteIds.length !== 1} onClick={() => openVibratoEditor(menu.x + 8, menu.y + 8)}>Vibrato…</button>
             <button disabled={selectedNoteIds.length !== 1} onClick={() => openPhonemeEditor(menu.x + 8, menu.y + 8)}>Phonemes…</button>
-            <button disabled={!props.track?.notes.length} onClick={() => menuAction(() => setBatchLyricEditor({ value: '' }))}>Batch lyrics…</button>
+            <button disabled={!props.track?.notes.length} onClick={() => menuAction(openLyricsPanel)}>Edit lyrics…</button>
             <button disabled={!selectedNoteIds.length} className="danger" onClick={() => menuAction(deleteSelection)}>Delete</button>
           </div>
         )}
         {batchLyricEditor && props.track && (() => {
-          const targets = batchTargetNotes()
           const tokens = batchLyricTokens(batchLyricEditor.value, props.track.language)
-          const mismatch = tokens.length !== targets.length
+          const slots = lyricFillSlots(props.track, batchLyricEditor.skipTenuto, batchLyricEditor.fillRest)
+          const fillable = Math.min(tokens.length, slots.length)
+          const discarded = Math.max(0, tokens.length - slots.length)
           const unsupportedJapanese = ['mixed', 'multilingual', 'zh-en', 'en-zh'].includes(props.track.language.toLowerCase()) && /[\u3040-\u30ff]/u.test(batchLyricEditor.value)
           return (
             <div className="batch-lyric-editor">
-              <div className="vibrato-header"><strong>Batch lyrics</strong><button onClick={() => setBatchLyricEditor(null)}>×</button></div>
+              <div className="vibrato-header"><strong>Lyrics panel</strong><button onClick={() => setBatchLyricEditor(null)}>×</button></div>
               <textarea
                 autoFocus
                 value={batchLyricEditor.value}
-                placeholder={props.track.language.toLowerCase().startsWith('en') ? 'Type words separated by spaces; use - for melisma continuations' : '输入整句歌词；每个汉字分配到下一个音符，- 表示延音'}
-                onChange={event => setBatchLyricEditor({ value: event.target.value })}
+                placeholder={props.track.language.toLowerCase().startsWith('en') ? 'Type words separated by spaces; use - for melisma continuations and _ for an empty lyric' : '输入整句歌词；每个汉字分配到下一个音符，- 表示延音，_ 表示空歌词'}
+                onChange={event => setBatchLyricEditor({ ...batchLyricEditor, value: event.target.value })}
                 onKeyDown={event => {
                   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') applyBatchLyrics()
                   if (event.key === 'Escape') setBatchLyricEditor(null)
                 }}
               />
-              <div className="batch-lyric-count">{tokens.length} lyric tokens → {targets.length} {selectedNoteIds.length ? 'selected' : 'track'} notes</div>
+              <label className="lyrics-panel-option"><input type="checkbox" checked={batchLyricEditor.skipTenuto} onChange={event => setBatchLyricEditor({ ...batchLyricEditor, skipTenuto: event.target.checked })} /> Skip Tenuto <span>do not fill existing melismatic - notes</span></label>
+              <label className="lyrics-panel-option"><input type="checkbox" checked={batchLyricEditor.fillRest} onChange={event => setBatchLyricEditor({ ...batchLyricEditor, fillRest: event.target.checked })} /> Fill the Rest Lyrics <span>continue excess syllables onto subsequent notes</span></label>
+              <div className="batch-lyric-count">{tokens.length} syllables → {fillable} of {slots.length} fill slots ({selectedNoteIds.length ? 'selected' : 'track'} scope)</div>
               {unsupportedJapanese && <div className="batch-lyric-warning">Japanese script is not supported in Mixed Mandarin/English mode; use Mandarin or English lyric units.</div>}
-              {tokens.length > 0 && mismatch && <div className="batch-lyric-warning">'Lyric token count must exactly match the target notes before anything is applied.'</div>}
+              {discarded > 0 && <div className="batch-lyric-warning">{discarded} excess syllable{discarded === 1 ? '' : 's'} will be discarded{batchLyricEditor.fillRest ? ' because no further notes are available' : '; enable Fill the Rest Lyrics to continue onto subsequent notes'}.</div>}
               <div className="phoneme-actions">
-                <button disabled={!tokens.length || !targets.length || mismatch || unsupportedJapanese} title={unsupportedJapanese ? 'Japanese script is not supported in mixed mode' : mismatch ? 'Lyric token count must exactly match target notes' : ''} onClick={applyBatchLyrics}>Apply Ctrl+Enter</button>
+                <button disabled={!tokens.length || !slots.length || unsupportedJapanese} title={unsupportedJapanese ? 'Japanese script is not supported in mixed mode' : ''} onClick={applyBatchLyrics}>Apply Ctrl+Enter</button>
                 <button onClick={() => setBatchLyricEditor(null)}>Cancel</button>
               </div>
             </div>

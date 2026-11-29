@@ -464,7 +464,8 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .clip-gain-control span { display: flex; align-items: center; gap: 4px; }
 .clip-gain-control input { width: 58px; background: #0f1320; color: #e8eeff; border: 1px solid #47506f; border-radius: 4px; padding: 3px 4px; font-size: 10px; }
 .batch-lyric-editor {
-  position: absolute; z-index: 38; left: 50%; top: 88px; transform: translateX(-50%); width: 360px;
+  position: fixed; z-index: 38; left: 50%; top: 88px; transform: translateX(-50%); width: 360px;
+  box-sizing: border-box; max-height: calc(100vh - 100px); overflow-y: auto; overscroll-behavior: contain;
   padding: 12px; background: #171b29f7; border: 1px solid #59617f; border-radius: 10px;
   box-shadow: 0 14px 40px #000c; color: #dfe6f8; font-size: 11px;
 }
@@ -472,6 +473,8 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   width: 100%; height: 86px; resize: vertical; box-sizing: border-box; margin-top: 8px;
   background: #0f1320; color: #eef3ff; border: 1px solid #47506f; border-radius: 6px; padding: 8px;
 }
+.lyrics-panel-option { display: grid; grid-template-columns: auto 1fr; column-gap: 6px; align-items: center; margin-top: 6px; color: #dfe6f8; }
+.lyrics-panel-option span { grid-column: 2; color: #8995b8; font-size: 10px; }
 .batch-lyric-count { margin-top: 6px; color: #9fc0ff; }
 .batch-lyric-warning { margin-top: 4px; color: #ffd48a; }
 
