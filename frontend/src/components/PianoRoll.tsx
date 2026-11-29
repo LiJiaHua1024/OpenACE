@@ -11,7 +11,7 @@ const VELOCITY_HEIGHT = 54
 const MIN_PITCH = 24
 const MAX_PITCH = 96
 
-type Tool = 'select' | 'pencil' | 'erase' | 'pitch' | 'pitchBrush' | 'fixedBrush' | 'pitchEraser' | 'vibrato' | 'modulation'
+type Tool = 'select' | 'pencil' | 'slicer' | 'erase' | 'pitch' | 'pitchBrush' | 'fixedBrush' | 'pitchEraser' | 'vibrato' | 'modulation'
 
 interface ViewState {
   rowHeight: number
@@ -1335,6 +1335,15 @@ export default function PianoRoll(props: Props) {
     }
 
     const hit = hitNote(x, y)
+    if (tool === 'slicer') {
+      if (hit) {
+        const rawTicks = tickForX(x)
+        const splitTicks = event.ctrlKey || event.metaKey ? Math.max(0, Math.round(rawTicks)) : snap(rawTicks, ppq / gridDivision)
+        void splitNoteAtTick(hit.id, splitTicks)
+      }
+      return
+    }
+
     if (tool === 'erase') {
       if (hit) {
         props.beginTransaction()
@@ -1348,7 +1357,8 @@ export default function PianoRoll(props: Props) {
     if (tool === 'pencil' && !hit) {
       props.beginTransaction()
       const step = ppq / gridDivision
-      const start = snap(tickForX(x), step)
+      const rawStart = tickForX(x)
+      const start = event.ctrlKey || event.metaKey ? Math.max(0, Math.round(rawStart)) : snap(rawStart, step)
       const pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, pitchForY(y)))
       const id = `note_${crypto.randomUUID().slice(0, 12)}`
       newlyCreatedNoteIdRef.current = id
@@ -1513,7 +1523,8 @@ export default function PianoRoll(props: Props) {
       return
     }
 
-    const deltaTicks = snapDelta(Math.round(((x - drag.startX) / props.timeline.pxPerBeat) * ppq), step)
+    const rawDragDeltaTicks = Math.round(((x - drag.startX) / props.timeline.pxPerBeat) * ppq)
+    const deltaTicks = event.ctrlKey || event.metaKey ? rawDragDeltaTicks : snapDelta(rawDragDeltaTicks, step)
     const deltaPitch = Math.round((drag.startY - y) / view.rowHeight)
     mutateTrack(track => {
       const originals = drag.originals
@@ -1965,15 +1976,27 @@ export default function PianoRoll(props: Props) {
     if (direction === 'left' || direction === 'right') {
       const step = ppq / gridDivision
       const rawDelta = direction === 'left' ? -step : step
-      const minStart = Math.min(...notes.map(note => note.start_ticks))
-      const delta = Math.max(rawDelta, -minStart)
-      mutateTrack(track => {
-        for (const note of track.notes) {
-          if (selectedSet.has(note.id)) note.start_ticks = Math.max(0, note.start_ticks + delta)
-        }
-        track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
-        resolveNoteOverlaps(track)
-      }, true)
+      if (octave) {
+        const maxShrink = Math.min(...notes.map(note => note.duration_ticks - step))
+        const delta = Math.max(rawDelta, -maxShrink)
+        mutateTrack(track => {
+          for (const note of track.notes) {
+            if (selectedSet.has(note.id)) note.duration_ticks = Math.max(step, note.duration_ticks + delta)
+          }
+          track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+          resolveNoteOverlaps(track)
+        }, true)
+      } else {
+        const minStart = Math.min(...notes.map(note => note.start_ticks))
+        const delta = Math.max(rawDelta, -minStart)
+        mutateTrack(track => {
+          for (const note of track.notes) {
+            if (selectedSet.has(note.id)) note.start_ticks = Math.max(0, note.start_ticks + delta)
+          }
+          track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+          resolveNoteOverlaps(track)
+        }, true)
+      }
     } else {
       const rawDelta = (direction === 'up' ? 1 : -1) * (octave ? 12 : 1)
       const minPitch = Math.min(...notes.map(note => note.pitch))
@@ -2024,6 +2047,7 @@ export default function PianoRoll(props: Props) {
     if (!event.ctrlKey && !event.metaKey && !event.altKey) {
       if (key === 'v') setTool('select')
       if (key === 'b') setTool('pencil')
+      if (key === 'x') setTool('slicer')
       if (key === 'e') setTool('erase')
       if (key === 'p') setTool('pitch')
       if (key === '1') setTool('pitchBrush')
@@ -2099,7 +2123,8 @@ export default function PianoRoll(props: Props) {
       <div className="editor-toolbar">
         <div className="tool-group">
           <button className={tool === 'select' ? 'tool active' : 'tool'} onClick={() => setTool('select')} title="Select/move (V)">➤</button>
-          <button className={tool === 'pencil' ? 'tool active' : 'tool'} onClick={() => setTool('pencil')} title="Note brush (B)">✎</button>
+          <button className={tool === 'pencil' ? 'tool active' : 'tool'} onClick={() => setTool('pencil')} title="Note brush (B); drag to draw, hold Ctrl/⌘ for off-grid editing">✎</button>
+          <button className={tool === 'slicer' ? 'tool active' : 'tool'} onClick={() => setTool('slicer')} title="Note slicer (X); click inside a note to split at the grid, hold Ctrl/⌘ to split off-grid">Slice</button>
           <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')} title="Eraser (E)">⌫</button>
           <button className={tool === 'pitchBrush' ? 'tool active' : 'tool'} onClick={() => setTool('pitchBrush')} title="Freehand user-pitch brush (1); left-drag draws voiced pitch, Alt draws dashed voiceless pitch, voiceless consonants default dashed, Shift+Alt forces voiced, right-drag erases">🖌 Pitch</button>
           <button className={tool === 'fixedBrush' ? 'tool active' : 'tool'} onClick={() => setTool('fixedBrush')} title="Fixed brush (2); lock fresh rendered pitch when available, otherwise the deterministic target pitch, as user pitch">▣ Fixed</button>
@@ -2128,7 +2153,7 @@ export default function PianoRoll(props: Props) {
         <label>Row<input type="range" min="8" max="28" value={view.rowHeight} onChange={e => setView(v => ({ ...v, rowHeight: Number(e.target.value) }))} /></label>
         <div className="selection-count">{selectedNoteIds.length ? `${selectedNoteIds.length} selected` : ''}</div>
         <div className="pitch-readout">{pitchReadout || ''}</div>
-        <div className="editor-hint">V/B/E/P · arrows nudge · Ctrl+C/V/D/E/J · Tab lyric next</div>
+        <div className="editor-hint">V/B/X/E/P · arrows move · Shift+←/→ resize · Ctrl/Cmd bypasses snap · Ctrl+C/V/D/E/J · Tab lyric next</div>
       </div>
       <div className="piano-roll-wrap" ref={wrapRef} tabIndex={0}>
         {splitError && <div className="split-error">{splitError}</div>}
