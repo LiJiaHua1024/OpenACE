@@ -89,7 +89,7 @@ export default function ArrangementView(props: Props) {
   const repaintDragRef = useRef<{ anchorTicks: number; currentTicks: number } | null>(null)
   const loopDragRef = useRef<{ mode: 'create' | 'move' | 'resize-start' | 'resize-end'; anchorTicks: number; startX: number; moved: boolean; originalStart?: number; originalEnd?: number } | null>(null)
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({})
-  const [menu, setMenu] = useState<{ x: number; y: number; trackId: string; clipId: string | null; ticks: number } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; trackId: string; clipId: string | null; midiClipId?: string | null; ticks: number } | null>(null)
   const [clipEditorTarget, setClipEditorTarget] = useState<{ trackId: string; clipId: string } | null>(null)
   const [selectedClips, setSelectedClips] = useState<{ trackId: string; clipId: string }[]>([])
   const [marquee, setMarquee] = useState<{ startX: number; startY: number; currentX: number; currentY: number; additive: boolean } | null>(null)
@@ -108,6 +108,9 @@ export default function ArrangementView(props: Props) {
   const bpmInputRef = useRef<HTMLInputElement | null>(null)
   const mediaDropLeaveTimer = useRef<number | null>(null)
   const clipClipboardRef = useRef<{ trackId: string; clip: AudioClip; relativeStart: number }[]>([])
+  const midiClipClipboardRef = useRef<{ sourceTrackType: string; clip: MidiClip; relativeStart: number }[]>([])
+  const midiImportInputRef = useRef<HTMLInputElement | null>(null)
+  const midiImportTargetRef = useRef<{ trackId: string; ticks: number } | null>(null)
   const [, setClipClipboardVersion] = useState(0)
   const waveformCache = useRef(new Map<string, Promise<WaveformData>>())
   const audioContextRef = useRef<AudioContext | null>(null)
@@ -819,7 +822,7 @@ export default function ArrangementView(props: Props) {
       if (midiClip) {
         props.onSelectMidiClip?.(track.id, midiClip.id)
         props.beginTransaction()
-        dragRef.current = { kind: 'midi-clip', trackId: track.id, startX: pos.x, startY: pos.y, clipId: midiClip.id, originalStart: midiClip.start_ticks, originalDuration: midiClip.duration_ticks }
+        dragRef.current = { kind: 'midi-clip', trackId: track.id, startX: pos.x, startY: pos.y, clipId: midiClip.id, originalStart: midiClip.start_ticks, originalDuration: midiClip.duration_ticks, clipAssignments: { [midiClip.id]: track.id } }
         canvasRef.current?.setPointerCapture(event.pointerId)
         return
       }
@@ -1013,11 +1016,42 @@ export default function ArrangementView(props: Props) {
       const track = project.tracks.find(t => t.id === drag.trackId)
       if (!track) return
       if (drag.kind === 'midi-clip' || drag.kind === 'midi-resize' || drag.kind === 'midi-fade-in' || drag.kind === 'midi-fade-out') {
-        const clip = (track.midi_clips || []).find(item => item.id === drag.clipId)
-        if (!clip || drag.originalDuration === undefined) return
-        if (drag.kind === 'midi-clip') clip.start_ticks = Math.max(0, drag.originalStart + deltaTicks)
-        else if (drag.kind === 'midi-resize') clip.duration_ticks = Math.max(snapGrid, drag.originalDuration + deltaTicks)
-        else {
+        const currentTrackId = drag.clipId ? (drag.clipAssignments?.[drag.clipId] || drag.trackId) : drag.trackId
+        const sourceTrack = project.tracks.find(item => item.id === currentTrackId)
+        const clip = (sourceTrack?.midi_clips || []).find(item => item.id === drag.clipId)
+        if (!sourceTrack || !clip || drag.originalDuration === undefined) return
+        if (drag.kind === 'midi-clip') {
+          clip.start_ticks = Math.max(0, drag.originalStart + deltaTicks)
+          const originalTrackIndex = project.tracks.findIndex(item => item.id === drag.trackId)
+          const laneIndexes = project.tracks
+            .map((trackItem, index) => ({ trackItem, index }))
+            .filter(item => item.trackItem.type === 'midi' || item.trackItem.type === 'ai_instrument')
+            .map(item => item.index)
+          const originalLanePosition = laneIndexes.indexOf(originalTrackIndex)
+          const rawTrackDelta = (pos.y - drag.startY) / ROW_HEIGHT
+          const requestedTrackDelta = rawTrackDelta >= 0 ? Math.floor(rawTrackDelta + 0.5) : Math.ceil(rawTrackDelta - 0.5)
+          if (originalLanePosition >= 0 && laneIndexes.length) {
+            const targetLanePosition = Math.max(0, Math.min(laneIndexes.length - 1, originalLanePosition + requestedTrackDelta))
+            const targetTrack = project.tracks[laneIndexes[targetLanePosition]]
+            if (targetTrack && targetTrack.id !== sourceTrack.id) {
+              const clipIndex = sourceTrack.midi_clips.findIndex(item => item.id === clip.id)
+              if (clipIndex >= 0) {
+                // Moving a MIDI clip onto another MIDI-capable track type is ACE's documented
+                // type-conversion path. OpenACE MIDI clips carry only generic notes/fades today,
+                // so there is no hidden lyric/articulation payload to strip.
+                sourceTrack.midi_clips.splice(clipIndex, 1)
+                targetTrack.midi_clips ||= []
+                targetTrack.midi_clips.push(clip)
+                if (drag.clipAssignments) drag.clipAssignments[clip.id] = targetTrack.id
+                targetTrack.midi_clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+              }
+            }
+          }
+          sourceTrack.midi_clips?.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+        } else if (drag.kind === 'midi-resize') {
+          clip.duration_ticks = Math.max(snapGrid, drag.originalDuration + deltaTicks)
+          sourceTrack.midi_clips?.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+        } else {
           if (drag.originalFade === undefined) return
           const maxFade = Math.max(0, Math.floor(drag.originalDuration / 2))
           const signedDelta = drag.kind === 'midi-fade-in' ? deltaTicks : -deltaTicks
@@ -1025,7 +1059,7 @@ export default function ArrangementView(props: Props) {
           if (drag.kind === 'midi-fade-in') clip.fade_in_ticks = Math.min(fade, Math.max(0, clip.duration_ticks - (clip.fade_out_ticks || 0)))
           else clip.fade_out_ticks = Math.min(fade, Math.max(0, clip.duration_ticks - (clip.fade_in_ticks || 0)))
           if (drag.pairedClipId && drag.pairedOriginalFade !== undefined) {
-            const paired = (track.midi_clips || []).find(item => item.id === drag.pairedClipId)
+            const paired = (sourceTrack.midi_clips || []).find(item => item.id === drag.pairedClipId)
             if (paired) {
               const pairedMax = Math.max(0, Math.floor(paired.duration_ticks / 2))
               // Explicit bounded interpretation for coincident overlap handles: one drag
@@ -1034,7 +1068,6 @@ export default function ArrangementView(props: Props) {
             }
           }
         }
-        track.midi_clips?.sort((a, b) => a.start_ticks - b.start_ticks)
         return
       }
       if (drag.kind === 'clip') {
@@ -1144,6 +1177,9 @@ export default function ArrangementView(props: Props) {
       const assignments = drag.clipAssignments
       if (assignments) {
         setSelectedClips(current => current.map(item => assignments[item.clipId] ? { trackId: assignments[item.clipId], clipId: item.clipId } : item))
+        if (drag.kind === 'midi-clip' && drag.clipId && assignments[drag.clipId]) {
+          props.onSelectMidiClip?.(assignments[drag.clipId], drag.clipId)
+        }
       }
       dragRef.current = null
       props.endTransaction()
@@ -1151,6 +1187,113 @@ export default function ArrangementView(props: Props) {
     canvasRef.current?.releasePointerCapture(event.pointerId)
   }
 
+
+  function cloneMidiClip(clip: MidiClip): MidiClip {
+    return JSON.parse(JSON.stringify(clip))
+  }
+
+  function freshMidiClip(clip: MidiClip, startTicks: number): MidiClip {
+    return {
+      ...cloneMidiClip(clip),
+      id: `midiclip_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      start_ticks: Math.max(0, Math.round(startTicks)),
+      notes: (clip.notes || []).map(note => ({ ...note, id: `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}` })),
+    }
+  }
+
+  function midiMenuClip(menuItem: { trackId: string; midiClipId?: string | null }) {
+    const track = props.project.tracks.find(item => item.id === menuItem.trackId)
+    const clip = track?.midi_clips?.find(item => item.id === menuItem.midiClipId)
+    return track && clip ? { track, clip } : null
+  }
+
+  function copyMidiClip(menuItem: { trackId: string; midiClipId?: string | null }) {
+    const item = midiMenuClip(menuItem)
+    if (!item) return
+    midiClipClipboardRef.current = [{ sourceTrackType: item.track.type, clip: cloneMidiClip(item.clip), relativeStart: 0 }]
+    setClipClipboardVersion(version => version + 1)
+    setMenu(null)
+  }
+
+  function pasteMidiClip(menuItem: { trackId: string; ticks: number }) {
+    const clipboard = midiClipClipboardRef.current
+    if (!clipboard.length) return
+    const groupStart = snapMusicalTicks(menuItem.ticks)
+    let pastedId = ''
+    props.updateProject(project => {
+      const track = project.tracks.find(item => item.id === menuItem.trackId)
+      if (!track || (track.type !== 'midi' && track.type !== 'ai_instrument')) return
+      track.midi_clips ||= []
+      for (const item of clipboard) {
+        const clip = freshMidiClip(item.clip, groupStart + item.relativeStart)
+        track.midi_clips.push(clip)
+        pastedId = clip.id
+      }
+      track.midi_clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+    }, false)
+    if (pastedId) props.onSelectMidiClip?.(menuItem.trackId, pastedId)
+    setMenu(null)
+  }
+
+  function duplicateMidiClip(menuItem: { trackId: string; midiClipId?: string | null }) {
+    const item = midiMenuClip(menuItem)
+    if (!item) return
+    let duplicateId = ''
+    props.updateProject(project => {
+      const track = project.tracks.find(trackItem => trackItem.id === item.track.id)
+      const source = track?.midi_clips?.find(clipItem => clipItem.id === item.clip.id)
+      if (!track || !source) return
+      const duplicate = freshMidiClip(source, source.start_ticks + source.duration_ticks)
+      track.midi_clips.push(duplicate)
+      track.midi_clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+      duplicateId = duplicate.id
+    }, false)
+    if (duplicateId) props.onSelectMidiClip?.(item.track.id, duplicateId)
+    setMenu(null)
+  }
+
+  function deleteMidiClip(menuItem: { trackId: string; midiClipId?: string | null }) {
+    const item = midiMenuClip(menuItem)
+    if (!item) return
+    props.updateProject(project => {
+      const track = project.tracks.find(trackItem => trackItem.id === item.track.id)
+      if (track) track.midi_clips = (track.midi_clips || []).filter(clipItem => clipItem.id !== item.clip.id)
+    }, false)
+    setMenu(null)
+  }
+
+  function toggleMidiClipDisabled(menuItem: { trackId: string; midiClipId?: string | null }) {
+    const item = midiMenuClip(menuItem)
+    if (!item) return
+    props.updateProject(project => {
+      const track = project.tracks.find(trackItem => trackItem.id === item.track.id)
+      const clip = track?.midi_clips?.find(clipItem => clipItem.id === item.clip.id)
+      if (clip) clip.disabled = !clip.disabled
+    }, false)
+    setMenu(null)
+  }
+
+  function openMidiClipImport(menuItem: { trackId: string; ticks: number }) {
+    midiImportTargetRef.current = { trackId: menuItem.trackId, ticks: snapMusicalTicks(menuItem.ticks) }
+    midiImportInputRef.current?.click()
+    setMenu(null)
+  }
+
+  async function onMidiClipImportFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    const target = midiImportTargetRef.current
+    event.target.value = ''
+    if (!file || !target) return
+    setClipProcessing('midi-import')
+    setClipToolError('')
+    try {
+      await api.importMidiClips(props.project.id, file, target.ticks, target.trackId)
+    } catch (error) {
+      setClipToolError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setClipProcessing('')
+    }
+  }
 
   function cloneClip(clip: AudioClip): AudioClip {
     return JSON.parse(JSON.stringify(clip))
@@ -2058,9 +2201,11 @@ export default function ArrangementView(props: Props) {
     const pos = { x: event.clientX - rect.left, y: event.clientY - rect.top }
     const track = trackAt(pos.y)
     if (!track || pos.x < LABEL_WIDTH) return
-    const clip = clipAt(track, pos.x)
+    const midiClip = track.type === 'midi' || track.type === 'ai_instrument' ? midiClipAt(track, pos.x) : undefined
+    const clip = midiClip ? undefined : clipAt(track, pos.x)
+    if (midiClip) props.onSelectMidiClip?.(track.id, midiClip.id)
     if (clip && !selectionHas(track.id, clip.id)) setSelectedClips([{ trackId: track.id, clipId: clip.id }])
-    setMenu({ x: event.clientX, y: event.clientY, trackId: track.id, clipId: clip?.id || null, ticks: tickForX(pos.x) })
+    setMenu({ x: event.clientX, y: event.clientY, trackId: track.id, clipId: clip?.id || null, midiClipId: midiClip?.id || null, ticks: tickForX(pos.x) })
   }
 
   function mediaDropPosition(event: React.DragEvent) {
@@ -2113,8 +2258,10 @@ export default function ArrangementView(props: Props) {
 
   const arrangementContentHeight = Math.max(132, RULER_HEIGHT + props.project.tracks.length * ROW_HEIGHT + 6)
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
+  const menuTrack = menu ? props.project.tracks.find(item => item.id === menu.trackId) : undefined
+  const midiArrangementMenu = Boolean(menuTrack && (menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument'))
   const menuWidth = 204
-  const menuHeight = menu?.clipId ? 218 : 74
+  const menuHeight = midiArrangementMenu ? (menu?.midiClipId ? 238 : 122) : menu?.clipId ? 218 : 74
   const menuMargin = 4
   const menuLeft = menu ? Math.max(menuMargin, Math.min(menu.x, window.innerWidth - menuWidth - menuMargin)) : 0
   const menuTop = menu ? Math.max(menuMargin, Math.min(menu.y, window.innerHeight - menuHeight - menuMargin)) : 0
@@ -2124,19 +2271,30 @@ export default function ArrangementView(props: Props) {
       <div className="arrangement-content" style={{ height: arrangementContentHeight }} onDragOver={onMediaDragOver} onDrop={event => { void onMediaDrop(event) }} onDragLeave={onMediaDragLeave}>
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
         {mediaDropTarget && <div className="media-drop-indicator" style={{ left: mediaDropTarget.x, top: mediaDropTarget.y, height: mediaDropTarget.height }} />}
+        <input ref={midiImportInputRef} className="midi-clip-import-input" type="file" accept=".mid,.midi,audio/midi" style={{ display: 'none' }} onChange={event => { void onMidiClipImportFile(event) }} />
       {menu && (
-        <div className="piano-context-menu arrangement-context-menu" style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>
-          {menu.clipId && <button onClick={() => toggleClipsDisabled(operationClips(menu))}>{operationClips(menu).every(item => item.clip.disabled) ? 'Enable clip' : 'Disable clip'} <span className="shortcut-hint">0</span></button>}
-          {menu.clipId && <button onClick={() => splitClip(menu)}>Split at cursor</button>}
-          {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title="Consolidate selected clips on one audio/accompaniment track into a real PCM clip" onClick={() => void consolidateClips(menu)}>Consolidate <span className="shortcut-hint">Ctrl/⌘+J</span></button>}
-          {menu.clipId && <button onClick={() => copyClip(menu)}>Copy</button>}
-          <button disabled={!clipClipboardRef.current.length} onClick={() => pasteClip(menu)}>Paste at cursor</button>
-          <button className="wide-menu-action" disabled={!(props.repaintRange.end > props.repaintRange.start)} onClick={() => { void rippleDeleteSelectedTimeRange() }}>Ripple delete time range</button>
-          {menu.clipId && <button onClick={() => duplicateClip(menu)}>Duplicate</button>}
-          {menu.clipId && <button onClick={() => deleteClip(menu)}>Delete</button>}
-          {menu.clipId && <button onClick={() => rippleDeleteClip(menu)}>Ripple delete</button>}
-          {menu.clipId && <button className="wide-menu-action" onClick={() => rippleDeleteAcrossTracks(menu)}>Ripple delete across tracks</button>}
-          {menu.clipId && <button className="wide-menu-action" onClick={() => openClipEditor({ trackId: menu.trackId, clipId: menu.clipId! })}>Open audio editor</button>}
+        <div className={`piano-context-menu arrangement-context-menu${midiArrangementMenu ? ' midi-arrangement-menu' : ''}`} style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>
+          {!midiArrangementMenu && <>
+            {menu.clipId && <button onClick={() => toggleClipsDisabled(operationClips(menu))}>{operationClips(menu).every(item => item.clip.disabled) ? 'Enable clip' : 'Disable clip'} <span className="shortcut-hint">0</span></button>}
+            {menu.clipId && <button onClick={() => splitClip(menu)}>Split at cursor</button>}
+            {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title="Consolidate selected clips on one audio/accompaniment track into a real PCM clip" onClick={() => void consolidateClips(menu)}>Consolidate <span className="shortcut-hint">Ctrl/⌘+J</span></button>}
+            {menu.clipId && <button onClick={() => copyClip(menu)}>Copy</button>}
+            <button disabled={!clipClipboardRef.current.length} onClick={() => pasteClip(menu)}>Paste at cursor</button>
+            <button className="wide-menu-action" disabled={!(props.repaintRange.end > props.repaintRange.start)} onClick={() => { void rippleDeleteSelectedTimeRange() }}>Ripple delete time range</button>
+            {menu.clipId && <button onClick={() => duplicateClip(menu)}>Duplicate</button>}
+            {menu.clipId && <button onClick={() => deleteClip(menu)}>Delete</button>}
+            {menu.clipId && <button onClick={() => rippleDeleteClip(menu)}>Ripple delete</button>}
+            {menu.clipId && <button className="wide-menu-action" onClick={() => rippleDeleteAcrossTracks(menu)}>Ripple delete across tracks</button>}
+            {menu.clipId && <button className="wide-menu-action" onClick={() => openClipEditor({ trackId: menu.trackId, clipId: menu.clipId! })}>Open audio editor</button>}
+          </>}
+          {midiArrangementMenu && <>
+            {menu.midiClipId && <button onClick={() => toggleMidiClipDisabled(menu)}>{midiMenuClip(menu)?.clip.disabled ? 'Enable MIDI clip' : 'Disable MIDI clip'}</button>}
+            {menu.midiClipId && <button onClick={() => copyMidiClip(menu)}>Copy MIDI clip</button>}
+            <button disabled={!midiClipClipboardRef.current.length} onClick={() => pasteMidiClip(menu)}>Paste MIDI clip at cursor</button>
+            {menu.midiClipId && <button onClick={() => duplicateMidiClip(menu)}>Duplicate MIDI clip</button>}
+            {menu.midiClipId && <button onClick={() => deleteMidiClip(menu)}>Delete MIDI clip</button>}
+            <button className="wide-menu-action" disabled={clipProcessing === 'midi-import'} title="Import a MIDI file as clip content at this arrangement position; destination project tempo remains authoritative" onClick={() => openMidiClipImport(menu)}>{clipProcessing === 'midi-import' ? 'Importing MIDI…' : 'Import MIDI as clip here'}</button>
+          </>}
           <div className="arrangement-grid-menu" onClick={event => event.stopPropagation()}>
             <span>Grid & Snap</span>
             <select value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(props.timeline.gridDivision ?? 4) : (props.timeline.gridMode ?? 'fixed')} onChange={event => {

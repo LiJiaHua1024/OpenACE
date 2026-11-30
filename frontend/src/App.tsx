@@ -932,6 +932,19 @@ export default function App() {
     }
   }, [scheduleSave, rememberUndoSignature])
 
+  const reconcileMidiSelection = useCallback((target: Project) => {
+    if (!selectedMidiClipId) return
+    const owner = target.tracks.find(track =>
+      (track.type === 'midi' || track.type === 'ai_instrument') &&
+      (track.midi_clips || []).some(clip => clip.id === selectedMidiClipId)
+    )
+    if (owner) {
+      if (owner.id !== selectedTrackId) setSelectedTrackId(owner.id)
+    } else {
+      setSelectedMidiClipId(undefined)
+    }
+  }, [selectedMidiClipId, selectedTrackId])
+
   const undo = useCallback(() => {
     const current = projectRef.current
     if (!current || !past.length) return
@@ -943,8 +956,9 @@ export default function App() {
     rememberUndoSignature(versioned)
     setProjectRef(versioned)
     applyLoopFromProject(versioned)
+    reconcileMidiSelection(versioned)
     void saveProjectNow(versioned)
-  }, [past, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature])
+  }, [past, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature, reconcileMidiSelection])
 
   const redo = useCallback(() => {
     const current = projectRef.current
@@ -957,8 +971,9 @@ export default function App() {
     rememberUndoSignature(versioned)
     setProjectRef(versioned)
     applyLoopFromProject(versioned)
+    reconcileMidiSelection(versioned)
     void saveProjectNow(versioned)
-  }, [future, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature])
+  }, [future, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature, reconcileMidiSelection])
 
 
   const changeSourceAudio = useCallback((path: string, clipId?: string) => {

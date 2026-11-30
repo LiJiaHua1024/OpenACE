@@ -72,6 +72,14 @@ export const api = {
   deleteSmartMediaCollection: (collectionId: string) => request<any>(`/api/media/smart-collections/${encodeURIComponent(collectionId)}`, { method: 'DELETE' }),
   deleteMedia: (mediaName: string) => request<any>(`/api/media/${encodeURIComponent(mediaName)}`, { method: 'DELETE' }),
   placeMediaClip: (projectId: string, mediaName: string, startTicks: number, trackId?: string) => request<{ project: Project; track: Track; clip: AudioClip }>(`/api/projects/${projectId}/media/clip`, json({ method: 'POST', body: JSON.stringify({ media_name: mediaName, start_ticks: Math.max(0, Math.round(startTicks)), track_id: trackId || null }) })),
+  pasteMidiClip: (projectId: string, clipId: string, targetTrackId: string, startTicks: number) => request<{ project: Project; clip: import('./types').MidiClip; type_conversion: boolean }>(`/api/projects/${projectId}/midi-clips/${clipId}/paste`, json({ method: 'POST', body: JSON.stringify({ target_track_id: targetTrackId, start_ticks: Math.max(0, Math.round(startTicks)) }) })),
+  importMidiClips: (projectId: string, file: File, startTicks: number, trackId?: string) => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+    if (trackId) body.append('track_id', trackId)
+    return request<{ project: Project; clips: import('./types').MidiClip[]; tracks: Track[]; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-midi-clips`, { method: 'POST', body })
+  },
   importVideoTrack: (projectId: string, file: File, startTicks: number) => {
     const body = new FormData()
     body.append('file', file)

@@ -182,6 +182,133 @@ def duplicate_midi_clip(project: Project, clip_id: str) -> MidiClip:
     return duplicate
 
 
+def clone_midi_clip_for_insert(clip: MidiClip, start_ticks: int) -> MidiClip:
+    start_ticks = int(start_ticks)
+    if start_ticks < 0:
+        raise ValueError("MIDI clip paste start must be non-negative")
+    duplicate = clip.model_copy(deep=True)
+    duplicate.id = new_id("midiclip")
+    duplicate.start_ticks = start_ticks
+    duplicate.notes = [
+        MidiNote(id=new_id("midinote"), start_ticks=note.start_ticks, duration_ticks=note.duration_ticks, pitch=note.pitch, velocity=note.velocity)
+        for note in duplicate.notes
+    ]
+    validate_midi_clip_fades(duplicate)
+    MidiClip.model_validate(duplicate.model_dump())
+    return duplicate
+
+
+def paste_midi_clip(project: Project, clip_id: str, target_track_id: str, start_ticks: int) -> tuple[MidiClip, bool]:
+    """Paste a MIDI clip onto a MIDI/AI-instrument track with fresh ids.
+
+    Returns `(clip, type_conversion)`. OpenACE's clip model currently carries no
+    proprietary lyric/articulation payload, so cross-type MIDI/AI-instrument
+    conversion has no hidden fields to strip; vocal-clip conversion remains absent.
+    """
+    source_track, source = find_midi_clip(project, clip_id)
+    target = require_midi_track(project, target_track_id)
+    duplicate = clone_midi_clip_for_insert(source, start_ticks)
+    target.midi_clips.append(duplicate)
+    target.midi_clips.sort(key=lambda item: (item.start_ticks, item.id))
+    project.touch()
+    return duplicate, source_track.type != target.type
+
+
+def move_midi_clip(project: Project, clip_id: str, target_track_id: str, start_ticks: int) -> tuple[MidiClip, bool]:
+    """Move a MIDI clip to a MIDI/AI-instrument track and tick position.
+
+    This is the documented ACE type-conversion path: moving a MIDI clip onto a
+    different MIDI-capable track type changes how the track interprets it. OpenACE
+    currently stores only generic MIDI notes/fades on these clips, so no hidden
+    lyric/articulation payload exists to strip; vocal-clip conversion remains absent.
+    """
+    start_ticks = int(start_ticks)
+    if start_ticks < 0:
+        raise ValueError("MIDI clip move start must be non-negative")
+    source_track, clip = find_midi_clip(project, clip_id)
+    target = require_midi_track(project, target_track_id)
+    if source_track.id != target.id:
+        source_track.midi_clips = [item for item in source_track.midi_clips if item.id != clip.id]
+        target.midi_clips.append(clip)
+    clip.start_ticks = start_ticks
+    target.midi_clips.sort(key=lambda item: (item.start_ticks, item.id))
+    source_track.midi_clips.sort(key=lambda item: (item.start_ticks, item.id))
+    project.touch()
+    return clip, source_track.type != target.type
+
+
+def place_imported_midi_project(project: Project, imported: Project, target_track_id: Optional[str] = None, start_ticks: int = 0) -> Dict[str, Any]:
+    """Place clips parsed from a General MIDI file into an existing project.
+
+    Tick positions/durations are scaled by PPQ. Imported tempo maps are deliberately
+    not merged into the destination project; playback follows the destination tempo.
+    Without a target track, one new General MIDI track is created per source MIDI
+    track. With a target, all source clips are merged onto that MIDI-capable track.
+    These are explicit bounded OpenACE interpretations because ACE documents clip
+    import but not exact multi-track placement semantics.
+    """
+    start_ticks = int(start_ticks)
+    if start_ticks < 0:
+        raise ValueError("MIDI import placement start must be non-negative")
+    source_rows = [(track, clip) for track in imported.tracks for clip in track.midi_clips]
+    if not source_rows:
+        raise ValueError("MIDI file contains no General MIDI clips")
+    scale = project.ppq / max(1, imported.ppq)
+
+    def scaled_clip(source: MidiClip) -> MidiClip:
+        duration = max(1, int(round(source.duration_ticks * scale)))
+        clip = MidiClip(
+            name=source.name,
+            start_ticks=start_ticks + max(0, int(round(source.start_ticks * scale))),
+            duration_ticks=duration,
+            disabled=source.disabled,
+            fade_in_ticks=min(duration, max(0, int(round(source.fade_in_ticks * scale)))),
+            fade_out_ticks=0,
+            notes=[],
+        )
+        clip.fade_out_ticks = min(max(0, duration - clip.fade_in_ticks), max(0, int(round(source.fade_out_ticks * scale))))
+        clip.notes = [
+            MidiNote(
+                start_ticks=max(0, int(round(note.start_ticks * scale))),
+                duration_ticks=max(1, int(round(note.duration_ticks * scale))),
+                pitch=note.pitch,
+                velocity=note.velocity,
+            )
+            for note in source.notes
+        ]
+        validate_midi_clip_fades(clip)
+        MidiClip.model_validate(clip.model_dump())
+        return clip
+
+    placed_clips: List[MidiClip] = []
+    touched_tracks: List[Track] = []
+    target_rows: List[tuple[Track, List[MidiClip]]] = []
+    if target_track_id:
+        target_rows.append((require_midi_track(project, target_track_id), [clip for _track, clip in source_rows]))
+    else:
+        for source_track in imported.tracks:
+            if not source_track.midi_clips:
+                continue
+            target = create_midi_track(project, source_track.name or "Imported MIDI")
+            target.midi_channel = source_track.midi_channel
+            target.midi_program = source_track.midi_program
+            target_rows.append((target, list(source_track.midi_clips)))
+    for target, clips_source in target_rows:
+        for source in clips_source:
+            clip = scaled_clip(source)
+            target.midi_clips.append(clip)
+            placed_clips.append(clip)
+        target.midi_clips.sort(key=lambda item: (item.start_ticks, item.id))
+        touched_tracks.append(target)
+    project.touch()
+    return {
+        "clips": placed_clips,
+        "tracks": touched_tracks,
+        "ppq_scaled": abs(scale - 1.0) > 1e-9,
+        "tempo_map_imported": False,
+    }
+
+
 def split_midi_clip(project: Project, clip_id: str, split_ticks: int) -> tuple[MidiClip, MidiClip]:
     """Split a MIDI clip at an absolute project tick.
 

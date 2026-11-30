@@ -14,7 +14,7 @@ from openace.core.video_composer import create_video_composer_session, prepare_v
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
 from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, replace_midi_clip_notes, split_midi_clip, update_midi_clip
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_notes, split_midi_clip, update_midi_clip
 from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
@@ -358,10 +358,10 @@ def create_midi_clip_tool(project_id: str, track_id: str, start_ticks: int = 0, 
     return dumps(clip.model_dump(mode="json"))
 
 
-def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optional[dict] = None, notes: Optional[List[dict]] = None) -> str:
+def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optional[dict] = None, notes: Optional[List[dict]] = None, target_track_id: str = "", start_ticks: int = 0) -> str:
     """Atomically update, replace notes in, or delete a General MIDI clip.
 
-    operation is one of update, notes, split, duplicate, or delete. Notes are clip-local and may overlap
+    operation is one of update, notes, split, duplicate, paste, move, or delete. Notes are clip-local and may overlap
     polyphonically; they intentionally do not carry lyrics/phonemes.
     """
     project = store.get(project_id)
@@ -376,6 +376,14 @@ def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optiona
         return dumps({"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")})
     elif operation == "duplicate":
         result = duplicate_midi_clip(project, clip_id)
+    elif operation == "paste":
+        clip, type_conversion = paste_midi_clip(project, clip_id, target_track_id, start_ticks)
+        store.save(project); notify_web(project)
+        return dumps({"clip": clip.model_dump(mode="json"), "type_conversion": type_conversion})
+    elif operation == "move":
+        clip, type_conversion = move_midi_clip(project, clip_id, target_track_id, start_ticks)
+        store.save(project); notify_web(project)
+        return dumps({"clip": clip.model_dump(mode="json"), "type_conversion": type_conversion})
     elif operation == "delete":
         deleted = delete_midi_clip(project, clip_id)
         store.save(project); notify_web(project)
@@ -384,6 +392,24 @@ def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optiona
         raise ValueError(f"unsupported MIDI clip operation: {operation}")
     store.save(project); notify_web(project)
     return dumps(result.model_dump(mode="json"))
+
+
+def import_midi_clips_tool(project_id: str, path: str, track_id: str = "", start_ticks: int = 0) -> str:
+    """Import a MIDI file as General MIDI clips into an existing project at a tick position.
+
+    Without track_id, one new MIDI track is created per source track; with track_id,
+    source clips merge onto that MIDI/AI-instrument track. Destination tempo remains authoritative.
+    """
+    project = store.get(project_id)
+    imported = import_midi(Path(path), title=Path(path).stem, general_midi=True)
+    result = place_imported_midi_project(project, imported, track_id or None, start_ticks)
+    store.save(project); notify_web(project)
+    return dumps({
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
 
 
 def edit_instrument_unison(project_id: str, operation: str, track_id: str, enabled: Optional[bool] = None, offset_ms: Optional[float] = None, spread: Optional[float] = None, instrument_name: str = "", layer_id: str = "", gain: float = 1.0, patch: Optional[dict] = None, direction: int = 1) -> str:
@@ -1125,6 +1151,7 @@ def build_mcp_server():
     mcp.tool()(create_midi_track_tool)
     mcp.tool()(create_midi_clip_tool)
     mcp.tool()(edit_midi_clip)
+    mcp.tool()(import_midi_clips_tool)
     mcp.tool()(edit_instrument_unison)
     mcp.tool()(edit_video_track)
     mcp.tool()(configure_vocal_unison)

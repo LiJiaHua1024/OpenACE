@@ -16,7 +16,7 @@ from openace.core.unison import add_unison_voice, apply_unison_preset, configure
 from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.engines.midi_ddsp import MidiDDSPEngine
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, replace_midi_clip_notes, split_midi_clip, update_midi_clip
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_notes, split_midi_clip, update_midi_clip
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
@@ -216,6 +216,21 @@ def cmd_midi_clip(args) -> None:
         result = {"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")}
     elif operation == "duplicate":
         result = duplicate_midi_clip(project, args.clip).model_dump(mode="json")
+    elif operation == "paste":
+        clip, type_conversion = paste_midi_clip(project, args.clip, args.track, args.start_ticks)
+        result = {"clip": clip.model_dump(mode="json"), "type_conversion": type_conversion}
+    elif operation == "move":
+        clip, type_conversion = move_midi_clip(project, args.clip, args.track, args.start_ticks)
+        result = {"clip": clip.model_dump(mode="json"), "type_conversion": type_conversion}
+    elif operation == "import":
+        imported = import_midi(Path(args.path), title=Path(args.path).stem, general_midi=True)
+        placed = place_imported_midi_project(project, imported, args.track or None, args.start_ticks)
+        result = {
+            "clips": [clip.model_dump(mode="json") for clip in placed["clips"]],
+            "tracks": [track.model_dump(mode="json") for track in placed["tracks"]],
+            "ppq_scaled": placed["ppq_scaled"],
+            "tempo_map_imported": placed["tempo_map_imported"],
+        }
     elif operation == "delete":
         result = {"deleted": delete_midi_clip(project, args.clip)}
     else:
@@ -1519,7 +1534,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("midi-clip")
     p.add_argument("project")
-    p.add_argument("operation", choices=["create-track", "create", "update", "notes", "split", "duplicate", "delete"])
+    p.add_argument("operation", choices=["create-track", "create", "update", "notes", "split", "duplicate", "paste", "move", "import", "delete"])
     p.add_argument("--name", default="MIDI Clip")
     p.add_argument("--track", default="")
     p.add_argument("--clip", default="")
@@ -1528,6 +1543,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--duration-ticks", type=int, default=0)
     p.add_argument("--patch-json", default="{}")
     p.add_argument("--notes-json", default="[]")
+    p.add_argument("--path", default="")
     p.set_defaults(func=cmd_midi_clip)
 
     p = sub.add_parser("video-track")

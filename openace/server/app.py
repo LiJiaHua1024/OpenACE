@@ -30,7 +30,7 @@ from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_aud
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, replace_midi_clip_notes, split_midi_clip, update_midi_clip
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_notes, split_midi_clip, update_midi_clip
 from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
 from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.render_fingerprint import vocal_render_input_hash
@@ -1368,6 +1368,70 @@ def duplicate_midi_clip_endpoint(project_id: str, clip_id: str):
     store.save(project)
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "clip": duplicate.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/midi-clips/{clip_id}/paste")
+def paste_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        clip, type_conversion = paste_midi_clip(
+            project,
+            clip_id,
+            str(payload.get("target_track_id") or ""),
+            int(payload.get("start_ticks")),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json"), "type_conversion": type_conversion}
+
+
+@app.post("/api/projects/{project_id}/midi-clips/{clip_id}/move")
+def move_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        clip, type_conversion = move_midi_clip(
+            project,
+            clip_id,
+            str(payload.get("target_track_id") or ""),
+            int(payload.get("start_ticks")),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json"), "type_conversion": type_conversion}
+
+
+@app.post("/api/projects/{project_id}/import-midi-clips")
+async def import_midi_clips_endpoint(
+    project_id: str,
+    file: UploadFile = File(...),
+    track_id: str = Form(""),
+    start_ticks: int = Form(0),
+):
+    project = get_project(project_id)
+    suffix = Path(file.filename or "input.mid").suffix or ".mid"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        imported = import_midi(tmp_path, title=Path(file.filename or "Imported MIDI").stem, general_midi=True)
+        result = place_imported_midi_project(project, imported, track_id or None, start_ticks)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
 
 
 @app.delete("/api/projects/{project_id}/midi-clips/{clip_id}")

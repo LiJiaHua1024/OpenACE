@@ -281,3 +281,142 @@ def test_general_midi_notes_are_audible_in_master_and_stem_exports(tmp_path):
     silent = export_master_wav(project, tmp_path / "silent.wav", sample_rate=24000)
     silent_audio, _ = read_audio(silent)
     assert len(silent_audio) == 0 or float(np.max(np.abs(silent_audio))) < 1e-7
+
+
+def test_midi_clip_paste_type_conversion_and_import_placement(tmp_path):
+    import json
+    import mido
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.instruments import create_ai_instrument_track
+    from openace.core.midi_clips import move_midi_clip, paste_midi_clip, place_imported_midi_project
+    from openace.core.project_store import ProjectStore
+    from openace.importers.midi import import_midi
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("MIDI paste import")
+    track = create_midi_track(project, "Keys")
+    ai_track = create_ai_instrument_track(project, "violin", "Violin")
+    clip = create_midi_clip(project, track.id, 480, 960, "Riff")
+    replace_midi_clip_notes(project, clip.id, [
+        {"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "velocity": 100},
+        {"start_ticks": 480, "duration_ticks": 480, "pitch": 64, "velocity": 96},
+    ])
+    update_midi_clip(project, clip.id, {"fade_in_ticks": 120, "fade_out_ticks": 240})
+    store.save(project)
+
+    pasted, conversion = paste_midi_clip(project, clip.id, ai_track.id, 1920)
+    assert conversion is True
+    assert pasted.id != clip.id
+    assert pasted.start_ticks == 1920
+    assert (pasted.fade_in_ticks, pasted.fade_out_ticks) == (120, 240)
+    assert len(pasted.notes) == 2
+    assert all(note.id not in {item.id for item in clip.notes} for note in pasted.notes)
+    same, conversion = paste_midi_clip(project, clip.id, track.id, 2400)
+    assert conversion is False and same.start_ticks == 2400
+
+    # Moving (rather than copying) the source clip onto another MIDI-capable track
+    # is the documented ACE type-conversion path and must preserve clip identity.
+    moved, conversion = move_midi_clip(project, clip.id, ai_track.id, 4800)
+    assert conversion is True
+    assert moved.id == clip.id and moved.start_ticks == 4800
+    assert all(item.id != clip.id for item in track.midi_clips)
+    assert any(item.id == clip.id for item in ai_track.midi_clips)
+    moved, conversion = move_midi_clip(project, clip.id, track.id, 480)
+    assert conversion is True and moved.start_ticks == 480
+
+    # A 240-PPQ source scales into the 480-PPQ destination at the requested beat.
+    path = tmp_path / "place.mid"
+    mid = mido.MidiFile(ticks_per_beat=240)
+    midi_track = mido.MidiTrack()
+    midi_track.append(mido.Message("program_change", program=0, time=0))
+    midi_track.append(mido.Message("note_on", note=67, velocity=90, time=0))
+    midi_track.append(mido.Message("note_off", note=67, velocity=0, time=240))
+    mid.tracks.append(midi_track)
+    mid.save(path)
+    imported = import_midi(path, general_midi=True)
+    result = place_imported_midi_project(project, imported, track.id, 960)
+    imported_clip = result["clips"][0]
+    assert imported_clip.start_ticks == 960
+    assert imported_clip.duration_ticks == 480
+    assert [(note.start_ticks, note.duration_ticks, note.pitch) for note in imported_clip.notes] == [(0, 480, 67)]
+    assert result["ppq_scaled"] is True and result["tempo_map_imported"] is False
+
+    separate_project = Project(title="separate", ppq=480)
+    separate_result = place_imported_midi_project(separate_project, imported, None, 480)
+    assert len(separate_result["tracks"]) == 1
+    assert separate_result["tracks"][0].type.value == "midi"
+    assert separate_result["clips"][0].start_ticks == 480
+
+def test_midi_clip_paste_import_api_cli_mcp(tmp_path, monkeypatch):
+    import json
+    import mido
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.instruments import create_ai_instrument_track
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("MIDI atoms")
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    client = TestClient(app_module.app)
+
+    response = client.post(f"/api/projects/{project.id}/midi-tracks", json={"name": "Keys"})
+    track = response.json()["track"]
+    response = client.post(f"/api/projects/{project.id}/midi-clips", json={"track_id": track["id"], "start_ticks": 0, "duration_ticks": 960, "name": "Riff"})
+    clip = response.json()["clip"]
+    client.put(f"/api/projects/{project.id}/midi-clips/{clip['id']}/notes", json={"notes": [{"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "velocity": 100}]})
+    current = store.get(project.id)
+    ai_track = create_ai_instrument_track(current, "violin", "Violin")
+    store.save(current)
+
+    response = client.post(f"/api/projects/{project.id}/midi-clips/{clip['id']}/paste", json={"target_track_id": ai_track.id, "start_ticks": 960})
+    assert response.status_code == 200, response.text
+    assert response.json()["type_conversion"] is True
+    pasted = response.json()["clip"]
+    assert pasted["start_ticks"] == 960 and pasted["id"] != clip["id"]
+
+    response = client.post(f"/api/projects/{project.id}/midi-clips/{pasted['id']}/move", json={"target_track_id": track["id"], "start_ticks": 4800})
+    assert response.status_code == 200, response.text
+    assert response.json()["type_conversion"] is True
+    assert response.json()["clip"]["id"] == pasted["id"]
+    assert response.json()["clip"]["start_ticks"] == 4800
+    saved_ai = next(item for item in store.get(project.id).tracks if item.id == ai_track.id)
+    assert all(item.id != pasted["id"] for item in saved_ai.midi_clips)
+
+    path = tmp_path / "import.mid"
+    mid = mido.MidiFile(ticks_per_beat=480)
+    midi_track = mido.MidiTrack()
+    midi_track.append(mido.Message("note_on", note=64, velocity=96, time=0))
+    midi_track.append(mido.Message("note_off", note=64, velocity=0, time=480))
+    mid.tracks.append(midi_track)
+    mid.save(path)
+    with path.open("rb") as handle:
+        response = client.post(
+            f"/api/projects/{project.id}/import-midi-clips",
+            files={"file": ("import.mid", handle, "audio/midi")},
+            data={"track_id": track["id"], "start_ticks": "1920"},
+        )
+    assert response.status_code == 200, response.text
+    assert response.json()["clips"][0]["start_ticks"] == 1920
+    assert response.json()["tempo_map_imported"] is False
+
+    cli.cmd_midi_clip(SimpleNamespace(project=project.id, operation="paste", track=track["id"], clip=clip["id"], start_ticks=2400, split_ticks=None, duration_ticks=0, name="", patch_json="{}", notes_json="[]", path=""))
+    cli.cmd_midi_clip(SimpleNamespace(project=project.id, operation="move", track=ai_track.id, clip=pasted["id"], start_ticks=5280, split_ticks=None, duration_ticks=0, name="", patch_json="{}", notes_json="[]", path=""))
+    payload = json.loads(mcp.edit_midi_clip(project.id, "move", pasted["id"], target_track_id=track["id"], start_ticks=4800))
+    assert payload["clip"]["start_ticks"] == 4800 and payload["type_conversion"] is True
+    payload = json.loads(mcp.edit_midi_clip(project.id, "paste", clip["id"], target_track_id=track["id"], start_ticks=2880))
+    assert payload["clip"]["start_ticks"] == 2880
+    payload = json.loads(mcp.import_midi_clips_tool(project.id, str(path), track["id"], 3360))
+    assert payload["clips"][0]["start_ticks"] == 3360
+    final_track = next(item for item in store.get(project.id).tracks if item.id == track["id"])
+    starts = sorted(item.start_ticks for item in final_track.midi_clips)
+    assert {2400, 2880, 3360, 4800}.issubset(set(starts))
