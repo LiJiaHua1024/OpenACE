@@ -17,7 +17,7 @@ import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './cros
 import { canonicalJson } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
 import type { AudioClip, EffectInstance, LoudnessReading, Note, Project, RenderJob, TimelineState, Track } from './types'
-import { projectMasterVolume } from './types'
+import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { videoTrack } from './video'
 
@@ -405,6 +405,7 @@ function playbackAudioSnapshot(project: Project): string {
         duration_ticks: clip.duration_ticks,
         disabled: clip.disabled,
         notes: clip.notes || [],
+        controller_curves: clip.controller_curves || {},
       })),
     })),
   })
@@ -2252,6 +2253,24 @@ export default function App() {
           const clipStartSeconds = ticksToSeconds(targetProject, clip.start_ticks)
           const clipDurationSeconds = tickDurationSeconds(targetProject, clip.start_ticks, clip.duration_ticks)
           const clipStartClock = baseClock + (clipStartSeconds - scheduleOffsetSeconds)
+          const pitchBendPoints = clip.controller_curves?.pitch_bend || []
+          if (pitchBendPoints.length) {
+            const bendSteps = 25
+            const bendCurve = new Float32Array(bendSteps)
+            const harmonicBendCurve = new Float32Array(bendSteps)
+            for (let step = 0; step < bendSteps; step++) {
+              const clock = start + (stop - start) * step / (bendSteps - 1)
+              const clipPosition = Math.max(0, clock - clipStartClock)
+              const absoluteTick = secondsToTicks(targetProject, clipStartSeconds + clipPosition)
+              const bend = midiControllerValueAt(pitchBendPoints, absoluteTick - clip.start_ticks)
+              const ratio = Math.pow(2, ((bend / 8192) * 2) / 12)
+              bendCurve[step] = frequency * ratio
+              harmonicBendCurve[step] = frequency * 2 * ratio
+            }
+            const bendDuration = Math.max(0.001, stop - start)
+            osc.frequency.setValueCurveAtTime(bendCurve, start, bendDuration)
+            harmonic.frequency.setValueCurveAtTime(harmonicBendCurve, start, bendDuration)
+          }
           const fadeInSeconds = tickDurationSeconds(targetProject, clip.start_ticks, clip.fade_in_ticks || 0)
           const clipEndTicks = clip.start_ticks + clip.duration_ticks
           const fadeOutSeconds = tickDurationSeconds(targetProject, clipEndTicks - (clip.fade_out_ticks || 0), clip.fade_out_ticks || 0)

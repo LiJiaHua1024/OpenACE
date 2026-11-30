@@ -2528,3 +2528,10 @@ Truth boundaries: half-open tick ranges, note clipping at boundaries, and no int
 - Production-browser E2E covers whole-clip title click, partial copy/paste/move/delete, duplicate placement, deactivate split state, undo, reload persistence, and clean console.
 - A final independent browser-QC handoff was attempted, but the persistent testing agent reported context exhaustion before executing runtime coverage; this limitation is recorded rather than misrepresented as independent verification.
 - Final validation after all task258 semantics/docs/tests: full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with captured exit code 0.
+
+## Iteration 286 — General MIDI controller lanes
+
+Production TypeScript build passed. Focused backend tests passed validation/rollback, exact split interpolation, duplicate fresh IDs, partial-piece controller copying, MIDI file control-change/pitchwheel roundtrip, FastAPI/CLI/MCP atoms, and measurable pitch-bend export differences. Production-browser `tests/test_general_midi_editor_e2e.py` passed Pitch Bend double-click/drag persistence, Other CC64 pencil drawing, split/duplicate regressions, playback oscillator scheduling, zero console errors, and screenshot evidence at `artifacts/e2e_screenshots/general_midi_qa/01_general_midi_editor.png`. Screenshot-driven inspection exposed a real viewport layout defect (controller lane clipped by `height:100%` editor layout); the flex layout fix was applied and browser-retested.
+
+Independent browser QC for the General MIDI controller lanes is archived under `artifacts/e2e_screenshots/task259_controller_lanes_qc/`; it caught rapid undo coalescing and vertically culled velocity bars. Both defects were fixed and independently retested in `artifacts/e2e_screenshots/task259_defect_retest/`, with the defect-retest recording at `/home/ubuntu/screencasts/task259-defect-retest/task259-defect-retest-edited.mp4` on the validation VM.
+- Final validation after all task259 controller semantics/docs/QC fixes: full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with captured exit code 0.

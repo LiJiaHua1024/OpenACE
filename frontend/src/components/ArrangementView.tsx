@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, renderFileUrl } from '../api'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
 import type { AudioClip, MidiClip, Project, TimelineState, Track, WarpMarker } from '../types'
-import { gridStepTicks, snapTicksToStep, type GridSnapMode } from '../types'
+import { gridStepTicks, snapTicksToStep, sliceMidiControllerCurves, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 
@@ -1667,6 +1667,7 @@ export default function ArrangementView(props: Props) {
     if (end < clipEnd) piece.fade_out_ticks = 0
     piece.fade_in_ticks = Math.min(piece.fade_in_ticks || 0, piece.duration_ticks)
     piece.fade_out_ticks = Math.min(piece.fade_out_ticks || 0, piece.duration_ticks)
+    piece.controller_curves = sliceMidiControllerCurves(source.controller_curves, localStart, localEnd)
     return piece
   }
 

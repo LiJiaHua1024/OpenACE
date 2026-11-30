@@ -6,7 +6,7 @@ from typing import Dict, List, Tuple
 import mido
 from mido.midifiles.meta import meta_charset
 
-from openace.core.models import EnvelopePoint, MidiClip, MidiNote, Note, Project, TempoPoint, Track, TrackType
+from openace.core.models import EnvelopePoint, MidiClip, MidiControlPoint, MidiNote, Note, Project, TempoPoint, Track, TrackType
 
 
 def import_midi(path: Path, title: str | None = None, general_midi: bool = False) -> Project:
@@ -55,11 +55,14 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
                     rpn_selection[channel] = (msb, lsb)
                 elif msg.control == 6 and rpn_selection.get(channel) == (0, 0):
                     bend_range[channel] = float(msg.value)
+                elif msg.control not in {6, 38, 100, 101}:
+                    data.setdefault("controllers", {}).setdefault(f"cc{msg.control}", []).append(MidiControlPoint(tick=abs_ticks, value=msg.value))
             elif msg.type == "pitchwheel":
                 range_semitones = bend_range.get(channel, 2.0)
                 scale = 8192.0 if msg.pitch < 0 else 8191.0
                 cents = msg.pitch / scale * range_semitones * 100.0
                 data.setdefault("pitch_cents", []).append(EnvelopePoint(ticks=abs_ticks, value=round(cents, 3)))
+                data.setdefault("controllers", {}).setdefault("pitch_bend", []).append(MidiControlPoint(tick=abs_ticks, value=msg.pitch))
             elif msg.type == "note_on" and msg.velocity > 0:
                 active[(channel, msg.note)] = (abs_ticks, msg.velocity, pending_lyric)
                 pending_lyric = ""
@@ -85,7 +88,7 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
                     notes=[],
                     midi_channel=channel,
                     midi_program=data["program"],
-                    midi_clips=[MidiClip(name=f"{name} clip", start_ticks=0, duration_ticks=clip_end, notes=midi_notes)],
+                    midi_clips=[MidiClip(name=f"{name} clip", start_ticks=0, duration_ticks=clip_end, notes=midi_notes, controller_curves=data.get("controllers", {}))],
                 )
                 project.add_track(imported_track)
                 continue

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import type { MidiClip, MidiNote, Project, TimelineState, Track } from '../types'
-import { gridStepTicks, snapTicksToStep } from '../types'
+import type { MidiClip, MidiControlPoint, MidiNote, Project, TimelineState, Track } from '../types'
+import { cloneMidiControllerCurves, gridStepTicks, midiControllerValueAt, sliceMidiControllerCurves, snapTicksToStep } from '../types'
 import { ticksForBar, barForTick, beatUnitTicks, signatureAtTick } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 
 const KEY_WIDTH = 58
 const RULER_HEIGHT = 26
-const VELOCITY_HEIGHT = 52
+const VELOCITY_HEIGHT = 78
 const MIN_PITCH = 21
 const MAX_PITCH = 108
 
@@ -20,7 +20,7 @@ interface Props {
   onTimelineChange(timeline: TimelineState): void
   beginTransaction(): void
   endTransaction(): void
-  updateProject(mutator: (project: Project) => void, transient?: boolean): void
+  updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   onCreateClip(trackId: string, ticks: number): void
 }
 
@@ -36,6 +36,15 @@ interface DragState {
   originalPitch: number
   originalVelocity: number
 }
+
+interface ControlDragState {
+  mode: 'point' | 'draw'
+  key: string
+  pointId?: string
+  lastTick?: number
+}
+
+type LaneKey = 'velocity' | 'pitch_bend' | 'cc1' | 'other'
 
 function blackKey(pitch: number) {
   return [1, 3, 6, 8, 10].includes(pitch % 12)
@@ -65,12 +74,16 @@ export default function GeneralMidiEditor(props: Props) {
   const [selectedNoteId, setSelectedNoteId] = useState('')
   const [topPitch, setTopPitch] = useState(84)
   const dragRef = useRef<DragState | null>(null)
+  const controlDragRef = useRef<ControlDragState | null>(null)
+  const [laneKey, setLaneKey] = useState<LaneKey>('velocity')
+  const [otherController, setOtherController] = useState(64)
   const ppq = props.project.ppq
   const clip = props.clip
   const notes = clip?.notes || []
   const aiOverlap = props.track.type === 'ai_instrument' && !!clip && hasOverlap(notes, clip.duration_ticks)
   const snapStep = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
   const musicalStep = gridStepTicks(props.timeline, ppq, true)
+  const activeControlKey = laneKey === 'other' ? `cc${otherController}` : laneKey
 
   const absoluteX = (absoluteTicks: number) => KEY_WIDTH + ((absoluteTicks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat
   const xForLocal = (ticks: number) => clip ? absoluteX(clip.start_ticks + ticks) : 0
@@ -82,18 +95,71 @@ export default function GeneralMidiEditor(props: Props) {
   const yForPitch = (pitch: number, rowHeight: number) => RULER_HEIGHT + (topPitch - pitch) * rowHeight
   const pitchForY = (y: number, rowHeight: number) => Math.max(MIN_PITCH, Math.min(MAX_PITCH, topPitch - Math.floor((y - RULER_HEIGHT) / rowHeight)))
 
-  function mutateClip(mutator: (clip: MidiClip) => void, transient = false) {
+  function mutateClip(mutator: (clip: MidiClip) => void, transient = false, undoKey?: string) {
     if (!clip) return
     props.updateProject(project => {
       const track = project.tracks.find(item => item.id === props.track.id)
       const mutable = track?.midi_clips?.find(item => item.id === clip.id)
       if (mutable) mutator(mutable)
-    }, transient)
+    }, transient, false, undoKey)
   }
 
   function visibleNotes() {
     if (!clip) return [] as MidiNote[]
     return notes.filter(note => note.start_ticks < clip.duration_ticks)
+  }
+
+  function controlPoints(key = activeControlKey) {
+    return (clip?.controller_curves?.[key] || []).slice().sort((a, b) => a.tick - b.tick || a.id.localeCompare(b.id))
+  }
+
+  function controlRange(key = activeControlKey) {
+    return key === 'pitch_bend' ? { low: -8192, high: 8191, center: true } : { low: 0, high: 127, center: false }
+  }
+
+  function yForControlValue(value: number, height: number, key = activeControlKey) {
+    const range = controlRange(key)
+    const top = height - VELOCITY_HEIGHT + 7
+    const bottom = height - 8
+    return bottom - ((value - range.low) / (range.high - range.low)) * (bottom - top)
+  }
+
+  function controlValueForY(y: number, height: number, key = activeControlKey) {
+    const range = controlRange(key)
+    const top = height - VELOCITY_HEIGHT + 7
+    const bottom = height - 8
+    const ratio = Math.max(0, Math.min(1, (bottom - y) / Math.max(1, bottom - top)))
+    return Math.round(range.low + ratio * (range.high - range.low))
+  }
+
+  function mutateControlCurve(key: string, mutator: (points: MidiControlPoint[]) => void, transient = false) {
+    mutateClip(mutable => {
+      mutable.controller_curves ||= {}
+      const points = (mutable.controller_curves[key] || []).map(point => ({ ...point }))
+      mutator(points)
+      points.sort((a, b) => a.tick - b.tick || a.id.localeCompare(b.id))
+      if (points.length) mutable.controller_curves[key] = points
+      else delete mutable.controller_curves[key]
+    }, transient, transient ? undefined : `midi-controller-${crypto.randomUUID()}`)
+  }
+
+  function upsertControlPoint(key: string, tick: number, value: number, transient = true) {
+    if (!clip) return
+    const clampedTick = Math.max(0, Math.min(clip.duration_ticks, Math.round(tick)))
+    mutateControlCurve(key, points => {
+      const existing = points.find(point => point.tick === clampedTick)
+      if (existing) existing.value = value
+      else points.push({ id: `midicc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`, tick: clampedTick, value })
+    }, transient)
+  }
+
+  function hitControlPoint(x: number, y: number, height: number) {
+    if (!clip) return null
+    return controlPoints().find(point => {
+      const px = xForLocal(point.tick)
+      const py = yForControlValue(point.value, height)
+      return Math.abs(px - x) <= 7 && Math.abs(py - y) <= 8
+    }) || null
   }
 
   useEffect(() => {
@@ -165,6 +231,10 @@ export default function GeneralMidiEditor(props: Props) {
           ctx.beginPath(); ctx.moveTo(bx, RULER_HEIGHT); ctx.lineTo(bx, noteAreaBottom); ctx.stroke()
         }
       }
+      ctx.fillStyle = '#0a0e15'
+      ctx.fillRect(KEY_WIDTH, noteAreaBottom, width - KEY_WIDTH, height - noteAreaBottom)
+      ctx.fillStyle = '#0d1420'
+      ctx.fillRect(0, noteAreaBottom, KEY_WIDTH, height - noteAreaBottom)
       ctx.strokeStyle = '#313a52'
       ctx.beginPath(); ctx.moveTo(KEY_WIDTH, noteAreaBottom + .5); ctx.lineTo(width, noteAreaBottom + .5); ctx.stroke()
       for (const note of visibleNotes()) {
@@ -173,23 +243,64 @@ export default function GeneralMidiEditor(props: Props) {
         const x2 = xForLocal(end)
         if (x2 < KEY_WIDTH || x1 > width) continue
         const y = yForPitch(note.pitch, rowHeight)
-        if (y + rowHeight < RULER_HEIGHT || y > noteAreaBottom) continue
         const selected = note.id === selectedNoteId
-        ctx.fillStyle = selected ? '#ffd166' : '#69b7ff'
-        ctx.beginPath(); ctx.roundRect(Math.max(KEY_WIDTH, x1), y + 1.5, Math.max(3, x2 - x1), rowHeight - 3, 2.5); ctx.fill()
-        ctx.strokeStyle = selected ? '#fff3c2' : '#b9ddff'
-        ctx.stroke()
-        ctx.fillStyle = '#07101ed8'
-        ctx.fillRect(x2 - 3, y + 2, 3, rowHeight - 4)
-        const vx1 = x1
-        const vx2 = x2
-        const velocityHeight = (note.velocity / 127) * (VELOCITY_HEIGHT - 13)
-        ctx.fillStyle = selected ? '#ffd166' : '#69b7ff99'
-        ctx.fillRect(Math.max(KEY_WIDTH, vx1), height - velocityHeight - 5, Math.max(3, vx2 - vx1), velocityHeight)
+        const pitchRowVisible = y + rowHeight >= RULER_HEIGHT && y <= noteAreaBottom
+        if (pitchRowVisible) {
+          ctx.fillStyle = selected ? '#ffd166' : '#69b7ff'
+          ctx.beginPath(); ctx.roundRect(Math.max(KEY_WIDTH, x1), y + 1.5, Math.max(3, x2 - x1), rowHeight - 3, 2.5); ctx.fill()
+          ctx.strokeStyle = selected ? '#fff3c2' : '#b9ddff'
+          ctx.stroke()
+          ctx.fillStyle = '#07101ed8'
+          ctx.fillRect(x2 - 3, y + 2, 3, rowHeight - 4)
+        }
+        if (laneKey === 'velocity') {
+          const vx1 = x1
+          const vx2 = x2
+          const velocityHeight = (note.velocity / 127) * (VELOCITY_HEIGHT - 13)
+          ctx.fillStyle = selected ? '#ffd166' : '#69b7ff99'
+          ctx.fillRect(Math.max(KEY_WIDTH, vx1), height - velocityHeight - 5, Math.max(3, vx2 - vx1), velocityHeight)
+        }
+      }
+      if (laneKey !== 'velocity') {
+        const key = activeControlKey
+        const points = controlPoints(key)
+        const laneTop = height - VELOCITY_HEIGHT + 7
+        const laneBottom = height - 8
+        ctx.strokeStyle = '#38415a'
+        ctx.beginPath(); ctx.moveTo(KEY_WIDTH, laneTop); ctx.lineTo(width, laneTop); ctx.moveTo(KEY_WIDTH, laneBottom); ctx.lineTo(width, laneBottom); ctx.stroke()
+        const defaultY = yForControlValue(0, height, key)
+        ctx.strokeStyle = '#6d7896aa'
+        ctx.setLineDash([4, 4])
+        ctx.beginPath(); ctx.moveTo(KEY_WIDTH, defaultY); ctx.lineTo(width, defaultY); ctx.stroke()
+        ctx.setLineDash([])
+        if (points.length) {
+          ctx.strokeStyle = '#8be9c9'
+          ctx.lineWidth = 1.8
+          ctx.beginPath()
+          points.forEach((point, index) => {
+            const px = xForLocal(point.tick)
+            const py = yForControlValue(point.value, height, key)
+            if (index === 0) ctx.moveTo(px, py)
+            else ctx.lineTo(px, py)
+          })
+          ctx.stroke()
+          ctx.lineWidth = 1
+          if (tool !== 'pencil') {
+            for (const point of points) {
+              const px = xForLocal(point.tick)
+              const py = yForControlValue(point.value, height, key)
+              if (px < KEY_WIDTH - 5 || px > width + 5) continue
+              ctx.fillStyle = '#d8fff2'
+              ctx.beginPath(); ctx.arc(px, py, 3.2, 0, Math.PI * 2); ctx.fill()
+              ctx.strokeStyle = '#134d3d'; ctx.stroke()
+            }
+          }
+        }
       }
       ctx.fillStyle = '#8fa0c5'
       ctx.font = '9px Inter'
-      ctx.fillText('Velocity', 7, height - VELOCITY_HEIGHT + 13)
+      const laneLabel = laneKey === 'velocity' ? 'Velocity' : laneKey === 'pitch_bend' ? 'Pitch Bend' : laneKey === 'cc1' ? 'Modulation' : `CC ${otherController}`
+      ctx.fillText(laneLabel, 7, height - VELOCITY_HEIGHT + 13)
       const playheadX = absoluteX(props.playheadTicks)
       if (playheadX >= KEY_WIDTH && playheadX < width) {
         ctx.strokeStyle = '#ff4f78'
@@ -207,7 +318,7 @@ export default function GeneralMidiEditor(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.timeline, props.playheadTicks, clip, notes, selectedNoteId, topPitch])
+  }, [props.project, props.timeline, props.playheadTicks, clip, notes, selectedNoteId, topPitch, laneKey, otherController, tool])
 
   function point(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -243,11 +354,35 @@ export default function GeneralMidiEditor(props: Props) {
     if (pos.x < KEY_WIDTH) return
     canvasRef.current?.setPointerCapture(event.pointerId)
     if (pos.y >= pos.height - VELOCITY_HEIGHT) {
-      const note = hitVelocityNote(pos.x)
-      if (!note) return
-      setSelectedNoteId(note.id)
-      props.beginTransaction()
-      dragRef.current = { mode: 'velocity', noteId: note.id, startX: pos.x, startY: pos.y, originalStart: note.start_ticks, originalDuration: note.duration_ticks, originalPitch: note.pitch, originalVelocity: note.velocity }
+      if (laneKey === 'velocity') {
+        const note = hitVelocityNote(pos.x)
+        if (!note) return
+        setSelectedNoteId(note.id)
+        props.beginTransaction()
+        dragRef.current = { mode: 'velocity', noteId: note.id, startX: pos.x, startY: pos.y, originalStart: note.start_ticks, originalDuration: note.duration_ticks, originalPitch: note.pitch, originalVelocity: note.velocity }
+        return
+      }
+      const key = activeControlKey
+      const tick = Math.max(0, Math.min(clip.duration_ticks, Math.round(localTickForX(pos.x))))
+      const value = controlValueForY(pos.y, pos.height, key)
+      const hitPoint = hitControlPoint(pos.x, pos.y, pos.height)
+      if (tool === 'erase') {
+        if (hitPoint) mutateControlCurve(key, points => {
+          const index = points.findIndex(point => point.id === hitPoint.id)
+          if (index >= 0) points.splice(index, 1)
+        }, false)
+        return
+      }
+      if (tool === 'pencil') {
+        props.beginTransaction()
+        controlDragRef.current = { mode: 'draw', key, lastTick: tick }
+        upsertControlPoint(key, tick, value, true)
+        return
+      }
+      if (hitPoint) {
+        props.beginTransaction()
+        controlDragRef.current = { mode: 'point', key, pointId: hitPoint.id }
+      }
       return
     }
     const hit = hitNote(pos.x, pos.y, pos.height)
@@ -282,6 +417,27 @@ export default function GeneralMidiEditor(props: Props) {
   }
 
   function onPointerMove(event: React.PointerEvent) {
+    const controlDrag = controlDragRef.current
+    if (controlDrag && clip) {
+      const pos = point(event)
+      const tick = Math.max(0, Math.min(clip.duration_ticks, Math.round(localTickForX(pos.x))))
+      const value = controlValueForY(pos.y, pos.height, controlDrag.key)
+      if (controlDrag.mode === 'draw') {
+        if (controlDrag.lastTick === undefined || Math.abs(tick - controlDrag.lastTick) >= 6 || tick === 0 || tick === clip.duration_ticks) {
+          upsertControlPoint(controlDrag.key, tick, value, true)
+          controlDrag.lastTick = tick
+        }
+      } else if (controlDrag.pointId) {
+        mutateControlCurve(controlDrag.key, points => {
+          const point = points.find(item => item.id === controlDrag.pointId)
+          if (point) {
+            point.tick = tick
+            point.value = value
+          }
+        }, true)
+      }
+      return
+    }
     const drag = dragRef.current
     if (!drag || !clip) return
     const pos = point(event)
@@ -304,11 +460,35 @@ export default function GeneralMidiEditor(props: Props) {
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    if (controlDragRef.current) {
+      controlDragRef.current = null
+      props.endTransaction()
+    }
     if (dragRef.current) {
       dragRef.current = null
       props.endTransaction()
     }
     canvasRef.current?.releasePointerCapture(event.pointerId)
+  }
+
+  function onDoubleClick(event: React.MouseEvent) {
+    if (!clip || laneKey === 'velocity') return
+    const rect = canvasRef.current!.getBoundingClientRect()
+    const x = event.clientX - rect.left
+    const y = event.clientY - rect.top
+    if (x < KEY_WIDTH || y < rect.height - VELOCITY_HEIGHT) return
+    const key = activeControlKey
+    const hitPoint = hitControlPoint(x, y, rect.height)
+    if (hitPoint) {
+      mutateControlCurve(key, points => {
+        const index = points.findIndex(point => point.id === hitPoint.id)
+        if (index >= 0) points.splice(index, 1)
+      }, false)
+      return
+    }
+    const tick = Math.max(0, Math.min(clip.duration_ticks, Math.round(localTickForX(x))))
+    const value = controlValueForY(y, rect.height, key)
+    upsertControlPoint(key, tick, value, false)
   }
 
   useEffect(() => {
@@ -357,6 +537,7 @@ export default function GeneralMidiEditor(props: Props) {
       copy.id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
       copy.start_ticks = source.start_ticks + source.duration_ticks
       copy.notes = copy.notes.map(note => ({ ...note, id: `midinote_${crypto.randomUUID().slice(0, 12)}` }))
+      copy.controller_curves = cloneMidiControllerCurves(copy.controller_curves)
       track.midi_clips = [...(track.midi_clips || []), copy].sort((a, b) => a.start_ticks - b.start_ticks)
     }, false)
   }
@@ -385,17 +566,21 @@ export default function GeneralMidiEditor(props: Props) {
         const noteRightEnd = noteEnd - leftDuration
         return [{ ...note, id: `midinote_${crypto.randomUUID().slice(0, 12)}`, start_ticks: start, duration_ticks: noteRightEnd - start }]
       })
+      const leftCurves = sliceMidiControllerCurves(source.controller_curves, 0, leftDuration)
+      const rightCurves = sliceMidiControllerCurves(source.controller_curves, leftDuration, source.duration_ticks)
       source.notes = visible.flatMap(note => {
         const noteEnd = note.start_ticks + note.duration_ticks
         if (note.start_ticks >= leftDuration) return []
         return [{ ...note, id: `midinote_${crypto.randomUUID().slice(0, 12)}`, duration_ticks: Math.min(noteEnd, leftDuration) - note.start_ticks }]
       })
+      source.controller_curves = leftCurves
       source.duration_ticks = leftDuration
       const right = JSON.parse(JSON.stringify(source)) as typeof source
       right.id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
       right.start_ticks = splitTicks
       right.duration_ticks = rightDuration
       right.notes = rightNotes
+      right.controller_curves = rightCurves
       track.midi_clips = [...(track.midi_clips || []), right].sort((a, b) => a.start_ticks - b.start_ticks)
     }, false)
   }
@@ -419,6 +604,16 @@ export default function GeneralMidiEditor(props: Props) {
       <div className="piano-toolbar general-midi-toolbar">
         <span className="midi-editor-title">{props.track.type === 'ai_instrument' ? 'AI instrument' : 'General MIDI'} {clip ? `— ${clip.name}` : ''}</span>
         {(['select', 'pencil', 'erase'] as Tool[]).map(item => <button key={item} className={tool === item ? 'active' : ''} onClick={() => setTool(item)}>{item}</button>)}
+        <select aria-label="MIDI controller lane" value={laneKey} onChange={event => setLaneKey(event.target.value as LaneKey)}>
+          <option value="velocity">Velocity</option>
+          <option value="pitch_bend">Pitch Bend</option>
+          <option value="cc1">Modulation</option>
+          <option value="other">Other CC</option>
+        </select>
+        {laneKey === 'other' && <input aria-label="Other MIDI CC" type="number" min={0} max={127} value={otherController} onChange={event => {
+          const value = Math.max(0, Math.min(127, Math.round(Number(event.target.value) || 0)))
+          if (value !== 1) setOtherController(value)
+        }} />}
         {!clip && <button className="primary" onClick={() => props.onCreateClip(props.track.id, props.playheadTicks)}>Create clip at playhead</button>}
         {clip && <input aria-label="MIDI clip name" value={clip.name} onChange={event => mutateClip(mutable => { mutable.name = event.target.value }, false)} />}
         {clip && <button onClick={() => mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)}>{clip.disabled ? 'Enable' : 'Disable'}</button>}
@@ -429,7 +624,7 @@ export default function GeneralMidiEditor(props: Props) {
         <span className={`midi-editor-truth ${aiOverlap ? 'overlap-warning' : ''}`}>{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlapping notes — render will fail · ' : ''}MIDI-DDSP monophonic open render · no ACE proprietary parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
       </div>
       <div className="general-midi-canvas-wrap">
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} />
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} />
       </div>
     </div>
   )

@@ -95,6 +95,15 @@ def export_midi(project: Project, output_path: Path) -> Path:
             for clip in sorted(track.midi_clips, key=lambda item: (item.start_ticks, item.id)):
                 if clip.disabled:
                     continue
+                for key, points in (clip.controller_curves or {}).items():
+                    for point in points:
+                        if point.tick > clip.duration_ticks:
+                            continue
+                        absolute = clip.start_ticks + point.tick
+                        if key == "pitch_bend":
+                            events.append((absolute, 2, mido.Message("pitchwheel", channel=channel, pitch=point.value, time=0)))
+                        elif key.startswith("cc"):
+                            events.append((absolute, 2, mido.Message("control_change", channel=channel, control=int(key[2:]), value=point.value, time=0)))
                 for note in visible_midi_notes(clip):
                     absolute_start = clip.start_ticks + note.start_ticks
                     absolute_end = clip.start_ticks + note.end_ticks

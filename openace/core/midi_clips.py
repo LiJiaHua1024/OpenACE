@@ -5,7 +5,90 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Literal, Optional
 
-from openace.core.models import MidiClip, MidiNote, Project, Track, TrackType, new_id
+from openace.core.models import MidiClip, MidiControlPoint, MidiNote, Project, Track, TrackType, new_id
+
+
+def normalize_controller_key(key: str) -> str:
+    key = str(key or "").strip()
+    if key == "pitch_bend":
+        return key
+    if key.startswith("cc") and key[2:].isdigit() and 0 <= int(key[2:]) <= 127:
+        return f"cc{int(key[2:])}"
+    raise ValueError(f"unsupported MIDI controller curve key: {key}")
+
+
+def controller_default_value(key: str) -> float:
+    return 0.0
+
+
+def control_value_at(points: Iterable[MidiControlPoint], tick: float, key: str) -> float:
+    ordered = sorted(points, key=lambda item: (item.tick, item.id))
+    if not ordered:
+        return controller_default_value(key)
+    if tick <= ordered[0].tick:
+        return float(ordered[0].value)
+    if tick >= ordered[-1].tick:
+        return float(ordered[-1].value)
+    before = ordered[0]
+    after = ordered[-1]
+    for point in ordered:
+        if point.tick <= tick:
+            before = point
+        if point.tick >= tick:
+            after = point
+            break
+    if after.tick == before.tick:
+        return float(after.value)
+    progress = (tick - before.tick) / (after.tick - before.tick)
+    return float(before.value + (after.value - before.value) * progress)
+
+
+def clone_controller_curves(curves: Dict[str, List[MidiControlPoint]], *, fresh_ids: bool = True) -> Dict[str, List[MidiControlPoint]]:
+    cloned: Dict[str, List[MidiControlPoint]] = {}
+    for key, points in (curves or {}).items():
+        normalized = normalize_controller_key(key)
+        cloned[normalized] = [
+            MidiControlPoint(id=new_id("midicc") if fresh_ids else point.id, tick=point.tick, value=point.value)
+            for point in sorted(points, key=lambda item: (item.tick, item.id))
+        ]
+    return cloned
+
+
+def slice_controller_curves(curves: Dict[str, List[MidiControlPoint]], start_tick: int, end_tick: int) -> Dict[str, List[MidiControlPoint]]:
+    """Copy a clip-local half-open controller range into zero-based local ticks.
+
+    Boundary values are interpolated so a split/copied piece preserves the continuous
+    line shape instead of jumping back to the default at the cut.
+    """
+    start = max(0, int(start_tick))
+    end = max(start, int(end_tick))
+    sliced: Dict[str, List[MidiControlPoint]] = {}
+    if end <= start:
+        return sliced
+    for raw_key, raw_points in (curves or {}).items():
+        key = normalize_controller_key(raw_key)
+        ordered = sorted(raw_points, key=lambda item: (item.tick, item.id))
+        if not ordered:
+            continue
+        by_tick: Dict[int, int] = {}
+        boundary_values = {start: control_value_at(ordered, start, key), end: control_value_at(ordered, end, key)}
+        for tick, value in boundary_values.items():
+            by_tick[tick - start] = int(round(value))
+        for point in ordered:
+            if start <= point.tick <= end:
+                by_tick[point.tick - start] = point.value
+        points = [MidiControlPoint(tick=tick, value=value) for tick, value in sorted(by_tick.items()) if 0 <= tick <= end - start]
+        if points:
+            sliced[key] = points
+    return sliced
+
+
+def coerce_controller_points(raw_points: Iterable[Dict[str, Any] | MidiControlPoint]) -> List[MidiControlPoint]:
+    points: List[MidiControlPoint] = []
+    for raw in raw_points:
+        point = raw if isinstance(raw, MidiControlPoint) else MidiControlPoint(**dict(raw))
+        points.append(point)
+    return sorted(points, key=lambda item: (item.tick, item.id))
 
 
 def require_midi_track(project: Project, track_id: str) -> Track:
@@ -64,6 +147,22 @@ def replace_midi_clip_notes(project: Project, clip_id: str, raw_notes: Iterable[
     return clip
 
 
+def replace_midi_clip_controller_curve(project: Project, clip_id: str, key: str, raw_points: Iterable[Dict[str, Any] | MidiControlPoint]) -> MidiClip:
+    _track, clip = find_midi_clip(project, clip_id)
+    normalized = normalize_controller_key(key)
+    original = clone_controller_curves(clip.controller_curves, fresh_ids=False)
+    try:
+        clip.controller_curves[normalized] = coerce_controller_points(raw_points)
+        if not clip.controller_curves[normalized]:
+            clip.controller_curves.pop(normalized, None)
+        MidiClip.model_validate(clip.model_dump())
+    except Exception:
+        clip.controller_curves = original
+        raise
+    project.touch()
+    return clip
+
+
 def update_midi_clip(project: Project, clip_id: str, patch: Dict[str, Any]) -> MidiClip:
     allowed = {"name", "start_ticks", "duration_ticks", "disabled", "color", "fade_in_ticks", "fade_out_ticks"}
     unknown = sorted(set(patch) - allowed)
@@ -101,6 +200,7 @@ def update_midi_clip(project: Project, clip_id: str, patch: Dict[str, Any]) -> M
         clip.start_ticks = original.start_ticks
         clip.duration_ticks = original.duration_ticks
         clip.notes = original.notes
+        clip.controller_curves = original.controller_curves
         clip.disabled = original.disabled
         clip.color = original.color
         clip.fade_in_ticks = original.fade_in_ticks
@@ -180,6 +280,7 @@ def duplicate_midi_clip(project: Project, clip_id: str) -> MidiClip:
         MidiNote(id=new_id("midinote"), start_ticks=note.start_ticks, duration_ticks=note.duration_ticks, pitch=note.pitch, velocity=note.velocity)
         for note in duplicate.notes
     ]
+    duplicate.controller_curves = clone_controller_curves(duplicate.controller_curves)
     track.midi_clips.append(duplicate)
     track.midi_clips.sort(key=lambda item: (item.start_ticks, item.id))
     project.touch()
@@ -197,6 +298,7 @@ def clone_midi_clip_for_insert(clip: MidiClip, start_ticks: int) -> MidiClip:
         MidiNote(id=new_id("midinote"), start_ticks=note.start_ticks, duration_ticks=note.duration_ticks, pitch=note.pitch, velocity=note.velocity)
         for note in duplicate.notes
     ]
+    duplicate.controller_curves = clone_controller_curves(duplicate.controller_curves)
     validate_midi_clip_fades(duplicate)
     MidiClip.model_validate(duplicate.model_dump())
     return duplicate
@@ -269,6 +371,7 @@ def place_imported_midi_project(project: Project, imported: Project, target_trac
             fade_in_ticks=min(duration, max(0, int(round(source.fade_in_ticks * scale)))),
             fade_out_ticks=0,
             notes=[],
+            controller_curves={},
         )
         clip.fade_out_ticks = min(max(0, duration - clip.fade_in_ticks), max(0, int(round(source.fade_out_ticks * scale))))
         clip.notes = [
@@ -280,6 +383,13 @@ def place_imported_midi_project(project: Project, imported: Project, target_trac
             )
             for note in source.notes
         ]
+        clip.controller_curves = {}
+        for key, points in (source.controller_curves or {}).items():
+            normalized = normalize_controller_key(key)
+            clip.controller_curves[normalized] = [
+                MidiControlPoint(tick=max(0, int(round(point.tick * scale))), value=point.value)
+                for point in points
+            ]
         validate_midi_clip_fades(clip)
         MidiClip.model_validate(clip.model_dump())
         return clip
@@ -360,9 +470,13 @@ def split_midi_clip(project: Project, clip_id: str, split_ticks: int) -> tuple[M
     # internal split boundary itself gets no artificial fade.
     right.fade_in_ticks = 0
     right.fade_out_ticks = min(clip.fade_out_ticks, right_duration)
+    left_curves = slice_controller_curves(clip.controller_curves, 0, left_duration)
+    right_curves = slice_controller_curves(clip.controller_curves, left_duration, clip.duration_ticks)
+    right.controller_curves = right_curves
     try:
         clip.duration_ticks = left_duration
         clip.notes = left_notes
+        clip.controller_curves = left_curves
         clip.fade_in_ticks = min(clip.fade_in_ticks, left_duration)
         clip.fade_out_ticks = 0
         validate_midi_clip_fades(clip)
@@ -374,6 +488,7 @@ def split_midi_clip(project: Project, clip_id: str, split_ticks: int) -> tuple[M
         clip.start_ticks = original_clip.start_ticks
         clip.duration_ticks = original_clip.duration_ticks
         clip.notes = original_clip.notes
+        clip.controller_curves = original_clip.controller_curves
         clip.disabled = original_clip.disabled
         clip.fade_in_ticks = original_clip.fade_in_ticks
         clip.fade_out_ticks = original_clip.fade_out_ticks

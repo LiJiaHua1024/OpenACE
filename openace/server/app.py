@@ -31,7 +31,7 @@ from openace.core.partial_clips import delete_clip_time_range as delete_clip_tim
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_notes, split_midi_clip, update_midi_clip
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_controller_curve, replace_midi_clip_notes, split_midi_clip, update_midi_clip
 from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
 from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.render_fingerprint import vocal_render_input_hash
@@ -1328,6 +1328,18 @@ def patch_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, A
     project = get_project(project_id)
     try:
         clip = update_midi_clip(project, clip_id, payload)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.put("/api/projects/{project_id}/midi-clips/{clip_id}/controllers/{controller_key}")
+def replace_midi_clip_controller_curve_endpoint(project_id: str, clip_id: str, controller_key: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        clip = replace_midi_clip_controller_curve(project, clip_id, controller_key, payload.get("points", []))
     except (KeyError, TypeError, ValueError) as exc:
         raise _midi_clip_error(exc) from exc
     store.save(project)

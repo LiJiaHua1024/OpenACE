@@ -407,6 +407,19 @@ class MidiNote(BaseModel):
         return self.start_ticks + self.duration_ticks
 
 
+class MidiControlPoint(BaseModel):
+    """A clip-local controller anchor.
+
+    Keys are `pitch_bend` or `cc<0-127>`. Pitch-bend values use the standard signed
+    14-bit range; CC values use 0–127. Anchors are linearly interpolated in the editor
+    and exported as discrete MIDI events at their anchor ticks.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("midicc"))
+    tick: int = Field(ge=0)
+    value: int
+
+
 class MidiClip(BaseModel):
     """A non-source/General MIDI clip.
 
@@ -421,6 +434,7 @@ class MidiClip(BaseModel):
     start_ticks: int = Field(ge=0)
     duration_ticks: int = Field(gt=0)
     notes: List[MidiNote] = Field(default_factory=list)
+    controller_curves: Dict[str, List[MidiControlPoint]] = Field(default_factory=dict)
     disabled: bool = False
     color: Optional[str] = None
     fade_in_ticks: int = Field(default=0, ge=0)
@@ -430,6 +444,21 @@ class MidiClip(BaseModel):
     @classmethod
     def valid_midi_clip_color(cls, value: Optional[str]) -> Optional[str]:
         return optional_hex_color(value)
+
+    @model_validator(mode="after")
+    def valid_controller_curves(self):
+        for key, points in self.controller_curves.items():
+            if key == "pitch_bend":
+                low, high = -8192, 8191
+            elif re.fullmatch(r"cc(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])", key or ""):
+                low, high = 0, 127
+            else:
+                raise ValueError(f"unsupported MIDI controller curve key: {key}")
+            for point in points:
+                if point.value < low or point.value > high:
+                    raise ValueError(f"{key} value {point.value} outside {low}..{high}")
+            points.sort(key=lambda item: (item.tick, item.id))
+        return self
 
     @property
     def end_ticks(self) -> int:

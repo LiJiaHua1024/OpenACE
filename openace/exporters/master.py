@@ -13,7 +13,7 @@ import numpy as np
 
 from openace.core.audio import export_video_with_lyrics, mix_tracks, read_audio, resample_linear, write_wav
 from openace.core.crossfade import apply_automatic_crossfades
-from openace.core.midi_clips import midi_crossfade_intervals
+from openace.core.midi_clips import control_value_at, midi_crossfade_intervals
 from openace.core.expression import _seconds_to_ticks_array
 from openace.core.effects import apply_effect_chain, apply_room_effect
 from openace.core.chords import render_chord_track_audio
@@ -387,7 +387,21 @@ def _midi_track_buffer(project: Project, track, sample_rate: int, apply_track_mi
             count = end_sample - start_sample
             time = np.arange(count, dtype=np.float32) / sample_rate
             frequency = 440.0 * (2.0 ** ((pitch - 69) / 12.0))
-            phase = 2.0 * np.pi * frequency * time
+            bend_points = (clip.controller_curves or {}).get("pitch_bend", [])
+            if bend_points:
+                control_step = 0.01
+                control_times = np.arange(0.0, render_seconds + control_step, control_step, dtype=np.float32)
+                control_freqs = np.empty_like(control_times)
+                for index, control_time in enumerate(control_times):
+                    absolute_seconds = clip_start_seconds + start_seconds + float(control_time)
+                    absolute_tick = project.seconds_to_ticks_float(absolute_seconds)
+                    bend = control_value_at(bend_points, absolute_tick - clip.start_ticks, "pitch_bend")
+                    ratio = 2.0 ** (((bend / 8192.0) * 2.0) / 12.0)
+                    control_freqs[index] = frequency * ratio
+                instantaneous_frequency = np.interp(time, control_times, control_freqs)
+                phase = 2.0 * np.pi * np.cumsum(instantaneous_frequency) / sample_rate
+            else:
+                phase = 2.0 * np.pi * frequency * time
             triangle = (2.0 / np.pi) * np.arcsin(np.sin(phase))
             harmonic = np.sin(2.0 * phase) * 0.18
             velocity_gain = 0.055 + (max(1, min(127, velocity)) / 127.0) * 0.12

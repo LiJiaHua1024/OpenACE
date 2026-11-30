@@ -82,6 +82,41 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             assert len({note["start_ticks"] for note in clip["notes"]}) == 1
             assert len({note["pitch"] for note in clip["notes"]}) == 2
 
+            # Controller lane: double-click adds a pitch-bend anchor and dragging it edits
+            # real clip-local curve data; pencil drawing creates continuous sustain-CC anchors.
+            page.locator('select[aria-label="MIDI controller lane"]').select_option("pitch_bend")
+            page.get_by_role("button", name="select", exact=True).click()
+            lane_y = ebox["y"] + ebox["height"] - 32
+            page.mouse.dblclick(ebox["x"] + 220, lane_y)
+            page.wait_for_timeout(550)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            assert len(clip["controller_curves"]["pitch_bend"]) == 1
+            original_bend = clip["controller_curves"]["pitch_bend"][0]["value"]
+            page.mouse.move(ebox["x"] + 220, lane_y)
+            page.mouse.down()
+            page.mouse.move(ebox["x"] + 260, lane_y - 18, steps=4)
+            page.mouse.up()
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            moved_bend = clip["controller_curves"]["pitch_bend"][0]
+            assert moved_bend["value"] > original_bend
+            assert moved_bend["tick"] > 0
+
+            page.locator('select[aria-label="MIDI controller lane"]').select_option("other")
+            assert page.locator('input[aria-label="Other MIDI CC"]').input_value() == "64"
+            page.get_by_role("button", name="pencil", exact=True).click()
+            page.mouse.move(ebox["x"] + 180, lane_y)
+            page.mouse.down()
+            page.mouse.move(ebox["x"] + 330, lane_y - 22, steps=8)
+            page.mouse.up()
+            page.wait_for_timeout(700)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            assert len(clip["controller_curves"]["cc64"]) >= 2
+            assert max(point["value"] for point in clip["controller_curves"]["cc64"]) > min(point["value"] for point in clip["controller_curves"]["cc64"])
+
             # Rename/disable controls are real project edits rather than dead UI.
             page.locator('input[aria-label="MIDI clip name"]').fill("QA Riff")
             page.get_by_text("Disable", exact=True).click()
@@ -118,6 +153,8 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             assert initial_start < split_start < initial_end
             assert ordered[0]["start_ticks"] + ordered[0]["duration_ticks"] == split_start
             assert split_start + ordered[1]["duration_ticks"] == initial_end
+            assert any((item.get("controller_curves") or {}).get("pitch_bend") for item in ordered)
+            assert any((item.get("controller_curves") or {}).get("cc64") for item in ordered)
             # The toolbar duplicate control performs a real deep copy after the visible clip end.
             page.get_by_text("Duplicate", exact=True).click()
             page.wait_for_timeout(650)

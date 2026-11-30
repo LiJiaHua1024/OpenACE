@@ -420,3 +420,111 @@ def test_midi_clip_paste_import_api_cli_mcp(tmp_path, monkeypatch):
     final_track = next(item for item in store.get(project.id).tracks if item.id == track["id"])
     starts = sorted(item.start_ticks for item in final_track.midi_clips)
     assert {2400, 2880, 3360, 4800}.issubset(set(starts))
+
+
+def test_midi_controller_curves_validate_split_duplicate_and_partial_copy():
+    from openace.core.midi_clips import replace_midi_clip_controller_curve
+    from openace.core.partial_clips import midi_clip_piece
+
+    project = Project(title="midi controllers", ppq=480)
+    track = create_midi_track(project, "Keys")
+    clip = create_midi_clip(project, track.id, 0, 1920)
+    replace_midi_clip_controller_curve(project, clip.id, "cc64", [
+        {"tick": 0, "value": 0},
+        {"tick": 960, "value": 127},
+    ])
+    replace_midi_clip_controller_curve(project, clip.id, "pitch_bend", [
+        {"tick": 0, "value": -8192},
+        {"tick": 960, "value": 8191},
+    ])
+    with pytest.raises(Exception, match="outside"):
+        replace_midi_clip_controller_curve(project, clip.id, "cc64", [{"tick": 0, "value": 128}])
+    assert [point.value for point in clip.controller_curves["cc64"]] == [0, 127]
+
+    left, right = split_midi_clip(project, clip.id, 480)
+    assert [(point.tick, point.value) for point in left.controller_curves["cc64"]] == [(0, 0), (480, 64)]
+    assert [(point.tick, point.value) for point in right.controller_curves["cc64"]] == [(0, 64), (480, 127), (1440, 127)]
+    duplicate = duplicate_midi_clip(project, right.id)
+    assert [(point.tick, point.value) for point in duplicate.controller_curves["cc64"]] == [(0, 64), (480, 127), (1440, 127)]
+    assert {point.id for point in duplicate.controller_curves["cc64"]}.isdisjoint({point.id for point in right.controller_curves["cc64"]})
+
+    piece = midi_clip_piece(right, 480, 960)
+    assert piece.controller_curves["cc64"][0].tick == 0
+    assert piece.controller_curves["cc64"][0].value == 64
+
+
+def test_midi_controller_import_export_and_agent_atoms(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    import mido
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+    from openace.exporters.midi_lrc import export_midi
+    from openace.importers.midi import import_midi
+
+    source = tmp_path / "controllers.mid"
+    mid = mido.MidiFile(ticks_per_beat=480)
+    mt = mido.MidiTrack()
+    mt.append(mido.Message("control_change", channel=0, control=64, value=127, time=0))
+    mt.append(mido.Message("pitchwheel", channel=0, pitch=4096, time=0))
+    mt.append(mido.Message("note_on", channel=0, note=60, velocity=100, time=0))
+    mt.append(mido.Message("note_off", channel=0, note=60, velocity=0, time=480))
+    mid.tracks.append(mt)
+    mid.save(source)
+    imported = import_midi(source, general_midi=True)
+    clip = imported.tracks[0].midi_clips[0]
+    assert clip.controller_curves["cc64"][0].value == 127
+    assert clip.controller_curves["pitch_bend"][0].value == 4096
+
+    exported = tmp_path / "exported.mid"
+    export_midi(imported, exported)
+    roundtrip = mido.MidiFile(exported)
+    messages = [msg for track in roundtrip.tracks for msg in track]
+    assert any(msg.type == "control_change" and getattr(msg, "control", None) == 64 and msg.value == 127 for msg in messages)
+    assert any(msg.type == "pitchwheel" and msg.pitch == 4096 for msg in messages)
+
+    monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
+    store = ProjectStore(tmp_path / "data")
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    monkeypatch.setattr(mcp, "notify_web", lambda project: None)
+    project = Project(title="controller atoms")
+    track = create_midi_track(project, "Keys")
+    clip = create_midi_clip(project, track.id, 0, 960)
+    store.save(project)
+    client = TestClient(app_module.app)
+    points = [{"tick": 0, "value": 0}, {"tick": 480, "value": 127}]
+    response = client.put(f"/api/projects/{project.id}/midi-clips/{clip.id}/controllers/cc64", json={"points": points})
+    assert response.status_code == 200, response.text
+    assert response.json()["clip"]["controller_curves"]["cc64"][1]["value"] == 127
+    payload = json.loads(mcp.edit_midi_clip(project.id, "controllers", clip.id, controller="pitch_bend", points=[{"tick": 0, "value": -8192}]))
+    assert payload["controller_curves"]["pitch_bend"][0]["value"] == -8192
+    cli.cmd_midi_clip(SimpleNamespace(project=project.id, operation="controllers", clip=clip.id, controller="cc7", points_json='[{"tick":0,"value":90}]'))
+    saved = store.get(project.id)
+    saved_clip = next(item for item in saved.tracks[0].midi_clips if item.id == clip.id)
+    assert saved_clip.controller_curves["cc7"][0].value == 90
+
+
+def test_midi_pitch_bend_changes_transparent_export_approximation():
+    from openace.core.midi_clips import replace_midi_clip_controller_curve
+    from openace.exporters.master import _midi_track_buffer
+
+    def render_with_bend(enabled: bool):
+        project = Project(title="bend render", ppq=480)
+        track = create_midi_track(project, "Keys")
+        clip = create_midi_clip(project, track.id, 0, 960)
+        replace_midi_clip_notes(project, clip.id, [{"start_ticks": 0, "duration_ticks": 960, "pitch": 69, "velocity": 100}])
+        if enabled:
+            replace_midi_clip_controller_curve(project, clip.id, "pitch_bend", [{"tick": 0, "value": 0}, {"tick": 480, "value": 8191}])
+        rendered = _midi_track_buffer(project, track, 8000, apply_track_mixdown=False)
+        assert rendered is not None
+        return rendered[0]
+
+    plain = render_with_bend(False)
+    bent = render_with_bend(True)
+    assert plain.shape == bent.shape
+    assert not (plain == bent).all()

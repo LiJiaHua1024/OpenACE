@@ -16,7 +16,7 @@ from openace.core.unison import add_unison_voice, apply_unison_preset, configure
 from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.engines.midi_ddsp import MidiDDSPEngine
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_notes, split_midi_clip, update_midi_clip
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_controller_curve, replace_midi_clip_notes, split_midi_clip, update_midi_clip
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
@@ -216,6 +216,8 @@ def cmd_midi_clip(args) -> None:
         result = update_midi_clip(project, args.clip, json.loads(args.patch_json)).model_dump(mode="json")
     elif operation == "notes":
         result = replace_midi_clip_notes(project, args.clip, json.loads(args.notes_json)).model_dump(mode="json")
+    elif operation == "controllers":
+        result = replace_midi_clip_controller_curve(project, args.clip, args.controller, json.loads(args.points_json)).model_dump(mode="json")
     elif operation == "split":
         first, second = split_midi_clip(project, args.clip, args.split_ticks if getattr(args, "split_ticks", None) is not None else args.start_ticks)
         result = {"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")}
@@ -1612,7 +1614,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("midi-clip")
     p.add_argument("project")
-    p.add_argument("operation", choices=["create-track", "create", "update", "notes", "split", "duplicate", "paste", "move", "import", "delete"])
+    p.add_argument("operation", choices=["create-track", "create", "update", "notes", "controllers", "split", "duplicate", "paste", "move", "import", "delete"])
     p.add_argument("--name", default="MIDI Clip")
     p.add_argument("--track", default="")
     p.add_argument("--clip", default="")

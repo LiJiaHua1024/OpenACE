@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Iterable, Optional
 
+from openace.core.midi_clips import slice_controller_curves
 from openace.core.models import AudioClip, MidiClip, MidiNote, Project, new_id
 
 
@@ -124,6 +125,7 @@ def midi_clip_piece(source: MidiClip, start_ticks: int, end_ticks: int, *, fresh
         piece.fade_out_ticks = 0
     piece.fade_in_ticks = min(int(piece.fade_in_ticks or 0), piece.duration_ticks)
     piece.fade_out_ticks = min(int(piece.fade_out_ticks or 0), piece.duration_ticks)
+    piece.controller_curves = slice_controller_curves(source.controller_curves, local_start, local_end)
     return piece
 
 

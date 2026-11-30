@@ -14,7 +14,7 @@ from openace.core.video_composer import create_video_composer_session, prepare_v
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
 from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_notes, split_midi_clip, update_midi_clip
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_controller_curve, replace_midi_clip_notes, split_midi_clip, update_midi_clip
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
@@ -367,10 +367,10 @@ def create_midi_clip_tool(project_id: str, track_id: str, start_ticks: int = 0, 
     return dumps(clip.model_dump(mode="json"))
 
 
-def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optional[dict] = None, notes: Optional[List[dict]] = None, target_track_id: str = "", start_ticks: int = 0) -> str:
+def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optional[dict] = None, notes: Optional[List[dict]] = None, target_track_id: str = "", start_ticks: int = 0, controller: str = "pitch_bend", points: Optional[List[dict]] = None) -> str:
     """Atomically update, replace notes in, or delete a General MIDI clip.
 
-    operation is one of update, notes, split, duplicate, paste, move, or delete. Notes are clip-local and may overlap
+    operation is one of update, notes, controllers, split, duplicate, paste, move, or delete. Notes are clip-local and may overlap
     polyphonically; they intentionally do not carry lyrics/phonemes.
     """
     project = store.get(project_id)
@@ -378,6 +378,8 @@ def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optiona
         result = update_midi_clip(project, clip_id, patch or {})
     elif operation == "notes":
         result = replace_midi_clip_notes(project, clip_id, notes or [])
+    elif operation == "controllers":
+        result = replace_midi_clip_controller_curve(project, clip_id, controller, points or [])
     elif operation == "split":
         split_ticks = int((patch or {}).get("split_ticks", 0))
         first, second = split_midi_clip(project, clip_id, split_ticks)

@@ -92,16 +92,67 @@ export interface MidiNote {
   velocity: number
 }
 
+export interface MidiControlPoint {
+  id: string
+  tick: number
+  value: number
+}
+
 export interface MidiClip {
   id: string
   name: string
   start_ticks: number
   duration_ticks: number
   notes: MidiNote[]
+  controller_curves?: Record<string, MidiControlPoint[]>
   disabled?: boolean
   color?: string | null
   fade_in_ticks?: number
   fade_out_ticks?: number
+}
+
+export function cloneMidiControllerCurves(curves: Record<string, MidiControlPoint[]> | undefined) {
+  const output: Record<string, MidiControlPoint[]> = {}
+  for (const [key, points] of Object.entries(curves || {})) {
+    output[key] = (points || []).map(point => ({ ...point, id: `midicc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}` })).sort((a, b) => a.tick - b.tick || a.id.localeCompare(b.id))
+  }
+  return output
+}
+
+export function midiControllerValueAt(points: MidiControlPoint[] | undefined, tick: number) {
+  const ordered = (points || []).slice().sort((a, b) => a.tick - b.tick || a.id.localeCompare(b.id))
+  if (!ordered.length) return 0
+  if (tick <= ordered[0].tick) return ordered[0].value
+  if (tick >= ordered[ordered.length - 1].tick) return ordered[ordered.length - 1].value
+  let before = ordered[0]
+  let after = ordered[ordered.length - 1]
+  for (const point of ordered) {
+    if (point.tick <= tick) before = point
+    if (point.tick >= tick) { after = point; break }
+  }
+  if (after.tick === before.tick) return after.value
+  return before.value + (after.value - before.value) * ((tick - before.tick) / (after.tick - before.tick))
+}
+
+export function sliceMidiControllerCurves(curves: Record<string, MidiControlPoint[]> | undefined, startTick: number, endTick: number) {
+  const output: Record<string, MidiControlPoint[]> = {}
+  const start = Math.max(0, Math.round(startTick))
+  const end = Math.max(start, Math.round(endTick))
+  if (end <= start) return output
+  for (const [key, rawPoints] of Object.entries(curves || {})) {
+    const byTick = new Map<number, number>()
+    byTick.set(0, Math.round(midiControllerValueAt(rawPoints, start)))
+    byTick.set(end - start, Math.round(midiControllerValueAt(rawPoints, end)))
+    for (const point of rawPoints || []) {
+      if (point.tick >= start && point.tick <= end) byTick.set(point.tick - start, point.value)
+    }
+    const points = [...byTick.entries()]
+      .filter(([tick]) => tick >= 0 && tick <= end - start)
+      .sort((a, b) => a[0] - b[0])
+      .map(([tick, value]) => ({ id: `midicc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`, tick, value }))
+    if (points.length) output[key] = points
+  }
+  return output
 }
 
 export type BreathTimbre = 'soft' | 'natural' | 'strong'
