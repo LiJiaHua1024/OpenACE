@@ -621,7 +621,7 @@ export default function GeneralMidiEditor(props: Props) {
         {clip && <button title="Split clip at playhead" onClick={splitClipAtPlayhead}>Split</button>}
         {clip && <button title="Duplicate clip immediately after its end" onClick={duplicateClip}>Duplicate</button>}
         {clip && <button title="Delete this clip" onClick={() => props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false)}>Delete clip</button>}
-        <span className={`midi-editor-truth ${aiOverlap ? 'overlap-warning' : ''}`}>{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlapping notes — render will fail · ' : ''}MIDI-DDSP monophonic open render · no ACE proprietary parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
+        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlaps render as independent monophonic voice lanes · ' : ''}MIDI-DDSP open render · no ACE proprietary parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
       </div>
       <div className="general-midi-canvas-wrap">
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} />

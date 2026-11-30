@@ -37,8 +37,8 @@ def has_overlapping_ai_instrument_notes(project: Project, track: Track) -> bool:
     """Whether visible AI-instrument MIDI events overlap in project time.
 
     The MIDI-DDSP URMP checkpoint exposed by upstream ``midi_ddsp_synthesize`` is
-    monophonic: it consumes one flattened note sequence per instrument. OpenACE
-    therefore rejects overlaps explicitly instead of silently reordering or dropping
+    monophonic within one instrument part. OpenACE uses this detection to partition
+    overlaps into independent voice lanes instead of silently reordering or dropping
     notes. General MIDI tracks remain clip-local and polyphonic.
     """
     events = []
@@ -57,9 +57,46 @@ def has_overlapping_ai_instrument_notes(project: Project, track: Track) -> bool:
     return False
 
 
-def validate_ai_instrument_monophonic(project: Project, track: Track) -> None:
-    if has_overlapping_ai_instrument_notes(project, track):
-        raise ValueError("MIDI-DDSP URMP rendering is monophonic; overlapping notes are not supported and will not be silently merged")
+def ai_instrument_note_lanes(project: Project, track: Track) -> list[list[dict]]:
+    """Partition visible note events into deterministic monophonic voice lanes.
+
+    MIDI-DDSP/URMP synthesis is monophonic within one instrument part. OpenACE
+    preserves user polyphony honestly by assigning overlapping events to separate
+    lanes that can be rendered as independent parts and mixed. Events touching at
+    an exact end/start boundary may share a lane; any positive-time overlap cannot.
+    """
+    events: list[dict] = []
+    for clip in sorted(track.midi_clips, key=lambda item: (item.start_ticks, item.id)):
+        if clip.disabled:
+            continue
+        for note_index, note in enumerate(clip.notes):
+            local_start = max(0, note.start_ticks)
+            local_end = min(int(clip.duration_ticks), note.end_ticks)
+            if local_end <= local_start:
+                continue
+            start = clip.start_ticks + local_start
+            end = clip.start_ticks + local_end
+            events.append({
+                "clip_id": clip.id,
+                "note_index": note_index,
+                "note_id": note.id,
+                "start": start,
+                "end": end,
+                "pitch": note.pitch,
+            })
+    events.sort(key=lambda item: (item["start"], item["end"], item["pitch"], item["clip_id"], item["note_index"]))
+    lanes: list[list[dict]] = []
+    lane_ends: list[int] = []
+    for event in events:
+        available = [index for index, end in enumerate(lane_ends) if end <= event["start"]]
+        if available:
+            lane_index = min(available, key=lambda index: (lane_ends[index], index))
+            lanes[lane_index].append(event)
+            lane_ends[lane_index] = event["end"]
+        else:
+            lanes.append([event])
+            lane_ends.append(event["end"])
+    return lanes
 
 
 def create_ai_instrument_track(project: Project, instrument_name: str, name: str | None = None) -> Track:

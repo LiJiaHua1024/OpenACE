@@ -21,6 +21,7 @@ from openace.server.render_service import RenderService
 def _fake_midi_ddsp(tmp_path):
     script = tmp_path / "midi_ddsp_synthesize"
     log_path = tmp_path / "programs.log"
+    notes_log_path = tmp_path / "track_notes.log"
     script.write_text(f"""#!/home/ubuntu/repos/OpenACE/.venv/bin/python
 import sys
 from pathlib import Path
@@ -31,8 +32,11 @@ args=sys.argv
 midi=Path(args[args.index('--midi_path')+1])
 out=Path(args[args.index('--output_dir')+1])/'instrument'
 out.mkdir(parents=True,exist_ok=True)
-programs=[msg.program for item in mido.MidiFile(str(midi)).tracks for msg in item if msg.type=='program_change']
+mid=mido.MidiFile(str(midi))
+programs=[msg.program for item in mid.tracks for msg in item if msg.type=='program_change']
+note_counts=[str(sum(1 for msg in item if msg.type=='note_on' and msg.velocity>0)) for item in mid.tracks if any(msg.type=='note_on' for msg in item)]
 Path({str(log_path)!r}).open('a').write(','.join(str(item) for item in programs)+'\\n')
+Path({str(notes_log_path)!r}).open('a').write('|'.join(note_counts)+'\\n')
 t=np.arange(16000,dtype=np.float32)/16000.0
 audio=(np.sin(2*np.pi*220*t)*0.1).astype(np.float32)
 sf.write(str(out/'mix.wav'),audio,16000)
@@ -82,24 +86,38 @@ def test_midi_ddsp_adapter_fails_closed_when_missing_and_renders_with_test_execu
     assert float(np.max(np.abs(audio))) > 0.05
 
 
-def test_midi_ddsp_rejects_polyphonic_overlap_instead_of_silently_merging(tmp_path):
+def test_midi_ddsp_partitions_polyphonic_overlap_into_monophonic_voice_lanes(tmp_path):
     project, track = _project_with_instrument()
     clip = track.midi_clips[0]
     replace_midi_clip_notes(project, clip.id, [
         {"start_ticks": 0, "duration_ticks": 960, "pitch": 69, "velocity": 100},
         {"start_ticks": 480, "duration_ticks": 960, "pitch": 72, "velocity": 96},
+        {"start_ticks": 960, "duration_ticks": 480, "pitch": 76, "velocity": 92},
     ])
     assert has_overlapping_ai_instrument_notes(project, track)
+    from openace.core.instruments import ai_instrument_note_lanes
+    lanes = ai_instrument_note_lanes(project, track)
+    assert len(lanes) == 2
+    for lane in lanes:
+        ordered = sorted(lane, key=lambda event: event["start"])
+        assert all(left["end"] <= right["start"] for left, right in zip(ordered, ordered[1:]))
+
     engine = MidiDDSPEngine(str(_fake_midi_ddsp(tmp_path)))
-    with pytest.raises(ValueError, match="monophonic.*overlapping"):
-        engine.render_track(project, track, tmp_path / "overlap.wav")
+    out = engine.render_track(project, track, tmp_path / "overlap.wav")
+    audio, sr = read_audio(out)
+    assert sr == 16000 and len(audio) == 16000
+    assert float(np.max(np.abs(audio))) > 0.05
+    assert (tmp_path / "programs.log").read_text().strip().splitlines()[-1] == "40,40"
+    # One subprocess invocation carries two independent monophonic parts rather
+    # than silently merging or dropping the overlapping user notes.
+    assert (tmp_path / "track_notes.log").read_text().strip().splitlines()[-1] == "2|1"
 
     store = ProjectStore(tmp_path / "projects")
     store.save(project)
     service = RenderService(store, tmp_path / "renders")
     service.instrument_engine = engine
-    with pytest.raises(ValueError, match="monophonic.*overlapping"):
-        service.create_job(project.id, RenderMode.INSTRUMENT_RENDER, track.id)
+    job = service.create_job(project.id, RenderMode.INSTRUMENT_RENDER, track.id)
+    assert job.mode == RenderMode.INSTRUMENT_RENDER
 
 
 def test_instrument_unison_editing_validation_and_service_mixes_independent_layers(tmp_path):

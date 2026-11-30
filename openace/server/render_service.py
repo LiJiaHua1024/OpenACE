@@ -16,7 +16,7 @@ from openace.core.diagnostics import extract_f0, rendered_vocal_acoustic_metrics
 from openace.core.expression import apply_air_envelope, apply_dynamic_envelope, apply_energy_envelope, apply_falsetto_envelope, apply_note_velocity, apply_tension_envelope
 from openace.core.models import AudioClip, Project, RenderJob, RenderJobStatus, RenderMode, TimedLyric, Track, TrackType
 from openace.core.instrument_unison import validate_instrument_unison
-from openace.core.instruments import AI_INSTRUMENTS, validate_ai_instrument_monophonic
+from openace.core.instruments import AI_INSTRUMENTS
 from openace.core.project_store import ProjectStore
 from openace.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
 from openace.core.unison import mix_unison_layers, validate_unison
@@ -589,7 +589,6 @@ class RenderService:
                 raise ValueError("instrument render requires an AI instrument track")
             if not any((not clip.disabled) and clip.notes for clip in instrument_track.midi_clips):
                 raise ValueError("AI instrument track has no MIDI notes to render")
-            validate_ai_instrument_monophonic(project, instrument_track)
             availability = self.instrument_engine.availability_error()
             if availability:
                 raise ValueError(availability)

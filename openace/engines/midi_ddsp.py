@@ -15,9 +15,8 @@ from pathlib import Path
 import soundfile as sf
 
 from openace.core.audio import read_audio, write_wav
-from openace.core.instruments import AI_INSTRUMENTS, validate_ai_instrument_monophonic, validate_instrument_name
+from openace.core.instruments import AI_INSTRUMENTS, ai_instrument_note_lanes, validate_instrument_name
 from openace.core.models import Project, Track, TrackType
-from openace.core.midi_clips import visible_midi_notes
 from openace.engines.base import EngineUnavailable
 from openace.engines.processes import CancellationToken, run_cancellable
 from openace.exporters.midi_lrc import export_midi
@@ -53,8 +52,8 @@ class MidiDDSPEngine:
         if track.type != TrackType.AI_INSTRUMENT:
             raise ValueError("MIDI-DDSP rendering requires an AI instrument track")
         instrument = validate_instrument_name(track.instrument_name)
-        validate_ai_instrument_monophonic(project, track)
-        note_count = sum(len(visible_midi_notes(clip)) for clip in track.midi_clips if not clip.disabled)
+        lanes = ai_instrument_note_lanes(project, track)
+        note_count = sum(len(lane) for lane in lanes)
         if not note_count:
             raise ValueError("AI instrument track has no visible MIDI notes to render")
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -64,9 +63,22 @@ class MidiDDSPEngine:
             work = Path(temporary)
             midi_path = work / "instrument.mid"
             solo_project = project.model_copy(deep=True)
-            solo_track = track.model_copy(deep=True)
-            solo_track.midi_program = int(AI_INSTRUMENTS[instrument]["program"])
-            solo_project.tracks = [solo_track]
+            lane_tracks = []
+            for lane_index, lane in enumerate(lanes):
+                lane_keys = {(event["clip_id"], event["note_index"]) for event in lane}
+                lane_track = track.model_copy(deep=True)
+                lane_track.name = f"{track.name} — voice lane {lane_index + 1}"
+                lane_track.midi_channel = None
+                lane_track.midi_program = int(AI_INSTRUMENTS[instrument]["program"])
+                lane_clips = []
+                for clip in lane_track.midi_clips:
+                    clip.notes = [note for note_index, note in enumerate(clip.notes) if (clip.id, note_index) in lane_keys]
+                    if clip.notes:
+                        lane_clips.append(clip)
+                lane_track.midi_clips = lane_clips
+                if lane_track.midi_clips:
+                    lane_tracks.append(lane_track)
+            solo_project.tracks = lane_tracks
             export_midi(solo_project, midi_path)
             render_dir = work / "rendered"
             command = [
@@ -77,7 +89,8 @@ class MidiDDSPEngine:
             env = os.environ.copy()
             env.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
             if progress:
-                progress(0.22, f"running MIDI-DDSP {instrument} synthesis")
+                lane_suffix = f" across {len(lane_tracks)} monophonic voice lanes" if len(lane_tracks) > 1 else ""
+                progress(0.22, f"running MIDI-DDSP {instrument} synthesis{lane_suffix}")
             result = run_cancellable(command, cancellation, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=work)
             if result.returncode != 0:
                 details = (result.stderr or result.stdout or "")[-1200:]
