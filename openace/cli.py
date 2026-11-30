@@ -13,6 +13,7 @@ from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
+from openace.core.instrument_unison import add_instrument_unison_layer, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.engines.midi_ddsp import MidiDDSPEngine
 from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, replace_midi_clip_notes, split_midi_clip, update_midi_clip
@@ -493,6 +494,29 @@ def cmd_ai_instrument(args) -> None:
         emit(result.model_dump(mode="json"))
         return
     raise SystemExit(f"unsupported ai-instrument operation: {args.operation}")
+
+def cmd_instrument_unison(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    if args.operation == "configure":
+        result = configure_instrument_unison(project, args.track, args.enabled, args.offset_ms, args.spread).model_dump(mode="json")
+    elif args.operation == "add":
+        result = add_instrument_unison_layer(project, args.track, args.instrument, args.gain).model_dump(mode="json")
+    elif args.operation == "update":
+        result = update_instrument_unison_layer(project, args.track, args.layer, json_payload(args.patch_json)).model_dump(mode="json")
+    elif args.operation == "duplicate":
+        result = duplicate_instrument_unison_layer(project, args.track, args.layer).model_dump(mode="json")
+    elif args.operation == "delete":
+        delete_instrument_unison_layer(project, args.track, args.layer)
+        result = {"deleted": True, "layer": args.layer}
+    elif args.operation == "reorder":
+        reorder_instrument_unison_layer(project, args.track, args.layer, args.direction)
+        result = {"reordered": True, "layer": args.layer}
+    else:
+        raise ValueError(f"unsupported instrument unison operation: {args.operation}")
+    save_and_notify(store, project)
+    emit(result)
+
 
 def cmd_render_vocal(args) -> None:
     store, service = services()
@@ -1162,6 +1186,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--instrument", default="violin")
     p.add_argument("--name", default=None)
     p.set_defaults(func=cmd_ai_instrument)
+
+    p = sub.add_parser("instrument-unison")
+    p.add_argument("project")
+    p.add_argument("operation", choices=["configure", "add", "update", "duplicate", "delete", "reorder"])
+    p.add_argument("track")
+    p.add_argument("--enabled", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--offset-ms", type=float, default=None)
+    p.add_argument("--spread", type=float, default=None)
+    p.add_argument("--instrument", default=None)
+    p.add_argument("--gain", type=float, default=1.0)
+    p.add_argument("--layer", default="")
+    p.add_argument("--direction", type=int, default=1)
+    p.add_argument("--patch-json", default="{}")
+    p.set_defaults(func=cmd_instrument_unison)
 
     p = sub.add_parser("render-vocal")
     p.add_argument("project")

@@ -173,6 +173,12 @@ export interface UnisonVoice {
   gain: number
 }
 
+export interface InstrumentUnisonLayer {
+  id: string
+  instrument_name: string
+  gain: number
+}
+
 export interface Track {
   id: string
   name: string
@@ -206,6 +212,10 @@ export interface Track {
   midi_monitor_enabled?: boolean
   instrument_name?: string
   instrument_backend?: string
+  instrument_unison_enabled?: boolean
+  instrument_unison_offset_ms?: number
+  instrument_unison_spread?: number
+  instrument_unison_layers?: InstrumentUnisonLayer[]
   room_x?: number
   room_distance?: number
   created_by_job_id?: string | null

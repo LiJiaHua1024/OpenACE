@@ -1558,6 +1558,11 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .unison-voice-row { display: grid; grid-template-columns: minmax(0, 1fr) 62px 22px 22px 22px 22px; gap: 4px; align-items: center; }
 .unison-voice-row select { min-width: 0; font-size: 11px; }
 .unison-voice-row button { height: 22px; padding: 0; }
+.unison-voice-row button.icon-duplicate { position: relative; font-size: 0; }
+.unison-voice-row button.icon-duplicate::before,
+.unison-voice-row button.icon-duplicate::after { content: ""; position: absolute; width: 8px; height: 8px; border: 1.4px solid currentColor; border-radius: 2px; }
+.unison-voice-row button.icon-duplicate::before { left: 4px; top: 3px; background: transparent; }
+.unison-voice-row button.icon-duplicate::after { right: 4px; bottom: 3px; background: #182032; }
 .video-lane { position: relative; height: 58px; border-bottom: 1px solid #252d3e; background: #0d1119; flex: 0 0 auto; }
 .video-lane canvas { display: block; width: 100%; height: 58px; }
 .video-lane-controls { position: absolute; left: 5px; top: 5px; width: 54px; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; z-index: 2; }

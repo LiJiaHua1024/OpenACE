@@ -419,6 +419,12 @@ class UnisonVoice(BaseModel):
     gain: float = Field(default=1.0, ge=0.0, le=2.0)
 
 
+class InstrumentUnisonLayer(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("instrumentlayer"))
+    instrument_name: str = "violin"
+    gain: float = Field(default=1.0, ge=0.0, le=2.0)
+
+
 class Track(BaseModel):
     id: str = Field(default_factory=lambda: new_id("track"))
     name: str
@@ -452,6 +458,10 @@ class Track(BaseModel):
     midi_monitor_enabled: bool = True
     instrument_name: str = ""
     instrument_backend: str = ""
+    instrument_unison_enabled: bool = False
+    instrument_unison_offset_ms: float = Field(default=12.0, ge=0.0, le=50.0)
+    instrument_unison_spread: float = Field(default=0.5, ge=0.0, le=1.0)
+    instrument_unison_layers: List[InstrumentUnisonLayer] = Field(default_factory=list)
     # ACE Room Effect marker position. Distance is normalized upward from the
     # dashed microphone line: 0 is close/dry, 1 is the farthest back wall.
     room_x: float = Field(default=0.0, ge=-1.0, le=1.0)
@@ -465,6 +475,8 @@ class Track(BaseModel):
     def unison_invariants(self):
         if self.unison_enabled and not 1 <= len(self.unison_voices) <= 8:
             raise ValueError("enabled vocal unison requires 1-8 voices")
+        if self.instrument_unison_enabled and not 1 <= len(self.instrument_unison_layers) <= 8:
+            raise ValueError("enabled instrument unison requires 1-8 layers")
         return self
 
     def sorted_notes(self) -> List[Note]:

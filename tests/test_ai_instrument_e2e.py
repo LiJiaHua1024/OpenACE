@@ -70,6 +70,28 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
             assert "not ACE Studio proprietary" in metrics["text"]
             assert metrics["renderButtons"] == [{"text": "Render instrument", "disabled": False}]
             assert metrics["horizontalOverflow"] == 0
+
+            # Instrument Unison is editable real project state, persists across reload, and keeps truthful bounded-control messaging visible.
+            page.get_by_text("Unison instruments", exact=True).click()
+            page.wait_for_timeout(550)
+            assert page.locator(".instrument-unison-panel input[type=checkbox]").first.is_checked()
+            page.get_by_text("Add unison instrument", exact=True).click()
+            page.wait_for_timeout(550)
+            page.get_by_label("Instrument unison layer 2").select_option("cello")
+            page.wait_for_timeout(550)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            ai_track = next(item for item in state["tracks"] if item["id"] == track["id"])
+            assert ai_track["instrument_unison_enabled"] is True
+            assert [layer["instrument_name"] for layer in ai_track["instrument_unison_layers"]] == ["violin", "cello"]
+            assert "centered bounded approximations" in page.locator(".instrument-unison-panel").inner_text()
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(650)
+            page.locator("[data-track-id]").nth(1).click()
+            page.wait_for_timeout(450)
+            assert page.locator(".instrument-unison-panel input[type=checkbox]").first.is_checked()
+            assert page.get_by_label("Instrument unison layer 2").input_value() == "cello"
+            assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
+
             overlap = httpx.put(f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/notes", json={"notes": [
                 {"start_ticks": 0, "duration_ticks": 960, "pitch": 69, "velocity": 100},
                 {"start_ticks": 480, "duration_ticks": 480, "pitch": 72, "velocity": 96},

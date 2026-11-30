@@ -141,6 +141,7 @@ export default function RenderPanel(props: Props) {
   return () => events.close()
   }, [])
 
+  const instrumentOptions = instrumentCatalog?.instruments?.length ? instrumentCatalog.instruments : [{ name: 'violin', category: 'Strings' }]
   const activeJobs = props.jobs.filter(j => j.project_id === props.project.id).slice(0, 8)
   const latestDiagnostic = activeJobs.find(j => j.diagnostic_path)?.diagnostic_path
   const hasActiveJobs = activeJobs.some(job => job.status === 'queued' || job.status === 'running')
@@ -388,6 +389,66 @@ export default function RenderPanel(props: Props) {
     patchUnison(track => {
       track.unison_voices = (track.unison_voices || []).filter(voice => voice.id !== rowId)
       if (!track.unison_voices.length) track.unison_enabled = false
+    })
+  }
+
+  function setInstrumentUnisonEnabled(enabled: boolean) {
+    patchUnison(track => {
+      track.instrument_unison_enabled = enabled
+      if (enabled) {
+        if (!track.instrument_unison_layers?.length) {
+          track.instrument_unison_layers = [{ id: `iul_${crypto.randomUUID().slice(0, 12)}`, instrument_name: track.instrument_name || 'violin', gain: 1 }]
+        }
+      } else {
+        // ACE documents that disabling Unison clears its settings.
+        track.instrument_unison_layers = []
+        track.instrument_unison_offset_ms = 12
+        track.instrument_unison_spread = 0.5
+      }
+    })
+  }
+
+  function addInstrumentUnisonLayer() {
+    patchUnison(track => {
+      const layers = [...(track.instrument_unison_layers || [])]
+      if (layers.length >= 8) return
+      layers.push({ id: `iul_${crypto.randomUUID().slice(0, 12)}`, instrument_name: layers[layers.length - 1]?.instrument_name || track.instrument_name || 'violin', gain: 1 })
+      track.instrument_unison_layers = layers
+      track.instrument_unison_enabled = true
+    })
+  }
+
+  function patchInstrumentLayer(rowId: string, patch: Record<string, unknown>) {
+    patchUnison(track => {
+      track.instrument_unison_layers = (track.instrument_unison_layers || []).map(layer => layer.id === rowId ? { ...layer, ...patch } : layer)
+    })
+  }
+
+  function moveInstrumentLayer(rowId: string, direction: -1 | 1) {
+    patchUnison(track => {
+      const layers = [...(track.instrument_unison_layers || [])]
+      const index = layers.findIndex(layer => layer.id === rowId)
+      const target = index + direction
+      if (index < 0 || target < 0 || target >= layers.length) return
+      ;[layers[index], layers[target]] = [layers[target], layers[index]]
+      track.instrument_unison_layers = layers
+    })
+  }
+
+  function duplicateInstrumentLayer(rowId: string) {
+    patchUnison(track => {
+      const layers = [...(track.instrument_unison_layers || [])]
+      const index = layers.findIndex(layer => layer.id === rowId)
+      if (index < 0 || layers.length >= 8) return
+      layers.splice(index + 1, 0, { ...layers[index], id: `iul_${crypto.randomUUID().slice(0, 12)}` })
+      track.instrument_unison_layers = layers
+    })
+  }
+
+  function deleteInstrumentLayer(rowId: string) {
+    patchUnison(track => {
+      track.instrument_unison_layers = (track.instrument_unison_layers || []).filter(layer => layer.id !== rowId)
+      if (!track.instrument_unison_layers.length) track.instrument_unison_enabled = false
     })
   }
 
@@ -899,7 +960,7 @@ export default function RenderPanel(props: Props) {
                       <input aria-label={`Unison voice ${index + 1} gain`} title={`Gain ${voice.gain.toFixed(2)}`} type="range" min="0" max="2" step="0.01" value={voice.gain} onChange={event => patchUnisonVoice(voice.id, { gain: Number(event.target.value) })} />
                       <button title="Move voice up" disabled={index === 0} onClick={() => moveUnisonVoice(voice.id, -1)}>↑</button>
                       <button title="Move voice down" disabled={index === (props.track!.unison_voices || []).length - 1} onClick={() => moveUnisonVoice(voice.id, 1)}>↓</button>
-                      <button title="Duplicate voice" disabled={(props.track!.unison_voices || []).length >= 8} onClick={() => duplicateUnisonVoice(voice.id)}>⧉</button>
+                      <button className="icon-duplicate" aria-label="Duplicate voice" title="Duplicate voice" disabled={(props.track!.unison_voices || []).length >= 8} onClick={() => duplicateUnisonVoice(voice.id)} />
                       <button title="Delete voice" onClick={() => deleteUnisonVoice(voice.id)}>×</button>
                     </div>
                   ))}
@@ -971,15 +1032,47 @@ export default function RenderPanel(props: Props) {
           {props.track.type === 'midi' && <div className="unison-hint">Non-source MIDI tracks use the transparent OpenACE piano-like playback approximation. Vocal voice, lyric, and vocal-render controls are intentionally hidden for this track type.</div>}
           {props.track.type === 'ai_instrument' && (
             <>
-              <label className="field-label">Open instrument
-                <select value={props.track.instrument_name || 'violin'} onChange={event => props.onPatchTrack(props.track!.id, { instrument_name: event.target.value } as Partial<Track>)}>
-                  {(instrumentCatalog?.instruments || [{ name: 'violin', category: 'Strings' }]).map((instrument: any) => <option key={instrument.name} value={instrument.name}>{instrument.name}</option>)}
-                </select>
-              </label>
+              {!props.track.instrument_unison_enabled && (
+                <label className="field-label">Open instrument
+                  <select value={props.track.instrument_name || 'violin'} onChange={event => props.onPatchTrack(props.track!.id, { instrument_name: event.target.value } as Partial<Track>)}>
+                    {instrumentOptions.map((instrument: any) => <option key={instrument.name} value={instrument.name}>{instrument.name}</option>)}
+                  </select>
+                </label>
+              )}
+              <section className="unison-panel instrument-unison-panel" aria-label="Instrument unison controls">
+                <label className="unison-toggle">
+                  <input type="checkbox" checked={Boolean(props.track.instrument_unison_enabled)} onChange={event => setInstrumentUnisonEnabled(event.target.checked)} />
+                  Unison instruments
+                </label>
+                {props.track.instrument_unison_enabled && (
+                  <>
+                    <div className="unison-hint">Independent open-instrument layers. ACE does not document exact Offset/Spread distributions or internals; OpenACE uses centered bounded approximations.</div>
+                    <label className="unison-slider">Offset {(props.track.instrument_unison_offset_ms ?? 12).toFixed(0)}ms
+                      <input aria-label="Instrument unison offset" type="range" min="0" max="50" step="1" value={props.track.instrument_unison_offset_ms ?? 12} onChange={event => patchUnison(track => { track.instrument_unison_offset_ms = Number(event.target.value) })} />
+                    </label>
+                    <label className="unison-slider">Spread {Math.round((props.track.instrument_unison_spread ?? 0.5) * 100)}%
+                      <input aria-label="Instrument unison spread" type="range" min="0" max="1" step="0.01" value={props.track.instrument_unison_spread ?? 0.5} onChange={event => patchUnison(track => { track.instrument_unison_spread = Number(event.target.value) })} />
+                    </label>
+                    {(props.track.instrument_unison_layers || []).map((layer, index) => (
+                      <div className="unison-voice-row" key={layer.id}>
+                        <select aria-label={`Instrument unison layer ${index + 1}`} value={layer.instrument_name} onChange={event => patchInstrumentLayer(layer.id, { instrument_name: event.target.value })}>
+                          {instrumentOptions.map((instrument: any) => <option key={instrument.name} value={instrument.name}>{instrument.name}</option>)}
+                        </select>
+                        <input aria-label={`Instrument layer ${index + 1} gain`} title={`Gain ${layer.gain.toFixed(2)}`} type="range" min="0" max="2" step="0.01" value={layer.gain} onChange={event => patchInstrumentLayer(layer.id, { gain: Number(event.target.value) })} />
+                        <button title="Move instrument up" disabled={index === 0} onClick={() => moveInstrumentLayer(layer.id, -1)}>↑</button>
+                        <button title="Move instrument down" disabled={index === (props.track!.instrument_unison_layers || []).length - 1} onClick={() => moveInstrumentLayer(layer.id, 1)}>↓</button>
+                        <button className="icon-duplicate" aria-label={`Duplicate instrument layer ${index + 1}`} title="Duplicate instrument" disabled={(props.track!.instrument_unison_layers || []).length >= 8} onClick={() => duplicateInstrumentLayer(layer.id)} />
+                        <button title="Delete instrument" onClick={() => deleteInstrumentLayer(layer.id)}>×</button>
+                      </div>
+                    ))}
+                    <button className="wide-action secondary" disabled={(props.track.instrument_unison_layers || []).length >= 8} onClick={addInstrumentUnisonLayer}>Add unison instrument</button>
+                  </>
+                )}
+              </section>
               <button className="render-button" disabled={busy === 'instrument' || !(props.track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)} onClick={renderInstrumentManually}>
                 {busy === 'instrument' ? 'Rendering…' : 'Render instrument'}
               </button>
-              <div className="unison-hint">Uses optional Apache-2.0 MIDI-DDSP/URMP at 16kHz. This is an open neural-instrument approximation, not ACE Studio proprietary instrument parity. {instrumentCatalog?.available === false ? `Backend unavailable: ${instrumentCatalog.availability_error}` : ''}</div>
+              <div className="unison-hint">Uses optional Apache-2.0 MIDI-DDSP/URMP at 16kHz. This is an open neural-instrument approximation, not ACE Studio proprietary instrument parity. Unison layers are synthesized independently and mixed with explicit bounded Offset/Spread approximations. {instrumentCatalog?.available === false ? `Backend unavailable: ${instrumentCatalog.availability_error}` : ''}</div>
             </>
           )}
         </section>

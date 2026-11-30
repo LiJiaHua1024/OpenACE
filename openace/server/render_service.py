@@ -15,7 +15,8 @@ from openace.core.breath import apply_breath_events, load_reference_audio
 from openace.core.diagnostics import extract_f0, rendered_vocal_acoustic_metrics, write_acoustic_metrics, write_diagnostic, write_f0_json
 from openace.core.expression import apply_air_envelope, apply_dynamic_envelope, apply_energy_envelope, apply_falsetto_envelope, apply_note_velocity, apply_tension_envelope
 from openace.core.models import AudioClip, Project, RenderJob, RenderJobStatus, RenderMode, TimedLyric, Track, TrackType
-from openace.core.instruments import validate_ai_instrument_monophonic
+from openace.core.instrument_unison import validate_instrument_unison
+from openace.core.instruments import AI_INSTRUMENTS, validate_ai_instrument_monophonic
 from openace.core.project_store import ProjectStore
 from openace.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
 from openace.core.unison import mix_unison_layers, validate_unison
@@ -893,14 +894,56 @@ class RenderService:
                     self._publish_job(job)
                     event_bus.publish("project_updated", {"project_id": job.project_id})
                     return job
-            await asyncio.to_thread(
-                self.instrument_engine.render_track,
-                project,
-                track,
-                wav,
-                self.cancellation_token(job_id),
-                self._progress_callback(job_id),
-            )
+            if track.instrument_unison_enabled:
+                validate_instrument_unison(track)
+                layer_audios = []
+                layer_sample_rates = []
+                count = len(track.instrument_unison_layers)
+                engine_progress = self._progress_callback(job_id)
+                for index, layer in enumerate(track.instrument_unison_layers):
+                    self.raise_if_cancelled(job_id)
+                    layer_track = track.model_copy(deep=True)
+                    layer_track.instrument_unison_enabled = False
+                    layer_track.instrument_unison_layers = []
+                    layer_track.instrument_name = layer.instrument_name
+                    layer_track.midi_program = int(AI_INSTRUMENTS[layer.instrument_name]["program"])
+                    layer_wav = outdir / f"instrument_unison_layer_{index + 1}.wav"
+                    base = 0.08 + 0.68 * index / max(1, count)
+                    span = 0.68 / max(1, count)
+
+                    def layer_progress(progress: float, message: str, *, layer_index=index, base_progress=base, progress_span=span) -> None:
+                        engine_progress(base_progress + max(0.0, min(1.0, progress)) * progress_span, f"instrument unison layer {layer_index + 1}/{count}: {message}")
+
+                    await asyncio.to_thread(
+                        self.instrument_engine.render_track,
+                        project,
+                        layer_track,
+                        layer_wav,
+                        self.cancellation_token(job_id),
+                        layer_progress,
+                    )
+                    audio, layer_sr = await asyncio.to_thread(read_audio, layer_wav)
+                    layer_audios.append(audio)
+                    layer_sample_rates.append(layer_sr)
+                mixed, mixed_sr = await asyncio.to_thread(
+                    mix_unison_layers,
+                    layer_audios,
+                    layer_sample_rates,
+                    [layer.gain for layer in track.instrument_unison_layers],
+                    track.instrument_unison_offset_ms,
+                    track.instrument_unison_spread,
+                )
+                wav.parent.mkdir(parents=True, exist_ok=True)
+                await asyncio.to_thread(sf.write, str(wav), mixed, mixed_sr, subtype="PCM_24")
+            else:
+                await asyncio.to_thread(
+                    self.instrument_engine.render_track,
+                    project,
+                    track,
+                    wav,
+                    self.cancellation_token(job_id),
+                    self._progress_callback(job_id),
+                )
             self.raise_if_cancelled(job_id)
             audio, sample_rate = await asyncio.to_thread(read_audio, wav)
             if not len(audio) or float(np.max(np.abs(audio))) < 1e-8:
@@ -918,7 +961,10 @@ class RenderService:
             job.output_path = str(wav)
             job.status = RenderJobStatus.COMPLETED
             job.progress = 1.0
-            job.message = f"completed with MIDI-DDSP URMP {track.instrument_name} ({sample_rate}Hz model audio)"
+            if track.instrument_unison_enabled:
+                job.message = f"completed with MIDI-DDSP URMP {len(track.instrument_unison_layers)}-layer instrument unison ({sample_rate}Hz model audio)"
+            else:
+                job.message = f"completed with MIDI-DDSP URMP {track.instrument_name} ({sample_rate}Hz model audio)"
             job.finished_at = time.time()
         except Exception as exc:
             self._record_job_exception(job, exc)

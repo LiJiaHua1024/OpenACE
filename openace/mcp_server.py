@@ -12,6 +12,7 @@ from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
+from openace.core.instrument_unison import add_instrument_unison_layer, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, replace_midi_clip_notes, split_midi_clip, update_midi_clip
 from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
@@ -372,6 +373,34 @@ def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optiona
         raise ValueError(f"unsupported MIDI clip operation: {operation}")
     store.save(project); notify_web(project)
     return dumps(result.model_dump(mode="json"))
+
+
+def edit_instrument_unison(project_id: str, operation: str, track_id: str, enabled: Optional[bool] = None, offset_ms: Optional[float] = None, spread: Optional[float] = None, instrument_name: str = "", layer_id: str = "", gain: float = 1.0, patch: Optional[dict] = None, direction: int = 1) -> str:
+    """Atomically edit truthful AI-instrument Unison settings/layers.
+
+    operation is configure, add, update, duplicate, delete, or reorder. Layers are
+    independently synthesized open MIDI-DDSP instruments; Offset/Spread use explicit
+    bounded OpenACE approximations because ACE internals/ranges are undocumented.
+    """
+    project = store.get(project_id)
+    if operation == "configure":
+        result = configure_instrument_unison(project, track_id, enabled, offset_ms, spread)
+    elif operation == "add":
+        result = add_instrument_unison_layer(project, track_id, instrument_name or None, gain)
+    elif operation == "update":
+        result = update_instrument_unison_layer(project, track_id, layer_id, patch or {})
+    elif operation == "duplicate":
+        result = duplicate_instrument_unison_layer(project, track_id, layer_id)
+    elif operation == "delete":
+        delete_instrument_unison_layer(project, track_id, layer_id)
+        result = {"deleted": True, "layer_id": layer_id}
+    elif operation == "reorder":
+        reorder_instrument_unison_layer(project, track_id, layer_id, direction)
+        result = {"reordered": True, "layer_id": layer_id}
+    else:
+        raise ValueError(f"unsupported instrument unison operation: {operation}")
+    store.save(project); notify_web(project)
+    return dumps(result if isinstance(result, dict) else result.model_dump(mode="json"))
 
 
 def edit_video_track(project_id: str, operation: str, visible: Optional[bool] = None, mute: Optional[bool] = None, solo: Optional[bool] = None, volume: Optional[float] = None, path: str = "", start_ticks: int = 0, patch_json: str = "{}") -> str:
@@ -1044,6 +1073,7 @@ def build_mcp_server():
     mcp.tool()(create_midi_track_tool)
     mcp.tool()(create_midi_clip_tool)
     mcp.tool()(edit_midi_clip)
+    mcp.tool()(edit_instrument_unison)
     mcp.tool()(edit_video_track)
     mcp.tool()(configure_vocal_unison)
     mcp.tool()(edit_vocal_unison)

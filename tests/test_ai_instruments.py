@@ -1,11 +1,13 @@
 import asyncio
 import os
 import stat
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from openace.core.audio import read_audio
+from openace.core.instrument_unison import add_instrument_unison_layer, configure_instrument_unison, duplicate_instrument_unison_layer, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track, has_overlapping_ai_instrument_notes, validate_instrument_name
 from openace.core.midi_clips import create_midi_clip, replace_midi_clip_notes
 from openace.core.models import Project, RenderMode, TrackType
@@ -18,15 +20,19 @@ from openace.server.render_service import RenderService
 
 def _fake_midi_ddsp(tmp_path):
     script = tmp_path / "midi_ddsp_synthesize"
-    script.write_text("""#!/home/ubuntu/repos/OpenACE/.venv/bin/python
+    log_path = tmp_path / "programs.log"
+    script.write_text(f"""#!/home/ubuntu/repos/OpenACE/.venv/bin/python
 import sys
 from pathlib import Path
 import numpy as np
 import soundfile as sf
+import mido
 args=sys.argv
 midi=Path(args[args.index('--midi_path')+1])
 out=Path(args[args.index('--output_dir')+1])/'instrument'
 out.mkdir(parents=True,exist_ok=True)
+programs=[msg.program for item in mido.MidiFile(str(midi)).tracks for msg in item if msg.type=='program_change']
+Path({str(log_path)!r}).open('a').write(','.join(str(item) for item in programs)+'\\n')
 t=np.arange(16000,dtype=np.float32)/16000.0
 audio=(np.sin(2*np.pi*220*t)*0.1).astype(np.float32)
 sf.write(str(out/'mix.wav'),audio,16000)
@@ -94,6 +100,80 @@ def test_midi_ddsp_rejects_polyphonic_overlap_instead_of_silently_merging(tmp_pa
     service.instrument_engine = engine
     with pytest.raises(ValueError, match="monophonic.*overlapping"):
         service.create_job(project.id, RenderMode.INSTRUMENT_RENDER, track.id)
+
+
+def test_instrument_unison_editing_validation_and_service_mixes_independent_layers(tmp_path):
+    project, track = _project_with_instrument()
+    configure_instrument_unison(project, track.id, enabled=True, offset_ms=20, spread=0.8)
+    assert len(track.instrument_unison_layers) == 1
+    assert track.instrument_unison_layers[0].instrument_name == "violin"
+    added = add_instrument_unison_layer(project, track.id, "cello", gain=0.5)
+    assert added.instrument_name == "cello"
+    update_instrument_unison_layer(project, track.id, added.id, {"instrument_name": "flute", "gain": 0.7})
+    duplicate = duplicate_instrument_unison_layer(project, track.id, added.id)
+    assert duplicate.instrument_name == "flute"
+    reorder_instrument_unison_layer(project, track.id, duplicate.id, -1)
+    with pytest.raises(ValueError, match="unsupported"):
+        update_instrument_unison_layer(project, track.id, added.id, {"instrument_name": "ace proprietary violin"})
+
+    store = ProjectStore(tmp_path / "projects")
+    store.save(project)
+    service = RenderService(store, tmp_path / "renders")
+    service.instrument_engine = MidiDDSPEngine(str(_fake_midi_ddsp(tmp_path)))
+    job = service.create_job(project.id, RenderMode.INSTRUMENT_RENDER, track.id)
+    finished = asyncio.run(service.run_instrument_render(job.id))
+    assert finished.status.value == "completed", finished.error
+    audio, sr = read_audio(finished.output_path)
+    assert sr == 16000
+    assert audio.ndim == 2 and audio.shape[1] == 2
+    assert float(np.max(np.abs(audio))) > 0.05
+    assert len(list((Path(finished.output_path).parent).glob("instrument_unison_layer_*.wav"))) == 3
+    assert (tmp_path / "programs.log").read_text().strip().splitlines()[-3:] == ["40", "73", "73"]
+    from openace.core.render_fingerprint import instrument_render_input_hash
+    before = instrument_render_input_hash(project, track)
+    configure_instrument_unison(project, track.id, spread=0.9)
+    assert instrument_render_input_hash(project, track) != before
+
+
+def test_instrument_unison_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Instrument unison atoms")
+    stored = store.get(project.id)
+    track = create_ai_instrument_track(stored, "violin", "Solo violin")
+    store.save(stored)
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    client = TestClient(app_module.app)
+
+    response = client.post(f"/api/projects/{project.id}/tracks/{track.id}/instrument-unison", json={"enabled": True, "offset_ms": 18, "spread": 0.7})
+    assert response.status_code == 200, response.text
+    layer = response.json()["track"]["instrument_unison_layers"][0]
+    assert layer["instrument_name"] == "violin"
+    response = client.post(f"/api/projects/{project.id}/tracks/{track.id}/instrument-unison/layers", json={"instrument_name": "cello", "gain": 0.6})
+    assert response.status_code == 200, response.text
+    cello = response.json()["layer"]
+    response = client.patch(f"/api/projects/{project.id}/tracks/{track.id}/instrument-unison/layers/{cello['id']}", json={"instrument_name": "flute", "gain": 0.7})
+    assert response.status_code == 200, response.text
+    assert response.json()["layer"]["instrument_name"] == "flute"
+
+    cli.cmd_instrument_unison(SimpleNamespace(project=project.id, operation="duplicate", track=track.id, layer=cello["id"], enabled=None, offset_ms=None, spread=None, instrument=None, gain=1.0, direction=1, patch_json="{}"))
+    stored_track = store.get(project.id).track(track.id)
+    assert len(stored_track.instrument_unison_layers) == 3
+    payload = json.loads(mcp.edit_instrument_unison(project.id, "reorder", track.id, layer_id=stored_track.instrument_unison_layers[-1].id, direction=-1))
+    assert payload["reordered"] is True
+    payload = json.loads(mcp.edit_instrument_unison(project.id, "delete", track.id, layer_id=stored_track.instrument_unison_layers[-1].id))
+    assert payload["deleted"] is True
+    assert len(store.get(project.id).track(track.id).instrument_unison_layers) == 2
+    bad = client.post(f"/api/projects/{project.id}/tracks/{track.id}/instrument-unison/layers", json={"instrument_name": "ace proprietary violin"})
+    assert bad.status_code == 422
 
 
 def test_instrument_render_service_adopts_fresh_output_and_api_truthfully_reports_availability(tmp_path, monkeypatch):

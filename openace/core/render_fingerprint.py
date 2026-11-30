@@ -107,5 +107,12 @@ def instrument_render_input_hash(project: Project, track: Track) -> str:
         "ppq": project.ppq,
         "signature_map": [point.model_dump(mode="json") for point in project.normalized_signature_map()],
         "tempo_map": [point.model_dump(mode="json") for point in project.normalized_tempo_map()],
+        "instrument_unison_enabled": track.instrument_unison_enabled,
+        "instrument_unison_offset_ms": track.instrument_unison_offset_ms,
+        "instrument_unison_spread": track.instrument_unison_spread,
+        "instrument_unison_layers": [
+            {key: value for key, value in layer.model_dump(mode="json").items() if key != "id"}
+            for layer in track.instrument_unison_layers
+        ],
     }
     return fnv1a64(canonical_json(payload))

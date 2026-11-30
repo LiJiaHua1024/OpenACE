@@ -64,7 +64,8 @@ class MidiDDSPEngine:
             work = Path(temporary)
             midi_path = work / "instrument.mid"
             solo_project = project.model_copy(deep=True)
-            solo_track = solo_project.track(track.id)
+            solo_track = track.model_copy(deep=True)
+            solo_track.midi_program = int(AI_INSTRUMENTS[instrument]["program"])
             solo_project.tracks = [solo_track]
             export_midi(solo_project, midi_path)
             render_dir = work / "rendered"
