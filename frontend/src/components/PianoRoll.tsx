@@ -163,6 +163,32 @@ function lyricLanguageMismatch(lyric: string, language: string): boolean {
 }
 
 
+
+function lyricLanguageProblem(text: string, language: string): string {
+  const value = text.trim()
+  if (!value) return ''
+  const lower = (language || '').toLowerCase()
+  const punctuation = new Set(Array.from(' \t\r\n，。！？、,.!?'))
+  const cjk = (char: string) => /[\u3400-\u9fff\uf900-\ufaff]/u.test(char)
+  const latin = (char: string) => /[A-Za-z0-9']/u.test(char)
+  const chars = Array.from(value)
+  const firstInvalid = (allowed: (char: string) => boolean) => chars.find(char => !punctuation.has(char) && char !== '-' && char !== '_' && !allowed(char))
+  if (['zh', 'zh-cn', 'mandarin', 'cmn'].includes(lower)) {
+    const invalid = firstInvalid(cjk)
+    if (invalid) return `Mandarin lyrics contain unsupported character '${invalid}'`
+  } else if (['yue', 'cantonese', 'zh-hk'].includes(lower)) {
+    const invalid = firstInvalid(cjk)
+    if (invalid) return `Cantonese lyrics contain unsupported character '${invalid}'`
+  } else if (['mixed', 'multilingual', 'zh-en', 'en-zh', 'mixed-yue', 'yue-en', 'en-yue', 'cantonese-english'].includes(lower)) {
+    if (/[\u3040-\u30ff]/u.test(value)) return 'Japanese script is not supported in mixed Mandarin/English mode'
+    const invalid = firstInvalid(char => cjk(char) || latin(char))
+    if (invalid) return `mixed-language lyrics contain unsupported character '${invalid}'`
+  } else if (['en', 'en-us', 'en-gb', 'english'].includes(lower) && value !== '-' && value !== '_' && !/[A-Za-z]/u.test(value)) {
+    return `no English words found in '${value}'`
+  }
+  return ''
+}
+
 export default function PianoRoll(props: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const playheadCanvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -179,6 +205,7 @@ export default function PianoRoll(props: Props) {
   const melismaGestureRef = useRef<{ hostId: string; start: number; duration: number; originalDuration: number; startX: number; pitch: number } | null>(null)
   const [melismaDraft, setMelismaDraft] = useState<{ start: number; duration: number; pitch: number } | null>(null)
   const [editing, setEditing] = useState<{ note: Note; x: number; y: number; value: string } | null>(null)
+  const [lyricEditError, setLyricEditError] = useState('')
   const skipLyricBlurCommitRef = useRef(false)
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; noteId?: string; splitTicks?: number } | null>(null)
@@ -502,19 +529,29 @@ export default function PianoRoll(props: Props) {
             }
           }
           if (drawDenseLabels && w > 24) {
+            const labelBaseline = y + view.rowHeight * 0.68
+            ctx.save()
+            ctx.beginPath()
+            ctx.rect(x + 1, y + 1, Math.max(1, w - 2), Math.max(1, view.rowHeight - 2))
+            ctx.clip()
             ctx.fillStyle = '#f7f8ff'
             ctx.font = `${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
-            if (note.lyric) ctx.fillText(note.lyric, x + 5, y + view.rowHeight * 0.68)
+            let phonemeX = x + 5
+            if (note.lyric) {
+              ctx.fillText(note.lyric, phonemeX, labelBaseline)
+              phonemeX += ctx.measureText(note.lyric).width + 8
+            }
+            if (note.phonemes?.length && w > 48 && phonemeX < x + w - 10) {
+              ctx.fillStyle = '#9cc8ff'
+              ctx.font = `${Math.min(9, Math.max(7, view.rowHeight - 6))}px Inter, sans-serif`
+              ctx.fillText(note.phonemes.map(p => p.symbol).join(' '), phonemeX, labelBaseline)
+            }
+            ctx.restore()
             if (props.track && lyricLanguageMismatch(note.lyric, note.language || props.track.language) && w > 18) {
               ctx.fillStyle = '#ff596d'
               ctx.font = `bold ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
               ctx.fillText('!', x + 4, Math.max(10, y - 3))
             }
-          }
-          if (drawDenseLabels && note.phonemes?.length && w > 48 && view.rowHeight >= 13) {
-            ctx.fillStyle = '#9cc8ff'
-            ctx.font = '9px Inter, sans-serif'
-            ctx.fillText(note.phonemes.map(p => p.symbol).join(' '), x + 5, y + view.rowHeight + 9)
           }
 
           if ((tool === 'pitch' || tool === 'pitchBrush' || tool === 'fixedBrush' || tool === 'pitchEraser') && freshRenderedF0) {
@@ -1781,6 +1818,11 @@ export default function PianoRoll(props: Props) {
   function commitLyric(advance: -1 | 0 | 1 = 0) {
     if (!editing) return
     const value = editing.value.trim()
+    const languageProblem = props.track ? lyricLanguageProblem(value, editing.note.language || props.track.language) : ''
+    if (languageProblem) {
+      setLyricEditError(languageProblem)
+      return
+    }
     const noteId = editing.note.id
     let nextNote: Note | null = null
     if (advance && props.track) {
@@ -1816,6 +1858,7 @@ export default function PianoRoll(props: Props) {
       }, true)
       props.endTransaction()
     }
+    setLyricEditError('')
     if (nextNote) {
       const rect = noteRect(nextNote)
       setEditing({ note: nextNote, x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, value: nextNote.lyric })
@@ -1866,7 +1909,7 @@ export default function PianoRoll(props: Props) {
     const tokens = batchLyricTokens(batchLyricEditor.value, props.track.language)
     const slots = lyricFillSlots(props.track, batchLyricEditor.skipTenuto, batchLyricEditor.fillRest)
     if (!tokens.length || !slots.length) return
-    if (['mixed', 'multilingual', 'zh-en', 'en-zh'].includes(props.track.language.toLowerCase()) && /[\u3040-\u30ff]/u.test(batchLyricEditor.value)) return
+    if (lyricLanguageProblem(batchLyricEditor.value, props.track.language)) return
     props.beginTransaction()
     mutateTrack(track => {
       const ordered = lyricFillSlots(track, batchLyricEditor.skipTenuto, batchLyricEditor.fillRest)
@@ -2415,6 +2458,7 @@ export default function PianoRoll(props: Props) {
           const fillable = Math.min(tokens.length, slots.length)
           const discarded = Math.max(0, tokens.length - slots.length)
           const unsupportedJapanese = ['mixed', 'multilingual', 'zh-en', 'en-zh'].includes(props.track.language.toLowerCase()) && /[\u3040-\u30ff]/u.test(batchLyricEditor.value)
+          const languageProblem = lyricLanguageProblem(batchLyricEditor.value, props.track.language)
           return (
             <div className="batch-lyric-editor">
               <div className="vibrato-header"><strong>Lyrics panel</strong><button onClick={() => setBatchLyricEditor(null)}>×</button></div>
@@ -2431,10 +2475,10 @@ export default function PianoRoll(props: Props) {
               <label className="lyrics-panel-option"><input type="checkbox" checked={batchLyricEditor.skipTenuto} onChange={event => setBatchLyricEditor({ ...batchLyricEditor, skipTenuto: event.target.checked })} /> Skip Tenuto <span>do not fill existing melismatic - notes</span></label>
               <label className="lyrics-panel-option"><input type="checkbox" checked={batchLyricEditor.fillRest} onChange={event => setBatchLyricEditor({ ...batchLyricEditor, fillRest: event.target.checked })} /> Fill the Rest Lyrics <span>continue excess syllables onto subsequent notes</span></label>
               <div className="batch-lyric-count">{tokens.length} syllables → {fillable} of {slots.length} fill slots ({selectedNoteIds.length ? 'selected' : 'track'} scope)</div>
-              {unsupportedJapanese && <div className="batch-lyric-warning">Japanese script is not supported in Mixed Mandarin/English mode; use Mandarin or English lyric units.</div>}
+              {(languageProblem || unsupportedJapanese) && <div className="batch-lyric-warning">{languageProblem || 'Japanese script is not supported in Mixed Mandarin/English mode; use Mandarin or English lyric units.'}</div>}
               {discarded > 0 && <div className="batch-lyric-warning">{discarded} excess syllable{discarded === 1 ? '' : 's'} will be discarded{batchLyricEditor.fillRest ? ' because no further notes are available' : '; enable Fill the Rest Lyrics to continue onto subsequent notes'}.</div>}
               <div className="phoneme-actions">
-                <button disabled={!tokens.length || !slots.length || unsupportedJapanese} title={unsupportedJapanese ? 'Japanese script is not supported in mixed mode' : ''} onClick={applyBatchLyrics}>Apply Ctrl+Enter</button>
+                <button disabled={!tokens.length || !slots.length || unsupportedJapanese || Boolean(languageProblem)} title={languageProblem || (unsupportedJapanese ? 'Japanese script is not supported in mixed mode' : '')} onClick={applyBatchLyrics}>Apply Ctrl+Enter</button>
                 <button onClick={() => setBatchLyricEditor(null)}>Cancel</button>
               </div>
             </div>
@@ -2446,10 +2490,13 @@ export default function PianoRoll(props: Props) {
             style={{ left: editing.x + 2, top: editing.y + 2 }}
             autoFocus
             value={editing.value}
-            onChange={e => setEditing({ ...editing, value: e.target.value })}
+            onChange={e => { setLyricEditError(''); setEditing({ ...editing, value: e.target.value }) }}
             onBlur={() => { if (skipLyricBlurCommitRef.current) return; commitLyric() }}
-            onKeyDown={e => { if (e.key === 'Enter') commitLyric(); if (e.key === 'Tab') { e.preventDefault(); skipLyricBlurCommitRef.current = true; window.setTimeout(() => { skipLyricBlurCommitRef.current = false }, 80); commitLyric(e.shiftKey ? -1 : 1) }; if (e.key === 'Escape') setEditing(null) }}
+            onKeyDown={e => { if (e.key === 'Enter') commitLyric(); if (e.key === 'Escape') { setLyricEditError(''); setEditing(null) } if (e.key === 'Tab') { e.preventDefault(); skipLyricBlurCommitRef.current = true; window.setTimeout(() => { skipLyricBlurCommitRef.current = false }, 80); commitLyric(e.shiftKey ? -1 : 1) }; if (e.key === 'Escape') setEditing(null) }}
           />
+        )}
+        {editing && lyricEditError && (
+          <div className="batch-lyric-warning lyric-edit-error" style={{ left: editing.x + 2, top: editing.y + 28 }}>{lyricEditError}</div>
         )}
         {phonemeEditor && (
           <div className="phoneme-editor" style={{ left: phonemeEditor.x, top: phonemeEditor.y }}>

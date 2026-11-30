@@ -752,7 +752,10 @@ export default function App() {
     try {
       const savedProject = await request
       rememberUndoSignature(savedProject)
-      if (saveVersion.current === version) setSaveState('saved')
+      if (saveVersion.current === version) {
+        setSaveState('saved')
+        setError(current => current.startsWith('save failed:') ? '' : current)
+      }
     } catch (e: any) {
       if (saveVersion.current === version) {
         const raw = e?.message || String(e)

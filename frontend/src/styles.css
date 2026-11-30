@@ -636,6 +636,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .lyrics-panel-option { display: grid; grid-template-columns: auto 1fr; column-gap: 6px; align-items: center; margin-top: 6px; color: #dfe6f8; }
 .lyrics-panel-option span { grid-column: 2; color: #8995b8; font-size: 10px; }
 .batch-lyric-count { margin-top: 6px; color: #9fc0ff; }
+.lyric-edit-error { position: absolute; z-index: 8; max-width: 280px; pointer-events: none; }
 .batch-lyric-warning { margin-top: 4px; color: #ffd48a; }
 
 .phoneme-editor { position: absolute; z-index: 37; width: 252px; padding: 10px; background: #171b29f7; border: 1px solid #59617f; border-radius: 10px; box-shadow: 0 14px 40px #000c; color: #dfe6f8; font-size: 11px; }
