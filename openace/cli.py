@@ -13,6 +13,7 @@ from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, replace_midi_clip_notes, update_midi_clip
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
@@ -180,6 +181,26 @@ def cmd_chord_track(args) -> None:
         result = {"deleted": delete_chord_clip(project, args.clip)}
     else:
         raise ValueError(f"unsupported chord operation: {operation}")
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_midi_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    operation = args.operation
+    if operation == "create-track":
+        result = create_midi_track(project, args.name).model_dump(mode="json")
+    elif operation == "create":
+        result = create_midi_clip(project, args.track, args.start_ticks, args.duration_ticks or None, args.name).model_dump(mode="json")
+    elif operation == "update":
+        result = update_midi_clip(project, args.clip, json.loads(args.patch_json)).model_dump(mode="json")
+    elif operation == "notes":
+        result = replace_midi_clip_notes(project, args.clip, json.loads(args.notes_json)).model_dump(mode="json")
+    elif operation == "delete":
+        result = {"deleted": delete_midi_clip(project, args.clip)}
+    else:
+        raise ValueError(f"unsupported MIDI clip operation: {operation}")
     save_and_notify(store, project)
     emit(result)
 
@@ -989,7 +1010,7 @@ def cmd_assign_voice(args) -> None:
 
 def cmd_import_midi(args) -> None:
     store, _ = services()
-    project = import_midi(Path(args.path), title=args.title)
+    project = import_midi(Path(args.path), title=args.title, general_midi=getattr(args, "general", False))
     save_and_notify(store, project)
     emit(project.model_dump(mode="json"))
 
@@ -1367,6 +1388,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--duration-ticks", type=int, default=0)
     p.add_argument("--loop-count", type=int, default=0)
     p.set_defaults(func=cmd_chord_track)
+
+    p = sub.add_parser("midi-clip")
+    p.add_argument("project")
+    p.add_argument("operation", choices=["create-track", "create", "update", "notes", "delete"])
+    p.add_argument("--name", default="MIDI Clip")
+    p.add_argument("--track", default="")
+    p.add_argument("--clip", default="")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--duration-ticks", type=int, default=0)
+    p.add_argument("--patch-json", default="{}")
+    p.add_argument("--notes-json", default="[]")
+    p.set_defaults(func=cmd_midi_clip)
 
     p = sub.add_parser("video-track")
     p.add_argument("project")

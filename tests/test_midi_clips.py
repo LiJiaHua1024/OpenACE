@@ -1,0 +1,144 @@
+import pytest
+
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, replace_midi_clip_notes, update_midi_clip, visible_midi_notes
+from openace.core.models import Project, TrackType
+
+
+def test_midi_clip_core_operations_validate_and_roll_back():
+    project = Project(title="midi clips")
+    track = create_midi_track(project, "General MIDI")
+    assert track.type == TrackType.MIDI
+    clip = create_midi_clip(project, track.id, 480)
+    assert clip.duration_ticks == project.bar_ticks_at(480)
+
+    replace_midi_clip_notes(project, clip.id, [
+        {"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "velocity": 100},
+        {"start_ticks": 0, "duration_ticks": 240, "pitch": 64, "velocity": 90},
+        {"start_ticks": 1800, "duration_ticks": 480, "pitch": 67, "velocity": 80},
+    ])
+    assert len(clip.notes) == 3
+    assert project.duration_ticks() >= clip.end_ticks
+
+    with pytest.raises(ValueError, match="duration"):
+        update_midi_clip(project, clip.id, {"duration_ticks": 0})
+    assert clip.duration_ticks == project.bar_ticks_at(480)
+    update_midi_clip(project, clip.id, {"start_ticks": 960, "duration_ticks": 1920, "name": "Keys", "disabled": True})
+    assert clip.start_ticks == 960 and clip.name == "Keys" and clip.disabled is True
+
+    # Overlapping General MIDI notes are valid; visibility only cuts the sustained note
+    # at the visible clip boundary without deleting re-extension data.
+    update_midi_clip(project, clip.id, {"duration_ticks": 2000, "disabled": False})
+    visible = visible_midi_notes(clip)
+    assert len(visible) == 3
+    sustained = next(note for note in visible if note.pitch == 67)
+    assert sustained.start_ticks == 1800
+    assert sustained.duration_ticks == 200
+    assert next(note for note in clip.notes if note.pitch == 67).duration_ticks == 480
+
+    before = len(clip.notes)
+    with pytest.raises(Exception):
+        replace_midi_clip_notes(project, clip.id, [{"start_ticks": 0, "duration_ticks": 1, "pitch": 200}])
+    assert len(clip.notes) == before
+    assert delete_midi_clip(project, clip.id) is True
+    assert not track.midi_clips
+
+
+def test_general_midi_clip_export_preserves_polyphony_and_visibility(tmp_path):
+    import mido
+    from openace.exporters.midi_lrc import export_midi
+
+    project = Project(title="midi export", ppq=480)
+    track = create_midi_track(project, "Keys")
+    clip = create_midi_clip(project, track.id, 480, 960)
+    replace_midi_clip_notes(project, clip.id, [
+        {"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "velocity": 100},
+        {"start_ticks": 0, "duration_ticks": 480, "pitch": 64, "velocity": 90},
+        {"start_ticks": 720, "duration_ticks": 480, "pitch": 67, "velocity": 80},
+    ])
+    out = export_midi(project, tmp_path / "out.mid")
+    mid = mido.MidiFile(str(out))
+    exported = next(item for item in mid.tracks if any(getattr(msg, "name", "") == "Keys" for msg in item))
+    absolute = 0
+    events = []
+    for msg in exported:
+        absolute += msg.time
+        if msg.type in {"note_on", "note_off", "program_change"}:
+            events.append((absolute, msg.type, getattr(msg, "note", None), getattr(msg, "velocity", getattr(msg, "program", None))))
+    assert (0, "program_change", None, 0) in events
+    assert (480, "note_on", 60, 100) in events
+    assert (480, "note_on", 64, 90) in events
+    # Sustained pitch 67 starts at 480+720 and is cut at the visible clip end 1440.
+    assert (1200, "note_on", 67, 80) in events
+    assert (1440, "note_off", 67, 0) in events
+
+
+def test_midi_clip_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("MIDI clip atoms")
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    client = TestClient(app_module.app)
+
+    response = client.post(f"/api/projects/{project.id}/midi-tracks", json={"name": "Keys"})
+    assert response.status_code == 200, response.text
+    track = response.json()["track"]
+    assert track["type"] == "midi"
+    response = client.post(f"/api/projects/{project.id}/midi-clips", json={"track_id": track["id"], "start_ticks": 480, "duration_ticks": 960, "name": "Riff"})
+    assert response.status_code == 200, response.text
+    clip = response.json()["clip"]
+    response = client.put(f"/api/projects/{project.id}/midi-clips/{clip['id']}/notes", json={"notes": [
+        {"start_ticks": 0, "duration_ticks": 240, "pitch": 60, "velocity": 100},
+        {"start_ticks": 0, "duration_ticks": 240, "pitch": 64, "velocity": 96},
+    ]})
+    assert response.status_code == 200, response.text
+    assert len(response.json()["clip"]["notes"]) == 2
+    response = client.patch(f"/api/projects/{project.id}/midi-clips/{clip['id']}", json={"start_ticks": 960, "name": "Moved riff"})
+    assert response.status_code == 200, response.text
+    assert response.json()["clip"]["start_ticks"] == 960
+    bad = client.patch(f"/api/projects/{project.id}/midi-clips/{clip['id']}", json={"duration_ticks": 0})
+    assert bad.status_code == 422
+
+    cli.cmd_midi_clip(SimpleNamespace(project=project.id, operation="update", track="", clip=clip["id"], start_ticks=0, duration_ticks=0, name="", patch_json=json.dumps({"disabled": True}), notes_json="[]"))
+    assert store.get(project.id).tracks[-1].midi_clips[0].disabled is True
+    payload = json.loads(mcp.edit_midi_clip(project.id, "update", clip["id"], patch={"disabled": False}))
+    assert payload["disabled"] is False
+    payload = json.loads(mcp.create_midi_clip_tool(project.id, track["id"], start_ticks=1920, duration_ticks=480, name="Second"))
+    assert payload["start_ticks"] == 1920
+    payload = json.loads(mcp.edit_midi_clip(project.id, "delete", payload["id"]))
+    assert payload["deleted"] is True
+
+
+def test_general_midi_import_preserves_polyphony_and_vocal_default_unchanged(tmp_path):
+    import mido
+    from openace.importers.midi import import_midi
+
+    path = tmp_path / "poly.mid"
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    track.append(mido.Message("note_on", note=60, velocity=100, time=0))
+    track.append(mido.Message("note_on", note=64, velocity=96, time=0))
+    track.append(mido.Message("note_off", note=60, velocity=0, time=480))
+    track.append(mido.Message("note_off", note=64, velocity=0, time=0))
+    mid.tracks.append(track)
+    mid.save(path)
+
+    general = import_midi(path, general_midi=True)
+    midi_track = general.tracks[0]
+    assert midi_track.type.value == "midi"
+    assert len(midi_track.midi_clips) == 1
+    assert sorted(note.pitch for note in midi_track.midi_clips[0].notes) == [60, 64]
+    assert len(midi_track.notes) == 0
+
+    vocal = import_midi(path)
+    assert vocal.tracks[0].type.value == "vocal"
+    assert vocal.tracks[0].notes
+    assert not vocal.tracks[0].midi_clips

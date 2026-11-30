@@ -3,6 +3,7 @@ import { api, importAudio, importMidi, importUstx, renderFileUrl } from './api'
 import ArrangementView from './components/ArrangementView'
 import AutomationLane from './components/AutomationLane'
 import PianoRoll from './components/PianoRoll'
+import GeneralMidiEditor from './components/GeneralMidiEditor'
 import RenderPanel from './components/RenderPanel'
 import TrackList from './components/TrackList'
 import MixerPanel from './components/MixerPanel'
@@ -398,13 +399,20 @@ function playbackAudioSnapshot(project: Project): string {
         gain_db: clip.gain_db,
         disabled: clip.disabled,
       })),
+      midi_clips: (track.midi_clips || []).map(clip => ({
+        id: clip.id,
+        start_ticks: clip.start_ticks,
+        duration_ticks: clip.duration_ticks,
+        disabled: clip.disabled,
+        notes: clip.notes || [],
+      })),
     })),
   })
 }
 
 interface PlaybackGraph {
   project: Project
-  sources: AudioBufferSourceNode[]
+  sources: (AudioBufferSourceNode | OscillatorNode)[]
   transitionGains: GainNode[]
   analysers: Record<string, AnalyserNode>
   masterAnalyser?: AnalyserNode
@@ -420,7 +428,7 @@ interface PlaybackState {
   startTicks: number
   startContextTime: number
   raf: number
-  sources: AudioBufferSourceNode[]
+  sources: (AudioBufferSourceNode | OscillatorNode)[]
   transitionGains: GainNode[]
   ctx?: AudioContext
   starting?: boolean
@@ -648,6 +656,7 @@ function undoSemanticSignature(project: Project): string {
 export default function App() {
   const [project, setProject] = useState<Project | null>(null)
   const [selectedTrackId, setSelectedTrackId] = useState<string>()
+  const [selectedMidiClipId, setSelectedMidiClipId] = useState<string>()
   const [firstSelectedTrackId, setFirstSelectedTrackId] = useState<string>()
   const [playheadTicks, setPlayheadTicks] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -1285,6 +1294,9 @@ export default function App() {
   }, [stopInputMonitor])
 
   const selectedTrack = project?.tracks.find(t => t.id === selectedTrackId) || project?.tracks[0]
+  const activeMidiClip = selectedTrack?.type === 'midi'
+    ? ((selectedTrack.midi_clips || []).find(clip => clip.id === selectedMidiClipId) || (selectedTrack.midi_clips || [])[0])
+    : undefined
   const recordingArmTrack = project?.tracks.find(t => t.id === firstSelectedTrackId) || selectedTrack
 
   function midiMonitorTargetTrack(): Track | undefined {
@@ -1964,7 +1976,7 @@ export default function App() {
         }],
       } as any)
     }
-    const rendered = renderedTracks.filter(track => !track.mute && track.playbackSources.length)
+    const rendered = renderedTracks.filter(track => !track.mute && (track.playbackSources.length || (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length))))
     const anySolo = rendered.some(track => track.solo) || Boolean(targetProject.video_track?.solo)
     const audible = rendered.filter(track => !anySolo || track.solo)
     const ctx = playbackContext()
@@ -2094,7 +2106,7 @@ export default function App() {
       trackInputs.set(track.id, input)
       return input
     }
-    const nextSources: AudioBufferSourceNode[] = []
+    const nextSources: (AudioBufferSourceNode | OscillatorNode)[] = []
     const nextTransitionGains: GainNode[] = []
     const pendingSourceStarts: { source: AudioBufferSourceNode; when: number; offset: number; duration: number }[] = []
     for (const item of tracksAndBuffers) {
@@ -2187,6 +2199,49 @@ export default function App() {
         const curve = new Float32Array(17)
         for (let step = 0; step < curve.length; step++) curve[step] = Math.max(0.0001, Math.sin((step / (curve.length - 1)) * Math.PI / 2))
         transitionGain.gain.setValueCurveAtTime(curve, baseClock, transitionFadeInSeconds)
+      }
+    }
+    for (const track of audible) {
+      if (track.type !== 'midi') continue
+      for (const clip of [...(track.midi_clips || [])].sort((a, b) => a.start_ticks - b.start_ticks)) {
+        if (clip.disabled) continue
+        for (const note of clip.notes || []) {
+          const localStart = Math.max(0, note.start_ticks)
+          const localEnd = Math.min(clip.duration_ticks, note.start_ticks + note.duration_ticks)
+          if (localEnd <= localStart) continue
+          const absoluteStart = clip.start_ticks + localStart
+          const absoluteEnd = clip.start_ticks + localEnd
+          const noteStartSeconds = ticksToSeconds(targetProject, absoluteStart)
+          const noteEndSeconds = ticksToSeconds(targetProject, absoluteEnd)
+          const startClock = baseClock + (noteStartSeconds - scheduleOffsetSeconds)
+          const endClock = baseClock + (noteEndSeconds - scheduleOffsetSeconds)
+          if (endClock <= baseClock + 0.004) continue
+          const start = Math.max(baseClock, startClock)
+          const stop = Math.max(start + 0.025, endClock + 0.07)
+          const frequency = 440 * Math.pow(2, (note.pitch - 69) / 12)
+          const osc = ctx.createOscillator()
+          osc.type = 'triangle'
+          osc.frequency.value = frequency
+          const harmonic = ctx.createOscillator()
+          harmonic.type = 'sine'
+          harmonic.frequency.value = frequency * 2
+          const harmonicGain = ctx.createGain()
+          harmonicGain.gain.value = 0.18
+          const noteGain = ctx.createGain()
+          const velocityGain = 0.055 + (Math.max(1, Math.min(127, note.velocity)) / 127) * 0.12
+          noteGain.gain.setValueAtTime(0.0001, start)
+          noteGain.gain.exponentialRampToValueAtTime(velocityGain, start + 0.008)
+          noteGain.gain.exponentialRampToValueAtTime(Math.max(0.0002, velocityGain * 0.38), start + Math.min(0.42, Math.max(0.08, (stop - start) * 0.45)))
+          noteGain.gain.setTargetAtTime(0.0001, Math.max(start + 0.01, endClock - 0.018), 0.018)
+          osc.connect(noteGain)
+          harmonic.connect(harmonicGain).connect(noteGain)
+          noteGain.connect(inputForTrack(track))
+          osc.start(start)
+          harmonic.start(start)
+          osc.stop(stop)
+          harmonic.stop(stop)
+          nextSources.push(osc, harmonic)
+        }
       }
     }
     if (playback.current.generation !== generation) {
@@ -2810,14 +2865,15 @@ export default function App() {
             const index = next.tracks.length + 1
             const track = {
               id,
-              name: type === 'vocal' ? `Vocal ${index}` : type === 'audio' ? `Track ${index}` : `BGM ${index}`,
+              name: type === 'vocal' ? `Vocal ${index}` : type === 'audio' ? `Track ${index}` : type === 'midi' ? `MIDI ${index}` : `BGM ${index}`,
               type,
-              color: type === 'vocal' ? '#7c5cff' : type === 'audio' ? '#ff8f5a' : '#2fb996',
+              color: type === 'vocal' ? '#7c5cff' : type === 'audio' ? '#ff8f5a' : type === 'midi' ? '#5aa7ff' : '#2fb996',
               voice_id: 'zero-shot-reference',
               reference_voice_path: null,
               language: 'zh',
               notes: [],
               clips: [],
+              midi_clips: [],
               automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] },
               breaths: [],
               effects: [],
@@ -2942,30 +2998,58 @@ export default function App() {
             onLoopRange={setArrangementLoop}
             onLoopToggle={toggleLoop}
             onSelectClip={clip => changeSourceAudio(clip.path, clip.id)}
+            onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId) }}
+            selectedMidiClipId={selectedMidiClipId}
           />
-          <PianoRoll
-            project={project}
-            track={selectedTrack}
-            playheadTicks={playheadTicks}
-            onSeek={seekTransport}
-            beginTransaction={beginTransaction}
-            endTransaction={endTransaction}
-            updateProject={updateProject}
-            timeline={timeline}
-            loopRange={loopRange}
-            loopEnabled={loopEnabled}
-            onTimelineChange={handleUserTimelineChange}
-          />
-          <AutomationLane
-            project={project}
-            track={selectedTrack}
-            playheadTicks={playheadTicks}
-            beginTransaction={beginTransaction}
-            endTransaction={endTransaction}
-            updateProject={updateProject}
-            timeline={timeline}
-            onTimelineChange={handleUserTimelineChange}
-          />
+          {selectedTrack?.type === 'midi' ? (
+            <GeneralMidiEditor
+              project={project}
+              track={selectedTrack}
+              clip={activeMidiClip}
+              playheadTicks={playheadTicks}
+              timeline={timeline}
+              onSeek={seekTransport}
+              onTimelineChange={handleUserTimelineChange}
+              beginTransaction={beginTransaction}
+              endTransaction={endTransaction}
+              updateProject={updateProject}
+              onCreateClip={(trackId, ticks) => {
+                const id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
+                updateProject(next => {
+                  const track = next.tracks.find(item => item.id === trackId)
+                  if (!track || track.type !== 'midi') return
+                  track.midi_clips = [...(track.midi_clips || []), { id, name: 'MIDI Clip', start_ticks: Math.max(0, Math.floor(ticks)), duration_ticks: barTicks(next, ticks), notes: [], disabled: false }].sort((a, b) => a.start_ticks - b.start_ticks)
+                }, false)
+                setSelectedMidiClipId(id)
+              }}
+            />
+          ) : selectedTrack && (
+            <>
+              <PianoRoll
+                project={project}
+                track={selectedTrack}
+                playheadTicks={playheadTicks}
+                onSeek={seekTransport}
+                beginTransaction={beginTransaction}
+                endTransaction={endTransaction}
+                updateProject={updateProject}
+                timeline={timeline}
+                loopRange={loopRange}
+                loopEnabled={loopEnabled}
+                onTimelineChange={handleUserTimelineChange}
+              />
+              <AutomationLane
+                project={project}
+                track={selectedTrack}
+                playheadTicks={playheadTicks}
+                beginTransaction={beginTransaction}
+                endTransaction={endTransaction}
+                updateProject={updateProject}
+                timeline={timeline}
+                onTimelineChange={handleUserTimelineChange}
+              />
+            </>
+          )}
         </main>
         <RenderPanel
           project={project}

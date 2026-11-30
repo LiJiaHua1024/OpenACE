@@ -16,7 +16,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
@@ -28,6 +28,7 @@ from openace.core.chords import configure_chord_track, create_default_chord_clip
 from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, replace_midi_clip_notes, update_midi_clip
 from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
 from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.render_fingerprint import vocal_render_input_hash
@@ -239,6 +240,17 @@ class VocalDoublesRequest(BaseModel):
     similarity: float = 87.5
     randomize_user_pitch: bool = False
     seed: Optional[int] = None
+
+
+class MidiClipCreateRequest(BaseModel):
+    track_id: str
+    start_ticks: int = 0
+    duration_ticks: int = 0
+    name: str = "MIDI Clip"
+
+
+class MidiClipNotesRequest(BaseModel):
+    notes: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class ChordTrackConfigRequest(BaseModel):
@@ -1105,6 +1117,72 @@ def apply_track_unison_preset(project_id: str, track_id: str, request: UnisonPre
     return {"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")}
 
 
+def _midi_clip_error(exc: Exception):
+    if isinstance(exc, KeyError):
+        return HTTPException(404, str(exc))
+    return HTTPException(422, str(exc))
+
+
+@app.post("/api/projects/{project_id}/midi-tracks")
+def create_midi_track_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        track = create_midi_track(project, str(payload.get("name") or "MIDI Track"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/midi-clips")
+def create_midi_clip_endpoint(project_id: str, request: MidiClipCreateRequest):
+    project = get_project(project_id)
+    try:
+        clip = create_midi_clip(project, request.track_id, request.start_ticks, request.duration_ticks or None, request.name)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.patch("/api/projects/{project_id}/midi-clips/{clip_id}")
+def patch_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        clip = update_midi_clip(project, clip_id, payload)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.put("/api/projects/{project_id}/midi-clips/{clip_id}/notes")
+def replace_midi_clip_notes_endpoint(project_id: str, clip_id: str, request: MidiClipNotesRequest):
+    project = get_project(project_id)
+    try:
+        clip = replace_midi_clip_notes(project, clip_id, request.notes)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.delete("/api/projects/{project_id}/midi-clips/{clip_id}")
+def delete_midi_clip_endpoint(project_id: str, clip_id: str):
+    project = get_project(project_id)
+    try:
+        deleted = delete_midi_clip(project, clip_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "deleted": deleted}
+
+
 def _chord_error(exc: Exception):
     if isinstance(exc, KeyError):
         return HTTPException(404, str(exc))
@@ -1949,13 +2027,13 @@ async def import_audio_clip(project_id: str, file: UploadFile = File(...), start
 
 
 @app.post("/api/import/midi")
-async def import_midi_file(file: UploadFile = File(...)):
+async def import_midi_file(file: UploadFile = File(...), general_midi: bool = Form(False)):
     suffix = Path(file.filename or "input.mid").suffix or ".mid"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         shutil.copyfileobj(file.file, tmp)
         tmp_path = Path(tmp.name)
     try:
-        project = import_midi(tmp_path, title=Path(file.filename or "Imported MIDI").stem)
+        project = import_midi(tmp_path, title=Path(file.filename or "Imported MIDI").stem, general_midi=general_midi)
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")

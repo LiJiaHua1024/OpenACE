@@ -8,6 +8,7 @@ from mido.midifiles.meta import meta_charset
 
 from openace.core.expression import envelope_value
 from openace.core.models import Project, Track, TrackType
+from openace.core.midi_clips import visible_midi_notes
 from openace.core.pitch import note_expression_cents
 from openace.core.timing import stepped_tempo_events
 
@@ -75,7 +76,7 @@ def export_midi(project: Project, output_path: Path) -> Path:
     mid.tracks.append(tempo_track)
     melodic_track_index = 0
     for track in project.tracks:
-        if track.type != TrackType.VOCAL:
+        if track.type not in {TrackType.VOCAL, TrackType.MIDI}:
             continue
         if track.midi_channel is not None:
             channel = track.midi_channel
@@ -85,21 +86,35 @@ def export_midi(project: Project, output_path: Path) -> Path:
                 channel += 1
         mt = mido.MidiTrack()
         mt.append(mido.MetaMessage("track_name", name=track.name, time=0))
-        if track.midi_program is not None:
-            mt.append(mido.Message("program_change", channel=channel, program=track.midi_program, time=0))
         events = []
-        # Select RPN 0/0 and set pitch-bend sensitivity to ±6 semitones, matching
-        # OpenACE's validated ±600-cent pitch automation lane. Importers without RPN
-        # support still receive standard 14-bit pitchwheel curves.
-        for controller, value in ((101, 0), (100, 0), (6, 6), (38, 0)):
-            events.append((0, 0, mido.Message("control_change", channel=channel, control=controller, value=value, time=0)))
-        for note in track.sorted_notes():
-            if note.lyric:
-                events.append((note.start_ticks, 1, mido.MetaMessage("lyrics", text=note.lyric, time=0)))
-            events.append((note.start_ticks, 3, mido.Message("note_on", channel=channel, note=note.pitch, velocity=note.velocity, time=0)))
-            events.append((note.end_ticks, 0, mido.Message("note_off", channel=channel, note=note.pitch, velocity=0, time=0)))
-        for tick, value in _note_pitchbend_events(project, track, channel):
-            events.append((tick, 2, mido.Message("pitchwheel", channel=channel, pitch=value, time=0)))
+        if track.type == TrackType.MIDI:
+            # Non-source General MIDI tracks are truthful piano-oriented tracks. Program
+            # zero is explicit rather than pretending to be an ACE proprietary instrument.
+            program = track.midi_program if track.midi_program is not None else 0
+            events.append((0, 0, mido.Message("program_change", channel=channel, program=program, time=0)))
+            for clip in sorted(track.midi_clips, key=lambda item: (item.start_ticks, item.id)):
+                if clip.disabled:
+                    continue
+                for note in visible_midi_notes(clip):
+                    absolute_start = clip.start_ticks + note.start_ticks
+                    absolute_end = clip.start_ticks + note.end_ticks
+                    events.append((absolute_start, 3, mido.Message("note_on", channel=channel, note=note.pitch, velocity=note.velocity, time=0)))
+                    events.append((absolute_end, 0, mido.Message("note_off", channel=channel, note=note.pitch, velocity=0, time=0)))
+        else:
+            if track.midi_program is not None:
+                events.append((0, 0, mido.Message("program_change", channel=channel, program=track.midi_program, time=0)))
+            # Select RPN 0/0 and set pitch-bend sensitivity to ±6 semitones, matching
+            # OpenACE's validated ±600-cent pitch automation lane. Importers without RPN
+            # support still receive standard 14-bit pitchwheel curves.
+            for controller, value in ((101, 0), (100, 0), (6, 6), (38, 0)):
+                events.append((0, 0, mido.Message("control_change", channel=channel, control=controller, value=value, time=0)))
+            for note in track.sorted_notes():
+                if note.lyric:
+                    events.append((note.start_ticks, 1, mido.MetaMessage("lyrics", text=note.lyric, time=0)))
+                events.append((note.start_ticks, 3, mido.Message("note_on", channel=channel, note=note.pitch, velocity=note.velocity, time=0)))
+                events.append((note.end_ticks, 0, mido.Message("note_off", channel=channel, note=note.pitch, velocity=0, time=0)))
+            for tick, value in _note_pitchbend_events(project, track, channel):
+                events.append((tick, 2, mido.Message("pitchwheel", channel=channel, pitch=value, time=0)))
         events.sort(key=lambda item: (item[0], item[1]))
         last = 0
         for absolute, _order, message in events:

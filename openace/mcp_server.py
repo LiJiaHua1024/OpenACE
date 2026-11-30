@@ -12,6 +12,7 @@ from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, replace_midi_clip_notes, update_midi_clip
 from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
@@ -306,6 +307,41 @@ def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: st
         result = set_chord_clip_loops(project, clip_id, loop_count)
     else:
         raise ValueError(f"unsupported chord operation: {operation}")
+    store.save(project); notify_web(project)
+    return dumps(result.model_dump(mode="json"))
+
+
+def create_midi_track_tool(project_id: str, name: str = "MIDI Track") -> str:
+    """Create a non-source General MIDI track for clip-based polyphonic MIDI editing."""
+    project = store.get(project_id)
+    track = create_midi_track(project, name)
+    store.save(project); notify_web(project)
+    return dumps(track.model_dump(mode="json"))
+
+
+def create_midi_clip_tool(project_id: str, track_id: str, start_ticks: int = 0, duration_ticks: int = 0, name: str = "MIDI Clip") -> str:
+    """Create a General MIDI clip on a non-source MIDI track."""
+    project = store.get(project_id)
+    clip = create_midi_clip(project, track_id, start_ticks, duration_ticks or None, name)
+    store.save(project); notify_web(project)
+    return dumps(clip.model_dump(mode="json"))
+
+
+def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optional[dict] = None, notes: Optional[List[dict]] = None) -> str:
+    """Atomically update, replace notes in, or delete a General MIDI clip.
+
+    operation is one of update, notes, or delete. Notes are clip-local and may overlap
+    polyphonically; they intentionally do not carry lyrics/phonemes.
+    """
+    project = store.get(project_id)
+    if operation == "update":
+        result = update_midi_clip(project, clip_id, patch or {})
+    elif operation == "notes":
+        result = replace_midi_clip_notes(project, clip_id, notes or [])
+    elif operation == "delete":
+        return dumps({"deleted": delete_midi_clip(project, clip_id)})
+    else:
+        raise ValueError(f"unsupported MIDI clip operation: {operation}")
     store.save(project); notify_web(project)
     return dumps(result.model_dump(mode="json"))
 
@@ -977,6 +1013,9 @@ def build_mcp_server():
     mcp.tool()(configure_chord_track_tool)
     mcp.tool()(create_chord_clip)
     mcp.tool()(edit_chord_track)
+    mcp.tool()(create_midi_track_tool)
+    mcp.tool()(create_midi_clip_tool)
+    mcp.tool()(edit_midi_clip)
     mcp.tool()(edit_video_track)
     mcp.tool()(configure_vocal_unison)
     mcp.tool()(edit_vocal_unison)

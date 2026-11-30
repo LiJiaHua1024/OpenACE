@@ -2423,3 +2423,11 @@ Focused backend/API/CLI/MCP/static contract tests passed (`tests/test_track_agen
 Truth boundary: ACE does not document the exact vocal monitoring timbre or live-overlap semantics. OpenACE explicitly uses a simple direct synthesized audition tone rather than fake AI-voice parity, does not route that tone through track inserts, and labels Mono/Poly behavior as an interpretation.
 
 Final validation: focused tests, production frontend build, automated production-browser E2E, and `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with `pytest-exit:0`.
+
+## Iteration 273 — General MIDI clip vertical-slice validation
+
+Implemented a bounded truthful non-source/General MIDI clip slice: durable backend models/validation, FastAPI/CLI/MCP atoms, `+ MIDI` track creation, arrangement double-click clip creation/display/move/resize, a separate clip-local polyphonic editor with overlapped notes/move/resize/delete/velocity/name/disable/delete, transparent OpenACE piano-like playback approximation, MIDI export preserving polyphony/program data, and a `general_midi` import path that preserves simultaneous notes while leaving the existing vocal MIDI importer unchanged.
+
+Focused backend/export/API/CLI/MCP tests passed (`tests/test_midi_clips.py`, `tests/test_interop.py`, `tests/test_midi_pitchbend.py`). Production TypeScript build passed. Automated production-browser E2E passed in `tests/test_general_midi_editor_e2e.py`: `+ MIDI`, double-click arrangement clip creation, separate editor opening, two simultaneous different-pitch notes persisted polyphonically, clip rename/disable/enable roundtrip, playback oscillator scheduling for two simultaneous notes, screenshot evidence `artifacts/e2e_screenshots/general_midi_qa/01_general_midi_editor.png`, and empty browser console errors.
+
+Truth boundary: playback is an explicitly labeled OpenACE piano-like synthesized approximation, not ACE’s proprietary standard piano sample library. AI instruments, third-party plug-ins, undocumented MIDI clip conversion, clip copy/paste/fades, and audio-mixdown rendering of General MIDI remain absent.

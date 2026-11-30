@@ -6,10 +6,10 @@ from typing import Dict, List, Tuple
 import mido
 from mido.midifiles.meta import meta_charset
 
-from openace.core.models import EnvelopePoint, Note, Project, TempoPoint, Track
+from openace.core.models import EnvelopePoint, MidiClip, MidiNote, Note, Project, TempoPoint, Track, TrackType
 
 
-def import_midi(path: Path, title: str | None = None) -> Project:
+def import_midi(path: Path, title: str | None = None, general_midi: bool = False) -> Project:
     with meta_charset("utf-8"):
         mid = mido.MidiFile(str(path), charset="utf-8")
     project = Project(title=title or path.stem, ppq=mid.ticks_per_beat or 480)
@@ -76,6 +76,19 @@ def import_midi(path: Path, title: str | None = None) -> Project:
         for channel, data in channels_with_notes:
             name = base_name if len(channels_with_notes) == 1 else f"{base_name} ch{channel + 1}"
             ordered_notes = sorted(data["notes"], key=lambda n: (n.start_ticks, n.pitch))
+            if general_midi:
+                clip_end = max(1, max(note.start_ticks + note.duration_ticks for note in ordered_notes))
+                midi_notes = [MidiNote(start_ticks=note.start_ticks, duration_ticks=note.duration_ticks, pitch=note.pitch, velocity=note.velocity) for note in ordered_notes]
+                imported_track = Track(
+                    name=name,
+                    type=TrackType.MIDI,
+                    notes=[],
+                    midi_channel=channel,
+                    midi_program=data["program"],
+                    midi_clips=[MidiClip(name=f"{name} clip", start_ticks=0, duration_ticks=clip_end, notes=midi_notes)],
+                )
+                project.add_track(imported_track)
+                continue
             overlapped_ids: set[str] = set()
             latest_end = -1
             for note in ordered_notes:

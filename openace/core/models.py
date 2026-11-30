@@ -23,6 +23,7 @@ class TrackType(str, Enum):
     VOCAL = "vocal"
     ACCOMPANIMENT = "accompaniment"
     AUDIO = "audio"
+    MIDI = "midi"
 
 
 class RenderMode(str, Enum):
@@ -370,6 +371,45 @@ class AudioClip(BaseModel):
     updated_by_job_id: Optional[str] = None
 
 
+class MidiNote(BaseModel):
+    """A General MIDI note stored in clip-local ticks.
+
+    Unlike vocal Note, this deliberately carries no lyrics/phonemes/vocal expression:
+    ACE documents General MIDI clips as containing MIDI notes only.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("midinote"))
+    start_ticks: int = Field(ge=0)
+    duration_ticks: int = Field(gt=0)
+    pitch: int = Field(ge=0, le=127)
+    velocity: int = Field(default=90, ge=1, le=127)
+
+    @property
+    def end_ticks(self) -> int:
+        return self.start_ticks + self.duration_ticks
+
+
+class MidiClip(BaseModel):
+    """A non-source/General MIDI clip.
+
+    Notes are clip-local. If a clip is shortened, notes beyond the visible end remain
+    in project data so re-extension can restore them; playback/export uses the visible
+    intersection and cuts sustained notes at the clip boundary as an explicit OpenACE
+    interpretation because ACE does not document exact MIDI trim edge behavior.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("midiclip"))
+    name: str = "MIDI Clip"
+    start_ticks: int = Field(ge=0)
+    duration_ticks: int = Field(gt=0)
+    notes: List[MidiNote] = Field(default_factory=list)
+    disabled: bool = False
+
+    @property
+    def end_ticks(self) -> int:
+        return self.start_ticks + self.duration_ticks
+
+
 class UnisonVoice(BaseModel):
     id: str = Field(default_factory=lambda: new_id("unisonvoice"))
     voice_id: str = "zero-shot-reference"
@@ -393,6 +433,7 @@ class Track(BaseModel):
     language: str = "zh"
     notes: List[Note] = Field(default_factory=list)
     clips: List[AudioClip] = Field(default_factory=list)
+    midi_clips: List[MidiClip] = Field(default_factory=list)
     automation: VocalAutomation = Field(default_factory=VocalAutomation)
     breaths: List[Breath] = Field(default_factory=list)
     mute: bool = False
@@ -599,6 +640,8 @@ class Project(BaseModel):
             for clip in track.clips:
                 if clip.duration_ticks is not None:
                     ends.append(clip.start_ticks + clip.duration_ticks)
+            for clip in track.midi_clips:
+                ends.append(clip.end_ticks)
         return max(ends, default=self.ppq * 16)
 
     def beats_to_ticks(self, beats: float) -> int:

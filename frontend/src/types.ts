@@ -1,4 +1,4 @@
-export type TrackType = 'vocal' | 'accompaniment' | 'audio'
+export type TrackType = 'vocal' | 'accompaniment' | 'audio' | 'midi'
 
 export interface Phoneme {
   symbol: string
@@ -81,6 +81,23 @@ export interface AudioClip {
   warp_source?: Record<string, unknown> | null
   created_by_job_id?: string | null
   updated_by_job_id?: string | null
+}
+
+export interface MidiNote {
+  id: string
+  start_ticks: number
+  duration_ticks: number
+  pitch: number
+  velocity: number
+}
+
+export interface MidiClip {
+  id: string
+  name: string
+  start_ticks: number
+  duration_ticks: number
+  notes: MidiNote[]
+  disabled?: boolean
 }
 
 export type BreathTimbre = 'soft' | 'natural' | 'strong'
@@ -172,6 +189,7 @@ export interface Track {
   language: string
   notes: Note[]
   clips: AudioClip[]
+  midi_clips?: MidiClip[]
   automation: VocalAutomation
   breaths: Breath[]
   mute: boolean

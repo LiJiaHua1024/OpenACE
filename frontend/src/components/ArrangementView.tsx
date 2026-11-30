@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, renderFileUrl } from '../api'
 import { crossfadeGainAt, crossfadeIntervals } from '../crossfade'
-import type { AudioClip, Project, TimelineState, Track, WarpMarker } from '../types'
+import type { AudioClip, MidiClip, Project, TimelineState, Track, WarpMarker } from '../types'
 import { gridStepTicks, snapTicksToStep, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
@@ -29,10 +29,12 @@ interface Props {
   onLoopRange(range: { start: number; end: number } | null): void
   onLoopToggle?(): void
   onSelectClip?(clip: AudioClip): void
+  onSelectMidiClip?(trackId: string, clipId: string): void
+  selectedMidiClipId?: string
 }
 
 interface DragState {
-  kind: 'clip' | 'notes' | 'trim-left' | 'trim-right' | 'stretch-right' | 'fade-in' | 'fade-out' | 'slip'
+  kind: 'clip' | 'notes' | 'trim-left' | 'trim-right' | 'stretch-right' | 'fade-in' | 'fade-out' | 'slip' | 'midi-clip' | 'midi-resize'
   trackId: string
   startX: number
   startY: number
@@ -306,6 +308,40 @@ export default function ArrangementView(props: Props) {
             ctx.fillStyle = '#ffffffcc'; ctx.font = '9px Inter'; if (w > 32) ctx.fillText(`${group.count} notes`, x + 5, y + 21)
           }
         }
+        for (const midiClip of track.midi_clips || []) {
+          const x = xForTick(midiClip.start_ticks)
+          const w = Math.max(14, (midiClip.duration_ticks / ppq) * pxPerBeat)
+          const clipSelected = props.selectedMidiClipId === midiClip.id && track.id === props.selectedTrackId
+          const fill = midiClip.disabled ? '#2c344880' : '#3f7fd8b8'
+          ctx.fillStyle = fill
+          ctx.beginPath(); ctx.roundRect(x, y + 6, w, ROW_HEIGHT - 12, 4); ctx.fill()
+          ctx.strokeStyle = clipSelected ? '#ffffff' : '#8ec5ff'
+          ctx.lineWidth = clipSelected ? 2 : 1
+          ctx.stroke()
+          ctx.lineWidth = 1
+          ctx.fillStyle = '#dceeff'; ctx.font = '9px Inter'
+          if (w > 42) ctx.fillText(midiClip.name || 'MIDI', x + 5, y + 13)
+          const visibleNotes = (midiClip.notes || []).filter(note => note.start_ticks < midiClip.duration_ticks)
+          if (visibleNotes.length) {
+            const pitches = visibleNotes.map(note => note.pitch)
+            const low = Math.min(...pitches)
+            const high = Math.max(...pitches)
+            const span = Math.max(1, high - low + 1)
+            ctx.fillStyle = '#eaf6ffd8'
+            for (const note of visibleNotes) {
+              const nx = x + Math.max(0, (note.start_ticks / midiClip.duration_ticks) * (w - 6)) + 3
+              const nw = Math.max(1.5, (Math.min(note.duration_ticks, midiClip.duration_ticks - note.start_ticks) / midiClip.duration_ticks) * (w - 6))
+              const ny = y + 15 + (1 - (note.pitch - low + 0.5) / span) * (ROW_HEIGHT - 22)
+              ctx.fillRect(nx, ny, nw, 1.8)
+            }
+          } else if (w > 54) {
+            ctx.fillStyle = '#cfe5ff88'; ctx.font = '8px Inter'; ctx.fillText('double-click to edit', x + 5, y + ROW_HEIGHT - 8)
+          }
+          if (midiClip.disabled) {
+            ctx.fillStyle = '#05070bb5'; ctx.beginPath(); ctx.roundRect(x, y + 6, w, ROW_HEIGHT - 12, 4); ctx.fill()
+            ctx.fillStyle = '#aeb6c9'; ctx.font = '8px Inter'; if (w > 46) ctx.fillText('Disabled', x + 5, y + ROW_HEIGHT - 7)
+          }
+        }
         for (const clip of track.clips) {
           const duration = clip.duration_ticks || ppq * 8
           const x = xForTick(clip.start_ticks)
@@ -555,6 +591,22 @@ export default function ArrangementView(props: Props) {
     })
   }
 
+  function midiClipAt(track: Track, x: number): MidiClip | undefined {
+    return [...(track.midi_clips || [])].reverse().find(clip => {
+      const x1 = xForTick(clip.start_ticks)
+      const x2 = x1 + Math.max(14, (clip.duration_ticks / ppq) * pxPerBeat)
+      return x >= x1 && x <= x2
+    })
+  }
+
+  function midiClipRightEdgeAt(track: Track, x: number): MidiClip | undefined {
+    return [...(track.midi_clips || [])].reverse().find(clip => {
+      const x1 = xForTick(clip.start_ticks)
+      const x2 = x1 + Math.max(14, (clip.duration_ticks / ppq) * pxPerBeat)
+      return Math.abs(x - x2) <= 6
+    })
+  }
+
   function clipFadeAt(track: Track, x: number, y: number) {
     const trackIndex = props.project.tracks.findIndex(item => item.id === track.id)
     const rowY = RULER_HEIGHT + trackIndex * ROW_HEIGHT
@@ -647,6 +699,24 @@ export default function ArrangementView(props: Props) {
     if (!track) return
     props.onSelect(track.id)
     if (pos.x < LABEL_WIDTH) return
+    if (track.type === 'midi') {
+      const midiEdge = midiClipRightEdgeAt(track, pos.x)
+      if (midiEdge) {
+        props.onSelectMidiClip?.(track.id, midiEdge.id)
+        props.beginTransaction()
+        dragRef.current = { kind: 'midi-resize', trackId: track.id, startX: pos.x, startY: pos.y, clipId: midiEdge.id, originalStart: midiEdge.start_ticks, originalDuration: midiEdge.duration_ticks }
+        canvasRef.current?.setPointerCapture(event.pointerId)
+        return
+      }
+      const midiClip = midiClipAt(track, pos.x)
+      if (midiClip) {
+        props.onSelectMidiClip?.(track.id, midiClip.id)
+        props.beginTransaction()
+        dragRef.current = { kind: 'midi-clip', trackId: track.id, startX: pos.x, startY: pos.y, clipId: midiClip.id, originalStart: midiClip.start_ticks, originalDuration: midiClip.duration_ticks }
+        canvasRef.current?.setPointerCapture(event.pointerId)
+        return
+      }
+    }
     const fadeHit = clipFadeAt(track, pos.x, pos.y)
     if (fadeHit) {
       props.beginTransaction()
@@ -784,7 +854,9 @@ export default function ArrangementView(props: Props) {
       const hoverTrack = trackAt(pos.y)
       const edge = hoverTrack && pos.x >= LABEL_WIDTH ? clipEdgeAt(hoverTrack, pos.x) : null
       const hoverClip = hoverTrack && pos.x >= LABEL_WIDTH ? clipAt(hoverTrack, pos.x) : null
-      let cursor = edge ? 'ew-resize' : hoverClip ? 'grab' : 'default'
+      const midiEdge = hoverTrack?.type === 'midi' && pos.x >= LABEL_WIDTH ? midiClipRightEdgeAt(hoverTrack, pos.x) : null
+      const midiHover = hoverTrack?.type === 'midi' && pos.x >= LABEL_WIDTH ? midiClipAt(hoverTrack, pos.x) : null
+      let cursor = (edge || midiEdge) ? 'ew-resize' : (hoverClip || midiHover) ? 'grab' : 'default'
       if (!edge && pos.y >= arrangementScrollTop && pos.y < arrangementScrollTop + RULER_HEIGHT && props.loopRange) {
         const sx = xForTick(props.loopRange.start)
         const ex = xForTick(props.loopRange.end)
@@ -833,6 +905,14 @@ export default function ArrangementView(props: Props) {
       }
       const track = project.tracks.find(t => t.id === drag.trackId)
       if (!track) return
+      if (drag.kind === 'midi-clip' || drag.kind === 'midi-resize') {
+        const clip = (track.midi_clips || []).find(item => item.id === drag.clipId)
+        if (!clip || drag.originalDuration === undefined) return
+        if (drag.kind === 'midi-clip') clip.start_ticks = Math.max(0, drag.originalStart + deltaTicks)
+        else clip.duration_ticks = Math.max(snapGrid, drag.originalDuration + deltaTicks)
+        track.midi_clips?.sort((a, b) => a.start_ticks - b.start_ticks)
+        return
+      }
       if (drag.kind === 'clip') {
         const clip = track.clips.find(item => item.id === drag.clipId)
         if (clip) clip.start_ticks = Math.max(0, drag.originalStart + deltaTicks)
@@ -1803,6 +1883,29 @@ export default function ArrangementView(props: Props) {
     const pos = { x: event.clientX - rect.left, y: event.clientY - rect.top }
     const track = trackAt(pos.y)
     if (!track || pos.x < LABEL_WIDTH) return
+    if (track.type === 'midi') {
+      const existing = midiClipAt(track, pos.x)
+      if (existing) {
+        props.onSelectMidiClip?.(track.id, existing.id)
+        return
+      }
+      const ticks = snapMusicalTicks(tickForX(pos.x))
+      const id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
+      props.updateProject(project => {
+        const mutableTrack = project.tracks.find(item => item.id === track.id)
+        if (!mutableTrack || mutableTrack.type !== 'midi') return
+        mutableTrack.midi_clips = [...(mutableTrack.midi_clips || []), {
+          id,
+          name: 'MIDI Clip',
+          start_ticks: ticks,
+          duration_ticks: musicalBarTicks(project, ticks),
+          notes: [],
+          disabled: false,
+        }].sort((a, b) => a.start_ticks - b.start_ticks)
+      }, false)
+      props.onSelectMidiClip?.(track.id, id)
+      return
+    }
     const clip = clipAt(track, pos.x)
     if (clip) openClipEditor({ trackId: track.id, clipId: clip.id })
   }

@@ -119,9 +119,10 @@ export async function importAudio(file: File): Promise<Project> {
   return response.json()
 }
 
-export async function importMidi(file: File): Promise<Project> {
+export async function importMidi(file: File, generalMidi = false): Promise<Project> {
   const body = new FormData()
   body.append('file', file)
+  if (generalMidi) body.append('general_midi', 'true')
   const response = await fetch('/api/import/midi', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
