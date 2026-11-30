@@ -136,3 +136,29 @@ def reorder_instrument_unison_layer(project: Project, track_id: str, layer_id: s
         raise ValueError("instrument unison layer is already at the edge")
     track.instrument_unison_layers[index], track.instrument_unison_layers[target] = track.instrument_unison_layers[target], track.instrument_unison_layers[index]
     project.touch()
+
+
+def instrument_unison_preset_snapshot(project: Project, track_id: str) -> dict:
+    track = _instrument_track(project, track_id)
+    if not track.instrument_unison_enabled or not track.instrument_unison_layers:
+        raise ValueError("enable instrument unison before saving a preset")
+    validate_instrument_unison(track)
+    return {
+        "offset_ms": track.instrument_unison_offset_ms,
+        "spread": track.instrument_unison_spread,
+        "layers": [{"instrument_name": layer.instrument_name, "gain": layer.gain} for layer in track.instrument_unison_layers],
+    }
+
+
+def apply_instrument_unison_preset(project: Project, track_id: str, preset) -> Track:
+    track = _instrument_track(project, track_id)
+    track.instrument_unison_enabled = True
+    track.instrument_unison_offset_ms = float(preset.offset_ms)
+    track.instrument_unison_spread = float(preset.spread)
+    track.instrument_unison_layers = [
+        InstrumentUnisonLayer(instrument_name=validate_instrument_name(layer.instrument_name), gain=float(layer.gain))
+        for layer in preset.layers
+    ]
+    validate_instrument_unison(track)
+    project.touch()
+    return track

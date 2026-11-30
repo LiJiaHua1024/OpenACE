@@ -2466,6 +2466,12 @@ Truth boundary: this remains a transparent OpenACE piano-like approximation, not
 - Focused pytest `tests/test_midi_clips.py` passed for split/duplicate core and FastAPI atoms. Production-browser `tests/test_general_midi_editor_e2e.py` passed for Ctrl/⌘+E split contiguity/bounds and toolbar duplicate with zero console errors.
 - Truth boundary unchanged: MIDI-DDSP is an Apache-2.0 open-model approximation, not ACE proprietary instrument parity. The official weights ZIP has no separate license file; OpenACE does not redistribute it in git.
 
+## Iteration 280 — local instrument Unison presets
+
+- Implemented truthful local custom AI-instrument Unison presets: save enabled layer/Offset/Spread snapshots with name/tags, apply/rename/delete, atomic JSON persistence, fresh layer ids on apply, FastAPI/CLI/MCP atoms, SSE refresh, and RenderPanel preset library UI.
+- Focused API/CLI/MCP pytest passed, including save → rename → disable → apply exact violin/flute restoration → delete. Production-browser E2E covers saving a tagged preset, disabling Unison, scrolling to Apply, re-enabling exact two-layer state, and backend persistence.
+- Truth boundary: presets are local user data only. ACE cloud/account synchronization and proprietary premade preset content are absent and not faked.
+
 ## Iteration 279 — open AI-instrument Unison rendering
 
 - Implemented truthful documented instrument Unison editing: AI-instrument-only enable/disable with settings cleared on disable, seeded current instrument, add/update/duplicate/delete/reorder up to an explicit 8-layer bound, per-layer instrument/gain, and bounded 0–50ms Offset plus normalized Spread. Exact ACE ranges/distributions/internals are undocumented and are not claimed.

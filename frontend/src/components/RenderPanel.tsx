@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
 import { barForTick, tickDurationSeconds, ticksToSeconds } from '../tempo'
-import type { MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, VoiceProfile } from '../types'
+import type { MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
 import { vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 
 interface Props {
@@ -83,6 +83,7 @@ export default function RenderPanel(props: Props) {
   const [error, setError] = useState('')
   const [voices, setVoices] = useState<VoiceProfile[]>([])
   const [unisonPresets, setUnisonPresets] = useState<UnisonPreset[]>([])
+  const [instrumentUnisonPresets, setInstrumentUnisonPresets] = useState<InstrumentUnisonPreset[]>([])
   const [presetName, setPresetName] = useState('')
   const [presetTags, setPresetTags] = useState('')
   const [presetLanguage, setPresetLanguage] = useState('')
@@ -131,12 +132,14 @@ export default function RenderPanel(props: Props) {
       api.listVoices().then(setVoices).catch(() => {})
       api.instruments().then(setInstrumentCatalog).catch(() => setInstrumentCatalog(null))
       api.listUnisonPresets().then(setUnisonPresets).catch(() => {})
+      api.listInstrumentUnisonPresets().then(setInstrumentUnisonPresets).catch(() => {})
       api.listMedia().then(setMediaFiles).catch(() => {})
       api.listSmartMediaCollections().then(setSmartMediaCollections).catch(() => {})
     }
     refresh()
     const events = new EventSource('/api/events')
     events.addEventListener('voice_library', refresh)
+    events.addEventListener('instrument_library', refresh)
     events.addEventListener('media_library', refresh)
   return () => events.close()
   }, [])
@@ -315,6 +318,51 @@ export default function RenderPanel(props: Props) {
     } catch (error: any) {
       setPresetError(readableError(error))
     }
+  }
+
+  async function saveCurrentInstrumentUnisonPreset() {
+    if (!props.track || !presetName.trim()) {
+      setPresetError('Enter a preset name before saving.')
+      return
+    }
+    setPresetError(''); setPresetMessage('')
+    try {
+      const preset = await api.saveInstrumentUnisonPreset(props.project.id, props.track.id, { name: presetName.trim(), tags: parsePresetTags(presetTags) })
+      setInstrumentUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
+      setPresetName('')
+      setPresetMessage(`Saved local instrument Unison preset “${preset.name}”.`)
+    } catch (error: any) { setPresetError(readableError(error)) }
+  }
+
+  async function applySavedInstrumentUnisonPreset(presetId: string) {
+    if (!props.track) return
+    setPresetError(''); setPresetMessage('')
+    props.beginTransaction?.()
+    try {
+      const result = await api.applyInstrumentUnisonPreset(props.project.id, props.track.id, presetId)
+      props.updateProject(project => {
+        const index = project.tracks.findIndex(item => item.id === result.track.id)
+        if (index >= 0) project.tracks[index] = result.track
+      }, true)
+      setPresetMessage(`Applied local instrument Unison preset “${result.preset.name}”.`)
+    } catch (error: any) { setPresetError(readableError(error)) } finally { props.endTransaction?.() }
+  }
+
+  async function renameSavedInstrumentUnisonPreset(preset: InstrumentUnisonPreset) {
+    const name = window.prompt('Rename local instrument Unison preset', preset.name)?.trim()
+    if (!name || name === preset.name) return
+    try {
+      const updated = await api.updateInstrumentUnisonPreset(preset.id, { name })
+      setInstrumentUnisonPresets(current => current.map(item => item.id === preset.id ? updated : item))
+    } catch (error: any) { setPresetError(readableError(error)) }
+  }
+
+  async function deleteSavedInstrumentUnisonPreset(preset: InstrumentUnisonPreset) {
+    if (!window.confirm(`Delete local instrument Unison preset “${preset.name}”? Tracks already using it are unchanged.`)) return
+    try {
+      await api.deleteInstrumentUnisonPreset(preset.id)
+      setInstrumentUnisonPresets(current => current.filter(item => item.id !== preset.id))
+    } catch (error: any) { setPresetError(readableError(error)) }
   }
 
   function patchUnison(mutator: (track: Track) => void) {
@@ -1068,6 +1116,31 @@ export default function RenderPanel(props: Props) {
                     <button className="wide-action secondary" disabled={(props.track.instrument_unison_layers || []).length >= 8} onClick={addInstrumentUnisonLayer}>Add unison instrument</button>
                   </>
                 )}
+                <div className="unison-preset-library instrument-unison-preset-library" aria-label="Instrument Library Unison presets">
+                  <div className="unison-preset-tab"><span>Instrument Library</span><strong>Unison</strong><em>local</em></div>
+                  <div className="unison-hint">Custom presets are stored locally with name/tags. ACE cloud synchronization and proprietary premade presets are absent and not faked.</div>
+                  <div className="unison-preset-save-grid instrument-preset-grid">
+                    <input aria-label="Instrument unison preset name" placeholder="Preset name" value={presetName} onChange={event => setPresetName(event.target.value)} />
+                    <input aria-label="Instrument unison preset tags" placeholder="tags, comma-separated" value={presetTags} onChange={event => setPresetTags(event.target.value)} />
+                    <button type="button" className="unison-preset-save" disabled={!presetName.trim() || !props.track.instrument_unison_enabled} onClick={() => void saveCurrentInstrumentUnisonPreset()}>Save preset</button>
+                  </div>
+                  {presetError && <div className="inline-error">{presetError}</div>}
+                  {presetMessage && <div className="batch-lyric-warning unison-preset-message">{presetMessage}</div>}
+                  <div className="unison-preset-list">
+                    {instrumentUnisonPresets.map(preset => (
+                      <div className="unison-preset-row" key={preset.id}>
+                        <div className="unison-preset-meta">
+                          <strong>{preset.name}</strong>
+                          <span>{preset.layers.length} instruments · {preset.offset_ms.toFixed(0)}ms · {Math.round(preset.spread * 100)}%{preset.tags.length ? ` · ${preset.tags.join(', ')}` : ''}</span>
+                        </div>
+                        <button type="button" onClick={() => void applySavedInstrumentUnisonPreset(preset.id)}>Apply</button>
+                        <button type="button" onClick={() => void renameSavedInstrumentUnisonPreset(preset)}>Rename</button>
+                        <button type="button" className="danger" onClick={() => void deleteSavedInstrumentUnisonPreset(preset)}>Delete</button>
+                      </div>
+                    ))}
+                    {!instrumentUnisonPresets.length && <div className="unison-hint">No local instrument Unison presets yet.</div>}
+                  </div>
+                </div>
               </section>
               <button className="render-button" disabled={busy === 'instrument' || !(props.track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)} onClick={renderInstrumentManually}>
                 {busy === 'instrument' ? 'Rendering…' : 'Render instrument'}

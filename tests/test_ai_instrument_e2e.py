@@ -92,6 +92,26 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
             assert page.get_by_label("Instrument unison layer 2").input_value() == "cello"
             assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
 
+            # Custom instrument Unison presets are locally persistent and can re-enable/apply exact layer state.
+            page.get_by_label("Instrument unison preset name").fill("Browser strings")
+            page.get_by_label("Instrument unison preset tags").fill("strings, browser")
+            page.get_by_text("Save preset", exact=True).click()
+            page.wait_for_timeout(700)
+            assert "Browser strings" in page.locator(".instrument-unison-preset-library").inner_text()
+            page.locator(".instrument-unison-panel input[type=checkbox]").first.click()
+            page.wait_for_timeout(550)
+            assert not page.locator(".instrument-unison-panel input[type=checkbox]").first.is_checked()
+            apply_button = page.locator(".instrument-unison-preset-library .unison-preset-row").first.get_by_text("Apply", exact=True)
+            apply_button.scroll_into_view_if_needed()
+            apply_button.click()
+            page.wait_for_timeout(750)
+            assert page.locator(".instrument-unison-panel input[type=checkbox]").first.is_checked()
+            assert page.get_by_label("Instrument unison layer 2").input_value() == "cello"
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            ai_track = next(item for item in state["tracks"] if item["id"] == track["id"])
+            assert ai_track["instrument_unison_enabled"] is True
+            assert len(ai_track["instrument_unison_layers"]) == 2
+
             overlap = httpx.put(f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/notes", json={"notes": [
                 {"start_ticks": 0, "duration_ticks": 960, "pitch": 69, "velocity": 100},
                 {"start_ticks": 480, "duration_ticks": 480, "pitch": 72, "velocity": 96},

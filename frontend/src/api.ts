@@ -1,4 +1,4 @@
-import type { AudioClip, EffectInstance, FxLibraryState, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, EffectInstance, FxLibraryState, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile, WarpMarker } from './types'
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
@@ -58,6 +58,11 @@ export const api = {
   applyUnisonPreset: (projectId: string, trackId: string, presetId: string) => request<{ track: Track; preset: UnisonPreset }>(`/api/projects/${projectId}/tracks/${trackId}/unison/apply-preset`, json({ method: 'POST', body: JSON.stringify({ preset_id: presetId }) })),
   updateUnisonPreset: (presetId: string, payload: { name?: string; tags?: string[]; language?: string }) => request<UnisonPreset>(`/api/unison-presets/${encodeURIComponent(presetId)}`, json({ method: 'PATCH', body: JSON.stringify(payload) })),
   deleteUnisonPreset: (presetId: string) => request<any>(`/api/unison-presets/${encodeURIComponent(presetId)}`, { method: 'DELETE' }),
+  listInstrumentUnisonPresets: () => request<InstrumentUnisonPreset[]>('/api/instrument-unison-presets'),
+  saveInstrumentUnisonPreset: (projectId: string, trackId: string, payload: { name: string; tags: string[] }) => request<InstrumentUnisonPreset>(`/api/projects/${projectId}/tracks/${trackId}/instrument-unison/presets`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  applyInstrumentUnisonPreset: (projectId: string, trackId: string, presetId: string) => request<{ track: Track; preset: InstrumentUnisonPreset }>(`/api/projects/${projectId}/tracks/${trackId}/instrument-unison/apply-preset`, json({ method: 'POST', body: JSON.stringify({ preset_id: presetId }) })),
+  updateInstrumentUnisonPreset: (presetId: string, payload: { name?: string; tags?: string[] }) => request<InstrumentUnisonPreset>(`/api/instrument-unison-presets/${encodeURIComponent(presetId)}`, json({ method: 'PATCH', body: JSON.stringify(payload) })),
+  deleteInstrumentUnisonPreset: (presetId: string) => request<any>(`/api/instrument-unison-presets/${encodeURIComponent(presetId)}`, { method: 'DELETE' }),
   timePhonemes: (symbols: string[], durationMs: number) => request<any[]>('/api/phonemes/time', json({ method: 'POST', body: JSON.stringify({ symbols, duration_ms: durationMs }) })),
   jobs: () => request<RenderJob[]>('/api/jobs'),
   cancelJob: (jobId: string) => request<RenderJob>(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }),

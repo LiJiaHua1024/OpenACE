@@ -28,7 +28,7 @@ from openace.core.chords import configure_chord_track, create_default_chord_clip
 from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
-from openace.core.instrument_unison import add_instrument_unison_layer, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, reorder_instrument_unison_layer, update_instrument_unison_layer
+from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, replace_midi_clip_notes, split_midi_clip, update_midi_clip
 from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
@@ -36,6 +36,7 @@ from openace.core.fx_library import apply_chain_to_project, chain_for_target, de
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.voice_library import VoiceLibrary
+from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.master import export_compressed_master, export_lyrics_video, export_master_wav, export_stems_zip
@@ -58,13 +59,15 @@ PROJECTS = DATA / "projects"
 RENDERS = DATA / "renders"
 UPLOADS = DATA / "uploads"
 VOICES = DATA / "voices"
+INSTRUMENTS = DATA / "instruments"
 EXPORTS = DATA / "exports"
-for directory in (PROJECTS, RENDERS, UPLOADS, VOICES, EXPORTS):
+for directory in (PROJECTS, RENDERS, UPLOADS, VOICES, INSTRUMENTS, EXPORTS):
     directory.mkdir(parents=True, exist_ok=True)
 
 store = ProjectStore(PROJECTS)
 render_service = RenderService(store, RENDERS)
 voice_library = VoiceLibrary(VOICES)
+instrument_library = InstrumentLibrary(INSTRUMENTS)
 
 app = FastAPI(title="OpenACE", version="0.1.0")
 app.add_middleware(
@@ -234,6 +237,20 @@ class UnisonPresetPatchRequest(BaseModel):
 
 
 class UnisonPresetApplyRequest(BaseModel):
+    preset_id: str
+
+
+class InstrumentUnisonPresetSaveRequest(BaseModel):
+    name: str
+    tags: List[str] = []
+
+
+class InstrumentUnisonPresetPatchRequest(BaseModel):
+    name: Optional[str] = None
+    tags: Optional[List[str]] = None
+
+
+class InstrumentUnisonPresetApplyRequest(BaseModel):
     preset_id: str
 
 
@@ -438,6 +455,13 @@ def internal_media_updated(payload: Dict[str, Any]):
 def internal_voice_library_updated(payload: Dict[str, Any]):
     action = str(payload.get("action") or "updated")
     event_bus.publish("voice_library", dict(payload, action=action))
+    return {"ok": True}
+
+
+@app.post("/api/internal/instrument-library-updated")
+def internal_instrument_library_updated(payload: Dict[str, Any]):
+    action = str(payload.get("action") or "updated")
+    event_bus.publish("instrument_library", dict(payload, action=action))
     return {"ok": True}
 
 
@@ -1114,6 +1138,56 @@ def apply_track_unison_preset(project_id: str, track_id: str, request: UnisonPre
         validate_project_editing_invariants(project)
     except Exception as exc:
         raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")}
+
+
+@app.get("/api/instrument-unison-presets")
+def list_instrument_unison_presets():
+    return [preset.model_dump(mode="json") for preset in instrument_library.list_presets()]
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/instrument-unison/presets")
+def save_track_instrument_unison_preset(project_id: str, track_id: str, request: InstrumentUnisonPresetSaveRequest):
+    project = get_project(project_id)
+    try:
+        snapshot = instrument_unison_preset_snapshot(project, track_id)
+        preset = instrument_library.save_preset(request.name, request.tags, snapshot["offset_ms"], snapshot["spread"], snapshot["layers"])
+    except Exception as exc:
+        raise _midi_clip_error(exc) from exc
+    event_bus.publish("instrument_library", {"action": "instrument_unison_preset_saved", "preset": preset.model_dump(mode="json")})
+    return preset.model_dump(mode="json")
+
+
+@app.patch("/api/instrument-unison-presets/{preset_id}")
+def patch_instrument_unison_preset(preset_id: str, request: InstrumentUnisonPresetPatchRequest):
+    try:
+        preset = instrument_library.update_preset(preset_id, request.name, request.tags)
+    except Exception as exc:
+        raise _midi_clip_error(exc) from exc
+    event_bus.publish("instrument_library", {"action": "instrument_unison_preset_updated", "preset": preset.model_dump(mode="json")})
+    return preset.model_dump(mode="json")
+
+
+@app.delete("/api/instrument-unison-presets/{preset_id}")
+def delete_instrument_unison_preset_endpoint(preset_id: str):
+    try:
+        preset = instrument_library.delete_preset(preset_id)
+    except Exception as exc:
+        raise _midi_clip_error(exc) from exc
+    event_bus.publish("instrument_library", {"action": "instrument_unison_preset_deleted", "preset_id": preset_id})
+    return {"ok": True, "deleted": preset.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/instrument-unison/apply-preset")
+def apply_track_instrument_unison_preset(project_id: str, track_id: str, request: InstrumentUnisonPresetApplyRequest):
+    project = get_project(project_id)
+    try:
+        preset = instrument_library.get_preset(request.preset_id)
+        track = apply_instrument_unison_preset(project, track_id, preset)
+    except Exception as exc:
+        raise _midi_clip_error(exc) from exc
     store.save(project)
     publish_project(project)
     return {"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")}

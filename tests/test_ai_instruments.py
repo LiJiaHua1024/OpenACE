@@ -148,9 +148,14 @@ def test_instrument_unison_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     stored = store.get(project.id)
     track = create_ai_instrument_track(stored, "violin", "Solo violin")
     store.save(stored)
+    from openace.core.instrument_library import InstrumentLibrary
+    instrument_library = InstrumentLibrary(tmp_path / "instruments")
     monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(app_module, "instrument_library", instrument_library)
     monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(cli, "DATA", tmp_path)
     monkeypatch.setattr(mcp, "store", store)
+    monkeypatch.setattr(mcp, "DATA", tmp_path)
     client = TestClient(app_module.app)
 
     response = client.post(f"/api/projects/{project.id}/tracks/{track.id}/instrument-unison", json={"enabled": True, "offset_ms": 18, "spread": 0.7})
@@ -174,6 +179,28 @@ def test_instrument_unison_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     assert len(store.get(project.id).track(track.id).instrument_unison_layers) == 2
     bad = client.post(f"/api/projects/{project.id}/tracks/{track.id}/instrument-unison/layers", json={"instrument_name": "ace proprietary violin"})
     assert bad.status_code == 422
+
+    saved = client.post(f"/api/projects/{project.id}/tracks/{track.id}/instrument-unison/presets", json={"name": "Open strings", "tags": ["strings", "local"]})
+    assert saved.status_code == 200, saved.text
+    preset = saved.json()
+    assert preset["storage_scope"] == "local-openace"
+    assert [layer["instrument_name"] for layer in preset["layers"]] == ["violin", "flute"]
+    renamed = client.patch(f"/api/instrument-unison-presets/{preset['id']}", json={"name": "Open strings renamed", "tags": ["orchestral"]})
+    assert renamed.status_code == 200 and renamed.json()["name"] == "Open strings renamed"
+    disabled = client.post(f"/api/projects/{project.id}/tracks/{track.id}/instrument-unison", json={"enabled": False})
+    assert disabled.status_code == 200
+    applied = client.post(f"/api/projects/{project.id}/tracks/{track.id}/instrument-unison/apply-preset", json={"preset_id": preset["id"]})
+    assert applied.status_code == 200, applied.text
+    applied_track = applied.json()["track"]
+    assert applied_track["instrument_unison_enabled"] is True
+    assert [layer["instrument_name"] for layer in applied_track["instrument_unison_layers"]] == ["violin", "flute"]
+
+    cli.cmd_instrument_unison_preset(SimpleNamespace(operation="list", project_id="", track="", preset_id="", name=None, tags=None))
+    mcp_payload = json.loads(mcp.apply_instrument_unison_preset_to_track(project.id, track.id, preset["id"]))
+    assert mcp_payload["track"]["instrument_unison_enabled"] is True
+    deleted = client.delete(f"/api/instrument-unison-presets/{preset['id']}")
+    assert deleted.status_code == 200
+    assert client.get("/api/instrument-unison-presets").json() == []
 
 
 def test_instrument_render_service_adopts_fresh_output_and_api_truthfully_reports_availability(tmp_path, monkeypatch):

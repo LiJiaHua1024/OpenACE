@@ -337,6 +337,23 @@ export interface UnisonPresetVoice {
   gain: number
 }
 
+export interface InstrumentUnisonPresetLayer {
+  instrument_name: string
+  gain: number
+}
+
+export interface InstrumentUnisonPreset {
+  id: string
+  name: string
+  tags: string[]
+  offset_ms: number
+  spread: number
+  layers: InstrumentUnisonPresetLayer[]
+  created_at: number
+  updated_at: number
+  storage_scope: string
+}
+
 export interface UnisonPreset {
   id: string
   name: string

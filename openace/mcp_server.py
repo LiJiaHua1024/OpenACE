@@ -12,7 +12,7 @@ from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
-from openace.core.instrument_unison import add_instrument_unison_layer, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, reorder_instrument_unison_layer, update_instrument_unison_layer
+from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, replace_midi_clip_notes, split_midi_clip, update_midi_clip
 from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
@@ -24,6 +24,7 @@ from openace.core.fx_library import apply_chain_to_project, chain_for_target, de
 from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
+from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.midi_lrc import export_lrc, export_midi
@@ -90,6 +91,16 @@ def notify_voice_library(payload: dict) -> None:
         import urllib.request
         body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request("http://127.0.0.1:8787/api/internal/voice-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=0.25).read()
+    except Exception:
+        pass
+
+
+def notify_instrument_library(payload: dict) -> None:
+    try:
+        import urllib.request
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request("http://127.0.0.1:8787/api/internal/instrument-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
         urllib.request.urlopen(req, timeout=0.25).read()
     except Exception:
         pass
@@ -931,6 +942,10 @@ def voice_library() -> VoiceLibrary:
     return VoiceLibrary(DATA / "voices")
 
 
+def instrument_library() -> InstrumentLibrary:
+    return InstrumentLibrary(DATA / "instruments")
+
+
 def list_voices() -> str:
     """List persistent zero-shot reference voices with truthful measured quality metadata."""
     return dumps([voice.model_dump(mode="json") for voice in voice_library().list()])
@@ -1035,6 +1050,43 @@ def import_midi_project(path: str, title: Optional[str] = None) -> str:
     return dumps(project.model_dump(mode="json"))
 
 
+def list_instrument_unison_presets() -> str:
+    """List local user-saved AI-instrument Unison presets; no ACE cloud/premade preset parity is claimed."""
+    return dumps([preset.model_dump(mode="json") for preset in instrument_library().list_presets()])
+
+
+def save_instrument_unison_preset(project_id: str, track_id: str, name: str, tags: Optional[List[str]] = None) -> str:
+    """Save an enabled AI-instrument Unison configuration as a local preset."""
+    project = store.get(project_id)
+    snapshot = instrument_unison_preset_snapshot(project, track_id)
+    preset = instrument_library().save_preset(name, tags or [], snapshot["offset_ms"], snapshot["spread"], snapshot["layers"])
+    notify_instrument_library({"action": "instrument_unison_preset_saved", "preset": preset.model_dump(mode="json")})
+    return dumps(preset.model_dump(mode="json"))
+
+
+def apply_instrument_unison_preset_to_track(project_id: str, track_id: str, preset_id: str) -> str:
+    """Apply a local AI-instrument Unison preset to an AI instrument track."""
+    project = store.get(project_id)
+    preset = instrument_library().get_preset(preset_id)
+    track = apply_instrument_unison_preset(project, track_id, preset)
+    store.save(project); notify_web(project)
+    return dumps({"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")})
+
+
+def update_instrument_unison_preset(preset_id: str, name: Optional[str] = None, tags: Optional[List[str]] = None) -> str:
+    """Rename or retag a local AI-instrument Unison preset."""
+    preset = instrument_library().update_preset(preset_id, name, tags)
+    notify_instrument_library({"action": "instrument_unison_preset_updated", "preset": preset.model_dump(mode="json")})
+    return dumps(preset.model_dump(mode="json"))
+
+
+def delete_instrument_unison_preset(preset_id: str) -> str:
+    """Delete a local AI-instrument Unison preset without altering tracks."""
+    preset = instrument_library().delete_preset(preset_id)
+    notify_instrument_library({"action": "instrument_unison_preset_deleted", "preset_id": preset_id})
+    return dumps({"ok": True, "deleted": preset.model_dump(mode="json")})
+
+
 def build_mcp_server():
     try:
         from mcp.server.fastmcp import FastMCP
@@ -1125,6 +1177,11 @@ def build_mcp_server():
     mcp.tool()(apply_unison_preset_to_track)
     mcp.tool()(update_unison_preset)
     mcp.tool()(delete_unison_preset)
+    mcp.tool()(list_instrument_unison_presets)
+    mcp.tool()(save_instrument_unison_preset)
+    mcp.tool()(apply_instrument_unison_preset_to_track)
+    mcp.tool()(update_instrument_unison_preset)
+    mcp.tool()(delete_instrument_unison_preset)
     mcp.tool()(import_voice)
     mcp.tool()(trim_voice)
     mcp.tool()(rename_voice)
