@@ -27,6 +27,7 @@ from openace.core.unison import add_unison_voice, apply_unison_preset, configure
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event, validate_chord_track
 from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, set_clip_color as set_clip_color_operation, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
+from openace.core.partial_clips import delete_clip_time_range as delete_clip_time_range_operation, split_clip_time_range as split_clip_time_range_operation
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
@@ -1432,6 +1433,30 @@ async def import_midi_clips_endpoint(
         "ppq_scaled": result["ppq_scaled"],
         "tempo_map_imported": result["tempo_map_imported"],
     }
+
+
+@app.post("/api/projects/{project_id}/clips/range/delete")
+def delete_clip_time_range_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = delete_clip_time_range_operation(project, int(payload.get("start_ticks")), int(payload.get("end_ticks")))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/clips/range/split")
+def split_clip_time_range_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = split_clip_time_range_operation(project, int(payload.get("start_ticks")), int(payload.get("end_ticks")))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
 
 
 @app.post("/api/projects/{project_id}/clips/{clip_id}/color")

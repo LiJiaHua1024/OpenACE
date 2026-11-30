@@ -89,9 +89,9 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert waveform_pixels > 80  # decoded waveform strokes inside the clip interior
 
             # BGM is the second row; dragging 100px at 112px/beat snaps to +480 ticks.
-            page.mouse.move(box["x"] + 220, box["y"] + 75)
+            page.mouse.move(box["x"] + 220, box["y"] + 65)
             page.mouse.down()
-            page.mouse.move(box["x"] + 320, box["y"] + 75, steps=5)
+            page.mouse.move(box["x"] + 320, box["y"] + 65, steps=5)
             page.mouse.up()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -115,9 +115,9 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert starts and abs((starts[0]["when"] - starts[0]["now"]) - 0.5) < 0.2
             assert starts[0]["offset"] == 0
 
-            page.mouse.move(box["x"] + 320, box["y"] + 75)
+            page.mouse.move(box["x"] + 320, box["y"] + 65)
             page.mouse.down()
-            page.mouse.move(box["x"] + 220, box["y"] + 75, steps=5)
+            page.mouse.move(box["x"] + 220, box["y"] + 65, steps=5)
             page.mouse.up()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -238,9 +238,9 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
 
             # Drag the second clip half a beat backward so it overlaps the first.
             # The overlap is automatically rendered as an equal-power crossfade.
-            page.mouse.move(box["x"] + 344, box["y"] + 75)
+            page.mouse.move(box["x"] + 344, box["y"] + 73)
             page.mouse.down()
-            page.mouse.move(box["x"] + 288, box["y"] + 75, steps=4)
+            page.mouse.move(box["x"] + 288, box["y"] + 73, steps=4)
             page.mouse.up()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()

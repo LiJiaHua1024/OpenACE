@@ -74,6 +74,18 @@ interface DragState {
   clipAssignments?: Record<string, string>
 }
 
+interface RangeClipItem {
+  trackId: string
+  clipId: string
+  kind: 'audio' | 'midi'
+}
+
+interface RangeSelectionState {
+  startTicks: number
+  endTicks: number
+  items: RangeClipItem[]
+}
+
 interface WaveformData {
   peaks: Float32Array
   durationSeconds: number
@@ -94,6 +106,8 @@ export default function ArrangementView(props: Props) {
   const [clipEditorTarget, setClipEditorTarget] = useState<{ trackId: string; clipId: string } | null>(null)
   const [selectedClips, setSelectedClips] = useState<{ trackId: string; clipId: string }[]>([])
   const [marquee, setMarquee] = useState<{ startX: number; startY: number; currentX: number; currentY: number; additive: boolean } | null>(null)
+  const [rangeSelection, setRangeSelection] = useState<RangeSelectionState | null>(null)
+  const arrangementHoverRef = useRef(false)
   const [mediaDropTarget, setMediaDropTarget] = useState<{ x: number; y: number; height: number } | null>(null)
   const [clipProcessing, setClipProcessing] = useState('')
   const [clipToolError, setClipToolError] = useState('')
@@ -210,6 +224,19 @@ export default function ArrangementView(props: Props) {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [clipEditorTarget, warpMarkerSelection, selectedClips, props.project, props.playheadTicks])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const targetElement = event.target as HTMLElement | null
+      if (targetElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if ((event.key !== 'Delete' && event.key !== 'Backspace') || !rangeSelection || !arrangementHoverRef.current) return
+      event.preventDefault()
+      event.stopPropagation()
+      deleteSelectedRange()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [rangeSelection, props.project])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -527,6 +554,35 @@ export default function ArrangementView(props: Props) {
           }
         }
       })
+      if (rangeSelection && rangeSelection.endTicks > rangeSelection.startTicks) {
+        for (const item of rangeSelection.items) {
+          const trackIndex = props.project.tracks.findIndex(trackItem => trackItem.id === item.trackId)
+          if (trackIndex < 0) continue
+          const track = props.project.tracks[trackIndex]
+          const clipStartEnd = item.kind === 'audio'
+            ? (() => {
+              const clip = track.clips.find(clipItem => clipItem.id === item.clipId)
+              return clip ? { start: clip.start_ticks, end: clip.start_ticks + clipDuration(clip) } : null
+            })()
+            : (() => {
+              const clip = (track.midi_clips || []).find(clipItem => clipItem.id === item.clipId)
+              return clip ? { start: clip.start_ticks, end: clip.start_ticks + clip.duration_ticks } : null
+            })()
+          if (!clipStartEnd) continue
+          const selStart = Math.max(rangeSelection.startTicks, clipStartEnd.start)
+          const selEnd = Math.min(rangeSelection.endTicks, clipStartEnd.end)
+          if (selEnd <= selStart) continue
+          const sx = xForTick(selStart)
+          const ex = xForTick(selEnd)
+          const y = RULER_HEIGHT + trackIndex * ROW_HEIGHT
+          ctx.fillStyle = '#ffffff24'
+          ctx.fillRect(sx, y + 4, ex - sx, ROW_HEIGHT - 8)
+          ctx.strokeStyle = '#ffffffc8'
+          ctx.setLineDash([3, 2])
+          ctx.strokeRect(sx + .5, y + 4.5, ex - sx - 1, ROW_HEIGHT - 9)
+          ctx.setLineDash([])
+        }
+      }
       if (marquee) {
         const x1 = Math.min(marquee.startX, marquee.currentX)
         const x2 = Math.max(marquee.startX, marquee.currentX)
@@ -596,7 +652,7 @@ export default function ArrangementView(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.selectedTrackId, props.playheadTicks, props.repaintRange, props.loopRange, props.loopEnabled, waveforms, selectedClips, marquee, arrangementScrollTop, scrollTicks, pxPerBeat, ppq, snapGrid])
+  }, [props.project, props.selectedTrackId, props.playheadTicks, props.repaintRange, props.loopRange, props.loopEnabled, waveforms, selectedClips, marquee, rangeSelection, arrangementScrollTop, scrollTicks, pxPerBeat, ppq, snapGrid])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -751,6 +807,7 @@ export default function ArrangementView(props: Props) {
 
   function onPointerDown(event: React.PointerEvent) {
     const pos = pointer(event)
+    if (event.button !== 0) return
     if (event.altKey && pos.x >= LABEL_WIDTH) {
       const ticks = tickForX(pos.x)
       repaintDragRef.current = { anchorTicks: ticks, currentTicks: ticks }
@@ -820,8 +877,17 @@ export default function ArrangementView(props: Props) {
         return
       }
       const midiClip = midiClipAt(track, pos.x)
+      const midiRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === track.id) * ROW_HEIGHT
+      if (midiClip && event.button === 0 && pos.y > midiRowY + 16) {
+        const additive = event.ctrlKey || event.metaKey
+        if (!additive) setSelectedClips([])
+        setMarquee({ startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive })
+        canvasRef.current?.setPointerCapture(event.pointerId)
+        return
+      }
       if (midiClip) {
         props.onSelectMidiClip?.(track.id, midiClip.id)
+        setRangeSelection(null)
         props.beginTransaction()
         dragRef.current = { kind: 'midi-clip', trackId: track.id, startX: pos.x, startY: pos.y, clipId: midiClip.id, originalStart: midiClip.start_ticks, originalDuration: midiClip.duration_ticks, clipAssignments: { [midiClip.id]: track.id } }
         canvasRef.current?.setPointerCapture(event.pointerId)
@@ -862,6 +928,14 @@ export default function ArrangementView(props: Props) {
       return
     }
     const clip = clipAt(track, pos.x)
+    const audioRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === track.id) * ROW_HEIGHT
+    if (clip && event.button === 0 && pos.y > audioRowY + 16) {
+      const additive = event.ctrlKey || event.metaKey
+      if (!additive) setSelectedClips([])
+      setMarquee({ startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive })
+      canvasRef.current?.setPointerCapture(event.pointerId)
+      return
+    }
     if (clip) {
       const additive = event.ctrlKey || event.metaKey
       if (additive) {
@@ -874,6 +948,7 @@ export default function ArrangementView(props: Props) {
         ? selectedClips
         : [{ trackId: track.id, clipId: clip.id }]
       setSelectedClips(nextSelection)
+      setRangeSelection(null)
       props.onSelectClip?.(clip)
       const clipOriginals = clipSelectionItems(nextSelection).map(item => ({
         trackId: item.trackId,
@@ -1137,21 +1212,40 @@ export default function ArrangementView(props: Props) {
       const x2 = Math.max(marquee.startX, marquee.currentX)
       const y1 = Math.min(marquee.startY, marquee.currentY)
       const y2 = Math.max(marquee.startY, marquee.currentY)
-      if (x2 - x1 > 4 && y2 - y1 > 4) {
+      if (x2 - x1 > 4 && y2 - y1 > 0) {
         const hits: { trackId: string; clipId: string }[] = []
+        const rangeItems: RangeClipItem[] = []
+        const startTicks = Math.max(0, snapMusicalTicks(tickForX(x1)))
+        const endTicks = Math.max(0, snapMusicalTicks(tickForX(x2)))
         props.project.tracks.forEach((track, trackIndex) => {
           const rowTop = RULER_HEIGHT + trackIndex * ROW_HEIGHT + 6
           const rowBottom = rowTop + ROW_HEIGHT - 12
           if (rowBottom < y1 || rowTop > y2) return
           for (const clip of track.clips) {
             const duration = clipDuration(clip)
-            const clipX1 = xForTick(clip.start_ticks)
+            const clipStart = clip.start_ticks
+            const clipEnd = clipStart + duration
+            const clipX1 = xForTick(clipStart)
             const clipX2 = clipX1 + Math.max(14, (duration / ppq) * pxPerBeat)
             if (clipX2 >= x1 && clipX1 <= x2) hits.push({ trackId: track.id, clipId: clip.id })
+            if (clipEnd > startTicks && clipStart < endTicks) rangeItems.push({ trackId: track.id, clipId: clip.id, kind: 'audio' })
+          }
+          for (const clip of track.midi_clips || []) {
+            const clipEnd = clip.start_ticks + clip.duration_ticks
+            if (clipEnd > startTicks && clip.start_ticks < endTicks) rangeItems.push({ trackId: track.id, clipId: clip.id, kind: 'midi' })
           }
         })
         setSelectedClips(current => marquee.additive ? Array.from(new Map([...current, ...hits].map(item => [`${item.trackId}:${item.clipId}`, item])).values()) : hits)
-      }
+        if (endTicks > startTicks && rangeItems.length) {
+          setRangeSelection(current => {
+            if (!marquee.additive || !current || current.startTicks !== startTicks || current.endTicks !== endTicks) {
+              return { startTicks, endTicks, items: rangeItems }
+            }
+            const merged = Array.from(new Map([...current.items, ...rangeItems].map(item => [`${item.kind}:${item.trackId}:${item.clipId}`, item])).values())
+            return { startTicks, endTicks, items: merged }
+          })
+        } else setRangeSelection(null)
+      } else if (!marquee.additive) setRangeSelection(null)
       setMarquee(null)
     }
     repaintDragRef.current = null
@@ -1209,6 +1303,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function copyMidiClip(menuItem: { trackId: string; midiClipId?: string | null }) {
+    if (rangeIncludes(menuItem)) { copySelectedRange(); return }
     const item = midiMenuClip(menuItem)
     if (!item) return
     midiClipClipboardRef.current = [{ sourceTrackType: item.track.type, clip: cloneMidiClip(item.clip), relativeStart: 0 }]
@@ -1254,6 +1349,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function deleteMidiClip(menuItem: { trackId: string; midiClipId?: string | null }) {
+    if (rangeIncludes(menuItem)) { deleteSelectedRange(); return }
     const item = midiMenuClip(menuItem)
     if (!item) return
     props.updateProject(project => {
@@ -1324,6 +1420,199 @@ export default function ArrangementView(props: Props) {
     return JSON.parse(JSON.stringify(clip))
   }
 
+  function makeAudioClipPiece(source: AudioClip, startTicks: number, endTicks: number, fresh: boolean): AudioClip {
+    const clipStart = source.start_ticks
+    const clipEnd = clipStart + clipDuration(source)
+    const start = Math.max(clipStart, Math.round(startTicks))
+    const end = Math.min(clipEnd, Math.round(endTicks))
+    const piece = cloneClip(source)
+    piece.id = fresh ? `clip_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}` : source.id
+    piece.start_ticks = start
+    piece.duration_ticks = end - start
+    piece.offset_ticks = Math.max(0, (source.offset_ticks || 0) + (start - clipStart))
+    if (start > clipStart) piece.fade_in_ticks = 0
+    if (end < clipEnd) piece.fade_out_ticks = 0
+    piece.fade_in_ticks = Math.min(piece.fade_in_ticks || 0, piece.duration_ticks || 0)
+    piece.fade_out_ticks = Math.min(piece.fade_out_ticks || 0, piece.duration_ticks || 0)
+    return piece
+  }
+
+  function cutAudioClipRangeLocal(source: AudioClip, startTicks: number, endTicks: number): AudioClip[] {
+    const clipStart = source.start_ticks
+    const clipEnd = clipStart + clipDuration(source)
+    const overlapStart = Math.max(clipStart, startTicks)
+    const overlapEnd = Math.min(clipEnd, endTicks)
+    if (overlapEnd <= overlapStart) return [source]
+    if (overlapStart <= clipStart && overlapEnd >= clipEnd) return []
+    const spans: [number, number][] = []
+    if (overlapStart > clipStart) spans.push([clipStart, overlapStart])
+    if (overlapEnd < clipEnd) spans.push([overlapEnd, clipEnd])
+    return spans.map(([start, end], index) => makeAudioClipPiece(source, start, end, index > 0))
+  }
+
+  function splitAudioClipRangeLocal(source: AudioClip, startTicks: number, endTicks: number): AudioClip[] {
+    const clipStart = source.start_ticks
+    const clipEnd = clipStart + clipDuration(source)
+    const overlapStart = Math.max(clipStart, startTicks)
+    const overlapEnd = Math.min(clipEnd, endTicks)
+    if (overlapEnd <= overlapStart || (overlapStart <= clipStart && overlapEnd >= clipEnd)) return [source]
+    const spans: [number, number][] = []
+    if (overlapStart > clipStart) spans.push([clipStart, overlapStart])
+    spans.push([overlapStart, overlapEnd])
+    if (overlapEnd < clipEnd) spans.push([overlapEnd, clipEnd])
+    return spans.map(([start, end], index) => makeAudioClipPiece(source, start, end, index > 0))
+  }
+
+  function makeMidiClipPiece(source: MidiClip, startTicks: number, endTicks: number, fresh: boolean): MidiClip {
+    const clipStart = source.start_ticks
+    const clipEnd = clipStart + source.duration_ticks
+    const start = Math.max(clipStart, Math.round(startTicks))
+    const end = Math.min(clipEnd, Math.round(endTicks))
+    const localStart = start - clipStart
+    const localEnd = end - clipStart
+    const piece = cloneMidiClip(source)
+    piece.id = fresh ? `midiclip_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}` : source.id
+    piece.start_ticks = start
+    piece.duration_ticks = end - start
+    piece.notes = (source.notes || []).flatMap(note => {
+      const noteEnd = note.start_ticks + note.duration_ticks
+      const overlapStart = Math.max(note.start_ticks, localStart)
+      const overlapEnd = Math.min(noteEnd, localEnd)
+      if (overlapEnd <= overlapStart) return []
+      return [{
+        ...note,
+        id: `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+        start_ticks: overlapStart - localStart,
+        duration_ticks: overlapEnd - overlapStart,
+      }]
+    })
+    if (localStart > 0) piece.fade_in_ticks = 0
+    if (end < clipEnd) piece.fade_out_ticks = 0
+    piece.fade_in_ticks = Math.min(piece.fade_in_ticks || 0, piece.duration_ticks)
+    piece.fade_out_ticks = Math.min(piece.fade_out_ticks || 0, piece.duration_ticks)
+    return piece
+  }
+
+  function cutMidiClipRangeLocal(source: MidiClip, startTicks: number, endTicks: number): MidiClip[] {
+    const clipStart = source.start_ticks
+    const clipEnd = clipStart + source.duration_ticks
+    const overlapStart = Math.max(clipStart, startTicks)
+    const overlapEnd = Math.min(clipEnd, endTicks)
+    if (overlapEnd <= overlapStart) return [source]
+    if (overlapStart <= clipStart && overlapEnd >= clipEnd) return []
+    const spans: [number, number][] = []
+    if (overlapStart > clipStart) spans.push([clipStart, overlapStart])
+    if (overlapEnd < clipEnd) spans.push([overlapEnd, clipEnd])
+    return spans.map(([start, end], index) => makeMidiClipPiece(source, start, end, index > 0))
+  }
+
+  function splitMidiClipRangeLocal(source: MidiClip, startTicks: number, endTicks: number): MidiClip[] {
+    const clipStart = source.start_ticks
+    const clipEnd = clipStart + source.duration_ticks
+    const overlapStart = Math.max(clipStart, startTicks)
+    const overlapEnd = Math.min(clipEnd, endTicks)
+    if (overlapEnd <= overlapStart || (overlapStart <= clipStart && overlapEnd >= clipEnd)) return [source]
+    const spans: [number, number][] = []
+    if (overlapStart > clipStart) spans.push([clipStart, overlapStart])
+    spans.push([overlapStart, overlapEnd])
+    if (overlapEnd < clipEnd) spans.push([overlapEnd, clipEnd])
+    return spans.map(([start, end], index) => makeMidiClipPiece(source, start, end, index > 0))
+  }
+
+  function rangeIncludes(menuItem: { trackId: string; clipId?: string | null; midiClipId?: string | null }) {
+    if (!rangeSelection) return false
+    const clipId = menuItem.clipId || menuItem.midiClipId
+    return Boolean(clipId && rangeSelection.items.some(item => item.trackId === menuItem.trackId && item.clipId === clipId))
+  }
+
+  function copySelectedRange() {
+    if (!rangeSelection) return
+    const audioItems: { trackId: string; clip: AudioClip; relativeStart: number }[] = []
+    const midiItems: { sourceTrackType: string; clip: MidiClip; relativeStart: number }[] = []
+    for (const item of rangeSelection.items) {
+      const track = props.project.tracks.find(trackItem => trackItem.id === item.trackId)
+      if (!track) continue
+      if (item.kind === 'audio') {
+        const clip = track.clips.find(clipItem => clipItem.id === item.clipId)
+        if (!clip) continue
+        const start = Math.max(rangeSelection.startTicks, clip.start_ticks)
+        const end = Math.min(rangeSelection.endTicks, clip.start_ticks + clipDuration(clip))
+        if (end > start) audioItems.push({ trackId: track.id, clip: makeAudioClipPiece(clip, start, end, true), relativeStart: start - rangeSelection.startTicks })
+      } else {
+        const clip = (track.midi_clips || []).find(clipItem => clipItem.id === item.clipId)
+        if (!clip) continue
+        const start = Math.max(rangeSelection.startTicks, clip.start_ticks)
+        const end = Math.min(rangeSelection.endTicks, clip.start_ticks + clip.duration_ticks)
+        if (end > start) midiItems.push({ sourceTrackType: track.type, clip: makeMidiClipPiece(clip, start, end, true), relativeStart: start - rangeSelection.startTicks })
+      }
+    }
+    if (!audioItems.length && !midiItems.length) return
+    clipClipboardRef.current = audioItems
+    midiClipClipboardRef.current = midiItems
+    setClipClipboardVersion(version => version + 1)
+    setMenu(null)
+  }
+
+  function deleteSelectedRange() {
+    if (!rangeSelection) return
+    const selection = rangeSelection
+    props.updateProject(project => {
+      for (const item of selection.items) {
+        const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
+        if (!track) continue
+        if (item.kind === 'audio') {
+          const index = track.clips.findIndex(clipItem => clipItem.id === item.clipId)
+          if (index >= 0) {
+            const pieces = cutAudioClipRangeLocal(track.clips[index], selection.startTicks, selection.endTicks)
+            track.clips.splice(index, 1, ...pieces)
+            track.clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+          }
+        } else {
+          const clips = track.midi_clips || []
+          const index = clips.findIndex(clipItem => clipItem.id === item.clipId)
+          if (index >= 0) {
+            const pieces = cutMidiClipRangeLocal(clips[index], selection.startTicks, selection.endTicks)
+            clips.splice(index, 1, ...pieces)
+            track.midi_clips = clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+          }
+        }
+      }
+    }, false, false, `range-delete-${selection.startTicks}-${selection.endTicks}`)
+    setRangeSelection(null)
+    setSelectedClips([])
+    setMenu(null)
+  }
+
+  function splitSelectedRange() {
+    if (!rangeSelection) return
+    const selection = rangeSelection
+    props.updateProject(project => {
+      for (const item of selection.items) {
+        const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
+        if (!track) continue
+        if (item.kind === 'audio') {
+          const index = track.clips.findIndex(clipItem => clipItem.id === item.clipId)
+          if (index >= 0) {
+            const pieces = splitAudioClipRangeLocal(track.clips[index], selection.startTicks, selection.endTicks)
+            track.clips.splice(index, 1, ...pieces)
+            track.clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+          }
+        } else {
+          const clips = track.midi_clips || []
+          const index = clips.findIndex(clipItem => clipItem.id === item.clipId)
+          if (index >= 0) {
+            const pieces = splitMidiClipRangeLocal(clips[index], selection.startTicks, selection.endTicks)
+            clips.splice(index, 1, ...pieces)
+            track.midi_clips = clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+          }
+        }
+      }
+    }, false, false, `range-split-${selection.startTicks}-${selection.endTicks}`)
+    setRangeSelection(null)
+    setSelectedClips([])
+    setMenu(null)
+  }
+
   function operationClips(menuItem: { trackId: string; clipId: string | null }) {
     const useSelection = menuItem.clipId && selectionHas(menuItem.trackId, menuItem.clipId) && selectedClips.length > 1
     if (useSelection) return clipSelectionItems()
@@ -1350,6 +1639,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function copyClip(menuItem: { trackId: string; clipId: string | null }) {
+    if (rangeIncludes(menuItem)) { copySelectedRange(); return }
     const items = operationClips(menuItem)
     if (!items.length) return
     const minStart = Math.min(...items.map(item => item.clip.start_ticks))
@@ -1414,6 +1704,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function deleteClip(menuItem: { trackId: string; clipId: string | null }) {
+    if (rangeIncludes(menuItem)) { deleteSelectedRange(); return }
     const items = operationClips(menuItem)
     if (!items.length) return
     props.updateProject(project => {
@@ -2285,20 +2576,26 @@ export default function ArrangementView(props: Props) {
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
   const menuTrack = menu ? props.project.tracks.find(item => item.id === menu.trackId) : undefined
   const midiArrangementMenu = Boolean(menuTrack && (menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument'))
-  const menuWidth = 204
-  const menuHeight = midiArrangementMenu ? (menu?.midiClipId ? 292 : 122) : menu?.clipId ? 270 : 74
+  const menuWidth = rangeSelection ? 232 : 204
+  const baseMenuHeight = midiArrangementMenu ? (menu?.midiClipId ? 292 : 122) : menu?.clipId ? 270 : 74
+  const menuHeight = baseMenuHeight + (rangeSelection ? 92 : 0)
   const menuMargin = 4
   const menuLeft = menu ? Math.max(menuMargin, Math.min(menu.x, window.innerWidth - menuWidth - menuMargin)) : 0
   const menuTop = menu ? Math.max(menuMargin, Math.min(menu.y, window.innerHeight - menuHeight - menuMargin)) : 0
 
   return (
-    <div ref={arrangementRef} className="arrangement-view" style={{ height: arrangementViewportHeight }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
+    <div ref={arrangementRef} className="arrangement-view" style={{ height: arrangementViewportHeight }} onPointerEnter={() => { arrangementHoverRef.current = true }} onPointerLeave={() => { arrangementHoverRef.current = false }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
       <div className="arrangement-content" style={{ height: arrangementContentHeight }} onDragOver={onMediaDragOver} onDrop={event => { void onMediaDrop(event) }} onDragLeave={onMediaDragLeave}>
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
         {mediaDropTarget && <div className="media-drop-indicator" style={{ left: mediaDropTarget.x, top: mediaDropTarget.y, height: mediaDropTarget.height }} />}
         <input ref={midiImportInputRef} className="midi-clip-import-input" type="file" accept=".mid,.midi,audio/midi" style={{ display: 'none' }} onChange={event => { void onMidiClipImportFile(event) }} />
       {menu && (
-        <div className={`piano-context-menu arrangement-context-menu${midiArrangementMenu ? ' midi-arrangement-menu' : ''}`} style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>
+        <div className={`piano-context-menu arrangement-context-menu${midiArrangementMenu ? ' midi-arrangement-menu' : ''}${rangeSelection ? ' has-range-selection' : ''}`} style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>
+          {rangeSelection && <>
+            <button className="wide-menu-action" onClick={copySelectedRange}>Copy selected part</button>
+            <button className="wide-menu-action" onClick={splitSelectedRange}>Split out selected part</button>
+            <button className="wide-menu-action" onClick={deleteSelectedRange}>Delete selected part <span className="shortcut-hint">Del</span></button>
+          </>}
           {!midiArrangementMenu && <>
             {menu.clipId && <button onClick={() => toggleClipsDisabled(operationClips(menu))}>{operationClips(menu).every(item => item.clip.disabled) ? 'Enable clip' : 'Disable clip'} <span className="shortcut-hint">0</span></button>}
             {menu.clipId && <button onClick={() => splitClip(menu)}>Split at cursor</button>}

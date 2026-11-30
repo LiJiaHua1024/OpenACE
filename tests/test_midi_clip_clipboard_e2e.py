@@ -71,7 +71,7 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
 
             # Moving the clip from the General MIDI row to the AI-instrument row is
             # ACE's documented type-conversion path and must preserve clip identity.
-            page.mouse.move(box["x"] + 150, box["y"] + 41)
+            page.mouse.move(box["x"] + 150, box["y"] + 34)
             page.mouse.down()
             page.mouse.move(box["x"] + 150, box["y"] + 75, steps=6)
             page.mouse.up()

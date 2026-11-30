@@ -1,0 +1,136 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from openace.core.midi_clips import create_midi_track
+from openace.core.models import AudioClip, MidiClip, MidiNote, Project, Track, TrackType
+from openace.core.partial_clips import (
+    cut_audio_clip_range,
+    cut_midi_clip_range,
+    delete_clip_time_range,
+    midi_clip_piece,
+    split_audio_clip_range,
+    split_clip_time_range,
+    split_midi_clip_range,
+)
+
+
+def audio_fixture(project: Project) -> tuple[Track, AudioClip]:
+    track = Track(name="Audio", type=TrackType.AUDIO)
+    project.tracks.append(track)
+    clip = AudioClip(path="missing.wav", start_ticks=960, duration_ticks=1920, offset_ticks=120, fade_in_ticks=120, fade_out_ticks=180, label="Take")
+    track.clips.append(clip)
+    return track, clip
+
+
+def midi_fixture(project: Project) -> tuple[Track, MidiClip]:
+    track = create_midi_track(project, "General MIDI")
+    clip = MidiClip(start_ticks=0, duration_ticks=1920, name="Keys")
+    clip.notes = [
+        MidiNote(start_ticks=0, duration_ticks=960, pitch=60, velocity=100),
+        MidiNote(start_ticks=480, duration_ticks=960, pitch=64, velocity=90),
+        MidiNote(start_ticks=1200, duration_ticks=720, pitch=67, velocity=80),
+    ]
+    track.midi_clips = [clip]
+    return track, clip
+
+
+def test_audio_partial_delete_split_and_piece_semantics():
+    project = Project(title="partial audio")
+    _, clip = audio_fixture(project)
+
+    left, right = cut_audio_clip_range(project, clip, 1440, 1920)
+    assert (left.start_ticks, left.duration_ticks, left.offset_ticks) == (960, 480, 120)
+    assert left.fade_out_ticks == 0
+    assert (right.start_ticks, right.duration_ticks, right.offset_ticks) == (1920, 960, 1080)
+    assert right.fade_in_ticks == 0
+    assert right.id != clip.id
+
+    pieces = split_audio_clip_range(project, clip, 1440, 1920)
+    assert [(piece.start_ticks, piece.duration_ticks) for piece in pieces] == [(960, 480), (1440, 480), (1920, 960)]
+    assert pieces[0].id == clip.id
+    assert pieces[1].offset_ticks == 600
+    assert pieces[1].fade_in_ticks == 0 and pieces[1].fade_out_ticks == 0
+    assert pieces[2].offset_ticks == 1080
+
+    head = cut_audio_clip_range(project, clip, 0, 1200)
+    assert len(head) == 1 and head[0].start_ticks == 1200 and head[0].duration_ticks == 1680
+    assert cut_audio_clip_range(project, clip, 0, 5000) == []
+
+
+def test_midi_partial_piece_cut_and_split_preserves_polyphony():
+    project = Project(title="partial midi")
+    _, clip = midi_fixture(project)
+
+    piece = midi_clip_piece(clip, 480, 960)
+    assert piece.start_ticks == 480 and piece.duration_ticks == 480
+    assert len(piece.notes) == 2
+    assert sorted((note.start_ticks, note.duration_ticks, note.pitch) for note in piece.notes) == [(0, 480, 60), (0, 480, 64)]
+    assert len({note.id for note in piece.notes}) == 2
+
+    left, right = cut_midi_clip_range(clip, 480, 960)
+    assert (left.start_ticks, left.duration_ticks) == (0, 480)
+    assert (right.start_ticks, right.duration_ticks) == (960, 960)
+    assert all(note.start_ticks + note.duration_ticks <= 480 for note in left.notes)
+    assert all(note.start_ticks >= 0 for note in right.notes)
+    crossing = next(note for note in right.notes if note.pitch == 64)
+    assert (crossing.start_ticks, crossing.duration_ticks) == (0, 480)
+
+    pieces = split_midi_clip_range(clip, 480, 960)
+    assert [(item.start_ticks, item.duration_ticks) for item in pieces] == [(0, 480), (480, 480), (960, 960)]
+    assert len(pieces[1].notes) == 2
+
+
+def test_project_range_delete_split_api_cli_and_mcp(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Partial range atoms")
+    audio_track, audio = audio_fixture(project)
+    midi_track, midi = midi_fixture(project)
+    store.save(project)
+
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    client = TestClient(app_module.app)
+
+    response = client.post(f"/api/projects/{project.id}/clips/range/split", json={"start_ticks": 1440, "end_ticks": 1920})
+    assert response.status_code == 200, response.text
+    assert response.json()["audio_clips_split"] == 1
+    saved = store.get(project.id)
+    audio_pieces = next(track for track in saved.tracks if track.id == audio_track.id).clips
+    assert [(item.start_ticks, item.duration_ticks) for item in audio_pieces] == [(960, 480), (1440, 480), (1920, 960)]
+
+    # The first range operation also split the overlapping MIDI clip at 1440–1920.
+    # Split its remaining first piece through MCP; both range operations compose.
+    payload = json.loads(mcp.split_clip_time_range_tool(project.id, 480, 960))
+    assert payload["midi_clips_split"] == 1
+    saved = store.get(project.id)
+    midi_pieces = next(track for track in saved.tracks if track.id == midi_track.id).midi_clips
+    assert [(item.start_ticks, item.duration_ticks) for item in midi_pieces] == [(0, 480), (480, 480), (960, 480), (1440, 480)]
+
+    cli.cmd_delete_clip_time_range(SimpleNamespace(project=project.id, start_ticks=1440, end_ticks=1920))
+    saved = store.get(project.id)
+    remaining_audio = [(item.start_ticks, item.duration_ticks) for item in next(track for track in saved.tracks if track.id == audio_track.id).clips]
+    assert (1440, 480) not in remaining_audio
+    assert (960, 480) in remaining_audio and (1920, 960) in remaining_audio
+
+    payload = json.loads(mcp.delete_clip_time_range_tool(project.id, 480, 960))
+    assert payload["midi_clips_removed"] >= 1 or payload["midi_clips_split"] >= 1
+    saved = store.get(project.id)
+    midi_after = next(track for track in saved.tracks if track.id == midi_track.id).midi_clips
+    assert all(not (item.start_ticks < 960 and item.start_ticks + item.duration_ticks > 480) for item in midi_after)
+
+    response = client.post(f"/api/projects/{project.id}/clips/range/delete", json={"start_ticks": 5000, "end_ticks": 4800})
+    assert response.status_code == 422
+
+    with pytest.raises(ValueError):
+        delete_clip_time_range(project, 10, 10)
+    with pytest.raises(ValueError):
+        split_clip_time_range(project, -1, 10)

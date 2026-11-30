@@ -1,0 +1,187 @@
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import numpy as np
+import pytest
+import soundfile as sf
+
+from openace.core.midi_clips import create_midi_track
+from openace.core.models import AudioClip, MidiClip, MidiNote, Project, Track, TrackType
+from openace.core.project_store import ProjectStore
+
+ROOT = Path(__file__).resolve().parent.parent
+ARTIFACTS = ROOT / "artifacts/e2e_screenshots/partial_range_arrangement_qa"
+PPQ = 480
+PX_PER_BEAT = 112
+LABEL_WIDTH = 64
+
+
+def wait_health(base: str):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+                return
+        except Exception:
+            time.sleep(0.1)
+    raise RuntimeError("server did not start")
+
+
+def x_for_tick(ticks: int) -> float:
+    return LABEL_WIDTH + (ticks / PPQ) * PX_PER_BEAT
+
+
+def wait_saved(base: str, project_id: str, predicate, timeout=4):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = httpx.get(f"{base}/api/projects/{project_id}").json()
+        if predicate(last):
+            return last
+        time.sleep(0.12)
+    raise AssertionError(f"timed out waiting for saved project state: {last}")
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    wav = tmp_path / "range-source.wav"
+    sr = 22050
+    t = np.arange(sr * 2) / sr
+    sf.write(wav, (0.12 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), sr)
+
+    project = Project(title="Partial Range QA", ppq=PPQ)
+    audio_track = Track(name="Audio", type=TrackType.AUDIO)
+    project.tracks.append(audio_track)
+    audio = AudioClip(path=str(wav), start_ticks=0, duration_ticks=1920, fade_in_ticks=120, fade_out_ticks=120, label="Take")
+    audio_track.clips.append(audio)
+    midi_track = create_midi_track(project, "Keys")
+    midi = MidiClip(start_ticks=0, duration_ticks=1920, name="Riff")
+    midi.notes = [
+        MidiNote(start_ticks=0, duration_ticks=960, pitch=60, velocity=110),
+        MidiNote(start_ticks=240, duration_ticks=960, pitch=64, velocity=100),
+        MidiNote(start_ticks=960, duration_ticks=960, pitch=67, velocity=90),
+    ]
+    midi_track.midi_clips = [midi]
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8818"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8818"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(f"{base}/?qa=partial-range", wait_until="networkidle")
+            page.wait_for_timeout(1000)
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
+
+            def drag_range():
+                page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 50)
+                page.mouse.down()
+                page.mouse.move(box["x"] + x_for_tick(960), box["y"] + 75, steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(260)
+
+            # Dragging through the clip body creates a persistent half-open musical
+            # time-range selection over both the audio and MIDI rows.
+            drag_range()
+            ARTIFACTS.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(ARTIFACTS / "01_partial_range_selection.png"), full_page=True)
+
+            # Splitting isolates the covered part into contiguous pieces without
+            # moving or deleting anything.
+            page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
+            page.get_by_role("button", name="Split out selected part").click()
+            wait_saved(base, project.id, lambda saved: len(next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"]) == 3)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            audio_saved = next(t for t in saved["tracks"] if t["id"] == audio_track.id)
+            midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
+            assert [(item["start_ticks"], item["duration_ticks"]) for item in audio_saved["clips"]] == [(0, 240), (240, 720), (960, 960)]
+            assert [(item["start_ticks"], item["duration_ticks"]) for item in midi_saved["midi_clips"]] == [(0, 240), (240, 720), (960, 960)]
+            middle_midi = midi_saved["midi_clips"][1]
+            assert len(middle_midi["notes"]) == 2
+            assert sorted((note["start_ticks"], note["duration_ticks"], note["pitch"]) for note in middle_midi["notes"]) == [(0, 720, 60), (0, 720, 64)]
+            page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
+            assert not page.get_by_role("button", name="Split out selected part").is_visible()
+            page.keyboard.press("Escape")
+
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 1)
+
+            # Re-select, copy only the covered part, and paste it later. Boundary
+            # fades are not invented; only notes/audio inside the range are copied.
+            drag_range()
+            page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
+            page.get_by_role("button", name="Copy selected part").click()
+            page.wait_for_timeout(160)
+            page.mouse.click(box["x"] + x_for_tick(2400), box["y"] + 41, button="right")
+            page.get_by_role("button", name="Paste at cursor").click()
+            wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 2)
+            page.mouse.click(box["x"] + x_for_tick(2400), box["y"] + 75, button="right")
+            page.get_by_role("button", name="Paste MIDI clip at cursor").click()
+            wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 2)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            audio_saved = next(t for t in saved["tracks"] if t["id"] == audio_track.id)
+            midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
+            pasted_audio = next(item for item in audio_saved["clips"] if item["start_ticks"] == 2400)
+            assert pasted_audio["duration_ticks"] == 720
+            assert pasted_audio["offset_ticks"] == 240
+            assert pasted_audio["fade_in_ticks"] == 0 and pasted_audio["fade_out_ticks"] == 0
+            pasted_midi = next(item for item in midi_saved["midi_clips"] if item["start_ticks"] == 2400)
+            assert pasted_midi["duration_ticks"] == 720
+            assert sorted((note["start_ticks"], note["duration_ticks"], note["pitch"]) for note in pasted_midi["notes"]) == [(0, 720, 60), (0, 720, 64)]
+
+            # Delete removes only the selected portion of the original clips. The
+            # pasted copies at 2400 are outside the original selection and survive.
+            page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
+            page.get_by_role("button", name="Delete selected part").click()
+            wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 3)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            audio_saved = next(t for t in saved["tracks"] if t["id"] == audio_track.id)
+            midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
+            original_audio = sorted((item["start_ticks"], item["duration_ticks"]) for item in audio_saved["clips"] if item["start_ticks"] < 2400)
+            original_midi = sorted((item["start_ticks"], item["duration_ticks"]) for item in midi_saved["midi_clips"] if item["start_ticks"] < 2400)
+            assert original_audio == [(0, 240), (960, 960)]
+            assert original_midi == [(0, 240), (960, 960)]
+            right_audio = next(item for item in audio_saved["clips"] if item["start_ticks"] == 960)
+            assert right_audio["offset_ticks"] == 960
+            assert right_audio["fade_in_ticks"] == 0
+            right_midi = next(item for item in midi_saved["midi_clips"] if item["start_ticks"] == 960)
+            assert all(note["start_ticks"] >= 0 for note in right_midi["notes"])
+
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 2)
+            page.keyboard.press("Control+y")
+            wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 3)
+
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(650)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert len(next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"]) == 3
+            page.screenshot(path=str(ARTIFACTS / "02_partial_range_after_delete.png"), full_page=True)
+            assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            server.kill()
