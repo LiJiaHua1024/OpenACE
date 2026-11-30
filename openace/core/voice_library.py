@@ -4,13 +4,15 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import BinaryIO, List, Optional
+from typing import BinaryIO, Dict, List, Optional
 
 import numpy as np
 import soundfile as sf
 from pydantic import BaseModel
 
 from openace.core.models import new_id
+
+UNISON_PRESET_LANGUAGES = {"zh", "en", "mixed", "mixed-yue", "yue"}
 
 AUDIO_SUFFIXES = {".wav", ".flac", ".aiff", ".aif", ".ogg", ".mp3"}
 
@@ -34,6 +36,79 @@ class VoiceProfile(BaseModel):
     trim_start_seconds: Optional[float] = None
     trim_end_seconds: Optional[float] = None
 
+
+
+class UnisonPresetVoice(BaseModel):
+    voice_id: str
+    reference_voice_path: Optional[str] = None
+    gain: float = 1.0
+
+
+class UnisonPreset(BaseModel):
+    id: str
+    name: str
+    tags: List[str] = []
+    language: str = "zh"
+    created_at: float
+    updated_at: float
+    offset_ms: float = 12.0
+    spread: float = 0.5
+    voices: List[UnisonPresetVoice] = []
+    storage_scope: str = "local"
+
+
+def clean_unison_preset_tags(tags: Optional[List[str]]) -> List[str]:
+    cleaned: List[str] = []
+    for raw in tags or []:
+        tag = str(raw).strip()
+        if len(tag) > 32:
+            raise ValueError("unison preset tags must be at most 32 characters")
+        if tag and tag not in cleaned:
+            cleaned.append(tag)
+    if len(cleaned) > 12:
+        raise ValueError("unison preset supports at most 12 tags")
+    return cleaned
+
+
+def validate_unison_preset_fields(name: str, tags: Optional[List[str]], language: str, offset_ms: float, spread: float, voices: List[Dict]) -> dict:
+    cleaned_name = str(name).strip()
+    if not cleaned_name:
+        raise ValueError("unison preset name must not be empty")
+    if len(cleaned_name) > 80:
+        raise ValueError("unison preset name must be at most 80 characters")
+    cleaned_language = str(language or "").strip()
+    if cleaned_language not in UNISON_PRESET_LANGUAGES:
+        raise ValueError("unison preset language must be one of: " + ", ".join(sorted(UNISON_PRESET_LANGUAGES)))
+    offset = float(offset_ms)
+    if not 0.0 <= offset <= 50.0:
+        raise ValueError("unison preset offset must be within 0-50 ms")
+    spread_value = float(spread)
+    if not 0.0 <= spread_value <= 1.0:
+        raise ValueError("unison preset spread must be normalized in [0, 1]")
+    if not 1 <= len(voices) <= 8:
+        raise ValueError("unison preset requires 1-8 voices")
+    cleaned_voices = []
+    for item in voices:
+        voice_id = str(item.get("voice_id") or "").strip()
+        if not voice_id:
+            raise ValueError("unison preset voices require a voice id")
+        gain = float(item.get("gain", 1.0))
+        if not 0.0 <= gain <= 2.0:
+            raise ValueError("unison preset voice gain must be within [0, 2]")
+        reference = item.get("reference_voice_path")
+        cleaned_voices.append({
+            "voice_id": voice_id,
+            "reference_voice_path": str(reference) if reference else None,
+            "gain": gain,
+        })
+    return {
+        "name": cleaned_name,
+        "tags": clean_unison_preset_tags(tags),
+        "language": cleaned_language,
+        "offset_ms": offset,
+        "spread": spread_value,
+        "voices": [UnisonPresetVoice.model_validate(item) for item in cleaned_voices],
+    }
 
 
 def analyze_voice_quality(path: Path, duration: float, sample_rate: int) -> dict:
@@ -234,3 +309,68 @@ class VoiceLibrary:
                 Path(voice.path).unlink(missing_ok=True)
                 return voice
         raise KeyError(f"voice not found: {voice_id}")
+
+
+    @property
+    def unison_presets_path(self) -> Path:
+        return self.root / "unison_presets.json"
+
+    def _load_unison_presets(self) -> List[UnisonPreset]:
+        if not self.unison_presets_path.exists():
+            return []
+        try:
+            payload = json.loads(self.unison_presets_path.read_text(encoding="utf-8"))
+            return [UnisonPreset.model_validate(item) for item in payload]
+        except Exception:
+            return []
+
+    def _save_unison_presets(self, presets: List[UnisonPreset]) -> None:
+        payload = json.dumps([preset.model_dump(mode="json") for preset in presets], ensure_ascii=False, indent=2)
+        temporary = self.unison_presets_path.with_suffix(".tmp")
+        temporary.write_text(payload, encoding="utf-8")
+        temporary.replace(self.unison_presets_path)
+
+    def list_unison_presets(self) -> List[UnisonPreset]:
+        return sorted(self._load_unison_presets(), key=lambda preset: preset.updated_at, reverse=True)
+
+    def get_unison_preset(self, preset_id: str) -> UnisonPreset:
+        for preset in self._load_unison_presets():
+            if preset.id == preset_id:
+                return preset
+        raise KeyError(f"unison preset not found: {preset_id}")
+
+    def save_unison_preset(self, name: str, tags: Optional[List[str]], language: str, offset_ms: float, spread: float, voices: List[Dict]) -> UnisonPreset:
+        fields = validate_unison_preset_fields(name, tags, language, offset_ms, spread, voices)
+        now = time.time()
+        preset = UnisonPreset(id=new_id("unisonpreset"), created_at=now, updated_at=now, **fields)
+        presets = self._load_unison_presets()
+        presets.append(preset)
+        self._save_unison_presets(presets)
+        return preset
+
+    def update_unison_preset(self, preset_id: str, name: Optional[str] = None, tags: Optional[List[str]] = None, language: Optional[str] = None) -> UnisonPreset:
+        presets = self._load_unison_presets()
+        for index, preset in enumerate(presets):
+            if preset.id != preset_id:
+                continue
+            updated = preset.model_copy(update={
+                "name": preset.name if name is None else name,
+                "tags": preset.tags if tags is None else tags,
+                "language": preset.language if language is None else language,
+                "updated_at": time.time(),
+            })
+            fields = validate_unison_preset_fields(updated.name, updated.tags, updated.language, updated.offset_ms, updated.spread, [voice.model_dump(mode="json") for voice in updated.voices])
+            updated = updated.model_copy(update=fields)
+            presets[index] = updated
+            self._save_unison_presets(presets)
+            return updated
+        raise KeyError(f"unison preset not found: {preset_id}")
+
+    def delete_unison_preset(self, preset_id: str) -> UnisonPreset:
+        presets = self._load_unison_presets()
+        for index, preset in enumerate(presets):
+            if preset.id == preset_id:
+                presets.pop(index)
+                self._save_unison_presets(presets)
+                return preset
+        raise KeyError(f"unison preset not found: {preset_id}")

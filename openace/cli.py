@@ -12,7 +12,7 @@ from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
-from openace.core.unison import add_unison_voice, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, update_unison_voice
+from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
@@ -225,6 +225,53 @@ def cmd_unison(args) -> None:
         raise ValueError(f"unsupported unison operation: {args.operation}")
     save_and_notify(store, project)
     emit(result)
+
+
+def _preset_tags(raw: str) -> list[str]:
+    return [item.strip() for item in str(raw or "").split(",") if item.strip()]
+
+
+def cmd_unison_preset(args) -> None:
+    library = voice_library()
+    if args.operation == "list":
+        emit([preset.model_dump(mode="json") for preset in library.list_unison_presets()])
+        return
+    if args.operation == "delete":
+        if not args.preset_id:
+            raise SystemExit("unison-preset delete requires --preset-id")
+        preset = library.delete_unison_preset(args.preset_id)
+        notify_voice_library({"action": "unison_preset_deleted", "preset_id": args.preset_id})
+        emit({"ok": True, "deleted": preset.model_dump(mode="json")})
+        return
+    if args.operation == "update":
+        if not args.preset_id:
+            raise SystemExit("unison-preset update requires --preset-id")
+        preset = library.update_unison_preset(args.preset_id, args.name, _preset_tags(args.tags) if args.tags is not None else None, args.language)
+        notify_voice_library({"action": "unison_preset_updated", "preset": preset.model_dump(mode="json")})
+        emit(preset.model_dump(mode="json"))
+        return
+
+    store, _ = services()
+    if not args.project_id or not args.track:
+        raise SystemExit("unison-preset save/apply require --project and --track")
+    project = store.get(args.project_id)
+    if args.operation == "save":
+        if not args.name:
+            raise SystemExit("unison-preset save requires --name")
+        snapshot = unison_preset_snapshot(project, args.track)
+        preset = library.save_unison_preset(args.name, _preset_tags(args.tags or ""), args.language or project.track(args.track).language, snapshot["offset_ms"], snapshot["spread"], snapshot["voices"])
+        notify_voice_library({"action": "unison_preset_saved", "preset": preset.model_dump(mode="json")})
+        emit(preset.model_dump(mode="json"))
+        return
+    if args.operation == "apply":
+        if not args.preset_id:
+            raise SystemExit("unison-preset apply requires --preset-id")
+        preset = library.get_unison_preset(args.preset_id)
+        track = apply_unison_preset(project, args.track, preset)
+        save_and_notify(store, project)
+        emit({"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")})
+        return
+    raise ValueError(f"unsupported unison preset operation: {args.operation}")
 
 
 def cmd_import_audio(args) -> None:
@@ -1345,6 +1392,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--patch-json", default="{}")
     p.add_argument("--direction", type=int, default=1)
     p.set_defaults(func=cmd_unison)
+
+    p = sub.add_parser("unison-preset")
+    p.add_argument("operation", choices=["list", "save", "apply", "update", "delete"])
+    p.add_argument("--project", dest="project_id", default="")
+    p.add_argument("--preset-id", default="")
+    p.add_argument("--track", default="")
+    p.add_argument("--name", default=None)
+    p.add_argument("--tags", default=None, help="comma-separated local preset tags")
+    p.add_argument("--language", default=None)
+    p.set_defaults(func=cmd_unison_preset)
 
     p = sub.add_parser("import-audio")
     p.add_argument("path"); p.add_argument("--title")

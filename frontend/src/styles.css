@@ -1597,3 +1597,21 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .video-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; color: #6f8099; font-size: 9px; }
 .video-composer-generate { border-color: #7558c9 !important; background: linear-gradient(180deg, #35215e, #211638) !important; color: #f1eaff !important; }
 .video-composer-error { margin-top: 6px; }
+
+.unison-preset-library { margin-top: 9px; padding-top: 8px; border-top: 1px solid #2a3249; }
+.unison-preset-tab { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 10px; color: #8f9bbb; }
+.unison-preset-tab strong { color: #dfe8ff; font-size: 11px; }
+.unison-preset-tab em { margin-left: auto; color: #68d9bd; font-size: 9px; font-style: normal; text-transform: uppercase; letter-spacing: .05em; }
+.unison-preset-save-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 7px; }
+.unison-preset-save-grid input, .unison-preset-save-grid select { min-width: 0; height: 27px; box-sizing: border-box; border: 1px solid #333c56; border-radius: 5px; background: #101522; color: #e7edff; padding: 0 6px; font-size: 10px; }
+.unison-preset-save-grid select { grid-column: 1; }
+.unison-preset-save { grid-column: 2; grid-row: 2; border: 1px solid #3f7d6d; border-radius: 5px; background: #17372f; color: #9df0d8; font-size: 10px; cursor: pointer; }
+.unison-preset-save:disabled { opacity: .45; cursor: not-allowed; }
+.unison-preset-message { margin-top: 6px; font-size: 10px; }
+.unison-preset-list { display: flex; flex-direction: column; gap: 5px; margin-top: 7px; max-height: 180px; overflow: auto; }
+.unison-preset-row { display: grid; grid-template-columns: minmax(0, 1fr) 42px 48px 44px; gap: 4px; align-items: center; padding: 5px; border: 1px solid #293247; border-radius: 6px; background: #121725; }
+.unison-preset-meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.unison-preset-meta strong { color: #eef3ff; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unison-preset-meta span { color: #8995b5; font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unison-preset-row button { height: 24px; border: 1px solid #35405a; border-radius: 5px; background: #1a2030; color: #c4cfe9; font-size: 9px; cursor: pointer; }
+.unison-preset-row button.danger { border-color: #673745; color: #ff9bad; background: #2a1720; }

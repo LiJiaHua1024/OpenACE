@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
 import { barForTick, tickDurationSeconds, ticksToSeconds } from '../tempo'
-import type { MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, VoiceProfile } from '../types'
+import type { MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, VoiceProfile } from '../types'
 import { vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 
 interface Props {
@@ -82,6 +82,12 @@ export default function RenderPanel(props: Props) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [voices, setVoices] = useState<VoiceProfile[]>([])
+  const [unisonPresets, setUnisonPresets] = useState<UnisonPreset[]>([])
+  const [presetName, setPresetName] = useState('')
+  const [presetTags, setPresetTags] = useState('')
+  const [presetLanguage, setPresetLanguage] = useState('')
+  const [presetMessage, setPresetMessage] = useState('')
+  const [presetError, setPresetError] = useState('')
   const [mediaFiles, setMediaFiles] = useState<MediaFile[]>([])
   const [smartMediaCollections, setSmartMediaCollections] = useState<SmartMediaCollection[]>([])
   const [smartEditor, setSmartEditor] = useState<{ id?: string; name: string; match: 'all' | 'any'; rules: SmartMediaRule[] } | null>(null)
@@ -122,6 +128,7 @@ export default function RenderPanel(props: Props) {
   useEffect(() => {
     const refresh = () => {
       api.listVoices().then(setVoices).catch(() => {})
+      api.listUnisonPresets().then(setUnisonPresets).catch(() => {})
       api.listMedia().then(setMediaFiles).catch(() => {})
       api.listSmartMediaCollections().then(setSmartMediaCollections).catch(() => {})
     }
@@ -231,6 +238,75 @@ export default function RenderPanel(props: Props) {
       reference_voice_path: voice?.path || null,
       voice_id: voice?.id || '',
     })
+  }
+
+  function parsePresetTags(raw: string) {
+    return raw.split(',').map(item => item.trim()).filter(Boolean)
+  }
+
+  async function saveCurrentUnisonPreset() {
+    if (!props.track || !presetName.trim()) {
+      setPresetError('Enter a preset name before saving.')
+      return
+    }
+    setPresetError('')
+    setPresetMessage('')
+    try {
+      const preset = await api.saveUnisonPreset(props.project.id, props.track.id, {
+        name: presetName.trim(),
+        tags: parsePresetTags(presetTags),
+        language: presetLanguage || props.track.language || 'zh',
+      })
+      setUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
+      setPresetName('')
+      setPresetMessage(`Saved local Unison preset “${preset.name}”.`)
+    } catch (error: any) {
+      setPresetError(readableError(error))
+    }
+  }
+
+  async function applySavedUnisonPreset(presetId: string) {
+    if (!props.track) return
+    setPresetError('')
+    setPresetMessage('')
+    props.beginTransaction?.()
+    try {
+      const result = await api.applyUnisonPreset(props.project.id, props.track.id, presetId)
+      props.updateProject(project => {
+        const index = project.tracks.findIndex(item => item.id === result.track.id)
+        if (index >= 0) project.tracks[index] = result.track
+      }, true)
+      setPresetMessage(`Applied local Unison preset “${result.preset.name}”.`)
+    } catch (error: any) {
+      setPresetError(readableError(error))
+    } finally {
+      props.endTransaction?.()
+    }
+  }
+
+  async function renameSavedUnisonPreset(preset: UnisonPreset) {
+    const name = window.prompt('Rename local Unison preset', preset.name)?.trim()
+    if (!name || name === preset.name) return
+    setPresetError('')
+    try {
+      const updated = await api.updateUnisonPreset(preset.id, { name })
+      setUnisonPresets(current => current.map(item => item.id === preset.id ? updated : item))
+      setPresetMessage(`Renamed local Unison preset to “${updated.name}”.`)
+    } catch (error: any) {
+      setPresetError(readableError(error))
+    }
+  }
+
+  async function deleteSavedUnisonPreset(preset: UnisonPreset) {
+    if (!window.confirm(`Delete local Unison preset “${preset.name}”? Tracks already using it are unchanged.`)) return
+    setPresetError('')
+    try {
+      await api.deleteUnisonPreset(preset.id)
+      setUnisonPresets(current => current.filter(item => item.id !== preset.id))
+      setPresetMessage(`Deleted local Unison preset “${preset.name}”.`)
+    } catch (error: any) {
+      setPresetError(readableError(error))
+    }
   }
 
   function patchUnison(mutator: (track: Track) => void) {
@@ -677,6 +753,11 @@ export default function RenderPanel(props: Props) {
     setTrimEnd(selectedVoice?.duration_seconds || 0)
   }, [selectedVoice?.id, selectedVoice?.duration_seconds])
 
+
+  useEffect(() => {
+    if (!presetLanguage && props.track?.language) setPresetLanguage(props.track.language)
+  }, [presetLanguage, props.track?.language])
+
   const karaokeStyle = {
     font_size: 66,
     lane_spacing: 76,
@@ -816,8 +897,38 @@ export default function RenderPanel(props: Props) {
                     </div>
                   ))}
                   <button className="wide-action secondary" disabled={(props.track.unison_voices || []).length >= 8} onClick={addUnisonVoice}>Add unison voice</button>
+
+
                 </>
               )}
+              <div className="unison-preset-library" aria-label="Voice Library Unison presets">
+                    <div className="unison-preset-tab"><span>Voice Library</span><strong>Unison</strong><em>local</em></div>
+                    <div className="unison-hint">Custom presets are stored locally with name/tags/language. ACE cloud/account synchronization and exact preset schema are undocumented and are not faked.</div>
+                    <div className="unison-preset-save-grid">
+                      <input aria-label="Unison preset name" placeholder="Preset name" value={presetName} onChange={event => setPresetName(event.target.value)} />
+                      <input aria-label="Unison preset tags" placeholder="tags, comma-separated" value={presetTags} onChange={event => setPresetTags(event.target.value)} />
+                      <select aria-label="Unison preset language" value={presetLanguage || props.track.language || 'zh'} onChange={event => setPresetLanguage(event.target.value)}>
+                        <option value="zh">Mandarin</option><option value="en">English</option><option value="mixed">Mixed Mandarin/English</option><option value="mixed-yue">Mixed Cantonese/English</option><option value="yue">Cantonese</option>
+                      </select>
+                      <button type="button" className="unison-preset-save" disabled={!presetName.trim()} onClick={() => void saveCurrentUnisonPreset()}>Save preset</button>
+                    </div>
+                    {presetError && <div className="inline-error">{presetError}</div>}
+                    {presetMessage && <div className="batch-lyric-warning unison-preset-message">{presetMessage}</div>}
+                    <div className="unison-preset-list">
+                      {unisonPresets.map(preset => (
+                        <div className="unison-preset-row" key={preset.id}>
+                          <div className="unison-preset-meta">
+                            <strong>{preset.name}</strong>
+                            <span>{preset.voices.length} voices · {preset.offset_ms.toFixed(0)}ms · {Math.round(preset.spread * 100)}% · {preset.language}{preset.tags.length ? ` · ${preset.tags.join(', ')}` : ''}</span>
+                          </div>
+                          <button type="button" onClick={() => void applySavedUnisonPreset(preset.id)}>Apply</button>
+                          <button type="button" onClick={() => void renameSavedUnisonPreset(preset)}>Rename</button>
+                          <button type="button" className="danger" onClick={() => void deleteSavedUnisonPreset(preset)}>Delete</button>
+                        </div>
+                      ))}
+                      {!unisonPresets.length && <div className="unison-hint">No local Unison presets yet.</div>}
+                    </div>
+              </div>
             </section>
             <label className="field-label">Language
               <select value={props.track.language} onChange={e => props.onPatchTrack(props.track!.id, { language: e.target.value })}>

@@ -23,7 +23,7 @@ from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ord
 from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, replace_video_clip, update_video_clip, validate_video_track
 from openace.core.video_composer import create_video_composer_session, get_video_composer_session, prepare_video_music_scoring, record_video_composer_generation, video_composer_sessions
-from openace.core.unison import add_unison_voice, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, update_unison_voice
+from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event, validate_chord_track
 from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
@@ -216,6 +216,22 @@ class UnisonVoicePatchRequest(BaseModel):
 
 class UnisonReorderRequest(BaseModel):
     direction: int
+
+
+class UnisonPresetSaveRequest(BaseModel):
+    name: str
+    tags: List[str] = []
+    language: str = "zh"
+
+
+class UnisonPresetPatchRequest(BaseModel):
+    name: Optional[str] = None
+    tags: Optional[List[str]] = None
+    language: Optional[str] = None
+
+
+class UnisonPresetApplyRequest(BaseModel):
+    preset_id: str
 
 
 class VocalDoublesRequest(BaseModel):
@@ -1016,6 +1032,57 @@ def reorder_track_unison_voice(project_id: str, track_id: str, voice_row_id: str
     store.save(project)
     publish_project(project)
     return {"ok": True}
+
+
+@app.get("/api/unison-presets")
+def list_unison_presets():
+    return [preset.model_dump(mode="json") for preset in voice_library.list_unison_presets()]
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unison/presets")
+def save_track_unison_preset(project_id: str, track_id: str, request: UnisonPresetSaveRequest):
+    project = get_project(project_id)
+    try:
+        snapshot = unison_preset_snapshot(project, track_id)
+        preset = voice_library.save_unison_preset(request.name, request.tags, request.language, snapshot["offset_ms"], snapshot["spread"], snapshot["voices"])
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    event_bus.publish("voice_library", {"action": "unison_preset_saved", "preset": preset.model_dump(mode="json")})
+    return preset.model_dump(mode="json")
+
+
+@app.patch("/api/unison-presets/{preset_id}")
+def patch_unison_preset(preset_id: str, request: UnisonPresetPatchRequest):
+    try:
+        preset = voice_library.update_unison_preset(preset_id, request.name, request.tags, request.language)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    event_bus.publish("voice_library", {"action": "unison_preset_updated", "preset": preset.model_dump(mode="json")})
+    return preset.model_dump(mode="json")
+
+
+@app.delete("/api/unison-presets/{preset_id}")
+def delete_unison_preset_endpoint(preset_id: str):
+    try:
+        preset = voice_library.delete_unison_preset(preset_id)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    event_bus.publish("voice_library", {"action": "unison_preset_deleted", "preset_id": preset_id})
+    return {"ok": True, "deleted": preset.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unison/apply-preset")
+def apply_track_unison_preset(project_id: str, track_id: str, request: UnisonPresetApplyRequest):
+    project = get_project(project_id)
+    try:
+        preset = voice_library.get_unison_preset(request.preset_id)
+        track = apply_unison_preset(project, track_id, preset)
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")}
 
 
 def _chord_error(exc: Exception):

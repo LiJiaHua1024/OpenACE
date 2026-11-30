@@ -151,6 +151,58 @@ def reorder_unison_voice(project: Project, track_id: str, voice_id: str, directi
     project.touch()
 
 
+def unison_preset_snapshot(project: Project, track_id: str) -> dict:
+    """Capture the current truthfully editable unison configuration for a local preset."""
+    track = _unison_track(project, track_id)
+    validate_unison(track)
+    if not track.unison_enabled or not track.unison_voices:
+        raise ValueError("enable vocal unison with at least one voice before saving a preset")
+    return {
+        "offset_ms": float(track.unison_offset_ms),
+        "spread": float(track.unison_spread),
+        "voices": [
+            {
+                "voice_id": voice.voice_id,
+                "reference_voice_path": voice.reference_voice_path,
+                "gain": float(voice.gain),
+            }
+            for voice in track.unison_voices
+        ],
+    }
+
+
+def apply_unison_preset(project: Project, track_id: str, preset) -> Track:
+    """Apply a local preset as fresh editable rows; preset language/tags remain library metadata."""
+    track = _unison_track(project, track_id)
+    data = preset if isinstance(preset, dict) else preset.model_dump(mode="json")
+    voices = data.get("voices") or []
+    if not 1 <= len(voices) <= MAX_UNISON_VOICES:
+        raise ValueError(f"unison preset requires 1-{MAX_UNISON_VOICES} voices")
+    candidate = track.model_copy(deep=True)
+    candidate.unison_enabled = True
+    candidate.unison_offset_ms = float(data.get("offset_ms", 12.0))
+    candidate.unison_spread = float(data.get("spread", 0.5))
+    candidate.unison_voices = [
+        UnisonVoice(
+            voice_id=str(item.get("voice_id") or "").strip(),
+            reference_voice_path=item.get("reference_voice_path"),
+            gain=float(item.get("gain", 1.0)),
+        )
+        for item in voices
+    ]
+    validate_unison(candidate)
+    if not 0.0 <= candidate.unison_offset_ms <= 50.0:
+        raise ValueError("unison preset offset must be within 0-50 ms")
+    if not 0.0 <= candidate.unison_spread <= 1.0:
+        raise ValueError("unison preset spread must be normalized in [0, 1]")
+    track.unison_enabled = candidate.unison_enabled
+    track.unison_offset_ms = candidate.unison_offset_ms
+    track.unison_spread = candidate.unison_spread
+    track.unison_voices = candidate.unison_voices
+    project.touch()
+    return track
+
+
 def layer_positions(count: int, amount: float) -> List[float]:
     """Centered linear distribution used by OpenACE because ACE internals are undocumented."""
     if count <= 1 or amount == 0:

@@ -11,7 +11,7 @@ from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
-from openace.core.unison import add_unison_voice, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, update_unison_voice
+from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
@@ -879,6 +879,43 @@ def delete_voice(voice_id: str, unassign: bool = False) -> str:
     return dumps({"ok": True, **result})
 
 
+def list_unison_presets() -> str:
+    """List local Voice Library vocal-Unison presets; no cloud synchronization is implied."""
+    return dumps([preset.model_dump(mode="json") for preset in voice_library().list_unison_presets()])
+
+
+def save_unison_preset(project_id: str, track_id: str, name: str, tags: Optional[List[str]] = None, language: str = "") -> str:
+    """Save the track's current vocal Unison layer configuration as a local preset."""
+    project = store.get(project_id)
+    snapshot = unison_preset_snapshot(project, track_id)
+    preset = voice_library().save_unison_preset(name, tags or [], language or project.track(track_id).language, snapshot["offset_ms"], snapshot["spread"], snapshot["voices"])
+    notify_voice_library({"action": "unison_preset_saved", "preset": preset.model_dump(mode="json")})
+    return dumps(preset.model_dump(mode="json"))
+
+
+def apply_unison_preset_to_track(project_id: str, track_id: str, preset_id: str) -> str:
+    """Apply a local vocal-Unison preset as fresh editable rows on a vocal track."""
+    project = store.get(project_id)
+    preset = voice_library().get_unison_preset(preset_id)
+    track = apply_unison_preset(project, track_id, preset)
+    save_and_notify(project)
+    return dumps({"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")})
+
+
+def update_unison_preset(preset_id: str, name: Optional[str] = None, tags: Optional[List[str]] = None, language: Optional[str] = None) -> str:
+    """Rename or edit local preset tags/language metadata."""
+    preset = voice_library().update_unison_preset(preset_id, name, tags, language)
+    notify_voice_library({"action": "unison_preset_updated", "preset": preset.model_dump(mode="json")})
+    return dumps(preset.model_dump(mode="json"))
+
+
+def delete_unison_preset(preset_id: str) -> str:
+    """Delete a local vocal-Unison preset without affecting tracks already using it."""
+    preset = voice_library().delete_unison_preset(preset_id)
+    notify_voice_library({"action": "unison_preset_deleted", "preset_id": preset_id})
+    return dumps({"ok": True, "deleted": preset.model_dump(mode="json")})
+
+
 def assign_voice(project_id: str, track_id: str, voice_id: str, reference_voice_path: Optional[str] = None) -> str:
     project = store.get(project_id)
     result = editing.assign_voice(project, track_id, voice_id, reference_voice_path)
@@ -982,6 +1019,11 @@ def build_mcp_server():
     mcp.tool()(set_master_volume)
     mcp.tool()(set_room_size)
     mcp.tool()(list_voices)
+    mcp.tool()(list_unison_presets)
+    mcp.tool()(save_unison_preset)
+    mcp.tool()(apply_unison_preset_to_track)
+    mcp.tool()(update_unison_preset)
+    mcp.tool()(delete_unison_preset)
     mcp.tool()(import_voice)
     mcp.tool()(trim_voice)
     mcp.tool()(rename_voice)

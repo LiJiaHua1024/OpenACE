@@ -298,6 +298,26 @@ export interface Project {
   metadata: Record<string, any>
 }
 
+
+export interface UnisonPresetVoice {
+  voice_id: string
+  reference_voice_path?: string | null
+  gain: number
+}
+
+export interface UnisonPreset {
+  id: string
+  name: string
+  tags: string[]
+  language: string
+  created_at: number
+  updated_at: number
+  offset_ms: number
+  spread: number
+  voices: UnisonPresetVoice[]
+  storage_scope: string
+}
+
 export interface VoiceProfile {
   id: string
   name: string
