@@ -6,7 +6,7 @@ import pytest
 
 from openace.core.chords import (
     active_chord_at, chord_label, chord_pitch_classes, chord_voicing, configure_chord_track,
-    create_default_chord_clip, insert_chord_after, render_chord_track_audio, resize_chord_clip,
+    create_default_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, render_chord_track_audio, resize_chord_clip,
     resize_chord_event, set_chord_clip_loops, update_chord_event,
 )
 from openace.core.models import Project
@@ -42,6 +42,25 @@ def test_chord_model_voicing_validation_and_expansion():
     configure_chord_track(project, visible=False, mute=True, volume=0.4)
     assert project.chord_track.visible is False and project.chord_track.mute is True and project.chord_track.volume == 0.4
     assert project.duration_ticks() == clip.start_ticks + clip.duration_ticks * 2
+
+    # Arrangement-level move/duplicate preserves the complete looped progression,
+    # refreshes chord ids, and refuses overlap without corrupting existing state.
+    moved = move_chord_clip(project, clip.id, project.ppq * 4)
+    assert moved.id == clip.id and moved.start_ticks == project.ppq * 4
+    duplicate = duplicate_chord_clip(project, clip.id)
+    expected_start = clip.start_ticks + clip.duration_ticks * (clip.loop_count + 1)
+    assert duplicate.start_ticks == expected_start
+    assert duplicate.id != clip.id
+    assert duplicate.loop_count == clip.loop_count
+    assert len(duplicate.chords) == len(clip.chords)
+    assert all(copy.id not in {item.id for item in clip.chords} for copy in duplicate.chords)
+    original_start = clip.start_ticks
+    with pytest.raises(ValueError, match="may not overlap"):
+        move_chord_clip(project, clip.id, duplicate.start_ticks - 1)
+    assert clip.start_ticks == original_start
+    with pytest.raises(ValueError, match="may not overlap"):
+        duplicate_chord_clip(project, clip.id, duplicate.start_ticks + 1)
+    assert len(project.chord_track.clips) == 2
 
 
 def test_chord_piano_render_and_master_export_are_real_audio(tmp_path):
@@ -96,3 +115,24 @@ def test_chord_track_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     assert payload["volume"] == 0.6
     payload = json.loads(mcp.edit_chord_track(project.id, "loops", clip["id"], loop_count=2))
     assert payload["loop_count"] == 2
+
+    response = client.post(f"/api/projects/{project.id}/chord-track/clips/{clip['id']}/move", json={"start_ticks": 24000})
+    assert response.status_code == 200, response.text
+    assert response.json()["clip"]["start_ticks"] == 24000
+    response = client.post(f"/api/projects/{project.id}/chord-track/clips/{clip['id']}/duplicate", json={})
+    assert response.status_code == 200, response.text
+    duplicate = response.json()["clip"]
+    assert duplicate["id"] != clip["id"]
+    assert duplicate["start_ticks"] > 24000
+    assert duplicate["chords"][0]["id"] != clip["chords"][0]["id"]
+
+    cli.cmd_chord_track(SimpleNamespace(project=project.id, operation="move", visible=None, mute=None, volume=None, start_ticks=0, clip=clip["id"], chord="", after=None, root=None, quality=None, bass_pc=None, duration_ticks=0, loop_count=0))
+    assert next(item for item in store.get(project.id).chord_track.clips if item.id == clip["id"]).start_ticks == 0
+    cli.cmd_chord_track(SimpleNamespace(project=project.id, operation="duplicate", visible=None, mute=None, volume=None, start_ticks=80000, clip=clip["id"], chord="", after=None, root=None, quality=None, bass_pc=None, duration_ticks=0, loop_count=0))
+    payload = json.loads(mcp.edit_chord_track(project.id, "move", clip["id"], start_ticks=24000))
+    assert payload["start_ticks"] == 24000
+    payload = json.loads(mcp.edit_chord_track(project.id, "duplicate", clip["id"], start_ticks=120000))
+    assert payload["start_ticks"] == 120000
+    response = client.delete(f"/api/projects/{project.id}/chord-track/clips/{duplicate['id']}")
+    assert response.status_code == 200, response.text
+    assert all(item.id != duplicate["id"] for item in store.get(project.id).chord_track.clips)

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChordClip, ChordEvent, Project, TimelineState } from '../types'
+import { gridStepTicks, snapTicksToStep } from '../types'
 import { barForTick, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { chordLabel, chordTrack, makeDefaultChordClip, CHORD_QUALITY_INTERVALS, CHORD_ROOT_NAMES } from '../chords'
@@ -20,11 +21,12 @@ interface Props {
 }
 
 interface DragState {
-  kind: 'chord-end' | 'clip-end' | 'loop-end'
+  kind: 'chord-end' | 'clip-end' | 'loop-end' | 'clip-move'
   clipId: string
   chordId?: string
   startX: number
   originalDuration: number
+  originalStart: number
   originalLoops: number
   moved: boolean
 }
@@ -42,11 +44,14 @@ export default function ChordLane(props: Props) {
   const dragRef = useRef<DragState | null>(null)
   const [selected, setSelected] = useState<{ clipId: string; chordId: string } | null>(null)
   const [error, setError] = useState('')
+  const [menu, setMenu] = useState<{ x: number; y: number; clipId: string | null; ticks: number } | null>(null)
+  const chordClipboardRef = useRef<ChordClip | null>(null)
   const ppq = props.project.ppq
   const scrollTicks = props.timeline.scrollTicks
   const pxPerBeat = props.timeline.pxPerBeat
   const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
   const tickForX = (x: number) => Math.max(0, scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
+  const snapTick = (ticks: number) => snapTicksToStep(ticks, gridStepTicks(props.timeline, ppq))
   const state = props.project.chord_track || { visible: true, mute: false, volume: 0.8, clips: [] }
 
   useEffect(() => {
@@ -177,6 +182,77 @@ export default function ChordLane(props: Props) {
     return { kind: 'clip', clip }
   }
 
+  function cloneChordClip(clip: ChordClip): ChordClip {
+    return JSON.parse(JSON.stringify(clip))
+  }
+
+  function freshChordClip(clip: ChordClip, startTicks: number): ChordClip {
+    return {
+      ...cloneChordClip(clip),
+      id: `chordclip_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      start_ticks: Math.max(0, Math.round(startTicks)),
+      chords: clip.chords.map(chord => ({ ...JSON.parse(JSON.stringify(chord)), id: `chord_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}` })),
+    }
+  }
+
+  function chordClipOverlaps(candidate: ChordClip, ignoreId = '') {
+    const candidateEnd = candidate.start_ticks + candidate.duration_ticks * ((candidate.loop_count || 0) + 1)
+    return state.clips.some(clip => clip.id !== ignoreId && candidate.start_ticks < clipEnd(clip) && candidateEnd > clip.start_ticks)
+  }
+
+  function copyChordClip(clipId: string) {
+    const clip = state.clips.find(item => item.id === clipId)
+    if (!clip) return
+    chordClipboardRef.current = cloneChordClip(clip)
+    setMenu(null)
+  }
+
+  function pasteChordClip(ticks: number) {
+    const clipboard = chordClipboardRef.current
+    if (!clipboard) return
+    const candidate = freshChordClip(clipboard, snapTick(ticks))
+    if (chordClipOverlaps(candidate)) {
+      setError('Chord clips cannot overlap; choose an empty timeline range')
+      setMenu(null)
+      return
+    }
+    setError('')
+    props.updateProject(project => {
+      const track = chordTrack(project)
+      track.clips.push(candidate)
+      track.clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+    }, false, false, `chord-paste-${candidate.id}`)
+    setSelected({ clipId: candidate.id, chordId: candidate.chords[0]?.id || '' })
+    setMenu(null)
+  }
+
+  function duplicateChordClipAtEnd(clipId: string) {
+    const source = state.clips.find(item => item.id === clipId)
+    if (!source) return
+    const candidate = freshChordClip(source, clipEnd(source))
+    if (chordClipOverlaps(candidate, source.id)) {
+      setError('Chord clips cannot overlap; choose an empty timeline range')
+      return
+    }
+    setError('')
+    props.updateProject(project => {
+      const track = chordTrack(project)
+      track.clips.push(candidate)
+      track.clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+    }, false, false, `chord-duplicate-${source.id}`)
+    setSelected({ clipId: candidate.id, chordId: candidate.chords[0]?.id || '' })
+    setMenu(null)
+  }
+
+  function deleteChordClipById(clipId: string) {
+    props.updateProject(project => {
+      const track = chordTrack(project)
+      track.clips = track.clips.filter(clip => clip.id !== clipId)
+    }, false, false, `chord-delete-${clipId}`)
+    if (selected?.clipId === clipId) setSelected(null)
+    setMenu(null)
+  }
+
   function createClipAt(x: number) {
     const measure = ticksForBar(props.project, barForTick(props.project, tickForX(x)))
     const candidate = makeDefaultChordClip(props.project, measure)
@@ -193,6 +269,7 @@ export default function ChordLane(props: Props) {
   }
 
   function onPointerDown(event: React.PointerEvent) {
+    setMenu(null)
     const pos = pointer(event)
     if (pos.x < LABEL_WIDTH || event.button !== 0) return
     const hit = hitTest(pos.x, pos.y)
@@ -243,6 +320,7 @@ export default function ChordLane(props: Props) {
         chordId: hit.chord?.id,
         startX: pos.x,
         originalDuration: hit.kind === 'chord-end' ? hit.chord!.duration_ticks : hit.clip.duration_ticks,
+        originalStart: hit.clip.start_ticks,
         originalLoops: hit.clip.loop_count || 0,
         moved: false,
       }
@@ -250,6 +328,17 @@ export default function ChordLane(props: Props) {
       return
     }
     if (hit.chord) setSelected({ clipId: hit.clip.id, chordId: hit.chord.id })
+    props.beginTransaction()
+    dragRef.current = {
+      kind: 'clip-move',
+      clipId: hit.clip.id,
+      startX: pos.x,
+      originalDuration: hit.clip.duration_ticks,
+      originalStart: hit.clip.start_ticks,
+      originalLoops: hit.clip.loop_count || 0,
+      moved: false,
+    }
+    canvasRef.current?.setPointerCapture(event.pointerId)
   }
 
   function onDoubleClick(event: React.MouseEvent) {
@@ -263,15 +352,26 @@ export default function ChordLane(props: Props) {
     const drag = dragRef.current
     if (!drag) {
       const hit = hitTest(pos.x, pos.y)
-      if (canvasRef.current) canvasRef.current.style.cursor = hit?.kind.endsWith('end') ? 'ew-resize' : hit?.kind === 'insert' || hit?.kind === 'loop-button' ? 'copy' : hit ? 'pointer' : 'default'
+      if (canvasRef.current) canvasRef.current.style.cursor = hit?.kind.endsWith('end') ? 'ew-resize' : hit?.kind === 'insert' || hit?.kind === 'loop-button' ? 'copy' : hit ? 'grab' : 'default'
       return
     }
-    const deltaTicks = Math.round(((pos.x - drag.startX) / pxPerBeat) * ppq)
-    if (Math.abs(deltaTicks) > 2) drag.moved = true
+    const rawDeltaTicks = ((pos.x - drag.startX) / pxPerBeat) * ppq
+    const step = gridStepTicks(props.timeline, ppq)
+    const deltaTicks = drag.kind === 'clip-move'
+      ? (step === null ? Math.round(rawDeltaTicks) : Math.round(rawDeltaTicks / step) * step)
+      : Math.round(rawDeltaTicks)
+    if (Math.abs(rawDeltaTicks) > 2) drag.moved = true
     if (!drag.moved) return
     props.updateProject(project => {
       const clip = chordTrack(project).clips.find(item => item.id === drag.clipId)
       if (!clip) return
+      if (drag.kind === 'clip-move') {
+        const start = Math.max(0, drag.originalStart + deltaTicks)
+        const end = start + clip.duration_ticks * ((clip.loop_count || 0) + 1)
+        const overlaps = chordTrack(project).clips.some(other => other.id !== clip.id && start < other.start_ticks + other.duration_ticks * ((other.loop_count || 0) + 1) && end > other.start_ticks)
+        if (!overlaps) clip.start_ticks = start
+        return
+      }
       if (drag.kind === 'chord-end' && drag.chordId) {
         const ordered = sortedChords(clip)
         const index = ordered.findIndex(item => item.id === drag.chordId)
@@ -295,6 +395,14 @@ export default function ChordLane(props: Props) {
       props.endTransaction()
     }
     canvasRef.current?.releasePointerCapture(event.pointerId)
+  }
+
+  function onContextMenu(event: React.MouseEvent) {
+    event.preventDefault()
+    const pos = pointer(event)
+    if (pos.x < LABEL_WIDTH) return
+    const hit = hitTest(pos.x, pos.y)
+    setMenu({ x: event.clientX, y: event.clientY, clipId: hit?.clip.id || null, ticks: tickForX(pos.x) })
   }
 
   function onWheel(event: React.WheelEvent) {
@@ -327,11 +435,17 @@ export default function ChordLane(props: Props) {
 
   return (
     <div className="chord-lane">
-      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onWheel={onWheel} />
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} onWheel={onWheel} />
       <div className="chord-lane-controls" onPointerDown={event => event.stopPropagation()}>
         <button className={state.mute ? 'toggle active' : 'toggle'} title="Mute chord track" onClick={() => props.updateProject(project => { chordTrack(project).mute = !chordTrack(project).mute }, false)}>M</button>
         <input title="Chord volume" type="range" min="0" max="2" step="0.01" value={state.volume} onChange={event => props.updateProject(project => { chordTrack(project).volume = Number(event.target.value) }, false, undefined, 'chord-volume')} />
       </div>
+      {menu && <div className="piano-context-menu chord-context-menu" style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 150) }} onClick={event => event.stopPropagation()}>
+        {menu.clipId && <button onClick={() => copyChordClip(menu.clipId!)}>Copy chord clip</button>}
+        <button disabled={!chordClipboardRef.current} onClick={() => pasteChordClip(menu.ticks)}>Paste chord clip here</button>
+        {menu.clipId && <button onClick={() => duplicateChordClipAtEnd(menu.clipId!)}>Duplicate chord clip</button>}
+        {menu.clipId && <button className="danger" onClick={() => deleteChordClipById(menu.clipId!)}>Delete chord clip</button>}
+      </div>}
       {error && <div className="chord-lane-error" onClick={() => setError('')}>{error}</div>}
       {selectedClip && selectedChord && (
         <div className="chord-editor-panel">

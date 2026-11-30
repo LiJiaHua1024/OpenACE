@@ -17,7 +17,7 @@ from openace.core.instrument_unison import add_instrument_unison_layer, apply_in
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.engines.midi_ddsp import MidiDDSPEngine
 from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_notes, split_midi_clip, update_midi_clip
-from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
+from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
@@ -191,6 +191,10 @@ def cmd_chord_track(args) -> None:
         result = resize_chord_clip(project, args.clip, args.duration_ticks).model_dump(mode="json")
     elif operation == "loops":
         result = set_chord_clip_loops(project, args.clip, args.loop_count).model_dump(mode="json")
+    elif operation == "move":
+        result = move_chord_clip(project, args.clip, args.start_ticks).model_dump(mode="json")
+    elif operation == "duplicate":
+        result = duplicate_chord_clip(project, args.clip, args.start_ticks if args.start_ticks else None).model_dump(mode="json")
     elif operation == "delete-clip":
         result = {"deleted": delete_chord_clip(project, args.clip)}
     else:
@@ -1529,7 +1533,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("chord-track")
     p.add_argument("project")
-    p.add_argument("operation", choices=["configure", "create", "insert", "update", "resize-chord", "resize-clip", "loops", "delete-clip"])
+    p.add_argument("operation", choices=["configure", "create", "insert", "update", "resize-chord", "resize-clip", "loops", "move", "duplicate", "delete-clip"])
     p.add_argument("--start-ticks", type=int, default=0)
     p.add_argument("--visible", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
     p.add_argument("--mute", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)

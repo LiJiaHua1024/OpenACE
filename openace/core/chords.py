@@ -234,6 +234,55 @@ def set_chord_clip_loops(project: Project, clip_id: str, loop_count: int) -> Cho
     return clip
 
 
+def move_chord_clip(project: Project, clip_id: str, start_ticks: int) -> ChordClip:
+    """Move a chord clip horizontally while preserving its loop/cycle contents."""
+    clip = chord_clip(project, clip_id)
+    start = int(round(start_ticks))
+    if start < 0:
+        raise ValueError("chord clip start must be non-negative")
+    original = clip.start_ticks
+    clip.start_ticks = start
+    try:
+        validate_chord_track(project)
+    except Exception:
+        clip.start_ticks = original
+        validate_chord_track(project)
+        raise
+    project.touch()
+    return clip
+
+
+def duplicate_chord_clip(project: Project, clip_id: str, start_ticks: Optional[int] = None) -> ChordClip:
+    """Deep-copy a chord clip with fresh ids, defaulting immediately after its looped end."""
+    source = chord_clip(project, clip_id)
+    start = source.start_ticks + source.duration_ticks * (source.loop_count + 1) if start_ticks is None else int(round(start_ticks))
+    if start < 0:
+        raise ValueError("chord clip duplicate start must be non-negative")
+    duplicate = source.model_copy(deep=True)
+    duplicate.id = new_id("chordclip")
+    duplicate.start_ticks = start
+    duplicate.chords = [
+        ChordEvent(
+            id=new_id("chord"),
+            start_ticks=chord.start_ticks,
+            duration_ticks=chord.duration_ticks,
+            root=chord.root,
+            quality=chord.quality,
+            bass_pc=chord.bass_pc,
+        )
+        for chord in sorted(source.chords, key=lambda item: (item.start_ticks, item.id))
+    ]
+    project.chord_track.clips.append(duplicate)
+    try:
+        validate_chord_track(project)
+    except Exception:
+        project.chord_track.clips = [item for item in project.chord_track.clips if item.id != duplicate.id]
+        validate_chord_track(project)
+        raise
+    project.touch()
+    return duplicate
+
+
 def delete_chord_clip(project: Project, clip_id: str) -> bool:
     clip = chord_clip(project, clip_id)
     project.chord_track.clips = [item for item in project.chord_track.clips if item.id != clip.id]

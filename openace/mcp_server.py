@@ -15,7 +15,7 @@ from openace.core.unison import add_unison_voice, apply_unison_preset, configure
 from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_notes, split_midi_clip, update_midi_clip
-from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
+from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
@@ -320,10 +320,10 @@ def create_chord_clip(project_id: str, start_ticks: int = 0) -> str:
     return dumps(clip.model_dump(mode="json"))
 
 
-def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: str = "", after_chord_id: str = "", root: Optional[int] = None, quality: Optional[str] = None, bass_pc: Optional[int] = None, duration_ticks: int = 0, loop_count: int = 0) -> str:
+def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: str = "", after_chord_id: str = "", root: Optional[int] = None, quality: Optional[str] = None, bass_pc: Optional[int] = None, duration_ticks: int = 0, loop_count: int = 0, start_ticks: int = 0) -> str:
     """Atomically insert/update/resize/loop a chord or chord clip.
 
-    operation is one of insert, update, resize-chord, resize-clip, or loops.
+    operation is one of insert, update, resize-chord, resize-clip, loops, move, duplicate, or delete-clip.
     """
     project = store.get(project_id)
     if operation == "insert":
@@ -336,6 +336,14 @@ def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: st
         result = resize_chord_clip(project, clip_id, duration_ticks)
     elif operation == "loops":
         result = set_chord_clip_loops(project, clip_id, loop_count)
+    elif operation == "move":
+        result = move_chord_clip(project, clip_id, start_ticks)
+    elif operation == "duplicate":
+        result = duplicate_chord_clip(project, clip_id, start_ticks or None)
+    elif operation == "delete-clip":
+        deleted = delete_chord_clip(project, clip_id)
+        store.save(project); notify_web(project)
+        return dumps({"deleted": deleted})
     else:
         raise ValueError(f"unsupported chord operation: {operation}")
     store.save(project); notify_web(project)
