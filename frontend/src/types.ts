@@ -184,6 +184,8 @@ export interface Track {
   midi_input_device_id?: string | null
   midi_input_device_name?: string | null
   midi_input_channel?: number | null
+  midi_input_mode?: 'monophonic' | 'polyphonic'
+  midi_monitor_enabled?: boolean
   room_x?: number
   room_distance?: number
   created_by_job_id?: string | null

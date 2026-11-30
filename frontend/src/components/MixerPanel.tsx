@@ -1400,6 +1400,16 @@ export default function MixerPanel(props: Props) {
                   <option value="">All ch</option>
                   {Array.from({ length: 16 }, (_, index) => <option key={index} value={index}>Ch {index + 1}</option>)}
                 </select>
+                <select
+                  className="mixer-midi-mode"
+                  aria-label={`${track.name} MIDI input mode`}
+                  title="MIDI input mode. OpenACE interprets Monophonic as last-note-priority live monitoring; recorded vocal clips remain monophonic either way because exact ACE live-overlap semantics are undocumented."
+                  value={track.midi_input_mode || 'monophonic'}
+                  onChange={event => props.onPatchTrack(track.id, { midi_input_mode: event.target.value as 'monophonic' | 'polyphonic' })}
+                >
+                  <option value="monophonic">Mono</option>
+                  <option value="polyphonic">Poly</option>
+                </select>
               </div>
             )}
             <div className="mixer-buttons" onClick={event => event.stopPropagation()}>
@@ -1412,6 +1422,14 @@ export default function MixerPanel(props: Props) {
                   title="Input monitoring — off by default; enable only with headphones to avoid feedback"
                   onClick={() => props.onInputMonitorToggle!(track.id)}
                 >In</button>
+              )}
+              {track.type === 'vocal' && (
+                <button
+                  className={track.midi_monitor_enabled !== false ? 'toggle active monitor midi-monitor' : 'toggle monitor midi-monitor'}
+                  aria-label={`${track.name} MIDI monitor`}
+                  title="MIDI monitor switch — on by default. OpenACE uses a transparent simple synthesized audition tone because ACE does not document the exact vocal monitoring sound."
+                  onClick={() => props.onPatchTrack(track.id, { midi_monitor_enabled: track.midi_monitor_enabled === false })}
+                ><svg className="headphone-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10V8a5 5 0 0 1 10 0v2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><rect x="2" y="9" width="3" height="5" rx="1" fill="currentColor"/><rect x="11" y="9" width="3" height="5" rx="1" fill="currentColor"/></svg></button>
               )}
             </div>
             {props.inputMonitorError?.(track.id) && <div className="mixer-monitor-error">{props.inputMonitorError(track.id)}</div>}

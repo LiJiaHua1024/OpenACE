@@ -38,7 +38,7 @@ def validate_project(project: Project) -> None:
 
 _TRACK_PATCH_FIELDS = {
     "name", "color", "language", "mute", "solo", "volume", "pan",
-    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer",
+    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer",
 }
 _SUPPORTED_LANGUAGES = {
     "zh", "zh-cn", "mandarin", "cmn",
@@ -78,8 +78,12 @@ def update_track(project: Project, track_id: str, patch: Dict[str, Any]) -> Trac
                 value = float(value)
                 if not -1.0 <= value <= 1.0:
                     raise ValueError("track pan must be normalized in [-1, 1]")
-            elif key in {"mute", "solo"}:
+            elif key in {"mute", "solo", "midi_monitor_enabled"}:
                 value = bool(value)
+            elif key == "midi_input_mode":
+                value = str(value).lower()
+                if value not in {"monophonic", "polyphonic"}:
+                    raise ValueError("midi_input_mode must be monophonic or polyphonic")
             elif key in {"midi_channel", "midi_program", "midi_input_channel"} and value is not None:
                 value = int(value)
                 limit = 127 if key == "midi_program" else 15

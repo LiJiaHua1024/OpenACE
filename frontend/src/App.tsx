@@ -591,6 +591,8 @@ function undoSemanticSignature(project: Project): string {
     if ((track as any).midi_input_device_id === undefined) (track as any).midi_input_device_id = null
     if ((track as any).midi_input_device_name === undefined) (track as any).midi_input_device_name = null
     if ((track as any).midi_input_channel === undefined) (track as any).midi_input_channel = null
+    if ((track as any).midi_input_mode === undefined) (track as any).midi_input_mode = 'monophonic'
+    if ((track as any).midi_monitor_enabled === undefined) (track as any).midi_monitor_enabled = true
     if ((track as any).room_x === undefined) (track as any).room_x = 0
     if ((track as any).room_distance === undefined) (track as any).room_distance = 0
     if ((track as any).created_by_job_id === undefined) (track as any).created_by_job_id = null
@@ -684,6 +686,11 @@ export default function App() {
   const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
   const inputMonitorGraphsRef = useRef<Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; meterOwner: object }>>(new Map())
   const inputMonitorRequestsRef = useRef<Map<string, number>>(new Map())
+  const midiMonitorNotesRef = useRef<Map<string, { trackId: string; pitch: number; velocity: number; sourceInputId: string | null; oscillators: OscillatorNode[]; envelope: GainNode; audibility: GainNode; filter: BiquadFilterNode; panner: StereoPannerNode; startedAt: number }>>(new Map())
+  const selectedTrackIdRef = useRef(selectedTrackId)
+  const firstSelectedTrackIdRef = useRef(firstSelectedTrackId)
+  selectedTrackIdRef.current = selectedTrackId
+  firstSelectedTrackIdRef.current = firstSelectedTrackId
   const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number }[] } | null>(null)
   const virtualKeysDownRef = useRef<Map<string, number>>(new Map())
   const projectRef = useRef<Project | null>(null)
@@ -1280,19 +1287,148 @@ export default function App() {
   const selectedTrack = project?.tracks.find(t => t.id === selectedTrackId) || project?.tracks[0]
   const recordingArmTrack = project?.tracks.find(t => t.id === firstSelectedTrackId) || selectedTrack
 
-  function midiNoteOn(pitch: number, velocity: number) {
+  function midiMonitorTargetTrack(): Track | undefined {
+    const current = projectRef.current
+    if (!current) return undefined
+    const session = midiSessionRef.current
+    if (session) {
+      const sessionTrack = current.tracks.find(track => track.id === session.trackId)
+      return sessionTrack?.type === 'vocal' ? sessionTrack : undefined
+    }
+    const preferredId = firstSelectedTrackIdRef.current || selectedTrackIdRef.current
+    if (preferredId) {
+      const preferred = current.tracks.find(track => track.id === preferredId)
+      return preferred?.type === 'vocal' ? preferred : undefined
+    }
+    return current.tracks.find(track => track.type === 'vocal')
+  }
+
+  function midiMonitorAudible(project: Project, track: Track): boolean {
+    const soloed = project.tracks.some(item => item.solo) || Boolean(project.video_track?.solo)
+    return !track.mute && (!soloed || track.solo)
+  }
+
+  function stopMonitoredMidiNote(key: string, release = true) {
+    const note = midiMonitorNotesRef.current.get(key)
+    if (!note) return
+    midiMonitorNotesRef.current.delete(key)
+    const now = note.envelope.context.currentTime
+    try {
+      note.envelope.gain.cancelScheduledValues(now)
+      if (release) note.envelope.gain.setTargetAtTime(0.0001, now, 0.018)
+      else note.envelope.gain.value = 0.0001
+      for (const osc of note.oscillators) osc.stop(now + (release ? 0.07 : 0.005))
+    } catch {}
+    window.setTimeout(() => {
+      note.oscillators.forEach(osc => { try { osc.disconnect() } catch {} })
+      ;[note.envelope, note.audibility, note.filter, note.panner].forEach(node => { try { node.disconnect() } catch {} })
+    }, release ? 110 : 20)
+  }
+
+  function stopMonitoredMidiPitch(pitch: number, sourceInputId: string | null = null) {
+    for (const [key, note] of Array.from(midiMonitorNotesRef.current.entries())) {
+      if (note.pitch === pitch && note.sourceInputId === sourceInputId) stopMonitoredMidiNote(key)
+    }
+  }
+
+  function monitorMidiNoteOn(pitch: number, velocity: number, sourceInputId: string | null) {
+    const project = projectRef.current
+    const track = midiMonitorTargetTrack()
+    if (!project || !track || track.type !== 'vocal' || track.midi_monitor_enabled === false) return
+    const key = `${track.id}:${pitch}`
+    if ((track.midi_input_mode || 'monophonic') !== 'polyphonic') {
+      for (const [otherKey, other] of Array.from(midiMonitorNotesRef.current.entries())) {
+        if (other.trackId === track.id && other.pitch !== pitch) stopMonitoredMidiNote(otherKey)
+      }
+    }
+    stopMonitoredMidiNote(key, false)
+    const ctx = playbackContext()
+    const frequency = 440 * Math.pow(2, (pitch - 69) / 12)
+    const fundamental = ctx.createOscillator()
+    fundamental.type = 'triangle'
+    fundamental.frequency.value = frequency
+    const octave = ctx.createOscillator()
+    octave.type = 'sine'
+    octave.frequency.value = frequency * 2
+    const fundamentalGain = ctx.createGain()
+    fundamentalGain.gain.value = 0.72
+    const octaveGain = ctx.createGain()
+    octaveGain.gain.value = 0.22
+    const envelope = ctx.createGain()
+    const audibility = ctx.createGain()
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.value = 5200
+    filter.Q.value = 0.4
+    const panner = ctx.createStereoPanner()
+    panner.pan.value = Math.max(-1, Math.min(1, track.pan || 0))
+    const velocityGain = Math.max(0.025, Math.min(1, velocity / 127)) * 0.16
+    const now = ctx.currentTime
+    envelope.gain.setValueAtTime(0.0001, now)
+    envelope.gain.exponentialRampToValueAtTime(Math.max(0.0002, velocityGain), now + 0.012)
+    audibility.gain.value = midiMonitorAudible(project, track) ? track.volume * projectMasterVolume(project) : 0
+    fundamental.connect(fundamentalGain).connect(envelope)
+    octave.connect(octaveGain).connect(envelope)
+    envelope.connect(audibility)
+    audibility.connect(filter)
+    filter.connect(panner)
+    panner.connect(ctx.destination)
+    fundamental.start(now)
+    octave.start(now)
+    midiMonitorNotesRef.current.set(key, { trackId: track.id, pitch, velocity, sourceInputId, oscillators: [fundamental, octave], envelope, audibility, filter, panner, startedAt: performance.now() })
+  }
+
+  function midiNoteOn(pitch: number, velocity: number, sourceInputId: string | null = null) {
+    monitorMidiNoteOn(pitch, velocity, sourceInputId)
     const session = midiSessionRef.current
     if (!session || session.active.has(pitch)) return
     session.active.set(pitch, { startMs: performance.now(), velocity: Math.max(1, Math.min(127, Math.round(velocity))) })
   }
 
-  function midiNoteOff(pitch: number) {
+  function midiNoteOff(pitch: number, sourceInputId: string | null = null) {
+    stopMonitoredMidiPitch(pitch, sourceInputId)
     const session = midiSessionRef.current
     const active = session?.active.get(pitch)
     if (!session || !active) return
     session.active.delete(pitch)
     session.completed.push({ pitch, velocity: active.velocity, startMs: active.startMs, endMs: performance.now() })
   }
+
+  useEffect(() => {
+    const current = project
+    const entries = Array.from(midiMonitorNotesRef.current.entries())
+    const monoStopKeys = new Set<string>()
+    if (current) {
+      for (const track of current.tracks) {
+        if ((track.midi_input_mode || 'monophonic') === 'polyphonic') continue
+        const active = entries.filter(([, note]) => note.trackId === track.id).sort((a, b) => a[1].startedAt - b[1].startedAt)
+        for (const [key] of active.slice(0, -1)) monoStopKeys.add(key)
+      }
+    }
+    for (const [key, note] of entries) {
+      const track = current?.tracks.find(item => item.id === note.trackId)
+      if (!current || !track || track.type !== 'vocal' || track.midi_monitor_enabled === false || monoStopKeys.has(key)) {
+        stopMonitoredMidiNote(key, false)
+        continue
+      }
+      note.audibility.gain.setTargetAtTime(midiMonitorAudible(current, track) ? track.volume * projectMasterVolume(current) : 0, note.audibility.context.currentTime, 0.015)
+      note.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, track.pan || 0)), note.panner.context.currentTime, 0.015)
+    }
+  })
+
+  useEffect(() => () => {
+    for (const key of Array.from(midiMonitorNotesRef.current.keys())) stopMonitoredMidiNote(key, false)
+  }, [])
+
+  useEffect(() => {
+    const onWindowBlur = () => {
+      const held = Array.from(new Set(virtualKeysDownRef.current.values()))
+      virtualKeysDownRef.current.clear()
+      for (const pitch of held) midiNoteOff(pitch)
+    }
+    window.addEventListener('blur', onWindowBlur)
+    return () => window.removeEventListener('blur', onWindowBlur)
+  }, [])
 
   function monophonicRecordedNotes(events: { pitch: number; velocity: number; startTicks: number; endTicks: number }[]): Note[] {
     const ordered = events
@@ -1446,6 +1582,11 @@ export default function App() {
     setVirtualKeyboardActive(value => {
       const next = !value
       window.localStorage.setItem('openace_virtual_midi', next ? 'on' : 'off')
+      if (!next) {
+        const held = Array.from(new Set(virtualKeysDownRef.current.values()))
+        virtualKeysDownRef.current.clear()
+        window.setTimeout(() => held.forEach(pitch => midiNoteOff(pitch)), 0)
+      }
       return next
     })
   }
@@ -2412,12 +2553,17 @@ export default function App() {
   })
 
   useEffect(() => {
-    if ((!virtualKeyboardActive && !midiRecording && !mixerOpen) || !(navigator as any).requestMIDIAccess) return
+    if (!(navigator as any).requestMIDIAccess) return
     let cancelled = false
     let access: any = null
     const refreshInputs = () => {
       if (!access) return
-      setMidiInputDevices(Array.from(access.inputs.values()).map((input: any) => ({ id: String(input.id || ''), name: String(input.name || input.id || 'MIDI input') })).filter(input => input.id))
+      const connected = Array.from(access.inputs.values()).map((input: any) => ({ id: String(input.id || ''), name: String(input.name || input.id || 'MIDI input') })).filter(input => input.id)
+      setMidiInputDevices(connected)
+      const connectedIds = new Set(connected.map(input => input.id))
+      for (const [key, note] of Array.from(midiMonitorNotesRef.current.entries())) {
+        if (note.sourceInputId && !connectedIds.has(note.sourceInputId)) stopMonitoredMidiNote(key, false)
+      }
     }
     const attach = () => {
       if (!access) return
@@ -2427,14 +2573,11 @@ export default function App() {
           const [status, note, velocity] = message.data || []
           const command = status & 0xf0
           const channel = status & 0x0f
-          const session = midiSessionRef.current
-          if (session) {
-            const routedTrack = projectRef.current?.tracks.find(track => track.id === session.trackId)
-            if (routedTrack?.midi_input_device_id && String(input.id || '') !== routedTrack.midi_input_device_id) return
-            if (routedTrack?.midi_input_channel !== null && routedTrack?.midi_input_channel !== undefined && channel !== routedTrack.midi_input_channel) return
-          }
-          if (command === 0x90 && velocity > 0) midiNoteOn(note, velocity)
-          else if (command === 0x80 || (command === 0x90 && velocity === 0)) midiNoteOff(note)
+          const routedTrack = midiMonitorTargetTrack()
+          if (routedTrack?.midi_input_device_id && String(input.id || '') !== routedTrack.midi_input_device_id) return
+          if (routedTrack?.midi_input_channel !== null && routedTrack?.midi_input_channel !== undefined && channel !== routedTrack.midi_input_channel) return
+          if (command === 0x90 && velocity > 0) midiNoteOn(note, velocity, String(input.id || ''))
+          else if (command === 0x80 || (command === 0x90 && velocity === 0)) midiNoteOff(note, String(input.id || ''))
         }
       }
     }
@@ -2451,7 +2594,7 @@ export default function App() {
         access.onstatechange = null
       }
     }
-  }, [virtualKeyboardActive, midiRecording, mixerOpen])
+  }, [])
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {

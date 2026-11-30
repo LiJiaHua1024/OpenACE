@@ -1,8 +1,10 @@
 {
   "passed": true,
-  "project_id": "project_e0802f040f74",
+  "project_id": "project_54d4c22ae380",
   "recorded_pitch": 64,
   "recorded_velocity": 101,
+  "midi_input_mode": "polyphonic",
+  "midi_monitor_enabled": true,
   "console_errors": [],
   "failed_responses": []
 }

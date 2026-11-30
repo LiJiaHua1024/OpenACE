@@ -12,7 +12,7 @@ def test_update_duplicate_reorder_delete_track_semantics(tmp_path):
     project = store.create("tracks")
     track = project.tracks[0]
 
-    updated = editing.update_track(project, track.id, {"name": "Lead", "color": "#1122aa", "volume": 0.65, "pan": -0.25, "mute": True, "midi_channel": 2, "midi_program": 40, "midi_input_device_id": "input-a", "midi_input_device_name": "Controller A", "midi_input_channel": 3})
+    updated = editing.update_track(project, track.id, {"name": "Lead", "color": "#1122aa", "volume": 0.65, "pan": -0.25, "mute": True, "midi_channel": 2, "midi_program": 40, "midi_input_device_id": "input-a", "midi_input_device_name": "Controller A", "midi_input_channel": 3, "midi_input_mode": "polyphonic", "midi_monitor_enabled": False})
     assert updated.name == "Lead"
     assert updated.volume == 0.65
     assert updated.pan == -0.25
@@ -20,6 +20,8 @@ def test_update_duplicate_reorder_delete_track_semantics(tmp_path):
     assert updated.midi_input_device_id == "input-a"
     assert updated.midi_input_device_name == "Controller A"
     assert updated.midi_input_channel == 3
+    assert updated.midi_input_mode == "polyphonic"
+    assert updated.midi_monitor_enabled is False
 
     with pytest.raises(ValueError, match="volume"):
         editing.update_track(project, track.id, {"volume": 1.2, "name": "bad"})
@@ -29,6 +31,8 @@ def test_update_duplicate_reorder_delete_track_semantics(tmp_path):
         editing.update_track(project, track.id, {"midi_channel": 16})
     with pytest.raises(ValueError, match="midi_input_channel"):
         editing.update_track(project, track.id, {"midi_input_channel": 16})
+    with pytest.raises(ValueError, match="midi_input_mode"):
+        editing.update_track(project, track.id, {"midi_input_mode": "stereo"})
     cleared = editing.update_track(project, track.id, {"midi_input_device_id": "", "midi_input_channel": None})
     assert cleared.midi_input_device_id is None
     assert cleared.midi_input_channel is None
@@ -53,8 +57,10 @@ def test_cli_and_mcp_track_atoms_share_persistent_state(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "services", lambda: (store, None))
     monkeypatch.setattr(mcp, "store", store)
 
-    cli.cmd_update_track(SimpleNamespace(project=project.id, track=track.id, patch_json=json.dumps({"name": "CLI lead", "solo": True, "pan": 0.4})))
+    cli.cmd_update_track(SimpleNamespace(project=project.id, track=track.id, patch_json=json.dumps({"name": "CLI lead", "solo": True, "pan": 0.4, "midi_input_mode": "polyphonic", "midi_monitor_enabled": False})))
     assert store.get(project.id).tracks[0].name == "CLI lead"
+    assert store.get(project.id).tracks[0].midi_input_mode == "polyphonic"
+    assert store.get(project.id).tracks[0].midi_monitor_enabled is False
 
     duplicate_payload = json.loads(mcp.duplicate_track(project.id, track.id, "MCP harmony"))
     assert duplicate_payload["id"] != track.id
@@ -65,5 +71,8 @@ def test_cli_and_mcp_track_atoms_share_persistent_state(tmp_path, monkeypatch):
 
     cli.cmd_delete_track(SimpleNamespace(project=project.id, track=duplicate_payload["id"]))
     assert len(store.get(project.id).tracks) == 1
+    mcp_updated = json.loads(mcp.update_track(project.id, track.id, {"midi_input_mode": "monophonic", "midi_monitor_enabled": True}))
+    assert mcp_updated["midi_input_mode"] == "monophonic"
+    assert mcp_updated["midi_monitor_enabled"] is True
     with pytest.raises(ValueError, match="unsupported track patch"):
         json.loads(mcp.update_track(project.id, track.id, {"type": "audio"}))

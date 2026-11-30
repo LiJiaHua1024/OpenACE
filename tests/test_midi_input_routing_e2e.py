@@ -73,6 +73,17 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
                 remove(id) { inputs.delete(id); access.onstatechange?.() },
               }})
               Object.defineProperty(navigator, 'requestMIDIAccess', { configurable: true, value: async () => access })
+              window.__oscLog = []
+              const originalOscStart = OscillatorNode.prototype.start
+              const originalOscStop = OscillatorNode.prototype.stop
+              OscillatorNode.prototype.start = function(...args) {
+                window.__oscLog.push({ type: 'start', frequency: this.frequency.value, time: performance.now() })
+                return originalOscStart.apply(this, args)
+              }
+              OscillatorNode.prototype.stop = function(...args) {
+                window.__oscLog.push({ type: 'stop', frequency: this.frequency.value, time: performance.now() })
+                return originalOscStop.apply(this, args)
+              }
             """)
             page.goto(base + "?midiroutingqa=1", wait_until="networkidle")
             page.wait_for_selector(".track-card")
@@ -82,6 +93,8 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
 
             device_select = page.get_by_label("Vocal MIDI input device")
             channel_select = page.get_by_label("Vocal MIDI input channel")
+            mode_select = page.get_by_label("Vocal MIDI input mode")
+            monitor_button = page.get_by_label("Vocal MIDI monitor")
             device_select.wait_for()
             assert "Controller A" in device_select.inner_text()
             assert "Controller B" in device_select.inner_text()
@@ -107,6 +120,106 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             page.evaluate("window.__fakeMidi.add('dev-c','Controller C')")
             page.wait_for_timeout(250)
             assert "Controller C" in device_select.inner_text()
+
+            assert mode_select.input_value() == "monophonic"
+            assert "active" in (monitor_button.get_attribute("class") or "")
+
+            def osc_log():
+                return page.evaluate("() => window.__oscLog")
+
+            def osc_events(kind, frequency, since=0):
+                return [item for item in osc_log()[since:] if item["type"] == kind and abs(item["frequency"] - frequency) < 1.0]
+
+            # MIDI monitoring is on by default but still honors exact device/channel routing.
+            wrong_base = len(osc_log())
+            page.evaluate("window.__fakeMidi.send('dev-b',[0x92,67,100])")
+            page.evaluate("window.__fakeMidi.send('dev-a',[0x91,67,100])")
+            page.wait_for_timeout(120)
+            assert osc_events("start", 392.0, wrong_base) == []
+
+            # Virtual keyboard monitoring is also real, and toggling the keyboard off
+            # finalizes held monitored notes instead of leaving sustained oscillators.
+            virtual_base = len(osc_log())
+            page.keyboard.press("/")
+            page.wait_for_timeout(140)
+            page.keyboard.down("a")
+            page.wait_for_timeout(90)
+            assert osc_events("start", 261.63, virtual_base)
+            page.keyboard.press("/")
+            page.wait_for_timeout(100)
+            assert osc_events("stop", 261.63, virtual_base)
+            page.keyboard.up("a")
+
+            # Monophonic compatibility mode uses explicit last-note-priority live monitoring.
+            mono_base = len(osc_log())
+            page.evaluate("window.__fakeMidi.send('dev-a',[0x92,60,100])")
+            page.wait_for_timeout(90)
+            assert osc_events("start", 261.63, mono_base)
+            page.evaluate("window.__fakeMidi.send('dev-a',[0x92,62,100])")
+            page.wait_for_timeout(90)
+            assert osc_events("stop", 261.63, mono_base)
+            assert osc_events("start", 293.66, mono_base)
+            page.evaluate("window.__fakeMidi.send('dev-a',[0x82,60,0])")
+            page.evaluate("window.__fakeMidi.send('dev-a',[0x82,62,0])")
+            page.wait_for_timeout(120)
+
+            # Polyphonic mode permits overlapping monitored tones; this is an explicit
+            # OpenACE interpretation because ACE does not document live overlap behavior.
+            mode_select.select_option(value="polyphonic")
+            page.wait_for_timeout(850)
+            assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_mode"] == "polyphonic"
+            page.locator('button[title="Undo Ctrl+Z"]').click()
+            page.wait_for_timeout(600)
+            assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_mode"] == "monophonic"
+            assert mode_select.input_value() == "monophonic"
+            page.locator('button[title^="Redo"]').click()
+            page.wait_for_timeout(700)
+            assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_mode"] == "polyphonic"
+            assert mode_select.input_value() == "polyphonic"
+            poly_base = len(osc_log())
+            page.evaluate("window.__fakeMidi.send('dev-a',[0x92,64,100])")
+            page.wait_for_timeout(70)
+            page.evaluate("window.__fakeMidi.send('dev-a',[0x92,65,100])")
+            page.wait_for_timeout(100)
+            assert osc_events("start", 329.63, poly_base)
+            assert osc_events("start", 349.23, poly_base)
+            assert osc_events("stop", 329.63, poly_base) == []
+            mode_select.select_option(value="monophonic")
+            page.wait_for_timeout(850)
+            assert osc_events("stop", 329.63, poly_base)
+            page.evaluate("window.__fakeMidi.send('dev-a',[0x82,64,0])")
+            page.evaluate("window.__fakeMidi.send('dev-a',[0x82,65,0])")
+            page.wait_for_timeout(100)
+            mode_select.select_option(value="polyphonic")
+            page.wait_for_timeout(850)
+
+            # Disconnecting a hardware input stops its monitored notes instead of
+            # leaving a sustained phantom tone; reconnecting restores hotplug capture.
+            disconnect_base = len(osc_log())
+            page.evaluate("window.__fakeMidi.send('dev-a',[0x92,69,100])")
+            page.wait_for_timeout(90)
+            assert osc_events("start", 440.0, disconnect_base)
+            page.evaluate("window.__fakeMidi.remove('dev-a')")
+            page.wait_for_timeout(160)
+            assert osc_events("stop", 440.0, disconnect_base)
+            page.evaluate("window.__fakeMidi.add('dev-a','Controller A')")
+            page.wait_for_timeout(180)
+
+            # The mixer headphone Monitor Switch persists through the generic track atom;
+            # recording remains independent when monitoring is off.
+            monitor_button.click()
+            page.wait_for_timeout(850)
+            assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_monitor_enabled"] is False
+            assert "active" not in (monitor_button.get_attribute("class") or "")
+            muted_base = len(osc_log())
+            page.evaluate("window.__fakeMidi.send('dev-a',[0x92,67,100])")
+            page.wait_for_timeout(100)
+            assert osc_events("start", 392.0, muted_base) == []
+            page.evaluate("window.__fakeMidi.send('dev-a',[0x82,67,0])")
+            monitor_button.click()
+            page.wait_for_timeout(850)
+            assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_monitor_enabled"] is True
+            page.screenshot(path=str(ARTIFACTS / "04_midi_monitor_modes.png"))
 
             # Exact device+channel filtering: wrong device/channel events are ignored; dev-a/channel-3 records.
             page.locator(".record-toggle").click()
@@ -147,6 +260,8 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             assert "Unavailable: Controller A" in device_select.inner_text()
             assert device_select.input_value() == "dev-a"
             assert page.get_by_label("Vocal MIDI input channel").input_value() == "2"
+            assert page.get_by_label("Vocal MIDI input mode").input_value() == "polyphonic"
+            assert "active" in (page.get_by_label("Vocal MIDI monitor").get_attribute("class") or "")
 
             page.set_viewport_size({"width": 980, "height": 760})
             page.wait_for_timeout(250)
@@ -166,6 +281,8 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
                 "project_id": project_id,
                 "recorded_pitch": recorded[0]["pitch"],
                 "recorded_velocity": recorded[0]["velocity"],
+                "midi_input_mode": "polyphonic",
+                "midi_monitor_enabled": True,
                 "console_errors": console_errors,
                 "failed_responses": failed_responses,
             }, indent=2), encoding="utf-8")

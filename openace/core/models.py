@@ -405,6 +405,8 @@ class Track(BaseModel):
     midi_input_device_id: Optional[str] = None
     midi_input_device_name: Optional[str] = None
     midi_input_channel: Optional[int] = Field(default=None, ge=0, le=15)
+    midi_input_mode: Literal["monophonic", "polyphonic"] = "monophonic"
+    midi_monitor_enabled: bool = True
     # ACE Room Effect marker position. Distance is normalized upward from the
     # dashed microphone line: 0 is close/dry, 1 is the farthest back wall.
     room_x: float = Field(default=0.0, ge=-1.0, le=1.0)
