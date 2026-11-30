@@ -125,6 +125,25 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             page.keyboard.press("Control+z")
             wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 1)
 
+            # Dragging inside the persistent partial selection splits out exactly
+            # that portion and moves it as one object. Undo restores the original
+            # unsplit clips as one transaction.
+            drag_range()
+            page.mouse.move(box["x"] + x_for_tick(480), box["y"] + 41)
+            page.mouse.down()
+            page.mouse.move(box["x"] + x_for_tick(600), box["y"] + 41, steps=5)
+            page.mouse.up()
+            wait_saved(base, project.id, lambda current: any(item["start_ticks"] == 360 for item in next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]))
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            audio_saved = next(t for t in saved["tracks"] if t["id"] == audio_track.id)
+            midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
+            assert sorted((item["start_ticks"], item["duration_ticks"]) for item in audio_saved["clips"]) == [(0, 240), (360, 720), (960, 960)]
+            assert sorted((item["start_ticks"], item["duration_ticks"]) for item in midi_saved["midi_clips"]) == [(0, 240), (360, 720), (960, 960)]
+            moved_midi = next(item for item in midi_saved["midi_clips"] if item["start_ticks"] == 360)
+            assert len(moved_midi["notes"]) == 2
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 1)
+
             # Re-select, copy only the covered part, and paste it later. Boundary
             # fades are not invented; only notes/audio inside the range are copied.
             drag_range()

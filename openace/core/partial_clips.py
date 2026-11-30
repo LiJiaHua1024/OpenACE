@@ -230,3 +230,52 @@ def split_clip_time_range(project: Project, start_ticks: int, end_ticks: int) ->
         track.midi_clips = sorted(next_midi, key=lambda item: (item.start_ticks, item.id))
     project.touch()
     return {"audio_clips_split": audio_split, "midi_clips_split": midi_split}
+
+def move_clip_time_range(project: Project, start_ticks: int, end_ticks: int, delta_ticks: int) -> dict[str, int]:
+    """Split out intersecting clip portions and move them horizontally as one group.
+
+    The group is clamped at tick zero as a whole, matching arrangement clip dragging.
+    Vertical/track movement is intentionally not inferred because ACE does not document
+    partial-range cross-track behavior.
+    """
+    start, end = _validate_range(start_ticks, end_ticks)
+    delta = int(delta_ticks)
+    moved_audio: list[tuple[AudioClip, int]] = []
+    moved_midi: list[tuple[MidiClip, int]] = []
+
+    for track in project.tracks:
+        next_audio = []
+        for clip in track.clips:
+            pieces = split_audio_clip_range(project, clip, start, end)
+            overlap_start = max(int(clip.start_ticks), start)
+            overlap_end = min(int(clip.start_ticks) + audio_clip_duration(project, clip), end)
+            if overlap_end > overlap_start:
+                selected = next((piece for piece in pieces if int(piece.start_ticks) == overlap_start and audio_clip_duration(project, piece) == overlap_end - overlap_start), None)
+                if selected is not None:
+                    moved_audio.append((selected, overlap_start))
+            next_audio.extend(pieces)
+        track.clips = next_audio
+
+        next_midi = []
+        for clip in track.midi_clips or []:
+            pieces = split_midi_clip_range(clip, start, end)
+            overlap_start = max(int(clip.start_ticks), start)
+            overlap_end = min(int(clip.start_ticks) + int(clip.duration_ticks), end)
+            if overlap_end > overlap_start:
+                selected = next((piece for piece in pieces if int(piece.start_ticks) == overlap_start and int(piece.duration_ticks) == overlap_end - overlap_start), None)
+                if selected is not None:
+                    moved_midi.append((selected, overlap_start))
+            next_midi.extend(pieces)
+        track.midi_clips = next_midi
+
+    originals = [original for _, original in moved_audio + moved_midi]
+    if not originals:
+        return {"audio_clips_moved": 0, "midi_clips_moved": 0, "delta_ticks": 0}
+    allowed_delta = max(delta, -min(originals))
+    for piece, original_start in moved_audio + moved_midi:
+        piece.start_ticks = max(0, original_start + allowed_delta)
+    for track in project.tracks:
+        track.clips = sorted(track.clips, key=lambda item: (item.start_ticks, item.id))
+        track.midi_clips = sorted(track.midi_clips or [], key=lambda item: (item.start_ticks, item.id))
+    project.touch()
+    return {"audio_clips_moved": len(moved_audio), "midi_clips_moved": len(moved_midi), "delta_ticks": allowed_delta}

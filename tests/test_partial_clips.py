@@ -10,6 +10,7 @@ from openace.core.partial_clips import (
     cut_midi_clip_range,
     delete_clip_time_range,
     midi_clip_piece,
+    move_clip_time_range,
     split_audio_clip_range,
     split_clip_time_range,
     split_midi_clip_range,
@@ -134,3 +135,54 @@ def test_project_range_delete_split_api_cli_and_mcp(tmp_path, monkeypatch):
         delete_clip_time_range(project, 10, 10)
     with pytest.raises(ValueError):
         split_clip_time_range(project, -1, 10)
+
+def test_project_range_move_atoms(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    client = TestClient(app_module.app)
+
+    def fresh_project(title: str):
+        item = store.create(title)
+        audio_track, audio_source = audio_fixture(item)
+        audio_source.start_ticks = 0
+        midi_track, _ = midi_fixture(item)
+        store.save(item)
+        return item, audio_track, midi_track
+
+    project, audio_track, midi_track = fresh_project("Partial range move api")
+    response = client.post(f"/api/projects/{project.id}/clips/range/move", json={"start_ticks": 240, "end_ticks": 960, "delta_ticks": 120})
+    assert response.status_code == 200, response.text
+    assert response.json()["audio_clips_moved"] == 1
+    assert response.json()["midi_clips_moved"] == 1
+    saved = store.get(project.id)
+    audio_saved = next(track for track in saved.tracks if track.id == audio_track.id)
+    midi_saved = next(track for track in saved.tracks if track.id == midi_track.id)
+    assert sorted((item.start_ticks, item.duration_ticks) for item in audio_saved.clips) == [(0, 240), (360, 720), (960, 960)]
+    assert sorted((item.start_ticks, item.duration_ticks) for item in midi_saved.midi_clips) == [(0, 240), (360, 720), (960, 960)]
+
+    mcp_project, mcp_audio_track, _ = fresh_project("Partial range move mcp")
+    payload = json.loads(mcp.move_clip_time_range_tool(mcp_project.id, 240, 960, 120))
+    assert payload == {"audio_clips_moved": 1, "midi_clips_moved": 1, "delta_ticks": 120}
+    saved = store.get(mcp_project.id)
+    audio_saved = next(track for track in saved.tracks if track.id == mcp_audio_track.id)
+    assert sorted((item.start_ticks, item.duration_ticks) for item in audio_saved.clips) == [(0, 240), (360, 720), (960, 960)]
+
+    cli_project, cli_audio_track, cli_midi_track = fresh_project("Partial range move cli")
+    cli.cmd_move_clip_time_range(SimpleNamespace(project=cli_project.id, start_ticks=240, end_ticks=960, delta_ticks=-500))
+    saved = store.get(cli_project.id)
+    audio_saved = next(track for track in saved.tracks if track.id == cli_audio_track.id)
+    midi_saved = next(track for track in saved.tracks if track.id == cli_midi_track.id)
+    # The whole group clamps at zero rather than allowing any piece to become negative.
+    assert sorted((item.start_ticks, item.duration_ticks) for item in audio_saved.clips) == [(0, 240), (0, 720), (960, 960)]
+    assert sorted((item.start_ticks, item.duration_ticks) for item in midi_saved.midi_clips) == [(0, 240), (0, 720), (960, 960)]
+
+    response = client.post(f"/api/projects/{project.id}/clips/range/move", json={"start_ticks": 5000, "end_ticks": 4800, "delta_ticks": 1})
+    assert response.status_code == 422

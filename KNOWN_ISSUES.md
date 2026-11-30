@@ -40,4 +40,4 @@
 
 ## Partial-range arrangement selection — remaining boundary
 
-Iteration 285 implements copy/split/delete for selected clip portions, but dragging a selected partial range to move it is not yet implemented. Range initiation is also an explicit OpenACE interpretation: lower clip body starts range selection while the upper/title region moves the clip, because ACE documentation does not describe exact pointer zones. Half-open edge inclusivity, boundary note clipping, and interior fade reset are documented interpretations rather than verified proprietary ACE behavior.
+Iteration 285 implements copy/split/delete plus horizontal move for selected clip portions. Range initiation is an explicit OpenACE interpretation: lower clip body starts range selection while the upper/title region moves the clip, because ACE documentation does not describe exact pointer zones. Half-open edge inclusivity, boundary note clipping, interior fade reset, group-at-zero clamping, and horizontal-only movement are documented interpretations rather than verified proprietary ACE behavior. Vertical/cross-track partial-range movement remains absent because ACE does not document it.
