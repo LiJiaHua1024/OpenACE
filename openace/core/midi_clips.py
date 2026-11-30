@@ -8,8 +8,8 @@ from openace.core.models import MidiClip, MidiNote, Project, Track, TrackType, n
 
 def require_midi_track(project: Project, track_id: str) -> Track:
     track = project.track(track_id)
-    if track.type != TrackType.MIDI:
-        raise ValueError("MIDI clip operation requires a non-source MIDI track")
+    if track.type not in {TrackType.MIDI, TrackType.AI_INSTRUMENT}:
+        raise ValueError("MIDI clip operation requires a MIDI or AI instrument track")
     return track
 
 

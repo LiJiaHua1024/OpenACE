@@ -88,6 +88,7 @@ export default function RenderPanel(props: Props) {
   const [presetLanguage, setPresetLanguage] = useState('')
   const [presetMessage, setPresetMessage] = useState('')
   const [presetError, setPresetError] = useState('')
+  const [instrumentCatalog, setInstrumentCatalog] = useState<any | null>(null)
   const [mediaFiles, setMediaFiles] = useState<MediaFile[]>([])
   const [smartMediaCollections, setSmartMediaCollections] = useState<SmartMediaCollection[]>([])
   const [smartEditor, setSmartEditor] = useState<{ id?: string; name: string; match: 'all' | 'any'; rules: SmartMediaRule[] } | null>(null)
@@ -128,6 +129,7 @@ export default function RenderPanel(props: Props) {
   useEffect(() => {
     const refresh = () => {
       api.listVoices().then(setVoices).catch(() => {})
+      api.instruments().then(setInstrumentCatalog).catch(() => setInstrumentCatalog(null))
       api.listUnisonPresets().then(setUnisonPresets).catch(() => {})
       api.listMedia().then(setMediaFiles).catch(() => {})
       api.listSmartMediaCollections().then(setSmartMediaCollections).catch(() => {})
@@ -200,6 +202,11 @@ export default function RenderPanel(props: Props) {
     if (!props.track) return
     autoRenderAttempts.current[props.track.id] = vocalRenderInputHash(props.project, props.track)
     void run('vocal', () => api.renderVocal(props.project.id, props.track!.id))
+  }
+
+  function renderInstrumentManually() {
+    if (!props.track) return
+    void run('instrument', () => api.renderInstrument(props.project.id, props.track!.id))
   }
 
   async function run(name: string, fn: () => Promise<RenderJob>) {
@@ -956,12 +963,25 @@ export default function RenderPanel(props: Props) {
 
       {props.track && props.track.type !== 'vocal' && (
         <section className="side-section track-context-section">
-          <div className="panel-title">{props.track.type === 'midi' ? 'MIDI track' : props.track.type === 'audio' ? 'Audio track' : 'Accompaniment track'}</div>
+          <div className="panel-title">{props.track.type === 'midi' ? 'MIDI track' : props.track.type === 'ai_instrument' ? 'AI instrument track' : props.track.type === 'audio' ? 'Audio track' : 'Accompaniment track'}</div>
           <div className="track-context-card">
             <strong>{props.track.name}</strong>
-            <span>{props.track.type === 'midi' ? `${(props.track.midi_clips || []).length} General MIDI clips · ${(props.track.midi_clips || []).reduce((count, clip) => count + (clip.notes || []).length, 0)} notes` : `${(props.track.clips || []).length} audio clips`}</span>
+            <span>{props.track.type === 'midi' || props.track.type === 'ai_instrument' ? `${(props.track.midi_clips || []).length} MIDI clips · ${(props.track.midi_clips || []).reduce((count, clip) => count + (clip.notes || []).length, 0)} notes` : `${(props.track.clips || []).length} audio clips`}</span>
           </div>
           {props.track.type === 'midi' && <div className="unison-hint">Non-source MIDI tracks use the transparent OpenACE piano-like playback approximation. Vocal voice, lyric, and vocal-render controls are intentionally hidden for this track type.</div>}
+          {props.track.type === 'ai_instrument' && (
+            <>
+              <label className="field-label">Open instrument
+                <select value={props.track.instrument_name || 'violin'} onChange={event => props.onPatchTrack(props.track!.id, { instrument_name: event.target.value } as Partial<Track>)}>
+                  {(instrumentCatalog?.instruments || [{ name: 'violin', category: 'Strings' }]).map((instrument: any) => <option key={instrument.name} value={instrument.name}>{instrument.name}</option>)}
+                </select>
+              </label>
+              <button className="render-button" disabled={busy === 'instrument' || !(props.track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)} onClick={renderInstrumentManually}>
+                {busy === 'instrument' ? 'Rendering…' : 'Render instrument'}
+              </button>
+              <div className="unison-hint">Uses optional Apache-2.0 MIDI-DDSP/URMP at 16kHz. This is an open neural-instrument approximation, not ACE Studio proprietary instrument parity. {instrumentCatalog?.available === false ? `Backend unavailable: ${instrumentCatalog.availability_error}` : ''}</div>
+            </>
+          )}
         </section>
       )}
 

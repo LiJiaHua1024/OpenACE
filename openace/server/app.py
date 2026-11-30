@@ -28,6 +28,7 @@ from openace.core.chords import configure_chord_track, create_default_chord_clip
 from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
+from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, replace_midi_clip_notes, update_midi_clip
 from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
 from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
@@ -1123,6 +1124,33 @@ def _midi_clip_error(exc: Exception):
     return HTTPException(422, str(exc))
 
 
+@app.get("/api/instruments")
+def read_instrument_catalog():
+    availability = render_service.instrument_engine.availability_error()
+    return {
+        "backend": "midi-ddsp",
+        "available": availability is None,
+        "availability_error": availability,
+        "truth_boundary": "Apache-2.0 MIDI-DDSP/URMP open neural instrument approximation; not ACE Studio proprietary AI instruments",
+        "instruments": [
+            {"name": name, "program": int(meta["program"]), "category": meta["category"]}
+            for name, meta in sorted(AI_INSTRUMENTS.items())
+        ],
+    }
+
+
+@app.post("/api/projects/{project_id}/ai-instrument-tracks")
+def create_ai_instrument_track_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        track = create_ai_instrument_track(project, str(payload.get("instrument_name") or ""), payload.get("name"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json")}
+
+
 @app.post("/api/projects/{project_id}/midi-tracks")
 def create_midi_track_endpoint(project_id: str, payload: Dict[str, Any]):
     project = get_project(project_id)
@@ -1429,6 +1457,19 @@ async def render_vocal(project_id: str, request: RenderRequest):
         raise HTTPException(400, "track_id is required")
     get_project(project_id)
     job = render_service.create_job(project_id, RenderMode.SVS_SCORE, request.track_id)
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/instrument")
+async def render_instrument(project_id: str, request: RenderRequest):
+    if not request.track_id:
+        raise HTTPException(400, "track_id is required")
+    get_project(project_id)
+    try:
+        job = render_service.create_job(project_id, RenderMode.INSTRUMENT_RENDER, request.track_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
     return job.model_dump(mode="json")
 

@@ -9,6 +9,7 @@ import random
 import re
 from typing import Any, Dict, List, Optional
 
+from openace.core.instruments import validate_instrument_name
 from openace.core.models import AudioClip, Breath, EffectInstance, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, TimeSignature, TimeSignaturePoint, Track, TrackType, Vibrato, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes, ensure_ordered_note_phonemes, phonemes_for_text
 from openace.core.timing import validate_absolute_beat_anchor
@@ -38,7 +39,7 @@ def validate_project(project: Project) -> None:
 
 _TRACK_PATCH_FIELDS = {
     "name", "color", "language", "mute", "solo", "volume", "pan",
-    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer",
+    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend",
 }
 _SUPPORTED_LANGUAGES = {
     "zh", "zh-cn", "mandarin", "cmn",
@@ -97,6 +98,18 @@ def update_track(project: Project, track_id: str, patch: Dict[str, Any]) -> Trac
             elif key in {"midi_input_device_id", "midi_input_device_name"}:
                 if value is not None:
                     value = str(value).strip()[:200] or None
+            elif key == "instrument_name":
+                value = validate_instrument_name(value)
+                if track.type != TrackType.AI_INSTRUMENT:
+                    raise ValueError("instrument_name applies only to AI instrument tracks")
+                from openace.core.instruments import AI_INSTRUMENTS
+                track.midi_program = int(AI_INSTRUMENTS[value]["program"])
+            elif key == "instrument_backend":
+                value = str(value).strip().lower()
+                if value != "midi-ddsp":
+                    raise ValueError("instrument_backend currently supports only midi-ddsp")
+                if track.type != TrackType.AI_INSTRUMENT:
+                    raise ValueError("instrument_backend applies only to AI instrument tracks")
             setattr(track, key, value)
         validate_project(project)
     except Exception:

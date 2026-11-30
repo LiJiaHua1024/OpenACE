@@ -13,6 +13,8 @@ from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
+from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
+from openace.engines.midi_ddsp import MidiDDSPEngine
 from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, replace_midi_clip_notes, update_midi_clip
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
@@ -465,6 +467,27 @@ def cmd_transpose(args) -> None:
     save_and_notify(store, project)
     emit({"updated": len(mapping), "intervals": "preserved"})
 
+
+
+def cmd_ai_instrument(args) -> None:
+    store, service = services()
+    if args.operation == "catalog":
+        availability = service.instrument_engine.availability_error() if service else MidiDDSPEngine().availability_error()
+        emit({"backend": "midi-ddsp", "available": availability is None, "availability_error": availability, "truth_boundary": "Apache-2.0 MIDI-DDSP/URMP open neural approximation, not ACE proprietary instruments", "instruments": [{"name": name, **meta} for name, meta in sorted(AI_INSTRUMENTS.items())]})
+        return
+    project = store.get(args.project)
+    if args.operation == "create":
+        track = create_ai_instrument_track(project, args.instrument, args.name)
+        save_and_notify(store, project)
+        emit(track.model_dump(mode="json"))
+        return
+    if args.operation == "render":
+        job = service.create_job(args.project, RenderMode.INSTRUMENT_RENDER, args.track)
+        result = asyncio.run(service.run_instrument_render(job.id))
+        notify_web(store.get(args.project))
+        emit(result.model_dump(mode="json"))
+        return
+    raise SystemExit(f"unsupported ai-instrument operation: {args.operation}")
 
 def cmd_render_vocal(args) -> None:
     store, service = services()
@@ -1126,6 +1149,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("track")
     p.add_argument("semitones", type=int)
     p.set_defaults(func=cmd_transpose)
+
+    p = sub.add_parser("ai-instrument")
+    p.add_argument("operation", choices=["catalog", "create", "render"])
+    p.add_argument("project", nargs="?", default="")
+    p.add_argument("track", nargs="?", default="")
+    p.add_argument("--instrument", default="violin")
+    p.add_argument("--name", default=None)
+    p.set_defaults(func=cmd_ai_instrument)
 
     p = sub.add_parser("render-vocal")
     p.add_argument("project")

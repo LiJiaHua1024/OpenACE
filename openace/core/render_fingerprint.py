@@ -87,3 +87,25 @@ def vocal_render_input_hash(project: Project, track: Track) -> str:
         ],
     }
     return fnv1a64(canonical_json(payload))
+
+
+def instrument_render_input_hash(project: Project, track: Track) -> str:
+    """Fingerprint exact neural-instrument inputs, excluding downstream mix/FX state."""
+    clips = []
+    for clip in sorted(track.midi_clips, key=lambda item: (item.start_ticks, item.id)):
+        payload = clip.model_dump(mode="json")
+        payload.pop("id", None)
+        for note in payload.get("notes", []):
+            if isinstance(note, dict):
+                note.pop("id", None)
+        clips.append(payload)
+    payload = {
+        "backend": track.instrument_backend,
+        "instrument": track.instrument_name,
+        "midi_program": track.midi_program,
+        "midi_clips": clips,
+        "ppq": project.ppq,
+        "signature_map": [point.model_dump(mode="json") for point in project.normalized_signature_map()],
+        "tempo_map": [point.model_dump(mode="json") for point in project.normalized_tempo_map()],
+    }
+    return fnv1a64(canonical_json(payload))

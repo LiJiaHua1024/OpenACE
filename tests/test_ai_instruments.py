@@ -1,0 +1,116 @@
+import asyncio
+import os
+import stat
+
+import numpy as np
+import pytest
+
+from openace.core.audio import read_audio
+from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track, validate_instrument_name
+from openace.core.midi_clips import create_midi_clip, replace_midi_clip_notes
+from openace.core.models import Project, RenderMode, TrackType
+from openace.core.project_store import ProjectStore
+from openace.engines.base import EngineUnavailable
+from openace.engines.midi_ddsp import MidiDDSPEngine
+from openace.exporters.midi_lrc import export_midi
+from openace.server.render_service import RenderService
+
+
+def _fake_midi_ddsp(tmp_path):
+    script = tmp_path / "midi_ddsp_synthesize"
+    script.write_text("""#!/home/ubuntu/repos/OpenACE/.venv/bin/python
+import sys
+from pathlib import Path
+import numpy as np
+import soundfile as sf
+args=sys.argv
+midi=Path(args[args.index('--midi_path')+1])
+out=Path(args[args.index('--output_dir')+1])/'instrument'
+out.mkdir(parents=True,exist_ok=True)
+t=np.arange(16000,dtype=np.float32)/16000.0
+audio=(np.sin(2*np.pi*220*t)*0.1).astype(np.float32)
+sf.write(str(out/'mix.wav'),audio,16000)
+""", encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    return script
+
+
+def _project_with_instrument():
+    project = Project(title="AI instruments", ppq=480)
+    track = create_ai_instrument_track(project, "violin", "Solo violin")
+    clip = create_midi_clip(project, track.id, 480, 1920)
+    replace_midi_clip_notes(project, clip.id, [
+        {"start_ticks": 0, "duration_ticks": 960, "pitch": 69, "velocity": 100},
+        {"start_ticks": 960, "duration_ticks": 960, "pitch": 72, "velocity": 96},
+    ])
+    return project, track
+
+
+def test_ai_instrument_catalog_validation_and_midi_program_export(tmp_path):
+    assert validate_instrument_name(" Double-Bass ") == "double bass"
+    with pytest.raises(ValueError, match="unsupported"):
+        validate_instrument_name("ace proprietary piano")
+    project, track = _project_with_instrument()
+    assert track.type == TrackType.AI_INSTRUMENT
+    assert track.instrument_backend == "midi-ddsp"
+    assert track.midi_program == AI_INSTRUMENTS["violin"]["program"]
+    out = export_midi(project, tmp_path / "instrument.mid")
+    import mido
+    mid = mido.MidiFile(str(out))
+    exported = next(item for item in mid.tracks if any(getattr(msg, "name", "") == "Solo violin" for msg in item))
+    program = next(msg.program for msg in exported if msg.type == "program_change")
+    assert program == AI_INSTRUMENTS["violin"]["program"]
+
+
+def test_midi_ddsp_adapter_fails_closed_when_missing_and_renders_with_test_executable(tmp_path):
+    missing = MidiDDSPEngine(str(tmp_path / "missing"))
+    project, track = _project_with_instrument()
+    with pytest.raises(EngineUnavailable, match="unavailable"):
+        missing.render_track(project, track, tmp_path / "missing.wav")
+
+    engine = MidiDDSPEngine(str(_fake_midi_ddsp(tmp_path)))
+    out = engine.render_track(project, track, tmp_path / "instrument.wav")
+    audio, sr = read_audio(out)
+    assert sr == 16000
+    assert len(audio) == 16000
+    assert float(np.max(np.abs(audio))) > 0.05
+
+
+def test_instrument_render_service_adopts_fresh_output_and_api_truthfully_reports_availability(tmp_path, monkeypatch):
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Instrument service")
+    service = RenderService(store, tmp_path / "renders")
+    service.instrument_engine = MidiDDSPEngine(str(_fake_midi_ddsp(tmp_path)))
+    stored = store.get(project.id)
+    track = create_ai_instrument_track(stored, "cello", "Cello")
+    clip = create_midi_clip(stored, track.id, 0, 960)
+    replace_midi_clip_notes(stored, clip.id, [{"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "velocity": 100}])
+    store.save(stored)
+
+    job = service.create_job(project.id, RenderMode.INSTRUMENT_RENDER, track.id)
+    finished = asyncio.run(service.run_instrument_render(job.id))
+    assert finished.status.value == "completed"
+    audio, sr = read_audio(finished.output_path)
+    assert sr == 16000 and len(audio) == 16000
+    adopted = store.get(project.id).track(track.id)
+    assert adopted.render_path == finished.output_path
+    assert adopted.render_fingerprint
+
+    from fastapi.testclient import TestClient
+    import openace.server.app as app_module
+    monkeypatch.setattr(app_module, "store", store)
+    original_service = app_module.render_service
+    class MissingService:
+        instrument_engine = MidiDDSPEngine(str(tmp_path / "missing"))
+    monkeypatch.setattr(app_module, "render_service", MissingService())
+    client = TestClient(app_module.app)
+    catalog = client.get("/api/instruments")
+    assert catalog.status_code == 200
+    assert catalog.json()["available"] is False
+    assert "not ACE Studio proprietary" in catalog.json()["truth_boundary"]
+    response = client.post(f"/api/projects/{project.id}/ai-instrument-tracks", json={"instrument_name": "flute", "name": "Flute"})
+    assert response.status_code == 200, response.text
+    assert response.json()["track"]["type"] == "ai_instrument"
+    bad = client.post(f"/api/projects/{project.id}/ai-instrument-tracks", json={"instrument_name": "ace proprietary violin"})
+    assert bad.status_code == 422
+    monkeypatch.setattr(app_module, "render_service", original_service)

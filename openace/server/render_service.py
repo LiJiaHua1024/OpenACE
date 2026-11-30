@@ -16,11 +16,12 @@ from openace.core.diagnostics import extract_f0, rendered_vocal_acoustic_metrics
 from openace.core.expression import apply_air_envelope, apply_dynamic_envelope, apply_energy_envelope, apply_falsetto_envelope, apply_note_velocity, apply_tension_envelope
 from openace.core.models import AudioClip, Project, RenderJob, RenderJobStatus, RenderMode, TimedLyric, Track, TrackType
 from openace.core.project_store import ProjectStore
-from openace.core.render_fingerprint import vocal_render_input_hash
+from openace.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
 from openace.core.unison import mix_unison_layers, validate_unison
 from openace.engines.acestep import ACEStepEngine, normalize_complete_track_classes, normalize_extract_track_name, normalize_instrument_track_name
 from openace.engines.base import EngineUnavailable
 from openace.engines.fixture import FixtureMusicEngine, FixtureVocalEngine, fixture_enabled, fixture_separate_stems
+from openace.engines.midi_ddsp import MidiDDSPEngine
 from openace.engines.processes import CancellationToken, JobCancelled
 from openace.engines.separation import DemucsStemSeparator
 from openace.engines.soulx import SoulXSingerEngine
@@ -255,6 +256,7 @@ class RenderService:
         self.render_root = Path(render_root)
         self.render_root.mkdir(parents=True, exist_ok=True)
         self.jobs_path = self.render_root / "jobs.json"
+        self.instrument_engine = MidiDDSPEngine()
         self.jobs: Dict[str, RenderJob] = self._load_jobs()
         self.recovery_pending: set[str] = set()
         self._job_queue: Optional[asyncio.Queue[str]] = None
@@ -307,6 +309,8 @@ class RenderService:
             return bool(job.caption.strip()) and job.duration_seconds is not None and job.arrangement_start_ticks is not None
         if job.mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
             return bool(job.source_audio) and bool(job.music_track)
+        if job.mode == RenderMode.INSTRUMENT_RENDER:
+            return bool(job.project_id and job.track_id)
         return False
 
     def recover_interrupted_jobs(self) -> List[RenderJob]:
@@ -351,6 +355,8 @@ class RenderService:
             return self.run_svc(job.id, job.source_audio or "", job.reference_voice or "")
         if job.mode == RenderMode.SEPARATE:
             return self.run_separation(job.id, job.source_audio or "")
+        if job.mode == RenderMode.INSTRUMENT_RENDER:
+            return self.run_instrument_render(job.id)
         raise ValueError(f"unsupported render job mode for recovery: {job.mode}")
 
     def _persist_jobs(self) -> None:
@@ -569,6 +575,23 @@ class RenderService:
             arrangement_start_ticks = max(0, int(requested_arrangement_start_ticks or 0))
             source_audio = None
             clip_id = None
+        elif mode == RenderMode.INSTRUMENT_RENDER:
+            project = self.store.get(project_id)
+            if not track_id:
+                raise ValueError("instrument render requires track_id")
+            try:
+                instrument_track = project.track(track_id)
+            except KeyError as exc:
+                raise ValueError(f"instrument track not found: {track_id}") from exc
+            if instrument_track.type != TrackType.AI_INSTRUMENT:
+                raise ValueError("instrument render requires an AI instrument track")
+            if not any((not clip.disabled) and clip.notes for clip in instrument_track.midi_clips):
+                raise ValueError("AI instrument track has no MIDI notes to render")
+            availability = self.instrument_engine.availability_error()
+            if availability:
+                raise ValueError(availability)
+            source_audio = None
+            clip_id = None
         job = RenderJob(
             project_id=project_id,
             track_id=track_id,
@@ -590,7 +613,7 @@ class RenderService:
             auto_shift=bool(auto_shift) if mode == RenderMode.SVC else False,
         )
         job.fixture = self.fixture_mode
-        job.engine = self.vocal_engine_name if mode in {RenderMode.SVS_SCORE, RenderMode.SVC} else ("Demucs" if mode == RenderMode.SEPARATE and not self.fixture_mode else self.music_engine_name)
+        job.engine = "MIDI-DDSP URMP" if mode == RenderMode.INSTRUMENT_RENDER else (self.vocal_engine_name if mode in {RenderMode.SVS_SCORE, RenderMode.SVC} else ("Demucs" if mode == RenderMode.SEPARATE and not self.fixture_mode else self.music_engine_name))
         self.jobs[job.id] = job
         self._publish_job(job)
         return job
@@ -828,6 +851,72 @@ class RenderService:
                 job.message = "completed; breath donor unavailable, no synthetic noise inserted"
             else:
                 job.message = "completed"
+            job.finished_at = time.time()
+        except Exception as exc:
+            self._record_job_exception(job, exc)
+        self._publish_job(job)
+        event_bus.publish("project_updated", {"project_id": job.project_id})
+        return job
+
+    async def run_instrument_render(self, job_id: str) -> RenderJob:
+        """Render an AI instrument track through the optional open MIDI-DDSP backend."""
+        job = self.jobs[job_id]
+        job.status = RenderJobStatus.RUNNING
+        job.message = "rendering instrument with MIDI-DDSP URMP"
+        job.progress = 0.05
+        self._publish_job(job)
+        try:
+            project = self.store.get(job.project_id)
+            if not job.track_id:
+                raise ValueError("instrument render requires track_id")
+            track = project.track(job.track_id)
+            if track.type != TrackType.AI_INSTRUMENT:
+                raise ValueError("instrument render requires an AI instrument track")
+            outdir = self.output_dir(project.id, job.id)
+            wav = outdir / "instrument.wav"
+            fingerprint = instrument_render_input_hash(project, track)
+            if wav.exists():
+                latest_project = self.store.get(project.id)
+                try:
+                    latest_track = latest_project.track(job.track_id)
+                except KeyError:
+                    latest_track = None
+                if latest_track is not None and latest_track.render_path == str(wav) and latest_track.render_fingerprint == fingerprint:
+                    self.raise_if_cancelled(job_id)
+                    job.output_path = str(wav)
+                    job.status = RenderJobStatus.COMPLETED
+                    job.progress = 1.0
+                    job.message = "completed; adopted existing recovered instrument render"
+                    job.finished_at = time.time()
+                    self._publish_job(job)
+                    event_bus.publish("project_updated", {"project_id": job.project_id})
+                    return job
+            await asyncio.to_thread(
+                self.instrument_engine.render_track,
+                project,
+                track,
+                wav,
+                self.cancellation_token(job_id),
+                self._progress_callback(job_id),
+            )
+            self.raise_if_cancelled(job_id)
+            audio, sample_rate = await asyncio.to_thread(read_audio, wav)
+            if not len(audio) or float(np.max(np.abs(audio))) < 1e-8:
+                raise RuntimeError("MIDI-DDSP output is empty or silent")
+            latest_project = self.store.get(project.id)
+            try:
+                latest_track = latest_project.track(job.track_id)
+            except KeyError as exc:
+                raise RuntimeError("AI instrument track was deleted before render completion; output was not adopted") from exc
+            latest_track.render_path = str(wav)
+            latest_track.render_revision += 1
+            latest_track.render_fingerprint = fingerprint
+            self.store.save(latest_project)
+            self._publish_project(latest_project)
+            job.output_path = str(wav)
+            job.status = RenderJobStatus.COMPLETED
+            job.progress = 1.0
+            job.message = f"completed with MIDI-DDSP URMP {track.instrument_name} ({sample_rate}Hz model audio)"
             job.finished_at = time.time()
         except Exception as exc:
             self._record_job_exception(job, exc)

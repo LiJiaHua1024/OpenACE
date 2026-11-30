@@ -724,7 +724,7 @@ export default function ArrangementView(props: Props) {
     if (!track) return
     props.onSelect(track.id)
     if (pos.x < LABEL_WIDTH) return
-    if (track.type === 'midi') {
+    if (track.type === 'midi' || track.type === 'ai_instrument') {
       const midiEdge = midiClipRightEdgeAt(track, pos.x)
       if (midiEdge) {
         props.onSelectMidiClip?.(track.id, midiEdge.id)
@@ -879,8 +879,8 @@ export default function ArrangementView(props: Props) {
       const hoverTrack = trackAt(pos.y)
       const edge = hoverTrack && pos.x >= LABEL_WIDTH ? clipEdgeAt(hoverTrack, pos.x) : null
       const hoverClip = hoverTrack && pos.x >= LABEL_WIDTH ? clipAt(hoverTrack, pos.x) : null
-      const midiEdge = hoverTrack?.type === 'midi' && pos.x >= LABEL_WIDTH ? midiClipRightEdgeAt(hoverTrack, pos.x) : null
-      const midiHover = hoverTrack?.type === 'midi' && pos.x >= LABEL_WIDTH ? midiClipAt(hoverTrack, pos.x) : null
+      const midiEdge = (hoverTrack?.type === 'midi' || hoverTrack?.type === 'ai_instrument') && pos.x >= LABEL_WIDTH ? midiClipRightEdgeAt(hoverTrack, pos.x) : null
+      const midiHover = (hoverTrack?.type === 'midi' || hoverTrack?.type === 'ai_instrument') && pos.x >= LABEL_WIDTH ? midiClipAt(hoverTrack, pos.x) : null
       let cursor = (edge || midiEdge) ? 'ew-resize' : (hoverClip || midiHover) ? 'grab' : 'default'
       if (!edge && pos.y >= arrangementScrollTop && pos.y < arrangementScrollTop + RULER_HEIGHT && props.loopRange) {
         const sx = xForTick(props.loopRange.start)
@@ -1908,7 +1908,7 @@ export default function ArrangementView(props: Props) {
     const pos = { x: event.clientX - rect.left, y: event.clientY - rect.top }
     const track = trackAt(pos.y)
     if (!track || pos.x < LABEL_WIDTH) return
-    if (track.type === 'midi') {
+    if (track.type === 'midi' || track.type === 'ai_instrument') {
       const existing = midiClipAt(track, pos.x)
       if (existing) {
         props.onSelectMidiClip?.(track.id, existing.id)
@@ -1918,7 +1918,7 @@ export default function ArrangementView(props: Props) {
       const id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
       props.updateProject(project => {
         const mutableTrack = project.tracks.find(item => item.id === track.id)
-        if (!mutableTrack || mutableTrack.type !== 'midi') return
+        if (!mutableTrack || (mutableTrack.type !== 'midi' && mutableTrack.type !== 'ai_instrument')) return
         mutableTrack.midi_clips = [...(mutableTrack.midi_clips || []), {
           id,
           name: 'MIDI Clip',

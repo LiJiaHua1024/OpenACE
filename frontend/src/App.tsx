@@ -1294,7 +1294,7 @@ export default function App() {
   }, [stopInputMonitor])
 
   const selectedTrack = project?.tracks.find(t => t.id === selectedTrackId) || project?.tracks[0]
-  const activeMidiClip = selectedTrack?.type === 'midi'
+  const activeMidiClip = (selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument')
     ? ((selectedTrack.midi_clips || []).find(clip => clip.id === selectedMidiClipId) || (selectedTrack.midi_clips || [])[0])
     : undefined
   const recordingArmTrack = project?.tracks.find(t => t.id === firstSelectedTrackId) || selectedTrack
@@ -2865,9 +2865,9 @@ export default function App() {
             const index = next.tracks.length + 1
             const track = {
               id,
-              name: type === 'vocal' ? `Vocal ${index}` : type === 'audio' ? `Track ${index}` : type === 'midi' ? `MIDI ${index}` : `BGM ${index}`,
+              name: type === 'vocal' ? `Vocal ${index}` : type === 'audio' ? `Track ${index}` : type === 'midi' ? `MIDI ${index}` : type === 'ai_instrument' ? `Violin ${index}` : `BGM ${index}`,
               type,
-              color: type === 'vocal' ? '#7c5cff' : type === 'audio' ? '#ff8f5a' : type === 'midi' ? '#5aa7ff' : '#2fb996',
+              color: type === 'vocal' ? '#7c5cff' : type === 'audio' ? '#ff8f5a' : type === 'midi' ? '#5aa7ff' : type === 'ai_instrument' ? '#d8a24a' : '#2fb996',
               voice_id: 'zero-shot-reference',
               reference_voice_path: null,
               language: 'zh',
@@ -2883,6 +2883,9 @@ export default function App() {
               pan: 0,
               render_path: null,
               render_revision: 0,
+              instrument_name: type === 'ai_instrument' ? 'violin' : '',
+              instrument_backend: type === 'ai_instrument' ? 'midi-ddsp' : '',
+              midi_program: type === 'ai_instrument' ? 40 : null,
             }
             const insertAfter = afterTrackId ? next.tracks.findIndex(item => item.id === afterTrackId) : -1
             if (insertAfter >= 0) next.tracks.splice(insertAfter + 1, 0, track)
@@ -3001,7 +3004,7 @@ export default function App() {
             onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId) }}
             selectedMidiClipId={selectedMidiClipId}
           />
-          {selectedTrack?.type === 'midi' ? (
+          {(selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? (
             <GeneralMidiEditor
               project={project}
               track={selectedTrack}
@@ -3017,7 +3020,7 @@ export default function App() {
                 const id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
                 updateProject(next => {
                   const track = next.tracks.find(item => item.id === trackId)
-                  if (!track || track.type !== 'midi') return
+                  if (!track || (track.type !== 'midi' && track.type !== 'ai_instrument')) return
                   track.midi_clips = [...(track.midi_clips || []), { id, name: 'MIDI Clip', start_ticks: Math.max(0, Math.floor(ticks)), duration_ticks: barTicks(next, ticks), notes: [], disabled: false }].sort((a, b) => a.start_ticks - b.start_ticks)
                 }, false)
                 setSelectedMidiClipId(id)

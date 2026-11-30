@@ -76,7 +76,7 @@ def export_midi(project: Project, output_path: Path) -> Path:
     mid.tracks.append(tempo_track)
     melodic_track_index = 0
     for track in project.tracks:
-        if track.type not in {TrackType.VOCAL, TrackType.MIDI}:
+        if track.type not in {TrackType.VOCAL, TrackType.MIDI, TrackType.AI_INSTRUMENT}:
             continue
         if track.midi_channel is not None:
             channel = track.midi_channel
@@ -87,9 +87,9 @@ def export_midi(project: Project, output_path: Path) -> Path:
         mt = mido.MidiTrack()
         mt.append(mido.MetaMessage("track_name", name=track.name, time=0))
         events = []
-        if track.type == TrackType.MIDI:
-            # Non-source General MIDI tracks are truthful piano-oriented tracks. Program
-            # zero is explicit rather than pretending to be an ACE proprietary instrument.
+        if track.type in {TrackType.MIDI, TrackType.AI_INSTRUMENT}:
+            # Non-source General MIDI tracks default to program zero. AI instrument
+            # tracks carry the explicit open MIDI-DDSP/URMP program instead.
             program = track.midi_program if track.midi_program is not None else 0
             events.append((0, 0, mido.Message("program_change", channel=channel, program=program, time=0)))
             for clip in sorted(track.midi_clips, key=lambda item: (item.start_ticks, item.id)):

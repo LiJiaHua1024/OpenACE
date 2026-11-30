@@ -2447,3 +2447,11 @@ Closed the export-consistency hole in the non-source MIDI slice: audible General
 Validation: focused backend/export tests passed for simultaneous notes, pre-clip silence, audible attack-region audio, stem manifest/WAV inclusion, disabled-clip silence, MIDI file/API/CLI/MCP regressions, compressed export, consolidation isolation, and mixer-effect regressions. Production frontend build passed. Final full automated suite passed (`OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, `pytest-exit:0`).
 
 Truth boundary: this remains a transparent OpenACE piano-like approximation, not ACE's proprietary standard piano sample library, an AI instrument, or program-dependent General MIDI timbre synthesis.
+
+
+## Iteration 276 — AI Instrument foundation validation
+
+- Frontend production build passed after the instrument editor/inspector changes.
+- Focused pytest `tests/test_ai_instruments.py` passed: catalog/program validation, fail-closed missing-runtime behavior, MIDI-DDSP subprocess contract through an isolated test executable, render-service adoption/fingerprinting, and FastAPI truth boundary/track creation validation.
+- Focused production-browser pytest `tests/test_ai_instrument_e2e.py` passed: AI track creation, violin selector, labeled instrument editor, enabled Render instrument button, truth-boundary text, zero horizontal overflow, zero console errors. Evidence: `artifacts/e2e_screenshots/ai_instrument_qa/ai_instrument_context.png`.
+- The subprocess test executable is an isolated orchestration fixture only; it is not production synthesis. Real MIDI-DDSP weight synthesis remains explicitly unvalidated until the heavyweight install/import/probe completes.

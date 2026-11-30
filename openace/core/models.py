@@ -24,6 +24,7 @@ class TrackType(str, Enum):
     ACCOMPANIMENT = "accompaniment"
     AUDIO = "audio"
     MIDI = "midi"
+    AI_INSTRUMENT = "ai_instrument"
 
 
 class RenderMode(str, Enum):
@@ -35,6 +36,7 @@ class RenderMode(str, Enum):
     REPAINT = "repaint"
     TEXT2MUSIC = "text2music"
     INSTRUMENT_LAYER = "instrument_layer"
+    INSTRUMENT_RENDER = "instrument_render"
     EXTRACT_STEM = "extract_stem"
     COVER = "cover"
 
@@ -448,6 +450,8 @@ class Track(BaseModel):
     midi_input_channel: Optional[int] = Field(default=None, ge=0, le=15)
     midi_input_mode: Literal["monophonic", "polyphonic"] = "monophonic"
     midi_monitor_enabled: bool = True
+    instrument_name: str = ""
+    instrument_backend: str = ""
     # ACE Room Effect marker position. Distance is normalized upward from the
     # dashed microphone line: 0 is close/dry, 1 is the farthest back wall.
     room_x: float = Field(default=0.0, ge=-1.0, le=1.0)

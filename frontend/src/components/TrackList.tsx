@@ -9,7 +9,7 @@ interface Props {
   selectedTrackId?: string
   onSelect(trackId: string): void
   onSelectionChange?(firstTrackId?: string): void
-  onAddTrack(type: 'vocal' | 'accompaniment' | 'audio' | 'midi', afterTrackId?: string): void
+  onAddTrack(type: 'vocal' | 'accompaniment' | 'audio' | 'midi' | 'ai_instrument', afterTrackId?: string): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
   onCreateVocalDoubles?(trackId: string, options: { count: number; similarity: number; randomize_user_pitch: boolean }): Promise<void>
   updateProject(mutator: (project: Project) => void, transient?: boolean): void
@@ -289,6 +289,7 @@ export default function TrackList(props: Props) {
         <button className="tiny-button" onClick={() => props.onAddTrack('vocal')}>+ Vocal</button>
         <button className="tiny-button" onClick={() => props.onAddTrack('accompaniment')}>+ BGM</button>
         <button className="tiny-button" title="Create a non-source General MIDI track" onClick={() => props.onAddTrack('midi')}>+ MIDI</button>
+        <button className="tiny-button" title="Create an open MIDI-DDSP AI instrument track (not ACE proprietary parity)" onClick={() => props.onAddTrack('ai_instrument')}>+ AI</button>
       </div>
       <div className="tracks-scroll">
         {props.project.tracks.map(track => (

@@ -109,7 +109,7 @@ export default function GeneralMidiEditor(props: Props) {
       if (!clip) {
         ctx.fillStyle = '#8fa0c5'
         ctx.font = '13px Inter'
-        ctx.fillText('No General MIDI clip selected', KEY_WIDTH + 30, 92)
+        ctx.fillText(props.track.type === 'ai_instrument' ? 'No AI instrument clip selected' : 'No General MIDI clip selected', KEY_WIDTH + 30, 92)
         return
       }
       const clipStartX = absoluteX(clip.start_ticks)
@@ -335,14 +335,14 @@ export default function GeneralMidiEditor(props: Props) {
   return (
     <div className="general-midi-editor">
       <div className="piano-toolbar general-midi-toolbar">
-        <span className="midi-editor-title">General MIDI {clip ? `— ${clip.name}` : ''}</span>
+        <span className="midi-editor-title">{props.track.type === 'ai_instrument' ? 'AI instrument' : 'General MIDI'} {clip ? `— ${clip.name}` : ''}</span>
         {(['select', 'pencil', 'erase'] as Tool[]).map(item => <button key={item} className={tool === item ? 'active' : ''} onClick={() => setTool(item)}>{item}</button>)}
         {!clip && <button className="primary" onClick={() => props.onCreateClip(props.track.id, props.playheadTicks)}>Create clip at playhead</button>}
         {clip && <input aria-label="MIDI clip name" value={clip.name} onChange={event => mutateClip(mutable => { mutable.name = event.target.value }, false)} />}
         {clip && <button onClick={() => mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)}>{clip.disabled ? 'Enable' : 'Disable'}</button>}
         {clip && <button title="Delete selected note" disabled={!selectedNoteId} onClick={() => { mutateClip(mutable => { mutable.notes = mutable.notes.filter(note => note.id !== selectedNoteId) }, false); setSelectedNoteId('') }}>Delete note</button>}
         {clip && <button title="Delete this clip" onClick={() => props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false)}>Delete clip</button>}
-        <span className="midi-editor-truth">OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes</span>
+        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? 'MIDI-DDSP open instrument render required · no ACE proprietary parity' : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
       </div>
       <div className="general-midi-canvas-wrap">
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} />

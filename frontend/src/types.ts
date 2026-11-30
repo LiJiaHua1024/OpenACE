@@ -1,4 +1,4 @@
-export type TrackType = 'vocal' | 'accompaniment' | 'audio' | 'midi'
+export type TrackType = 'vocal' | 'accompaniment' | 'audio' | 'midi' | 'ai_instrument'
 
 export interface Phoneme {
   symbol: string
@@ -204,6 +204,8 @@ export interface Track {
   midi_input_channel?: number | null
   midi_input_mode?: 'monophonic' | 'polyphonic'
   midi_monitor_enabled?: boolean
+  instrument_name?: string
+  instrument_backend?: string
   room_x?: number
   room_distance?: number
   created_by_job_id?: string | null

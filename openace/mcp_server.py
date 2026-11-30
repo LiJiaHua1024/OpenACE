@@ -12,6 +12,7 @@ from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
+from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, replace_midi_clip_notes, update_midi_clip
 from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
@@ -190,6 +191,24 @@ def delete_media(media_name: str) -> str:
     entry = delete_media_file(store, DATA / "uploads", media_name)
     notify_media(entry, "deleted")
     return dumps({"deleted": True, "media": entry})
+
+
+def list_ai_instruments() -> str:
+    """List the truthful optional Apache-2.0 MIDI-DDSP/URMP open neural instrument catalog."""
+    return dumps({
+        "backend": "midi-ddsp",
+        "truth_boundary": "open neural approximation, not ACE Studio proprietary AI instruments",
+        "instruments": [{"name": name, **meta} for name, meta in sorted(AI_INSTRUMENTS.items())],
+    })
+
+
+def create_ai_instrument(project_id: str, instrument_name: str, name: str = "") -> str:
+    """Create an AI instrument track using the explicit open MIDI-DDSP backend (not ACE proprietary parity)."""
+    project = store.get(project_id)
+    track = create_ai_instrument_track(project, instrument_name, name or None)
+    store.save(project)
+    notify_web(project)
+    return dumps(track.model_dump(mode="json"))
 
 
 def add_track(project_id: str, name: str, language: str = "zh") -> str:
@@ -1059,6 +1078,8 @@ def build_mcp_server():
     mcp.tool()(set_signature_map)
     mcp.tool()(set_master_volume)
     mcp.tool()(set_room_size)
+    mcp.tool()(list_ai_instruments)
+    mcp.tool()(create_ai_instrument)
     mcp.tool()(list_voices)
     mcp.tool()(list_unison_presets)
     mcp.tool()(save_unison_preset)
