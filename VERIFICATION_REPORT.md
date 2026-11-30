@@ -2455,3 +2455,23 @@ Truth boundary: this remains a transparent OpenACE piano-like approximation, not
 - Focused pytest `tests/test_ai_instruments.py` passed: catalog/program validation, fail-closed missing-runtime behavior, MIDI-DDSP subprocess contract through an isolated test executable, render-service adoption/fingerprinting, and FastAPI truth boundary/track creation validation.
 - Focused production-browser pytest `tests/test_ai_instrument_e2e.py` passed: AI track creation, violin selector, labeled instrument editor, enabled Render instrument button, truth-boundary text, zero horizontal overflow, zero console errors. Evidence: `artifacts/e2e_screenshots/ai_instrument_qa/ai_instrument_context.png`.
 - Full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with exit 0 after these changes. The subprocess test executable is an isolated orchestration fixture only; it is not production synthesis. Real MIDI-DDSP weight synthesis remains explicitly unvalidated until the heavyweight install/import/probe completes.
+
+
+## Iteration 277 — real MIDI-DDSP probe and MIDI clip split/duplicate
+
+- Manual Python-3.10 dependency-matrix probe succeeded after the stock resolver proved impractical: `midi_ddsp`/`ddsp` imported with TensorFlow 2.12.0, official URMP weights downloaded, and the upstream CLI synthesized a 3-note violin probe.
+- Direct upstream CLI output evidence: `/tmp/midi_ddsp_real/out/probe/mix.wav`, 16000Hz, 40000 frames, peak 0.05823, RMS 0.012466.
+- OpenACE adapter real-model probe passed: `/tmp/openace_midi_ddsp_real.wav`, 16000Hz, 48000 frames, peak 0.055634, RMS 0.013816. This is real MIDI-DDSP synthesis, not fixture audio.
+- `scripts/verify_midi_ddsp.py` passed against the probe venv: 16000Hz, 40000 frames, peak 0.060303, RMS 0.013013. `scripts/setup_midi_ddsp.sh` now encodes the validated dependency matrix instead of the failing stock resolver path.
+- Focused pytest `tests/test_midi_clips.py` passed for split/duplicate core and FastAPI atoms. Production-browser `tests/test_general_midi_editor_e2e.py` passed for Ctrl/⌘+E split contiguity/bounds and toolbar duplicate with zero console errors.
+- Truth boundary unchanged: MIDI-DDSP is an Apache-2.0 open-model approximation, not ACE proprietary instrument parity. The official weights ZIP has no separate license file; OpenACE does not redistribute it in git.
+
+## Iteration 278 — MIDI-DDSP monophonic truth enforcement
+
+- Code inspection of upstream `mono_midi_to_note_sequence` confirmed that the exposed URMP synthesis path consumes one flattened monophonic note sequence. OpenACE therefore now detects overlapping visible MIDI events across AI-instrument clips and fails closed in both the render engine and job creation instead of silently merging/reordering notes.
+- Focused pytest `tests/test_ai_instruments.py` passed for overlap detection plus engine/service rejection. The production-browser AI-instrument E2E now replaces notes with a controlled overlap, verifies FastAPI 422 contains the monophonic/overlap reason, and verifies the visible editor warning. Focused `tests/test_midi_clips.py` also passed for CLI/MCP split/duplicate atoms, explicit `--split-ticks`, and durable MCP delete persistence.
+- Screenshot inspection exposed that the dense instrument toolbar pushed the truth/warning text off-canvas; the toolbar now wraps to a second status row instead of hiding truth text. Focused production-browser AI/General MIDI tests passed after the fix.
+- `scripts/setup_midi_ddsp.sh` now chooses `python3.10` or validates that `python3` really is 3.10, then fails fast otherwise. It also pins the compatible Google/protobuf-era support packages needed by the validated matrix; residual `pip check` complaints are limited to upstream DDSP’s impossible legacy `numba<0.50`/missing `tflite-support` metadata and wheel’s newer packaging expectation, while real synthesis was rerun successfully after the support-pin probe.
+- Independent production-browser subagent QC passed at 1400×900 and 1100×760: overlap warning/truth row visible, toolbar children non-overlapping, narrow wrapping visible, zero horizontal overflow, correct track/inspector counts, real Duplicate and Ctrl/⌘+E split behavior, and clean console/network. Evidence: `artifacts/e2e_screenshots/task251_instrument_editor_qc/results.json` plus the three sibling screenshots.
+- Full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with exit 0 after these changes; unrelated generated artifact mutations were restored, while the intentional AI-instrument and General MIDI evidence screenshots remain updated.
+- Truth boundary unchanged: MIDI-DDSP remains a 16kHz Apache-2.0 open-model approximation, not ACE proprietary instrument timbre/articulation parity.

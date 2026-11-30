@@ -1724,10 +1724,13 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .track-controls input[type="range"], .editor-toolbar input[type="range"], .doubles-dialog input[type="range"] { accent-color: #66a9df; }
 .mixer-fader { accent-color: #66a9df; }
 .general-midi-toolbar {
+  display: flex;
+  align-items: center;
   min-height: 34px;
-  height: 34px;
-  padding: 0 8px;
-  gap: 5px;
+  height: auto;
+  padding: 4px 8px;
+  gap: 4px 5px;
+  flex-wrap: wrap;
   background: #101214;
   border-bottom: 1px solid #25282c;
 }
@@ -1753,6 +1756,15 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 }
 .midi-editor-title { color: #dce3e9; font-size: 11px; }
 .midi-editor-truth { color: #68727c; font-size: 9px; }
+.midi-editor-truth {
+  order: 100;
+  flex: 0 0 100%;
+  margin-left: 0;
+  white-space: normal;
+  line-height: 1.25;
+  padding-top: 1px;
+}
+.midi-editor-truth.overlap-warning { color: #d79a45; }
 @media (max-width: 1050px) {
   .workspace-grid { grid-template-columns: 176px minmax(340px, 1fr) 272px; }
 }

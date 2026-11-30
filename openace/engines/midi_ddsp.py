@@ -15,7 +15,7 @@ from pathlib import Path
 import soundfile as sf
 
 from openace.core.audio import read_audio, write_wav
-from openace.core.instruments import AI_INSTRUMENTS, validate_instrument_name
+from openace.core.instruments import AI_INSTRUMENTS, validate_ai_instrument_monophonic, validate_instrument_name
 from openace.core.models import Project, Track, TrackType
 from openace.core.midi_clips import visible_midi_notes
 from openace.engines.base import EngineUnavailable
@@ -53,6 +53,7 @@ class MidiDDSPEngine:
         if track.type != TrackType.AI_INSTRUMENT:
             raise ValueError("MIDI-DDSP rendering requires an AI instrument track")
         instrument = validate_instrument_name(track.instrument_name)
+        validate_ai_instrument_monophonic(project, track)
         note_count = sum(len(visible_midi_notes(clip)) for clip in track.midi_clips if not clip.disabled)
         if not note_count:
             raise ValueError("AI instrument track has no visible MIDI notes to render")

@@ -46,6 +46,19 @@ function noteName(pitch: number) {
   return `${names[pitch % 12]}${Math.floor(pitch / 12) - 1}`
 }
 
+function hasOverlap(notes: MidiNote[], clipDuration: number) {
+  let activeEnd = -1
+  const ordered = notes
+    .filter(note => note.start_ticks < clipDuration)
+    .slice()
+    .sort((a, b) => (a.start_ticks - b.start_ticks) || ((a.start_ticks + a.duration_ticks) - (b.start_ticks + b.duration_ticks)))
+  for (const note of ordered) {
+    if (note.start_ticks < activeEnd) return true
+    activeEnd = Math.max(activeEnd, note.start_ticks + note.duration_ticks)
+  }
+  return false
+}
+
 export default function GeneralMidiEditor(props: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [tool, setTool] = useState<Tool>('pencil')
@@ -55,6 +68,7 @@ export default function GeneralMidiEditor(props: Props) {
   const ppq = props.project.ppq
   const clip = props.clip
   const notes = clip?.notes || []
+  const aiOverlap = props.track.type === 'ai_instrument' && !!clip && hasOverlap(notes, clip.duration_ticks)
   const snapStep = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
   const musicalStep = gridStepTicks(props.timeline, ppq, true)
 
@@ -332,6 +346,74 @@ export default function GeneralMidiEditor(props: Props) {
     return () => canvas.removeEventListener('wheel', onWheel)
   }, [props.timeline, ppq])
 
+  function duplicateClip() {
+    if (!clip) return
+    const sourceId = clip.id
+    props.updateProject(project => {
+      const track = project.tracks.find(item => item.id === props.track.id)
+      const source = track?.midi_clips?.find(item => item.id === sourceId)
+      if (!track || !source) return
+      const copy = JSON.parse(JSON.stringify(source)) as typeof source
+      copy.id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
+      copy.start_ticks = source.start_ticks + source.duration_ticks
+      copy.notes = copy.notes.map(note => ({ ...note, id: `midinote_${crypto.randomUUID().slice(0, 12)}` }))
+      track.midi_clips = [...(track.midi_clips || []), copy].sort((a, b) => a.start_ticks - b.start_ticks)
+    }, false)
+  }
+
+  function splitClipAtPlayhead() {
+    if (!clip) return
+    const sourceId = clip.id
+    const splitTicks = Math.max(0, Math.round(props.playheadTicks))
+    props.updateProject(project => {
+      const track = project.tracks.find(item => item.id === props.track.id)
+      const source = track?.midi_clips?.find(item => item.id === sourceId)
+      if (!track || !source) return
+      const end = source.start_ticks + source.duration_ticks
+      if (splitTicks <= source.start_ticks || splitTicks >= end) return
+      const leftDuration = splitTicks - source.start_ticks
+      const rightDuration = end - splitTicks
+      const visible = source.notes.flatMap(note => {
+        const start = Math.max(0, note.start_ticks)
+        const noteEnd = Math.min(source.duration_ticks, note.start_ticks + note.duration_ticks)
+        return noteEnd > start ? [{ ...note, start_ticks: start, duration_ticks: noteEnd - start }] : []
+      })
+      const rightNotes = visible.flatMap(note => {
+        const noteEnd = note.start_ticks + note.duration_ticks
+        if (noteEnd <= leftDuration) return []
+        const start = Math.max(0, note.start_ticks - leftDuration)
+        const noteRightEnd = noteEnd - leftDuration
+        return [{ ...note, id: `midinote_${crypto.randomUUID().slice(0, 12)}`, start_ticks: start, duration_ticks: noteRightEnd - start }]
+      })
+      source.notes = visible.flatMap(note => {
+        const noteEnd = note.start_ticks + note.duration_ticks
+        if (note.start_ticks >= leftDuration) return []
+        return [{ ...note, id: `midinote_${crypto.randomUUID().slice(0, 12)}`, duration_ticks: Math.min(noteEnd, leftDuration) - note.start_ticks }]
+      })
+      source.duration_ticks = leftDuration
+      const right = JSON.parse(JSON.stringify(source)) as typeof source
+      right.id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
+      right.start_ticks = splitTicks
+      right.duration_ticks = rightDuration
+      right.notes = rightNotes
+      track.midi_clips = [...(track.midi_clips || []), right].sort((a, b) => a.start_ticks - b.start_ticks)
+    }, false)
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]') || !clip) return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'e') {
+        event.preventDefault(); splitClipAtPlayhead()
+      } else if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key === '0') {
+        event.preventDefault(); mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
   return (
     <div className="general-midi-editor">
       <div className="piano-toolbar general-midi-toolbar">
@@ -341,8 +423,10 @@ export default function GeneralMidiEditor(props: Props) {
         {clip && <input aria-label="MIDI clip name" value={clip.name} onChange={event => mutateClip(mutable => { mutable.name = event.target.value }, false)} />}
         {clip && <button onClick={() => mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)}>{clip.disabled ? 'Enable' : 'Disable'}</button>}
         {clip && <button title="Delete selected note" disabled={!selectedNoteId} onClick={() => { mutateClip(mutable => { mutable.notes = mutable.notes.filter(note => note.id !== selectedNoteId) }, false); setSelectedNoteId('') }}>Delete note</button>}
+        {clip && <button title="Split clip at playhead" onClick={splitClipAtPlayhead}>Split</button>}
+        {clip && <button title="Duplicate clip immediately after its end" onClick={duplicateClip}>Duplicate</button>}
         {clip && <button title="Delete this clip" onClick={() => props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false)}>Delete clip</button>}
-        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? 'MIDI-DDSP open instrument render required · no ACE proprietary parity' : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
+        <span className={`midi-editor-truth ${aiOverlap ? 'overlap-warning' : ''}`}>{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlapping notes — render will fail · ' : ''}MIDI-DDSP monophonic open render · no ACE proprietary parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
       </div>
       <div className="general-midi-canvas-wrap">
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} />

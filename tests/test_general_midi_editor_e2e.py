@@ -100,6 +100,31 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             after = page.evaluate("window.__openaceOscillators")
             assert after - before >= 4
             page.keyboard.press(" ")
+
+            # Documented ACE Ctrl/⌘+E clip split works in the MIDI editor at the clicked ruler position.
+            initial_clip = next(track for track in httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            initial_start = initial_clip["start_ticks"]
+            initial_end = initial_clip["start_ticks"] + initial_clip["duration_ticks"]
+            page.mouse.click(box["x"] + 290, box["y"] + 10)
+            page.wait_for_timeout(180)
+            page.keyboard.press("Control+e")
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clips = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"]
+            assert len(clips) == 2
+            ordered = sorted(clips, key=lambda item: item["start_ticks"])
+            assert ordered[0]["start_ticks"] == initial_start
+            split_start = ordered[1]["start_ticks"]
+            assert initial_start < split_start < initial_end
+            assert ordered[0]["start_ticks"] + ordered[0]["duration_ticks"] == split_start
+            assert split_start + ordered[1]["duration_ticks"] == initial_end
+            # The toolbar duplicate control performs a real deep copy after the visible clip end.
+            page.get_by_text("Duplicate", exact=True).click()
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clips = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"]
+            assert len(clips) == 3
+            assert len({item["id"] for item in clips}) == 3
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_general_midi_editor.png"), full_page=True)
             assert errors == []

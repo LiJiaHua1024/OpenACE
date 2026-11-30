@@ -13,7 +13,7 @@ from openace.core.video import configure_video_track, detach_video_audio, import
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, replace_midi_clip_notes, update_midi_clip
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, replace_midi_clip_notes, split_midi_clip, update_midi_clip
 from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
@@ -349,7 +349,7 @@ def create_midi_clip_tool(project_id: str, track_id: str, start_ticks: int = 0, 
 def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optional[dict] = None, notes: Optional[List[dict]] = None) -> str:
     """Atomically update, replace notes in, or delete a General MIDI clip.
 
-    operation is one of update, notes, or delete. Notes are clip-local and may overlap
+    operation is one of update, notes, split, duplicate, or delete. Notes are clip-local and may overlap
     polyphonically; they intentionally do not carry lyrics/phonemes.
     """
     project = store.get(project_id)
@@ -357,8 +357,17 @@ def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optiona
         result = update_midi_clip(project, clip_id, patch or {})
     elif operation == "notes":
         result = replace_midi_clip_notes(project, clip_id, notes or [])
+    elif operation == "split":
+        split_ticks = int((patch or {}).get("split_ticks", 0))
+        first, second = split_midi_clip(project, clip_id, split_ticks)
+        store.save(project); notify_web(project)
+        return dumps({"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")})
+    elif operation == "duplicate":
+        result = duplicate_midi_clip(project, clip_id)
     elif operation == "delete":
-        return dumps({"deleted": delete_midi_clip(project, clip_id)})
+        deleted = delete_midi_clip(project, clip_id)
+        store.save(project); notify_web(project)
+        return dumps({"deleted": deleted})
     else:
         raise ValueError(f"unsupported MIDI clip operation: {operation}")
     store.save(project); notify_web(project)

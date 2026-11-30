@@ -66,10 +66,22 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
             }))()""")
             assert metrics["selectValue"] == "violin"
             assert "AI instrument" in metrics["editorTitle"]
-            assert "MIDI-DDSP open instrument render required" in metrics["truth"]
+            assert "MIDI-DDSP monophonic open render" in metrics["truth"]
             assert "not ACE Studio proprietary" in metrics["text"]
             assert metrics["renderButtons"] == [{"text": "Render instrument", "disabled": False}]
             assert metrics["horizontalOverflow"] == 0
+            overlap = httpx.put(f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/notes", json={"notes": [
+                {"start_ticks": 0, "duration_ticks": 960, "pitch": 69, "velocity": 100},
+                {"start_ticks": 480, "duration_ticks": 480, "pitch": 72, "velocity": 96},
+            ]})
+            assert overlap.status_code == 200, overlap.text
+            rejected = httpx.post(f"{base}/api/projects/{project['id']}/render/instrument", json={"track_id": track["id"]})
+            assert rejected.status_code == 422
+            assert "monophonic" in rejected.text and "overlapping" in rejected.text
+            page.wait_for_timeout(700)
+            warning = page.locator(".midi-editor-truth").inner_text()
+            assert "Overlapping notes" in warning
+            assert "render will fail" in warning
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "ai_instrument_context.png"), full_page=True)
             assert errors == []

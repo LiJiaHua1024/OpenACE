@@ -108,6 +108,83 @@ def delete_midi_clip(project: Project, clip_id: str) -> bool:
     return deleted
 
 
+def duplicate_midi_clip(project: Project, clip_id: str) -> MidiClip:
+    """Duplicate a MIDI clip immediately after its visible end with fresh ids."""
+    track, clip = find_midi_clip(project, clip_id)
+    duplicate = clip.model_copy(deep=True)
+    duplicate.id = new_id("midiclip")
+    duplicate.start_ticks = clip.end_ticks
+    duplicate.notes = [
+        MidiNote(id=new_id("midinote"), start_ticks=note.start_ticks, duration_ticks=note.duration_ticks, pitch=note.pitch, velocity=note.velocity)
+        for note in duplicate.notes
+    ]
+    track.midi_clips.append(duplicate)
+    track.midi_clips.sort(key=lambda item: (item.start_ticks, item.id))
+    project.touch()
+    return duplicate
+
+
+def split_midi_clip(project: Project, clip_id: str, split_ticks: int) -> tuple[MidiClip, MidiClip]:
+    """Split a MIDI clip at an absolute project tick.
+
+    Notes crossing the boundary are cut into left/right portions so no audio leaks
+    outside either visible clip; this explicit bounded behavior preserves playback.
+    """
+    track, clip = find_midi_clip(project, clip_id)
+    split_ticks = int(split_ticks)
+    end = clip.end_ticks
+    if split_ticks <= clip.start_ticks or split_ticks >= end:
+        raise ValueError("MIDI clip split point must be inside the clip")
+    original_notes = list(visible_midi_notes(clip))
+    left_duration = split_ticks - clip.start_ticks
+    right_duration = end - split_ticks
+    left_notes: List[MidiNote] = []
+    right_notes: List[MidiNote] = []
+    for note in original_notes:
+        note_end = note.end_ticks
+        if note.start_ticks < left_duration:
+            left_notes.append(MidiNote(
+                id=new_id("midinote"),
+                start_ticks=note.start_ticks,
+                duration_ticks=min(note_end, left_duration) - note.start_ticks,
+                pitch=note.pitch,
+                velocity=note.velocity,
+            ))
+        if note_end > left_duration:
+            right_start = max(0, note.start_ticks - left_duration)
+            right_end = note_end - left_duration
+            right_notes.append(MidiNote(
+                id=new_id("midinote"),
+                start_ticks=right_start,
+                duration_ticks=right_end - right_start,
+                pitch=note.pitch,
+                velocity=note.velocity,
+            ))
+    original_clip = clip.model_copy(deep=True)
+    right = clip.model_copy(deep=True)
+    right.id = new_id("midiclip")
+    right.start_ticks = split_ticks
+    right.duration_ticks = right_duration
+    right.notes = right_notes
+    try:
+        clip.duration_ticks = left_duration
+        clip.notes = left_notes
+        MidiClip.model_validate(clip.model_dump())
+        MidiClip.model_validate(right.model_dump())
+    except Exception:
+        clip.name = original_clip.name
+        clip.start_ticks = original_clip.start_ticks
+        clip.duration_ticks = original_clip.duration_ticks
+        clip.notes = original_clip.notes
+        clip.disabled = original_clip.disabled
+        raise
+    index = track.midi_clips.index(clip)
+    track.midi_clips.insert(index + 1, right)
+    track.midi_clips.sort(key=lambda item: (item.start_ticks, item.id))
+    project.touch()
+    return clip, right
+
+
 def visible_midi_notes(clip: MidiClip) -> List[MidiNote]:
     """Visible clip-local notes, cut at the right clip boundary.
 

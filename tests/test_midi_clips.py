@@ -1,6 +1,6 @@
 import pytest
 
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, replace_midi_clip_notes, update_midi_clip, visible_midi_notes
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, replace_midi_clip_notes, split_midi_clip, update_midi_clip, visible_midi_notes
 from openace.core.models import Project, TrackType
 
 
@@ -41,6 +41,29 @@ def test_midi_clip_core_operations_validate_and_roll_back():
     assert len(clip.notes) == before
     assert delete_midi_clip(project, clip.id) is True
     assert not track.midi_clips
+
+
+def test_midi_clip_split_and_duplicate_preserve_boundary_notes():
+    project = Project(title="midi split", ppq=480)
+    track = create_midi_track(project, "Keys")
+    clip = create_midi_clip(project, track.id, 480, 1920)
+    replace_midi_clip_notes(project, clip.id, [
+        {"start_ticks": 240, "duration_ticks": 960, "pitch": 60, "velocity": 100},
+        {"start_ticks": 720, "duration_ticks": 240, "pitch": 64, "velocity": 90},
+    ])
+    left, right = split_midi_clip(project, clip.id, 960)
+    assert left.duration_ticks == 480
+    assert right.start_ticks == 960 and right.duration_ticks == 1440
+    assert [(n.start_ticks, n.duration_ticks, n.pitch) for n in left.notes] == [(240, 240, 60)]
+    assert sorted((n.start_ticks, n.duration_ticks, n.pitch) for n in right.notes) == [(0, 720, 60), (240, 240, 64)]
+    assert len({n.id for n in left.notes + right.notes}) == 3
+    duplicate = duplicate_midi_clip(project, right.id)
+    assert duplicate.start_ticks == right.end_ticks
+    assert duplicate.duration_ticks == right.duration_ticks
+    assert duplicate.id != right.id
+    assert all(note.id not in {item.id for item in right.notes} for note in duplicate.notes)
+    with pytest.raises(ValueError, match="inside"):
+        split_midi_clip(project, left.id, 480)
 
 
 def test_general_midi_clip_export_preserves_polyphony_and_visibility(tmp_path):
@@ -106,15 +129,28 @@ def test_midi_clip_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     assert response.json()["clip"]["start_ticks"] == 960
     bad = client.patch(f"/api/projects/{project.id}/midi-clips/{clip['id']}", json={"duration_ticks": 0})
     assert bad.status_code == 422
+    split_response = client.post(f"/api/projects/{project.id}/midi-clips/{clip['id']}/split", json={"split_ticks": 1440})
+    assert split_response.status_code == 200, split_response.text
+    second_clip = split_response.json()["second"]
+    duplicate_response = client.post(f"/api/projects/{project.id}/midi-clips/{clip['id']}/duplicate")
+    assert duplicate_response.status_code == 200, duplicate_response.text
+    assert duplicate_response.json()["clip"]["start_ticks"] == 1440
 
-    cli.cmd_midi_clip(SimpleNamespace(project=project.id, operation="update", track="", clip=clip["id"], start_ticks=0, duration_ticks=0, name="", patch_json=json.dumps({"disabled": True}), notes_json="[]"))
+    cli.cmd_midi_clip(SimpleNamespace(project=project.id, operation="update", track="", clip=clip["id"], start_ticks=0, split_ticks=None, duration_ticks=0, name="", patch_json=json.dumps({"disabled": True}), notes_json="[]"))
     assert store.get(project.id).tracks[-1].midi_clips[0].disabled is True
     payload = json.loads(mcp.edit_midi_clip(project.id, "update", clip["id"], patch={"disabled": False}))
     assert payload["disabled"] is False
     payload = json.loads(mcp.create_midi_clip_tool(project.id, track["id"], start_ticks=1920, duration_ticks=480, name="Second"))
     assert payload["start_ticks"] == 1920
-    payload = json.loads(mcp.edit_midi_clip(project.id, "delete", payload["id"]))
+    cli.cmd_midi_clip(SimpleNamespace(project=project.id, operation="split", track="", clip=payload["id"], start_ticks=0, split_ticks=2160, duration_ticks=0, name="", patch_json="{}", notes_json="[]"))
+    split_parts = [item for item in store.get(project.id).tracks[-1].midi_clips if item.start_ticks in {1920, 2160}]
+    assert len(split_parts) == 2
+    duplicate_payload = json.loads(mcp.edit_midi_clip(project.id, "duplicate", split_parts[0].id))
+    assert duplicate_payload["start_ticks"] == split_parts[0].end_ticks
+    assert duplicate_payload["id"] != split_parts[0].id
+    payload = json.loads(mcp.edit_midi_clip(project.id, "delete", split_parts[0].id))
     assert payload["deleted"] is True
+    assert all(item.id != split_parts[0].id for item in store.get(project.id).tracks[-1].midi_clips)
 
 
 def test_general_midi_import_preserves_polyphony_and_vocal_default_unchanged(tmp_path):

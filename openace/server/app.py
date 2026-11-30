@@ -29,7 +29,7 @@ from openace.core.editing import add_effect as add_effect_operation, create_voca
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, replace_midi_clip_notes, update_midi_clip
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, replace_midi_clip_notes, split_midi_clip, update_midi_clip
 from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
 from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.render_fingerprint import vocal_render_input_hash
@@ -1197,6 +1197,30 @@ def replace_midi_clip_notes_endpoint(project_id: str, clip_id: str, request: Mid
     store.save(project)
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/midi-clips/{clip_id}/split")
+def split_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        first, second = split_midi_clip(project, clip_id, int(payload.get("split_ticks")))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/midi-clips/{clip_id}/duplicate")
+def duplicate_midi_clip_endpoint(project_id: str, clip_id: str):
+    project = get_project(project_id)
+    try:
+        duplicate = duplicate_midi_clip(project, clip_id)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": duplicate.model_dump(mode="json")}
 
 
 @app.delete("/api/projects/{project_id}/midi-clips/{clip_id}")

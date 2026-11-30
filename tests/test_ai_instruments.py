@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from openace.core.audio import read_audio
-from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track, validate_instrument_name
+from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track, has_overlapping_ai_instrument_notes, validate_instrument_name
 from openace.core.midi_clips import create_midi_clip, replace_midi_clip_notes
 from openace.core.models import Project, RenderMode, TrackType
 from openace.core.project_store import ProjectStore
@@ -74,6 +74,26 @@ def test_midi_ddsp_adapter_fails_closed_when_missing_and_renders_with_test_execu
     assert sr == 16000
     assert len(audio) == 16000
     assert float(np.max(np.abs(audio))) > 0.05
+
+
+def test_midi_ddsp_rejects_polyphonic_overlap_instead_of_silently_merging(tmp_path):
+    project, track = _project_with_instrument()
+    clip = track.midi_clips[0]
+    replace_midi_clip_notes(project, clip.id, [
+        {"start_ticks": 0, "duration_ticks": 960, "pitch": 69, "velocity": 100},
+        {"start_ticks": 480, "duration_ticks": 960, "pitch": 72, "velocity": 96},
+    ])
+    assert has_overlapping_ai_instrument_notes(project, track)
+    engine = MidiDDSPEngine(str(_fake_midi_ddsp(tmp_path)))
+    with pytest.raises(ValueError, match="monophonic.*overlapping"):
+        engine.render_track(project, track, tmp_path / "overlap.wav")
+
+    store = ProjectStore(tmp_path / "projects")
+    store.save(project)
+    service = RenderService(store, tmp_path / "renders")
+    service.instrument_engine = engine
+    with pytest.raises(ValueError, match="monophonic.*overlapping"):
+        service.create_job(project.id, RenderMode.INSTRUMENT_RENDER, track.id)
 
 
 def test_instrument_render_service_adopts_fresh_output_and_api_truthfully_reports_availability(tmp_path, monkeypatch):
