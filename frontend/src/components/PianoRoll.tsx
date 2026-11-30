@@ -220,6 +220,29 @@ export default function PianoRoll(props: Props) {
   const anchorMarqueeRef = useRef<{ startX: number; startY: number; additive: boolean } | null>(null)
   const [anchorMarquee, setAnchorMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
   const [selectedPitchAnchors, setSelectedPitchAnchors] = useState<string[]>([])
+  const framedTrackRef = useRef('')
+
+  useEffect(() => {
+    const track = props.track
+    if (!track || framedTrackRef.current === track.id) return
+    framedTrackRef.current = track.id
+    if (!track.notes.length) return
+    setView(current => {
+      const pitches = track.notes.map(note => note.pitch)
+      const minPitch = Math.min(...pitches)
+      const maxPitch = Math.max(...pitches)
+      const pianoHeight = Math.max(100, (wrapRef.current?.clientHeight || 320) - RULER_HEIGHT - VELOCITY_HEIGHT)
+      const rows = Math.max(6, Math.floor(pianoHeight / current.rowHeight))
+      const bottomPitch = current.topPitch - rows + 1
+      if (minPitch >= bottomPitch && maxPitch <= current.topPitch) return current
+      const span = maxPitch - minPitch + 1
+      const centeredTop = Math.round((minPitch + maxPitch) / 2 + (rows - 1) / 2)
+      const margin = Math.max(2, Math.floor((rows - span) / 2))
+      const topPitch = Math.max(58, Math.min(MAX_PITCH, span < rows ? maxPitch + margin : centeredTop))
+      return { ...current, topPitch }
+    })
+  }, [props.track?.id])
+
   const pitchStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string; voiced?: boolean; absolute_pitch?: number | null; drawn_pitch?: number }[]; minTick: number; maxTick: number } | null>(null)
   const pitchEraseRef = useRef<{ minTick: number; maxTick: number } | null>(null)
   const fixedStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string }[]; minTick: number; maxTick: number } | null>(null)

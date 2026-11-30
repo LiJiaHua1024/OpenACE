@@ -713,8 +713,8 @@ export default function TransportBar(props: Props) {
           }
         }}
       />
-      <label className="import-midi" data-short="MIDI" title="Import MIDI project">Import MIDI
-        <input type="file" accept=".mid,.midi" onChange={e => e.target.files?.[0] && props.onImportMidi(e.target.files[0])} />
+      <label className="import-midi" data-short="MIDI" title="Import MIDI or score-partwise MusicXML project">Import MIDI/XML
+        <input type="file" accept=".mid,.midi,.musicxml,.xml,.mxl" onChange={e => e.target.files?.[0] && props.onImportMidi(e.target.files[0])} />
       </label>
       <label className="import-midi" data-short="USTX" title="Import OpenUtau project">Import USTX
         <input type="file" accept=".ustx,.zip" onChange={e => e.target.files?.[0] && props.onImportUstx(e.target.files[0])} />

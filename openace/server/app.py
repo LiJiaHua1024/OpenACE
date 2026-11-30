@@ -48,6 +48,7 @@ from openace.exporters.ustx import export_ustx
 from openace.exporters.vpr import export_vpr
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
+from openace.importers.musicxml import import_musicxml
 from openace.importers.ustx import import_ustx
 from openace.engines.vram import vram_manager
 
@@ -2410,6 +2411,23 @@ async def import_midi_file(file: UploadFile = File(...), general_midi: bool = Fo
         tmp_path = Path(tmp.name)
     try:
         project = import_midi(tmp_path, title=Path(file.filename or "Imported MIDI").stem, general_midi=general_midi)
+        store.save(project)
+        publish_project(project)
+        return project.model_dump(mode="json")
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+@app.post("/api/import/musicxml")
+async def import_musicxml_file(file: UploadFile = File(...), mode: str = Form("auto")):
+    suffix = Path(file.filename or "input.musicxml").suffix.lower() or ".musicxml"
+    if suffix not in {".musicxml", ".xml", ".mxl"}:
+        raise HTTPException(status_code=400, detail="MusicXML import requires .musicxml, .xml, or .mxl")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        project = import_musicxml(tmp_path, title=Path(file.filename or "Imported MusicXML").stem, mode=mode)
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")

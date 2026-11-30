@@ -31,6 +31,7 @@ from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
+from openace.importers.musicxml import import_musicxml
 from openace.exporters.svp import export_svp
 from openace.exporters.master import export_compressed_master, export_lyrics_video_master, export_master_wav, export_stems_zip
 from openace.exporters.video import VideoExportSettings, export_project_video
@@ -1127,6 +1128,14 @@ def import_midi_project(path: str, title: Optional[str] = None) -> str:
     return dumps(project.model_dump(mode="json"))
 
 
+def import_musicxml_project(path: str, title: Optional[str] = None, mode: str = "auto") -> str:
+    """Import score-partwise MusicXML/.mxl as vocal lyric parts plus General MIDI instrumental parts."""
+    project = import_musicxml(Path(path), title=title, mode=mode)
+    store.save(project)
+    notify_web(project)
+    return dumps(project.model_dump(mode="json"))
+
+
 def list_instrument_unison_presets() -> str:
     """List local user-saved AI-instrument Unison presets; no ACE cloud/premade preset parity is claimed."""
     return dumps([preset.model_dump(mode="json") for preset in instrument_library().list_presets()])
@@ -1272,6 +1281,7 @@ def build_mcp_server():
     mcp.tool()(assign_voice)
     mcp.tool()(import_audio_project)
     mcp.tool()(import_midi_project)
+    mcp.tool()(import_musicxml_project)
     return mcp
 
 

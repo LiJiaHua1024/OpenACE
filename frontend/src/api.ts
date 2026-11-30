@@ -144,6 +144,15 @@ export async function importMidi(file: File, generalMidi = false): Promise<Proje
   return response.json()
 }
 
+export async function importMusicXML(file: File, mode: 'auto' | 'vocal' | 'midi' = 'auto'): Promise<Project> {
+  const body = new FormData()
+  body.append('file', file)
+  body.append('mode', mode)
+  const response = await fetch('/api/import/musicxml', { method: 'POST', body })
+  if (!response.ok) throw new Error(await response.text())
+  return response.json()
+}
+
 export async function importUstx(file: File): Promise<Project> {
   const body = new FormData()
   body.append('file', file)

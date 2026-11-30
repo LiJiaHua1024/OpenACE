@@ -34,6 +34,7 @@ from openace.exporters.master import export_compressed_master, export_lyrics_vid
 from openace.exporters.video import VideoExportSettings, export_project_video
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
+from openace.importers.musicxml import import_musicxml
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
 from openace.exporters.ustx import export_ustx
@@ -1195,6 +1196,13 @@ def cmd_import_midi(args) -> None:
     emit(project.model_dump(mode="json"))
 
 
+def cmd_import_musicxml(args) -> None:
+    store, _ = services()
+    project = import_musicxml(Path(args.path), title=args.title, mode=args.mode)
+    save_and_notify(store, project)
+    emit(project.model_dump(mode="json"))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="openace-tool", description="OpenACE atomic local CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1679,6 +1687,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("import-midi")
     p.add_argument("path"); p.add_argument("--title")
     p.set_defaults(func=cmd_import_midi)
+
+    p = sub.add_parser("import-musicxml")
+    p.add_argument("path"); p.add_argument("--title")
+    p.add_argument("--mode", choices=["auto", "vocal", "midi"], default="auto")
+    p.set_defaults(func=cmd_import_musicxml)
 
     p = sub.add_parser("export")
     p.add_argument("project")

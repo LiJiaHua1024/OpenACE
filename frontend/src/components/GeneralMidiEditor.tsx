@@ -83,6 +83,27 @@ export default function GeneralMidiEditor(props: Props) {
   const aiOverlap = props.track.type === 'ai_instrument' && !!clip && hasOverlap(notes, clip.duration_ticks)
   const snapStep = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
   const musicalStep = gridStepTicks(props.timeline, ppq, true)
+  const framedClipRef = useRef('')
+
+  useEffect(() => {
+    if (!clip || framedClipRef.current === clip.id) return
+    framedClipRef.current = clip.id
+    if (!notes.length) return
+    const pitches = notes.map(note => note.pitch)
+    const minPitch = Math.min(...pitches)
+    const maxPitch = Math.max(...pitches)
+    const height = canvasRef.current?.parentElement?.getBoundingClientRect().height || 320
+    const rows = Math.max(6, Math.floor((height - VELOCITY_HEIGHT - RULER_HEIGHT) / 12))
+    setTopPitch(current => {
+      const bottomPitch = current - rows + 1
+      if (minPitch >= bottomPitch && maxPitch <= current) return current
+      const span = maxPitch - minPitch + 1
+      const centeredTop = Math.round((minPitch + maxPitch) / 2 + (rows - 1) / 2)
+      const margin = Math.max(2, Math.floor((rows - span) / 2))
+      return Math.max(MIN_PITCH + rows - 1, Math.min(MAX_PITCH, span < rows ? maxPitch + margin : centeredTop))
+    })
+  }, [clip?.id])
+
   const activeControlKey = laneKey === 'other' ? `cc${otherController}` : laneKey
 
   const absoluteX = (absoluteTicks: number) => KEY_WIDTH + ((absoluteTicks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat

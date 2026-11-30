@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, importAudio, importMidi, importUstx, renderFileUrl } from './api'
+import { api, importAudio, importMidi, importMusicXML, importUstx, renderFileUrl } from './api'
 import ArrangementView from './components/ArrangementView'
 import AutomationLane from './components/AutomationLane'
 import PianoRoll from './components/PianoRoll'
@@ -2886,7 +2886,7 @@ export default function App() {
         onDuplicateProject={duplicateProjectById}
         onDeleteProject={deleteProjectById}
         onUpdateProjectOrganization={updateProjectOrganization}
-        onImportMidi={file => void handleImportedProject(importMidi(file))}
+        onImportMidi={file => void handleImportedProject(/\.(musicxml|xml|mxl)$/i.test(file.name) ? importMusicXML(file) : importMidi(file))}
         onImportUstx={file => void handleImportedProject(importUstx(file))}
         onImportAudio={handleImportAudio}
         importingAudio={importingAudio}
