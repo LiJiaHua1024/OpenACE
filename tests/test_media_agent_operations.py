@@ -10,6 +10,7 @@ import soundfile as sf
 import pytest
 
 import openace.mcp_server as mcp_server
+from openace.core.models import TimedLyric
 from openace.core.project_store import ProjectStore
 
 
@@ -92,7 +93,7 @@ def test_mcp_ripple_delete_range_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_server, "store", store)
     project = store.create("MCP ripple")
     track = project.tracks[0]
-    from openace.core.models import Note
+    from openace.core.models import Note, TimedLyric
     track.add_note(Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你"))
     track.add_note(Note(start_ticks=1440, duration_ticks=480, pitch=62, lyric="好"))
     store.save(project)
@@ -278,6 +279,13 @@ def test_mcp_and_cli_clip_vocal_to_midi_atoms(tmp_path, monkeypatch):
     assert min(note["start_ticks"] for note in result["track"]["notes"]) >= 480
     mcp_track_id = result["track"]["id"]
 
+    # Once the user corrects the clip lyric row, downstream CLI conversion must prefer
+    # that correction and never run a second ASR guess.
+    stored_before_cli = store.get(project.id)
+    source_clip = next(item for item in stored_before_cli.track(track_id).clips if item.id == clip_id)
+    source_clip.transcribed_lyrics = [TimedLyric(text="corrected", start=0.0, end=0.9)]
+    store.save(stored_before_cli)
+
     shim = tmp_path / "shim"
     shim.mkdir()
     (shim / "sitecustomize.py").write_text(
@@ -292,7 +300,9 @@ def test_mcp_and_cli_clip_vocal_to_midi_atoms(tmp_path, monkeypatch):
     assert cli.returncode == 0, cli.stderr
     payload = json.loads(cli.stdout)
     assert payload["track"]["type"] == "vocal"
-    assert payload["provenance"]["lyric_error"] == "cli test asr"
+    assert payload["provenance"]["lyric_source"] == "corrected_clip_words"
+    assert payload["provenance"]["lyric_error"] in (None, "")
+    assert any(note.get("lyric") == "corrected" for note in payload["track"]["notes"])
     stored = store.get(project.id)
     assert len(stored.metadata["vocal_midi_conversions"]) >= 2
     assert any(item.id == mcp_track_id for item in stored.tracks)

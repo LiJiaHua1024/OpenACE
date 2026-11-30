@@ -1025,11 +1025,12 @@ def set_clip_analyzed_bpm(clip: AudioClip, bpm: Optional[float]) -> None:
 def vocal_midi_track_from_clip(project: Project, clip: AudioClip) -> tuple[Track, dict]:
     """Convert the exact visible clip segment into aligned editable vocal notes.
 
-    Pitch extraction is mandatory and must come from the real audio. Lyric transcription
-    is best-effort evidence: words are shifted into project time before alignment, while
-    ASR failure leaves notes blank and is reported rather than inventing placeholders.
+    Pitch extraction is mandatory and must come from the real audio. Corrected clip lyric
+    rows are preferred evidence for the exact visible segment; only when no corrected word
+    is visible does conversion fall back to fresh ASR. ASR failure leaves notes blank and
+    is reported rather than inventing placeholders.
     """
-    segment, sample_rate, _, _ = visible_clip_audio(project, clip)
+    segment, sample_rate, source_offset_seconds, visible_seconds = visible_clip_audio(project, clip)
     if not len(segment) or not np.max(np.abs(segment)) > 1e-7:
         raise ValueError("cannot convert a silent or empty visible clip segment to MIDI")
     from openace.importers.audio import assign_lyrics_to_notes, audio_to_midi_notes, transcribe_lyric_words
@@ -1043,10 +1044,35 @@ def vocal_midi_track_from_clip(project: Project, clip: AudioClip) -> tuple[Track
         words = []
         lyric_language = "en"
         lyric_error = None
-        try:
-            words, lyric_language = transcribe_lyric_words(excerpt)
-        except Exception as exc:
-            lyric_error = str(exc)
+        lyric_source = "fresh_asr"
+        corrected_visible_count = 0
+        corrected_total_count = len(clip.transcribed_lyrics or [])
+        if corrected_total_count:
+            # Clip lyric rows are user-correctable evidence in source-audio time. Prefer
+            # those corrections over a second ASR guess so fixing a wrong recognized word
+            # actually propagates into the editable score and its regenerated phonemes.
+            corrected_words = []
+            for item in clip.transcribed_lyrics:
+                start = float(item.start) - float(source_offset_seconds)
+                end = float(item.end) - float(source_offset_seconds)
+                if end <= 0.0 or start >= float(visible_seconds):
+                    continue
+                start = max(0.0, start)
+                end = min(float(visible_seconds), end)
+                if end - start <= 1e-6:
+                    continue
+                corrected_words.append({"text": item.text, "start": start, "end": end})
+            corrected_visible_count = len(corrected_words)
+            if corrected_words:
+                words = corrected_words
+                lyric_source = "corrected_clip_words"
+                lyric_text = "".join(str(word["text"]) for word in corrected_words)
+                lyric_language = "zh" if any("\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" for char in lyric_text) else "en"
+        if not words:
+            try:
+                words, lyric_language = transcribe_lyric_words(excerpt)
+            except Exception as exc:
+                lyric_error = str(exc)
 
     clip_start_seconds = project.ticks_to_seconds(clip.start_ticks)
     notes = []
@@ -1091,6 +1117,9 @@ def vocal_midi_track_from_clip(project: Project, clip: AudioClip) -> tuple[Track
         "lyric_word_count": len(words),
         "assigned_word_count": assigned,
         "lyric_error": lyric_error,
+        "lyric_source": lyric_source if words else None,
+        "corrected_clip_word_count": corrected_total_count,
+        "corrected_visible_word_count": corrected_visible_count,
     }
     conversions = list(project.metadata.get("vocal_midi_conversions", []))
     conversions.append(provenance)

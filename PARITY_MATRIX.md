@@ -2,7 +2,7 @@
 
 Status legend: **Done** (implemented and exercised end-to-end in this repository), **Partial** (real implementation exists but production depth or validation is incomplete), **Gap** (missing). This is an adversarial living audit, not marketing copy.
 
-Last audit iteration: 2026-11-30, after Video Composer music-scoring slice.
+Last audit iteration: 2026-11-30, after corrected-lyrics Vocal-to-MIDI closure.
 
 ## P0 — synthesis cores and acoustic invariants
 
@@ -317,3 +317,7 @@ Implemented the documented Video Track as real project state and transport behav
 This round also fixed a general full-project save race exposed by video import: server-side atomic operations can no longer be overwritten by older debounced workstation snapshots, the client cancels pending stale autosaves when adopting atomic-operation responses, and undo/redo writes fresh project versions instead of stale timestamps.
 
 Validation: focused backend/API/CLI/MCP tests passed. Production-browser Playwright evidence in `artifacts/e2e_screenshots/video_track_e2e/` verifies hide/show, stale-autosave regression, real drag-and-drop import at a nonzero musical position, probe metadata, non-modal monitor visual playback, exactly one embedded-audio AudioBufferSource without monitor double-audio, lane drag plus undo, gain/fade reload persistence, mixer synchronization, replacement preservation, detach alignment/state, narrow/wide layouts, screenshots, and clean console/network after filtering normal EventSource reconnects. TypeScript production build passed.
+
+## Iteration 270 — corrected clip lyrics close the Vocal-to-MIDI loop
+
+Vocal-to-MIDI conversion now treats user-edited clip lyric rows as authoritative correction evidence. Corrected source-time words are shifted/clamped into the exact visible crop, preferred over a second ASR guess, assigned once to newly extracted notes, and surfaced through provenance (`lyric_source`, corrected counts, assignment count). Because extracted notes leave custom phonemes blank, normal render-time phoneme generation now uses the corrected lyric rather than preserving stale ASR errors. Fresh ASR remains a truthful fallback when no corrected word is visible. The RenderPanel lyric editor exposes a direct “Use corrected words → Vocal MIDI” action with immediate in-context feedback and the same undo semantics as the arrangement editor path; UI/API/CLI/MCP share the same core implementation. Browser QA initially exposed invisible feedback and inconsistent undo behavior; both were fixed and retested with exact corrected-lyric propagation, redo/reload persistence, and clean console/network. Evidence: `artifacts/e2e_screenshots/svc_corrected_lyrics_qa/`.

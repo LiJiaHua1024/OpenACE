@@ -2795,6 +2795,8 @@ export default function App() {
           onSourceAudioChange={changeSourceAudio}
           onPatchTrack={patchTrack}
           updateProject={updateProject}
+          beginTransaction={beginTransaction}
+          endTransaction={endTransaction}
           onJobCreated={job => setJobs(current => [job, ...current.filter(j => j.id !== job.id)])}
         />
       </div>

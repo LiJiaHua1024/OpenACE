@@ -632,6 +632,58 @@ def test_vocal_midi_conversion_aligns_project_time_words(tmp_path, monkeypatch):
     assert min(note.start_ticks for note in track.notes) >= 480
 
 
+def test_vocal_midi_conversion_prefers_corrected_clip_words_without_second_asr(tmp_path, monkeypatch):
+    import openace.importers.audio as audio_importer
+    def fail_asr(path):
+        raise AssertionError("corrected clip words must not trigger a second ASR transcription")
+    monkeypatch.setattr(audio_importer, "transcribe_lyric_words", fail_asr)
+    sr = 24000
+    t = np.arange(sr) / sr
+    samples = (0.35 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
+    clip.start_ticks = 480
+    clip.transcribed_lyrics = [TimedLyric(text="corrected", start=0.08, end=0.82)]
+    from openace.core.audio_editing import vocal_midi_track_from_clip
+    track, provenance = vocal_midi_track_from_clip(project, clip)
+    assert provenance["lyric_source"] == "corrected_clip_words"
+    assert provenance["corrected_clip_word_count"] == 1
+    assert provenance["corrected_visible_word_count"] == 1
+    assert provenance["assigned_word_count"] == 1
+    assert provenance["lyric_error"] is None
+    assert any(note.lyric == "corrected" for note in track.notes)
+    assert all(not note.phonemes for note in track.notes)  # render-time phonemes regenerate from corrected lyrics
+
+
+def test_vocal_midi_conversion_shifts_corrected_words_into_visible_crop(tmp_path, monkeypatch):
+    import openace.importers.audio as audio_importer
+    monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: (_ for _ in ()).throw(AssertionError("second ASR must not run")))
+    sr = 24000
+    t = np.arange(sr) / sr
+    samples = (0.35 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960, offset_ticks=240)
+    clip.transcribed_lyrics = [TimedLyric(text="cropped", start=0.28, end=0.72)]
+    from openace.core.audio_editing import vocal_midi_track_from_clip
+    track, provenance = vocal_midi_track_from_clip(project, clip)
+    assert provenance["lyric_source"] == "corrected_clip_words"
+    assert provenance["assigned_word_count"] == 1
+    assert any(note.lyric == "cropped" for note in track.notes)
+
+
+def test_vocal_midi_conversion_falls_back_to_asr_when_corrected_words_are_outside_crop(tmp_path, monkeypatch):
+    import openace.importers.audio as audio_importer
+    monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: ([{"text": "fresh", "start": 0.0, "end": 0.4}], "en"))
+    sr = 24000
+    t = np.arange(sr) / sr
+    samples = (0.35 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
+    project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960, offset_ticks=240)
+    clip.transcribed_lyrics = [TimedLyric(text="outside", start=0.0, end=0.1)]
+    from openace.core.audio_editing import vocal_midi_track_from_clip
+    track, provenance = vocal_midi_track_from_clip(project, clip)
+    assert provenance["lyric_source"] == "fresh_asr"
+    assert provenance["corrected_visible_word_count"] == 0
+    assert any(note.lyric == "fresh" for note in track.notes)
+
+
 def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp_path):
     from types import SimpleNamespace
     import openace.importers.audio as audio_importer

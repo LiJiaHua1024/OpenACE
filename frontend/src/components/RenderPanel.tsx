@@ -13,6 +13,8 @@ interface Props {
   onRepaintRange(range: { start: number; end: number }): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
   updateProject(mutator: (project: Project) => void, transient?: boolean): void
+  beginTransaction?(): void
+  endTransaction?(): void
   onJobCreated(job: RenderJob): void
   sourceAudio: string
   sourceClipId?: string
@@ -614,6 +616,34 @@ export default function RenderPanel(props: Props) {
     })
   }
 
+  async function convertCorrectedClipToMidi(clipId: string) {
+    if (!props.track) return
+    setBusy('corrected-vocal-midi')
+    setLyricsError('')
+    setLyricsNotice('')
+    props.beginTransaction?.()
+    try {
+      const result = await api.clipVocalToMidi(props.project.id, props.track.id, clipId)
+      props.updateProject(project => {
+        project.metadata = result.project.metadata
+        const index = project.tracks.findIndex(item => item.id === result.track.id)
+        if (index >= 0) project.tracks[index] = result.track
+        else project.tracks.push(result.track)
+      }, true)
+      const noteCount = Number(result.provenance.note_count || result.track.notes.length)
+      const assigned = Number(result.provenance.assigned_word_count || 0)
+      const source = String(result.provenance.lyric_source || '')
+      setLyricsNotice(source === 'corrected_clip_words'
+        ? `Created ${noteCount} editable notes from corrected clip words; ${assigned} word${assigned === 1 ? '' : 's'} assigned and phonemes will regenerate from the corrected lyrics.`
+        : `Created ${noteCount} editable notes; corrected words were unavailable, so fresh ASR was used.`)
+    } catch (error: any) {
+      setLyricsError(error?.message || String(error))
+    } finally {
+      props.endTransaction?.()
+      setBusy(null)
+    }
+  }
+
   function addClipLyric(clipId: string, index: number) {
     if (!props.track) return
     props.onPatchTrack(props.track.id, {
@@ -860,8 +890,10 @@ export default function RenderPanel(props: Props) {
           <div className="panel-title">SVC clip lyrics</div>
           {transcribedClips.map(clip => (
             <div className="clip-lyrics-card" key={clip.id}>
-              <div className="lyric-summary"><strong>{clip.transcribed_lyrics!.length}</strong> ASR words · {clip.label || 'audio clip'}</div>
+              <div className="lyric-summary"><strong>{clip.transcribed_lyrics!.length}</strong> editable lyric words · {clip.label || 'audio clip'}</div>
+              <button className="wide-action secondary corrected-vocal-midi" disabled={busy === 'corrected-vocal-midi'} title="Convert the visible clip segment to editable vocal notes using these corrected words and timings instead of running a second ASR guess" onClick={() => void convertCorrectedClipToMidi(clip.id)}>{busy === 'corrected-vocal-midi' ? 'Converting…' : 'Use corrected words → Vocal MIDI'}</button>
               {lyricsError && <div className="inline-error">{lyricsError}</div>}
+              {lyricsNotice && <div className="batch-lyric-warning clip-lyrics-notice">{lyricsNotice}</div>}
               <div className="clip-lyrics-list">
                 {clip.transcribed_lyrics!.map((word, index) => (
                   <div className="clip-lyric-row" key={`${clip.id}:${index}:${word.text}:${word.start}:${word.end}`}>
