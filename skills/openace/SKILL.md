@@ -88,6 +88,7 @@ openace-tool video-track <project-id> configure --visible true --volume 0.8
 openace-tool video-track <project-id> update --patch-json '{"fade_in_ticks":120,"fade_out_ticks":240,"gain_db":-3}'
 openace-tool video-track <project-id> replace --path /path/replacement.mp4
 openace-tool video-track <project-id> detach-audio
+openace-tool video-track <project-id> reattach-audio   # only while generated detached audio is unmodified
 openace-tool update-track <project-id> <track-id> '{"name":"Lead","volume":0.8,"pan":0}'
 openace-tool duplicate-track <project-id> <track-id> --name "Harmony"
 openace-tool reorder-track <project-id> <track-id> 0

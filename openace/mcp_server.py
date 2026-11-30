@@ -9,7 +9,7 @@ from typing import List, Optional
 
 from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
-from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, replace_video_clip, update_video_clip
+from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
@@ -311,7 +311,7 @@ def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: st
 
 
 def edit_video_track(project_id: str, operation: str, visible: Optional[bool] = None, mute: Optional[bool] = None, solo: Optional[bool] = None, volume: Optional[float] = None, path: str = "", start_ticks: int = 0, patch_json: str = "{}") -> str:
-    """Atomically configure/import/replace/update/detach the single documented global Video Track segment."""
+    """Atomically configure/import/replace/update/detach/reattach the single documented global Video Track segment."""
     project = store.get(project_id)
     uploads = DATA / "uploads"
     if operation == "configure":
@@ -324,6 +324,8 @@ def edit_video_track(project_id: str, operation: str, visible: Optional[bool] = 
         result = update_video_clip(project, json.loads(patch_json)).model_dump(mode="json")
     elif operation == "detach-audio":
         result = detach_video_audio(project, uploads).model_dump(mode="json")
+    elif operation == "reattach-audio":
+        result = reattach_video_audio(project).model_dump(mode="json")
     else:
         raise ValueError(f"unsupported video operation: {operation}")
     save_and_notify(project)

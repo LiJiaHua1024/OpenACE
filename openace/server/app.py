@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.consolidation import consolidate_track_clips
-from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, replace_video_clip, update_video_clip, validate_video_track
+from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip, validate_video_track
 from openace.core.video_composer import create_video_composer_session, get_video_composer_session, prepare_video_music_scoring, record_video_composer_generation, video_composer_sessions
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event, validate_chord_track
@@ -680,6 +680,14 @@ def merge_atomic_video_state(current: Project, incoming: Project) -> Project:
     elif current_clip.audio_detached and not incoming_clip.audio_detached:
         incoming_clip.audio_detached = True
         incoming_clip.detached_clip_id = current_clip.detached_clip_id
+    elif not current_clip.audio_detached and incoming_clip.audio_detached:
+        stale_detached_id = incoming_clip.detached_clip_id
+        incoming_clip.audio_detached = False
+        incoming_clip.detached_clip_id = None
+        if stale_detached_id:
+            for track in incoming.tracks:
+                track.clips = [item for item in track.clips if item.id != stale_detached_id]
+            incoming.tracks = [track for track in incoming.tracks if track.clips or track.notes]
 
     detached_id = current_clip.detached_clip_id if current_clip.audio_detached else None
     incoming_detached = incoming.video_track.clip
@@ -896,6 +904,18 @@ def detach_video_track_audio(project_id: str):
     project = get_project(project_id)
     try:
         clip = detach_video_audio(project, UPLOADS)
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/video-track/reattach-audio")
+def reattach_video_track_audio(project_id: str):
+    project = get_project(project_id)
+    try:
+        clip = reattach_video_audio(project)
     except Exception as exc:
         raise _video_error(exc) from exc
     store.save(project)

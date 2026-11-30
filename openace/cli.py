@@ -10,7 +10,7 @@ from typing import Any
 
 from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
-from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, replace_video_clip, update_video_clip
+from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
@@ -198,6 +198,8 @@ def cmd_video_track(args) -> None:
         result = update_video_clip(project, json_payload(args.patch_json)).model_dump(mode="json")
     elif args.operation == "detach-audio":
         result = detach_video_audio(project, uploads).model_dump(mode="json")
+    elif args.operation == "reattach-audio":
+        result = reattach_video_audio(project).model_dump(mode="json")
     else:
         raise ValueError(f"unsupported video operation: {args.operation}")
     save_and_notify(store, project)
@@ -1368,7 +1370,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("video-track")
     p.add_argument("project")
-    p.add_argument("operation", choices=["configure", "import", "replace", "update", "detach-audio"])
+    p.add_argument("operation", choices=["configure", "import", "replace", "update", "detach-audio", "reattach-audio"])
     p.add_argument("--path", default="")
     p.add_argument("--start-ticks", type=int, default=0)
     p.add_argument("--visible", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)

@@ -76,6 +76,7 @@ export const api = {
     return request<{ project: Project; clip: import('./types').VideoClip }>(`/api/projects/${projectId}/video-track/replace`, { method: 'POST', body })
   },
   detachVideoAudio: (projectId: string) => request<{ project: Project; clip: AudioClip }>(`/api/projects/${projectId}/video-track/detach-audio`, json({ method: 'POST', body: JSON.stringify({}) })),
+  reattachVideoAudio: (projectId: string) => request<{ project: Project; clip: any }>(`/api/projects/${projectId}/video-track/reattach-audio`, json({ method: 'POST', body: JSON.stringify({}) })),
   fxLibrary: () => request<FxLibraryState>('/api/fx-library'),
   setFxLike: (effectType: string, liked: boolean) => request<FxLibraryState>(`/api/fx-library/likes/${encodeURIComponent(effectType)}`, json({ method: 'PUT', body: JSON.stringify({ liked }) })),
   recordFxRecent: (effectType: string) => request<FxLibraryState>(`/api/fx-library/recent/${encodeURIComponent(effectType)}`, json({ method: 'POST' })),

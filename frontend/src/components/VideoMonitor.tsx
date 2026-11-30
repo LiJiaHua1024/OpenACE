@@ -144,7 +144,7 @@ export default function VideoMonitor(props: Props) {
         </div>
         {src ? <video ref={videoRef} src={src} playsInline preload="auto" controls={false} /> : <div className="inline-error">Video media is outside the served uploads store</div>}
         {blocked && <button className="video-audio-unblock" onClick={() => videoRef.current?.play().then(() => setBlocked(false)).catch(() => setBlocked(true))}>Enable video playback</button>}
-        <div className="video-monitor-hint">Timeline-synchronized visual preview. {clip.audio_detached ? 'Embedded audio is detached; the separated clip owns playback.' : 'Embedded audio is mixed through the transport engine.'} Reattach/export-inclusion semantics undocumented in ACE are not faked.</div>
+        <div className="video-monitor-hint">Timeline-synchronized visual preview. {clip.audio_detached ? 'Embedded audio is detached; the separated clip owns playback.' : 'Embedded audio is mixed through the transport engine.'} Reattach is intentionally conservative: only an unmodified generated detached clip can be removed and folded back into embedded playback.</div>
 
         <details className="video-composer" open>
           <summary><span>Video Composer</span><em>local music scoring</em></summary>

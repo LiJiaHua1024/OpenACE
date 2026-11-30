@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from openace.core.models import Project
-from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, probe_video, replace_video_clip, update_video_clip
+from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, probe_video, replace_video_clip, update_video_clip
 
 
 def make_fixture_video(path: Path, duration: float = 0.55, audio: bool = True) -> Path:
@@ -69,6 +69,18 @@ def test_video_probe_import_configure_update_replace_and_detach(tmp_path):
     with pytest.raises(ValueError, match="already detached"):
         detach_video_audio(project, tmp_path / "media")
 
+    detached.gain_db = -6
+    with pytest.raises(ValueError, match="would discard"):
+        reattach_video_audio(project)
+    assert project.video_track.clip.audio_detached is True
+    detached.gain_db = project.video_track.clip.gain_db
+    reattached = reattach_video_audio(project)
+    assert reattached.audio_detached is False
+    assert reattached.detached_clip_id is None
+    assert not any(item.id == detached.id for track in project.tracks for item in track.clips)
+    with pytest.raises(ValueError, match="not detached"):
+        reattach_video_audio(project)
+
 
 def test_video_track_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     media = tmp_path / "media"
@@ -112,6 +124,9 @@ def test_video_track_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     detached = client.post(f"/api/projects/{project_id}/video-track/detach-audio")
     assert detached.status_code == 200, detached.text
     assert detached.json()["project"]["video_track"]["clip"]["audio_detached"] is True
+    reattached = client.post(f"/api/projects/{project_id}/video-track/reattach-audio")
+    assert reattached.status_code == 200, reattached.text
+    assert reattached.json()["project"]["video_track"]["clip"]["audio_detached"] is False
 
     from openace import cli
     cli_project = Project(title="CLI video")
@@ -126,6 +141,10 @@ def test_video_track_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     cli.main(["video-track", cli_project.id, "import", "--path", str(fixture), "--start-ticks", "240"])
     imported_payload = json.loads(capsys.readouterr().out)
     assert imported_payload["start_ticks"] == 240
+    cli.main(["video-track", cli_project.id, "detach-audio"])
+    assert json.loads(capsys.readouterr().out)["start_ticks"] == 240
+    cli.main(["video-track", cli_project.id, "reattach-audio"])
+    assert json.loads(capsys.readouterr().out)["audio_detached"] is False
 
     mcp_project = Project(title="MCP video")
     mcp_module.store.save(mcp_project)
@@ -133,6 +152,10 @@ def test_video_track_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     mcp_module.store.save(mcp_project)
     result = mcp_module.edit_video_track(mcp_project.id, "update", patch_json=json.dumps({"gain_db": -4}))
     assert json.loads(result)["gain_db"] == -4
+    result = mcp_module.edit_video_track(mcp_project.id, "detach-audio")
+    assert json.loads(result)["start_ticks"] == 0
+    result = mcp_module.edit_video_track(mcp_project.id, "reattach-audio")
+    assert json.loads(result)["audio_detached"] is False
 
 
 def test_stale_project_snapshot_merges_atomic_video_replace_and_detach(tmp_path):

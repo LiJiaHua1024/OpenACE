@@ -140,13 +140,18 @@ export default function VideoLane(props: Props) {
     }
   }
 
+  function readableError(error: unknown) {
+    const raw = error instanceof Error ? error.message : String(error)
+    return raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
+  }
+
   async function importVideo(file: File, startTicks = props.playheadTicks) {
     setBusy(true); setActionError('')
     try {
       const result = await api.importVideoTrack(props.project.id, file, startTicks)
       props.onProjectAdopted(result.project)
       props.onOpenMonitor()
-    } catch (error: any) { setActionError(error?.message || String(error)) }
+    } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }
   }
 
@@ -155,7 +160,7 @@ export default function VideoLane(props: Props) {
     try {
       const result = await api.replaceVideoTrack(props.project.id, file)
       props.onProjectAdopted(result.project)
-    } catch (error: any) { setActionError(error?.message || String(error)) }
+    } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }
   }
 
@@ -164,7 +169,17 @@ export default function VideoLane(props: Props) {
     try {
       const result = await api.detachVideoAudio(props.project.id)
       props.onProjectAdopted(result.project)
-    } catch (error: any) { setActionError(error?.message || String(error)) }
+    } catch (error: any) { setActionError(readableError(error)) }
+    finally { setBusy(false) }
+  }
+
+
+  async function reattachAudio() {
+    setBusy(true); setActionError('')
+    try {
+      const result = await api.reattachVideoAudio(props.project.id)
+      props.onProjectAdopted(result.project)
+    } catch (error: any) { setActionError(readableError(error)) }
     finally { setBusy(false) }
   }
 
@@ -209,7 +224,8 @@ export default function VideoLane(props: Props) {
           <label>in<input aria-label="Video fade in ticks" type="number" min="0" max={clip.duration_ticks} step="120" value={clip.fade_in_ticks || 0} onChange={event => patchClip({ fade_in_ticks: Number(event.target.value) })} /></label>
           <label>out<input aria-label="Video fade out ticks" type="number" min="0" max={clip.duration_ticks} step="120" value={clip.fade_out_ticks || 0} onChange={event => patchClip({ fade_out_ticks: Number(event.target.value) })} /></label>
           <button disabled={busy} onClick={() => replaceInput.current?.click()}>Replace</button>
-          <button disabled={busy || !clip.has_audio || clip.audio_detached} title={clip.audio_detached ? 'Audio already detached; ACE reattach semantics are undocumented' : 'Detach embedded audio to an audio track'} onClick={detachAudio}>Detach</button>
+          {!clip.audio_detached && <button disabled={busy || !clip.has_audio} title="Detach embedded audio to an audio track" onClick={detachAudio}>Detach</button>}
+          {clip.audio_detached && <button disabled={busy} title="Reattach only while the generated separated clip is unmodified; edited detached audio is rejected rather than silently discarded" onClick={reattachAudio}>Reattach</button>}
         </div>
       )}
       {actionError && <div className="video-lane-error" onClick={() => setActionError('')}>{actionError}</div>}

@@ -212,3 +212,40 @@ def detach_video_audio(project: Project, media_root: Path) -> AudioClip:
     clip.detached_clip_id = audio_clip.id
     project.touch()
     return audio_clip
+
+def reattach_video_audio(project: Project) -> VideoClip:
+    """Re-enable embedded audio after validating the generated detached clip is unmodified.
+
+    ACE documents detach/reattach but not edge semantics. OpenACE conservatively reattaches
+    only while the separated clip still matches the video timing/gain/fades, then removes
+    that generated clip rather than risking doubled or silently divergent audio.
+    """
+    clip = project.video_track.clip
+    if clip is None:
+        raise KeyError("video clip not found")
+    if not clip.audio_detached or not clip.detached_clip_id:
+        raise ValueError("video audio is not detached")
+    located = None
+    for track in project.tracks:
+        for index, audio_clip in enumerate(track.clips):
+            if audio_clip.id == clip.detached_clip_id:
+                located = (track, index, audio_clip)
+                break
+        if located:
+            break
+    if located is None:
+        raise ValueError("detached video audio clip is missing; cannot safely reattach")
+    track, index, audio_clip = located
+    mismatches = []
+    for field in ("start_ticks", "duration_ticks", "fade_in_ticks", "fade_out_ticks", "gain_db"):
+        if getattr(audio_clip, field) != getattr(clip, field):
+            mismatches.append(field)
+    if mismatches:
+        raise ValueError("detached video audio was edited (" + ", ".join(mismatches) + "); reattach would discard those edits")
+    track.clips.pop(index)
+    if not track.clips and not track.notes:
+        project.tracks = [item for item in project.tracks if item.id != track.id]
+    clip.audio_detached = False
+    clip.detached_clip_id = None
+    project.touch()
+    return clip
