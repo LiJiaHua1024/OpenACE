@@ -98,6 +98,8 @@ export interface MidiClip {
   duration_ticks: number
   notes: MidiNote[]
   disabled?: boolean
+  fade_in_ticks?: number
+  fade_out_ticks?: number
 }
 
 export type BreathTimbre = 'soft' | 'natural' | 'strong'

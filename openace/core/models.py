@@ -406,6 +406,8 @@ class MidiClip(BaseModel):
     duration_ticks: int = Field(gt=0)
     notes: List[MidiNote] = Field(default_factory=list)
     disabled: bool = False
+    fade_in_ticks: int = Field(default=0, ge=0)
+    fade_out_ticks: int = Field(default=0, ge=0)
 
     @property
     def end_ticks(self) -> int:

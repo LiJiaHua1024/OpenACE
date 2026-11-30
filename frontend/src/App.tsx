@@ -13,7 +13,7 @@ import ChordLane from './components/ChordLane'
 import VideoLane from './components/VideoLane'
 import VideoMonitor from './components/VideoMonitor'
 import TransportBar from './components/TransportBar'
-import { crossfadeGainAt, crossfadeIntervals } from './crossfade'
+import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
 import type { AudioClip, EffectInstance, LoudnessReading, Note, Project, RenderJob, TimelineState, Track } from './types'
@@ -2233,9 +2233,29 @@ export default function App() {
           noteGain.gain.exponentialRampToValueAtTime(velocityGain, start + 0.008)
           noteGain.gain.exponentialRampToValueAtTime(Math.max(0.0002, velocityGain * 0.38), start + Math.min(0.42, Math.max(0.08, (stop - start) * 0.45)))
           noteGain.gain.setTargetAtTime(0.0001, Math.max(start + 0.01, endClock - 0.018), 0.018)
+          const clipGain = ctx.createGain()
+          const clipStartSeconds = ticksToSeconds(targetProject, clip.start_ticks)
+          const clipDurationSeconds = tickDurationSeconds(targetProject, clip.start_ticks, clip.duration_ticks)
+          const clipStartClock = baseClock + (clipStartSeconds - scheduleOffsetSeconds)
+          const fadeInSeconds = tickDurationSeconds(targetProject, clip.start_ticks, clip.fade_in_ticks || 0)
+          const clipEndTicks = clip.start_ticks + clip.duration_ticks
+          const fadeOutSeconds = tickDurationSeconds(targetProject, clipEndTicks - (clip.fade_out_ticks || 0), clip.fade_out_ticks || 0)
+          const manualFadeAt = (position: number) => Math.min(
+            fadeInSeconds ? Math.max(0, Math.min(1, position / fadeInSeconds)) : 1,
+            fadeOutSeconds ? Math.max(0, Math.min(1, (clipDurationSeconds - position) / fadeOutSeconds)) : 1,
+          )
+          const curveSteps = 25
+          const curve = new Float32Array(curveSteps)
+          for (let step = 0; step < curveSteps; step++) {
+            const clock = start + (stop - start) * step / (curveSteps - 1)
+            const position = Math.max(0, Math.min(clipDurationSeconds, clock - clipStartClock))
+            const timelinePosition = secondsToTicks(targetProject, clipStartSeconds + position)
+            curve[step] = Math.max(0.000001, manualFadeAt(position) * midiCrossfadeGainAt(track, clip, timelinePosition))
+          }
+          clipGain.gain.setValueCurveAtTime(curve, start, Math.max(0.001, stop - start))
           osc.connect(noteGain)
           harmonic.connect(harmonicGain).connect(noteGain)
-          noteGain.connect(inputForTrack(track))
+          noteGain.connect(clipGain).connect(inputForTrack(track))
           osc.start(start)
           harmonic.start(start)
           osc.stop(stop)

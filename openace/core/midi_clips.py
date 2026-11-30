@@ -1,7 +1,9 @@
 """Validated non-source/General MIDI clip editing operations."""
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Optional
+import math
+from dataclasses import dataclass
+from typing import Any, Dict, Iterable, List, Literal, Optional
 
 from openace.core.models import MidiClip, MidiNote, Project, Track, TrackType, new_id
 
@@ -63,7 +65,7 @@ def replace_midi_clip_notes(project: Project, clip_id: str, raw_notes: Iterable[
 
 
 def update_midi_clip(project: Project, clip_id: str, patch: Dict[str, Any]) -> MidiClip:
-    allowed = {"name", "start_ticks", "duration_ticks", "disabled"}
+    allowed = {"name", "start_ticks", "duration_ticks", "disabled", "fade_in_ticks", "fade_out_ticks"}
     unknown = sorted(set(patch) - allowed)
     if unknown:
         raise ValueError("unsupported MIDI clip patch fields: " + ", ".join(unknown))
@@ -83,7 +85,12 @@ def update_midi_clip(project: Project, clip_id: str, patch: Dict[str, Any]) -> M
                     raise ValueError("MIDI clip duration must be positive")
             elif key == "disabled":
                 value = bool(value)
+            elif key in {"fade_in_ticks", "fade_out_ticks"}:
+                value = int(value)
+                if value < 0:
+                    raise ValueError(f"{key} must be non-negative")
             setattr(clip, key, value)
+        validate_midi_clip_fades(clip)
         # Force model validation of the mutated aggregate before committing.
         MidiClip.model_validate(clip.model_dump())
     except Exception:
@@ -92,6 +99,8 @@ def update_midi_clip(project: Project, clip_id: str, patch: Dict[str, Any]) -> M
         clip.duration_ticks = original.duration_ticks
         clip.notes = original.notes
         clip.disabled = original.disabled
+        clip.fade_in_ticks = original.fade_in_ticks
+        clip.fade_out_ticks = original.fade_out_ticks
         raise
     track.midi_clips.sort(key=lambda item: (item.start_ticks, item.id))
     project.touch()
@@ -106,6 +115,55 @@ def delete_midi_clip(project: Project, clip_id: str) -> bool:
     if deleted:
         project.touch()
     return deleted
+
+
+def validate_midi_clip_fades(clip: MidiClip) -> None:
+    if clip.fade_in_ticks + clip.fade_out_ticks > clip.duration_ticks:
+        raise ValueError("MIDI clip fade-in plus fade-out must not exceed clip duration")
+
+
+@dataclass(frozen=True)
+class MidiCrossfadeInterval:
+    start_ticks: int
+    end_ticks: int
+    role: Literal["outgoing", "incoming"]
+    other_clip_id: str
+
+
+def midi_crossfade_intervals(track: Track, clip: MidiClip) -> List[MidiCrossfadeInterval]:
+    """Automatic overlap intervals for same-track MIDI clips.
+
+    ACE documents cross-fades when dragging a fade across connected clips but does
+    not document MIDI-specific shaping. OpenACE uses the same equal-power overlap
+    approximation as audio clips and keeps that boundary explicit.
+    """
+    if clip.disabled or clip.duration_ticks <= 0:
+        return []
+    ordered = sorted((item for item in track.midi_clips if not item.disabled), key=lambda item: (item.start_ticks, item.id))
+    positions = {item.id: index for index, item in enumerate(ordered)}
+    clip_start = clip.start_ticks
+    clip_end = clip.end_ticks
+    intervals: List[MidiCrossfadeInterval] = []
+    for other in ordered:
+        if other.id == clip.id:
+            continue
+        start = max(clip_start, other.start_ticks)
+        end = min(clip_end, other.end_ticks)
+        if end <= start:
+            continue
+        role: Literal["outgoing", "incoming"] = "outgoing" if positions[clip.id] < positions[other.id] else "incoming"
+        intervals.append(MidiCrossfadeInterval(start, end, role, other.id))
+    return intervals
+
+
+def midi_crossfade_gain_at(track: Track, clip: MidiClip, position_ticks: float) -> float:
+    gain = 1.0
+    for interval in midi_crossfade_intervals(track, clip):
+        if position_ticks < interval.start_ticks or position_ticks > interval.end_ticks:
+            continue
+        progress = max(0.0, min(1.0, (position_ticks - interval.start_ticks) / max(1e-9, interval.end_ticks - interval.start_ticks)))
+        gain *= math.cos(progress * math.pi / 2.0) if interval.role == "outgoing" else math.sin(progress * math.pi / 2.0)
+    return gain
 
 
 def duplicate_midi_clip(project: Project, clip_id: str) -> MidiClip:
@@ -166,9 +224,18 @@ def split_midi_clip(project: Project, clip_id: str, split_ticks: int) -> tuple[M
     right.start_ticks = split_ticks
     right.duration_ticks = right_duration
     right.notes = right_notes
+    # Explicit interpretation because ACE does not document fade ownership after a
+    # MIDI split: outer edge fades stay on their respective outer clips; the new
+    # internal split boundary itself gets no artificial fade.
+    right.fade_in_ticks = 0
+    right.fade_out_ticks = min(clip.fade_out_ticks, right_duration)
     try:
         clip.duration_ticks = left_duration
         clip.notes = left_notes
+        clip.fade_in_ticks = min(clip.fade_in_ticks, left_duration)
+        clip.fade_out_ticks = 0
+        validate_midi_clip_fades(clip)
+        validate_midi_clip_fades(right)
         MidiClip.model_validate(clip.model_dump())
         MidiClip.model_validate(right.model_dump())
     except Exception:
@@ -177,6 +244,8 @@ def split_midi_clip(project: Project, clip_id: str, split_ticks: int) -> tuple[M
         clip.duration_ticks = original_clip.duration_ticks
         clip.notes = original_clip.notes
         clip.disabled = original_clip.disabled
+        clip.fade_in_ticks = original_clip.fade_in_ticks
+        clip.fade_out_ticks = original_clip.fade_out_ticks
         raise
     index = track.midi_clips.index(clip)
     track.midi_clips.insert(index + 1, right)

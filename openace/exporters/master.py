@@ -13,6 +13,7 @@ import numpy as np
 
 from openace.core.audio import export_video_with_lyrics, mix_tracks, read_audio, resample_linear, write_wav
 from openace.core.crossfade import apply_automatic_crossfades
+from openace.core.midi_clips import midi_crossfade_intervals
 from openace.core.expression import _seconds_to_ticks_array
 from openace.core.effects import apply_effect_chain, apply_room_effect
 from openace.core.chords import render_chord_track_audio
@@ -290,19 +291,75 @@ def _apply_track_mix(project: Project, track, data: np.ndarray, sample_rate: int
     return panned * volume[:, None]
 
 
+def _apply_midi_clip_fades(data: np.ndarray, project: Project, clip, sample_rate: int) -> np.ndarray:
+    """Apply manual MIDI fades with gain clamped at the exact clip edge.
+
+    MIDI note oscillators may carry a short synthesis tail past the visible clip end;
+    a fade-out nevertheless reaches zero at the clip edge rather than at the tail end.
+    """
+    if not len(data) or clip.duration_ticks <= 0:
+        return data
+    processed = np.array(data, dtype=np.float32, copy=True)
+    clip_start = clip.start_ticks
+    clip_duration_seconds = project.tick_duration_seconds(clip_start, clip.duration_ticks)
+    if clip_duration_seconds <= 0:
+        return processed
+    positions = np.minimum(np.arange(len(processed), dtype=np.float64) / sample_rate, clip_duration_seconds)
+    gain = np.ones(len(processed), dtype=np.float32)
+    fade_in_seconds = project.tick_duration_seconds(clip_start, clip.fade_in_ticks)
+    fade_out_seconds = project.tick_duration_seconds(clip.end_ticks - clip.fade_out_ticks, clip.fade_out_ticks)
+    if fade_in_seconds > 0:
+        gain *= np.clip(positions / fade_in_seconds, 0.0, 1.0).astype(np.float32)
+    if fade_out_seconds > 0:
+        gain *= np.clip((clip_duration_seconds - positions) / fade_out_seconds, 0.0, 1.0).astype(np.float32)
+    processed *= gain[:, None]
+    return processed
+
+
+def _apply_midi_automatic_crossfades(data: np.ndarray, project: Project, track, clip, sample_rate: int) -> np.ndarray:
+    """Apply equal-power same-track overlap envelopes to one exported MIDI clip."""
+    if not len(data) or clip.duration_ticks <= 0:
+        return data
+    intervals = midi_crossfade_intervals(track, clip)
+    if not intervals:
+        return data
+    processed = np.array(data, dtype=np.float32, copy=True)
+    clip_start = clip.start_ticks
+    clip_end = clip.end_ticks
+    clip_start_seconds = project.ticks_to_seconds(clip_start)
+    clip_duration_seconds = project.tick_duration_seconds(clip_start, clip.duration_ticks)
+    for interval in intervals:
+        local_start = max(0.0, project.seconds_between_ticks(clip_start, interval.start_ticks))
+        local_end = min(clip_duration_seconds, project.seconds_between_ticks(clip_start, min(interval.end_ticks, clip_end)))
+        first = max(0, int(math.floor(local_start * sample_rate)))
+        last = min(len(processed), int(math.ceil(local_end * sample_rate)))
+        if last <= first:
+            continue
+        local_seconds = (first + np.arange(last - first, dtype=np.float64)) / sample_rate
+        positions = np.asarray([project.seconds_to_ticks_float(clip_start_seconds + float(offset)) for offset in local_seconds])
+        progress = np.clip((positions - interval.start_ticks) / max(1e-9, interval.end_ticks - interval.start_ticks), 0.0, 1.0)
+        shape = np.cos(progress * np.pi / 2.0) if interval.role == "outgoing" else np.sin(progress * np.pi / 2.0)
+        processed[first:last] *= shape[:, None].astype(np.float32)
+    return processed
+
+
 def _midi_track_buffer(project: Project, track, sample_rate: int, apply_track_mixdown: bool = True) -> Optional[Tuple[np.ndarray, int]]:
     """Render non-source MIDI clips with the same transparent approximation used by browser playback.
 
     This is deliberately not represented as ACE's proprietary piano library: it is a deterministic
     triangle-plus-octave performance approximation so exports do not silently omit audible MIDI.
+    Manual MIDI clip fades and equal-power overlap crossfades are applied per clip before summing.
     """
     if getattr(track, "type", None) is None or track.type.value != "midi":
         return None
-    events = []
+    clip_renderings: List[Tuple[float, np.ndarray]] = []
     latest_end = 0.0
     for clip in sorted(track.midi_clips, key=lambda item: (item.start_ticks, item.id)):
         if clip.disabled:
             continue
+        clip_start_seconds = project.ticks_to_seconds(clip.start_ticks)
+        clip_end_seconds = project.ticks_to_seconds(clip.end_ticks)
+        events = []
         for note in clip.notes:
             local_start = max(0, note.start_ticks)
             local_end = min(clip.duration_ticks, note.start_ticks + note.duration_ticks)
@@ -310,54 +367,66 @@ def _midi_track_buffer(project: Project, track, sample_rate: int, apply_track_mi
                 continue
             absolute_start = clip.start_ticks + local_start
             absolute_end = clip.start_ticks + local_end
-            start_seconds = project.ticks_to_seconds(absolute_start)
-            end_seconds = project.ticks_to_seconds(absolute_end)
+            start_seconds = project.ticks_to_seconds(absolute_start) - clip_start_seconds
+            end_seconds = project.ticks_to_seconds(absolute_end) - clip_start_seconds
             if end_seconds <= start_seconds:
                 continue
             events.append((start_seconds, end_seconds, int(note.pitch), int(note.velocity)))
-            latest_end = max(latest_end, end_seconds + 0.07)
-    if not events:
+        if not events:
+            continue
+        length = max(1, int(math.ceil((clip_end_seconds - clip_start_seconds + 0.07) * sample_rate)) + 1)
+        output = np.zeros(length, dtype=np.float32)
+        for start_seconds, end_seconds, pitch, velocity in events:
+            note_seconds = max(0.001, end_seconds - start_seconds)
+            render_seconds = note_seconds + 0.07
+            count = max(1, int(round(render_seconds * sample_rate)))
+            start_sample = max(0, int(round(start_seconds * sample_rate)))
+            end_sample = min(length, start_sample + count)
+            if end_sample <= start_sample:
+                continue
+            count = end_sample - start_sample
+            time = np.arange(count, dtype=np.float32) / sample_rate
+            frequency = 440.0 * (2.0 ** ((pitch - 69) / 12.0))
+            phase = 2.0 * np.pi * frequency * time
+            triangle = (2.0 / np.pi) * np.arcsin(np.sin(phase))
+            harmonic = np.sin(2.0 * phase) * 0.18
+            velocity_gain = 0.055 + (max(1, min(127, velocity)) / 127.0) * 0.12
+            attack_end = 0.008
+            decay_end = min(0.42, max(0.08, (note_seconds + 0.07) * 0.45))
+            release_start = max(0.01, note_seconds - 0.018)
+            envelope = np.full(count, 0.0001, dtype=np.float32)
+            attack = time <= min(attack_end, count / sample_rate)
+            if np.any(attack):
+                envelope[attack] = 0.0001 * np.power(velocity_gain / 0.0001, np.clip(time[attack] / attack_end, 0.0, 1.0))
+            if decay_end > attack_end:
+                decay = (time > attack_end) & (time <= decay_end)
+                envelope[decay] = velocity_gain * np.power(0.38, (time[decay] - attack_end) / (decay_end - attack_end))
+            sustain = (time > decay_end) & (time < release_start)
+            envelope[sustain] = velocity_gain * 0.38
+            release = time >= release_start
+            if np.any(release):
+                if release_start <= attack_end:
+                    release_level = 0.0001 * ((velocity_gain / 0.0001) ** min(1.0, release_start / attack_end))
+                elif release_start <= decay_end and decay_end > attack_end:
+                    release_level = velocity_gain * (0.38 ** ((release_start - attack_end) / (decay_end - attack_end)))
+                else:
+                    release_level = velocity_gain * 0.38
+                envelope[release] = 0.0001 + (release_level - 0.0001) * np.exp(-(time[release] - release_start) / 0.018)
+            output[start_sample:end_sample] += (triangle + harmonic) * envelope
+        stereo = output[:, None]
+        stereo = _apply_midi_clip_fades(stereo, project, clip, sample_rate)
+        stereo = _apply_midi_automatic_crossfades(stereo, project, track, clip, sample_rate)
+        clip_renderings.append((clip_start_seconds, stereo))
+        latest_end = max(latest_end, clip_start_seconds + len(stereo) / sample_rate)
+    if not clip_renderings:
         return None
     length = max(1, int(math.ceil(latest_end * sample_rate)) + 1)
-    output = np.zeros(length, dtype=np.float32)
-    for start_seconds, end_seconds, pitch, velocity in events:
-        note_seconds = max(0.001, end_seconds - start_seconds)
-        render_seconds = note_seconds + 0.07
-        count = max(1, int(round(render_seconds * sample_rate)))
-        start_sample = max(0, int(round(start_seconds * sample_rate)))
-        end_sample = min(length, start_sample + count)
-        if end_sample <= start_sample:
-            continue
-        count = end_sample - start_sample
-        time = np.arange(count, dtype=np.float32) / sample_rate
-        frequency = 440.0 * (2.0 ** ((pitch - 69) / 12.0))
-        phase = 2.0 * np.pi * frequency * time
-        triangle = (2.0 / np.pi) * np.arcsin(np.sin(phase))
-        harmonic = np.sin(2.0 * phase) * 0.18
-        velocity_gain = 0.055 + (max(1, min(127, velocity)) / 127.0) * 0.12
-        attack_end = 0.008
-        decay_end = min(0.42, max(0.08, (note_seconds + 0.07) * 0.45))
-        release_start = max(0.01, note_seconds - 0.018)
-        envelope = np.full(count, 0.0001, dtype=np.float32)
-        attack = time <= min(attack_end, count / sample_rate)
-        if np.any(attack):
-            envelope[attack] = 0.0001 * np.power(velocity_gain / 0.0001, np.clip(time[attack] / attack_end, 0.0, 1.0))
-        if decay_end > attack_end:
-            decay = (time > attack_end) & (time <= decay_end)
-            envelope[decay] = velocity_gain * np.power(0.38, (time[decay] - attack_end) / (decay_end - attack_end))
-        sustain = (time > decay_end) & (time < release_start)
-        envelope[sustain] = velocity_gain * 0.38
-        release = time >= release_start
-        if np.any(release):
-            if release_start <= attack_end:
-                release_level = 0.0001 * ((velocity_gain / 0.0001) ** min(1.0, release_start / attack_end))
-            elif release_start <= decay_end and decay_end > attack_end:
-                release_level = velocity_gain * (0.38 ** ((release_start - attack_end) / (decay_end - attack_end)))
-            else:
-                release_level = velocity_gain * 0.38
-            envelope[release] = 0.0001 + (release_level - 0.0001) * np.exp(-(time[release] - release_start) / 0.018)
-        output[start_sample:end_sample] += (triangle + harmonic) * envelope
-    stereo_source = output[:, None]
+    stereo_source = np.zeros((length, 1), dtype=np.float32)
+    for clip_start_seconds, stereo in clip_renderings:
+        start_sample = max(0, int(round(clip_start_seconds * sample_rate)))
+        end_sample = min(length, start_sample + len(stereo))
+        if end_sample > start_sample:
+            stereo_source[start_sample:end_sample] += stereo[:end_sample - start_sample]
     effected = apply_effect_chain(stereo_source, sample_rate, track.effects)
     processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
     return processed.astype(np.float32), sample_rate

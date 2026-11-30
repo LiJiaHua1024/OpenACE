@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, renderFileUrl } from '../api'
-import { crossfadeGainAt, crossfadeIntervals } from '../crossfade'
+import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
 import type { AudioClip, MidiClip, Project, TimelineState, Track, WarpMarker } from '../types'
 import { gridStepTicks, snapTicksToStep, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
@@ -57,7 +57,7 @@ interface Props {
 }
 
 interface DragState {
-  kind: 'clip' | 'notes' | 'trim-left' | 'trim-right' | 'stretch-right' | 'fade-in' | 'fade-out' | 'slip' | 'midi-clip' | 'midi-resize'
+  kind: 'clip' | 'notes' | 'trim-left' | 'trim-right' | 'stretch-right' | 'fade-in' | 'fade-out' | 'slip' | 'midi-clip' | 'midi-resize' | 'midi-fade-in' | 'midi-fade-out'
   trackId: string
   startX: number
   startY: number
@@ -66,6 +66,8 @@ interface DragState {
   originalDuration?: number
   originalOffset?: number
   originalFade?: number
+  pairedClipId?: string
+  pairedOriginalFade?: number
   noteOriginals?: Record<string, number>
   clipOriginals?: { trackId: string; trackIndex: number; clipId: string; startTicks: number }[]
   clipAssignments?: Record<string, string>
@@ -361,6 +363,43 @@ export default function ArrangementView(props: Props) {
           } else if (w > 54) {
             ctx.fillStyle = '#cfe5ff88'; ctx.font = '8px Inter'; ctx.fillText('double-click to edit', x + 5, y + ROW_HEIGHT - 8)
           }
+          const midiFadeInWidth = Math.min(w / 2, ((midiClip.fade_in_ticks || 0) / ppq) * pxPerBeat)
+          const midiFadeOutWidth = Math.min(w / 2, ((midiClip.fade_out_ticks || 0) / ppq) * pxPerBeat)
+          ctx.strokeStyle = '#ffffffb8'
+          ctx.lineWidth = 1
+          if (midiFadeInWidth > 1) {
+            ctx.beginPath(); ctx.moveTo(x + 1, y + ROW_HEIGHT - 7); ctx.lineTo(x + midiFadeInWidth, y + 7); ctx.stroke()
+          }
+          if (midiFadeOutWidth > 1) {
+            ctx.beginPath(); ctx.moveTo(x + w - midiFadeOutWidth, y + 7); ctx.lineTo(x + w - 1, y + ROW_HEIGHT - 7); ctx.stroke()
+          }
+          ctx.fillStyle = '#ffffffd8'
+          ctx.fillRect(x + Math.max(1, midiFadeInWidth) - 2, y + 5, 4, 6)
+          ctx.fillRect(x + w - Math.max(1, midiFadeOutWidth) - 2, y + 5, 4, 6)
+          for (const interval of midiCrossfadeIntervals(track, midiClip)) {
+            const sx = xForTick(interval.startTicks)
+            const ex = xForTick(interval.endTicks)
+            if (ex < x || sx > x + w) continue
+            ctx.fillStyle = '#58d8ff20'
+            ctx.fillRect(sx, y + 6, ex - sx, ROW_HEIGHT - 12)
+            ctx.strokeStyle = '#74e4ffcc'
+            ctx.lineWidth = 1.2
+            ctx.beginPath()
+            for (let step = 0; step <= 12; step++) {
+              const position = interval.startTicks + (interval.endTicks - interval.startTicks) * step / 12
+              const gx = xForTick(position)
+              const gain = midiCrossfadeGainAt(track, midiClip, position)
+              const gy = y + ROW_HEIGHT - 7 - gain * (ROW_HEIGHT - 14)
+              if (step === 0) ctx.moveTo(gx, gy)
+              else ctx.lineTo(gx, gy)
+            }
+            ctx.stroke()
+            if (interval.role === 'incoming' && ex - sx > 34) {
+              ctx.fillStyle = '#bdf2ff'
+              ctx.font = '7px Inter'
+              ctx.fillText('XF', sx + Math.max(3, (ex - sx) / 2 - 6), y + 11)
+            }
+          }
           if (midiClip.disabled) {
             ctx.fillStyle = '#05070bb5'; ctx.beginPath(); ctx.roundRect(x, y + 6, w, ROW_HEIGHT - 12, 4); ctx.fill()
             ctx.fillStyle = '#aeb6c9'; ctx.font = '8px Inter'; if (w > 46) ctx.fillText('Disabled', x + 5, y + ROW_HEIGHT - 7)
@@ -632,6 +671,30 @@ export default function ArrangementView(props: Props) {
     })
   }
 
+  function midiClipFadeAt(track: Track, x: number, y: number) {
+    const trackIndex = props.project.tracks.findIndex(item => item.id === track.id)
+    const rowY = RULER_HEIGHT + trackIndex * ROW_HEIGHT
+    if (y < rowY + 5 || y > rowY + 14) return null
+    const hits: Array<{ clip: MidiClip; edge: 'in' | 'out'; position: number }> = []
+    for (const clip of [...(track.midi_clips || [])].reverse()) {
+      const x1 = xForTick(clip.start_ticks)
+      const width = Math.max(14, (clip.duration_ticks / ppq) * pxPerBeat)
+      const x2 = x1 + width
+      const fadeInEnd = x1 + Math.min(width / 2, ((clip.fade_in_ticks || 0) / ppq) * pxPerBeat)
+      const fadeOutStart = x2 - Math.min(width / 2, ((clip.fade_out_ticks || 0) / ppq) * pxPerBeat)
+      if ((clip.fade_in_ticks || 0) > 0 && Math.abs(x - fadeInEnd) <= 8) hits.push({ clip, edge: 'in', position: fadeInEnd })
+      else if ((clip.fade_out_ticks || 0) > 0 && Math.abs(x - fadeOutStart) <= 8) hits.push({ clip, edge: 'out', position: fadeOutStart })
+      else if (Math.abs(x - x1) <= 8) hits.push({ clip, edge: 'in', position: x1 })
+      else if (Math.abs(x - x2) <= 8) hits.push({ clip, edge: 'out', position: x2 })
+    }
+    const incoming = hits.find(hit => hit.edge === 'in')
+    const outgoing = hits.find(hit => hit.edge === 'out')
+    if (incoming && outgoing && Math.abs(incoming.position - outgoing.position) <= 4) {
+      return { ...incoming, pairedClip: outgoing.clip, pairedEdge: 'out' as const }
+    }
+    return hits[0] || null
+  }
+
   function clipFadeAt(track: Track, x: number, y: number) {
     const trackIndex = props.project.tracks.findIndex(item => item.id === track.id)
     const rowY = RULER_HEIGHT + trackIndex * ROW_HEIGHT
@@ -725,6 +788,25 @@ export default function ArrangementView(props: Props) {
     props.onSelect(track.id)
     if (pos.x < LABEL_WIDTH) return
     if (track.type === 'midi' || track.type === 'ai_instrument') {
+      const midiFade = midiClipFadeAt(track, pos.x, pos.y)
+      if (midiFade) {
+        props.onSelectMidiClip?.(track.id, midiFade.clip.id)
+        props.beginTransaction()
+        dragRef.current = {
+          kind: midiFade.edge === 'in' ? 'midi-fade-in' : 'midi-fade-out',
+          trackId: track.id,
+          startX: pos.x,
+          startY: pos.y,
+          clipId: midiFade.clip.id,
+          originalStart: midiFade.clip.start_ticks,
+          originalDuration: midiFade.clip.duration_ticks,
+          originalFade: midiFade.edge === 'in' ? (midiFade.clip.fade_in_ticks || 0) : (midiFade.clip.fade_out_ticks || 0),
+          pairedClipId: 'pairedClip' in midiFade ? midiFade.pairedClip.id : undefined,
+          pairedOriginalFade: 'pairedClip' in midiFade ? (midiFade.pairedClip.fade_out_ticks || 0) : undefined,
+        }
+        canvasRef.current?.setPointerCapture(event.pointerId)
+        return
+      }
       const midiEdge = midiClipRightEdgeAt(track, pos.x)
       if (midiEdge) {
         props.onSelectMidiClip?.(track.id, midiEdge.id)
@@ -930,11 +1012,28 @@ export default function ArrangementView(props: Props) {
       }
       const track = project.tracks.find(t => t.id === drag.trackId)
       if (!track) return
-      if (drag.kind === 'midi-clip' || drag.kind === 'midi-resize') {
+      if (drag.kind === 'midi-clip' || drag.kind === 'midi-resize' || drag.kind === 'midi-fade-in' || drag.kind === 'midi-fade-out') {
         const clip = (track.midi_clips || []).find(item => item.id === drag.clipId)
         if (!clip || drag.originalDuration === undefined) return
         if (drag.kind === 'midi-clip') clip.start_ticks = Math.max(0, drag.originalStart + deltaTicks)
-        else clip.duration_ticks = Math.max(snapGrid, drag.originalDuration + deltaTicks)
+        else if (drag.kind === 'midi-resize') clip.duration_ticks = Math.max(snapGrid, drag.originalDuration + deltaTicks)
+        else {
+          if (drag.originalFade === undefined) return
+          const maxFade = Math.max(0, Math.floor(drag.originalDuration / 2))
+          const signedDelta = drag.kind === 'midi-fade-in' ? deltaTicks : -deltaTicks
+          const fade = Math.max(0, Math.min(maxFade, drag.originalFade + signedDelta))
+          if (drag.kind === 'midi-fade-in') clip.fade_in_ticks = Math.min(fade, Math.max(0, clip.duration_ticks - (clip.fade_out_ticks || 0)))
+          else clip.fade_out_ticks = Math.min(fade, Math.max(0, clip.duration_ticks - (clip.fade_in_ticks || 0)))
+          if (drag.pairedClipId && drag.pairedOriginalFade !== undefined) {
+            const paired = (track.midi_clips || []).find(item => item.id === drag.pairedClipId)
+            if (paired) {
+              const pairedMax = Math.max(0, Math.floor(paired.duration_ticks / 2))
+              // Explicit bounded interpretation for coincident overlap handles: one drag
+              // edits the complementary pair together instead of making the lower clip unreachable.
+              paired.fade_out_ticks = Math.max(0, Math.min(pairedMax, drag.pairedOriginalFade - deltaTicks))
+            }
+          }
+        }
         track.midi_clips?.sort((a, b) => a.start_ticks - b.start_ticks)
         return
       }

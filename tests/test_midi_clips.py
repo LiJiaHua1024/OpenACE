@@ -1,6 +1,6 @@
 import pytest
 
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, replace_midi_clip_notes, split_midi_clip, update_midi_clip, visible_midi_notes
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, midi_crossfade_gain_at, midi_crossfade_intervals, replace_midi_clip_notes, split_midi_clip, update_midi_clip, visible_midi_notes
 from openace.core.models import Project, TrackType
 
 
@@ -28,6 +28,11 @@ def test_midi_clip_core_operations_validate_and_roll_back():
     # Overlapping General MIDI notes are valid; visibility only cuts the sustained note
     # at the visible clip boundary without deleting re-extension data.
     update_midi_clip(project, clip.id, {"duration_ticks": 2000, "disabled": False})
+    update_midi_clip(project, clip.id, {"fade_in_ticks": 240, "fade_out_ticks": 480})
+    assert (clip.fade_in_ticks, clip.fade_out_ticks) == (240, 480)
+    with pytest.raises(ValueError, match="fade-in plus fade-out"):
+        update_midi_clip(project, clip.id, {"fade_in_ticks": 1600})
+    assert clip.fade_in_ticks == 240
     visible = visible_midi_notes(clip)
     assert len(visible) == 3
     sustained = next(note for note in visible if note.pitch == 67)
@@ -51,12 +56,15 @@ def test_midi_clip_split_and_duplicate_preserve_boundary_notes():
         {"start_ticks": 240, "duration_ticks": 960, "pitch": 60, "velocity": 100},
         {"start_ticks": 720, "duration_ticks": 240, "pitch": 64, "velocity": 90},
     ])
+    update_midi_clip(project, clip.id, {"fade_in_ticks": 240, "fade_out_ticks": 480})
     left, right = split_midi_clip(project, clip.id, 960)
     assert left.duration_ticks == 480
     assert right.start_ticks == 960 and right.duration_ticks == 1440
     assert [(n.start_ticks, n.duration_ticks, n.pitch) for n in left.notes] == [(240, 240, 60)]
     assert sorted((n.start_ticks, n.duration_ticks, n.pitch) for n in right.notes) == [(0, 720, 60), (240, 240, 64)]
     assert len({n.id for n in left.notes + right.notes}) == 3
+    assert (left.fade_in_ticks, left.fade_out_ticks) == (240, 0)
+    assert (right.fade_in_ticks, right.fade_out_ticks) == (0, 480)
     duplicate = duplicate_midi_clip(project, right.id)
     assert duplicate.start_ticks == right.end_ticks
     assert duplicate.duration_ticks == right.duration_ticks
@@ -127,6 +135,9 @@ def test_midi_clip_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     response = client.patch(f"/api/projects/{project.id}/midi-clips/{clip['id']}", json={"start_ticks": 960, "name": "Moved riff"})
     assert response.status_code == 200, response.text
     assert response.json()["clip"]["start_ticks"] == 960
+    response = client.patch(f"/api/projects/{project.id}/midi-clips/{clip['id']}", json={"fade_in_ticks": 240, "fade_out_ticks": 240})
+    assert response.status_code == 200, response.text
+    assert (response.json()["clip"]["fade_in_ticks"], response.json()["clip"]["fade_out_ticks"]) == (240, 240)
     bad = client.patch(f"/api/projects/{project.id}/midi-clips/{clip['id']}", json={"duration_ticks": 0})
     assert bad.status_code == 422
     split_response = client.post(f"/api/projects/{project.id}/midi-clips/{clip['id']}/split", json={"split_ticks": 1440})
@@ -151,6 +162,53 @@ def test_midi_clip_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     payload = json.loads(mcp.edit_midi_clip(project.id, "delete", split_parts[0].id))
     assert payload["deleted"] is True
     assert all(item.id != split_parts[0].id for item in store.get(project.id).tracks[-1].midi_clips)
+
+
+def test_midi_crossfade_math_and_export_fade_envelope(tmp_path):
+    import numpy as np
+
+    from openace.core.audio import read_audio
+    from openace.exporters.master import _apply_midi_automatic_crossfades, _apply_midi_clip_fades, export_master_wav
+
+    project = Project(title="midi fades", ppq=480)
+    track = create_midi_track(project, "Keys")
+    first = create_midi_clip(project, track.id, 0, 1920, "First")
+    second = create_midi_clip(project, track.id, 960, 1920, "Second")
+    intervals = midi_crossfade_intervals(track, first)
+    assert [(item.start_ticks, item.end_ticks, item.role) for item in intervals] == [(960, 1920, "outgoing")]
+    assert midi_crossfade_gain_at(track, first, 960) == pytest.approx(1.0)
+    assert midi_crossfade_gain_at(track, first, 1440) == pytest.approx(2 ** -0.5, abs=1e-3)
+    assert midi_crossfade_gain_at(track, second, 1440) == pytest.approx(2 ** -0.5, abs=1e-3)
+
+    constant = np.ones((4800, 1), dtype=np.float32)
+    faded = _apply_midi_automatic_crossfades(constant, project, track, first, 2400)
+    assert float(faded[0, 0]) == pytest.approx(1.0)
+    assert float(faded[1200, 0]) == pytest.approx(1.0)
+    assert float(faded[2400, 0]) == pytest.approx(1.0)
+    assert float(faded[3600, 0]) == pytest.approx(2 ** -0.5, abs=0.02)
+    assert float(faded[4799, 0]) < 0.01
+
+    first.fade_out_ticks = 480
+    constant_tail = np.ones((4968, 1), dtype=np.float32)
+    manual = _apply_midi_clip_fades(constant_tail, project, first, 2400)
+    clip_end_sample = int(2.0 * 2400)
+    assert float(manual[int(1.5 * 2400), 0]) == pytest.approx(1.0, abs=0.02)
+    assert float(manual[int(1.75 * 2400), 0]) == pytest.approx(0.5, abs=0.03)
+    assert float(manual[clip_end_sample - 1, 0]) < 0.01
+    assert float(manual[clip_end_sample + 24, 0]) == pytest.approx(0.0)
+    first.fade_out_ticks = 0
+
+    replace_midi_clip_notes(project, first.id, [{"start_ticks": 0, "duration_ticks": 1920, "pitch": 60, "velocity": 110}])
+    track.midi_clips = [first]
+    plain_path = export_master_wav(project, tmp_path / "plain.wav", sample_rate=24000)
+    plain, sr = read_audio(plain_path)
+    update_midi_clip(project, first.id, {"fade_in_ticks": 480, "fade_out_ticks": 480})
+    faded_path = export_master_wav(project, tmp_path / "faded.wav", sample_rate=24000)
+    faded, _ = read_audio(faded_path)
+    early = slice(int(0.08 * sr), int(0.30 * sr))
+    middle = slice(int(1.0 * sr), int(1.35 * sr))
+    assert float(np.max(np.abs(faded[early]))) < float(np.max(np.abs(plain[early]))) * 0.45
+    assert float(np.max(np.abs(faded[middle]))) > float(np.max(np.abs(plain[middle]))) * 0.65
 
 
 def test_general_midi_import_preserves_polyphony_and_vocal_default_unchanged(tmp_path):
