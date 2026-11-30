@@ -545,7 +545,9 @@ export default function ArrangementView(props: Props) {
   }
 
   function clipAt(track: Track, x: number) {
-    return track.clips.find(clip => {
+    // Hit testing must match canvas paint order: later clips are drawn on top,
+    // so the visible/topmost overlapping clip receives the pointer first.
+    return [...track.clips].reverse().find(clip => {
       const duration = clipDuration(clip)
       const x1 = xForTick(clip.start_ticks)
       const x2 = x1 + Math.max(14, (duration / ppq) * pxPerBeat)
@@ -557,7 +559,7 @@ export default function ArrangementView(props: Props) {
     const trackIndex = props.project.tracks.findIndex(item => item.id === track.id)
     const rowY = RULER_HEIGHT + trackIndex * ROW_HEIGHT
     if (y < rowY + 6 || y > rowY + 14) return null
-    for (const clip of track.clips) {
+    for (const clip of [...track.clips].reverse()) {
       const duration = clipDuration(clip)
       const x1 = xForTick(clip.start_ticks)
       const width = Math.max(14, (duration / ppq) * pxPerBeat)
@@ -573,7 +575,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function clipEdgeAt(track: Track, x: number) {
-    for (const clip of track.clips) {
+    for (const clip of [...track.clips].reverse()) {
       const duration = clipDuration(clip)
       const x1 = xForTick(clip.start_ticks)
       const x2 = x1 + Math.max(14, (duration / ppq) * pxPerBeat)

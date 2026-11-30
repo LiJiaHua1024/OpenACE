@@ -1,21 +1,70 @@
-import { useEffect, useRef, useState } from 'react'
-import type { Project } from '../types'
-import { ticksToSeconds } from '../tempo'
-import { renderFileUrl } from '../api'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Project, RenderJob } from '../types'
+import { tickDurationSeconds, ticksToSeconds } from '../tempo'
+import { api, renderFileUrl } from '../api'
 import { videoClipTiming } from '../video'
+
+interface VideoComposerMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  job_id?: string
+  analysis?: Record<string, any>
+}
+
+interface VideoComposerSession {
+  id: string
+  title: string
+  messages: VideoComposerMessage[]
+}
 
 interface Props {
   project: Project
   playing: boolean
   playheadTicks: number
+  loopRange?: { start: number; end: number } | null
+  jobs: RenderJob[]
+  onJobCreated?(job: RenderJob): void
   onClose(): void
 }
 
 export default function VideoMonitor(props: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const messagesRef = useRef<HTMLDivElement | null>(null)
   const [blocked, setBlocked] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
+  const [activeSessionId, setActiveSessionId] = useState(() => window.localStorage.getItem(`openace_video_composer_active_${props.project.id}`) || '')
+  const [localSessions, setLocalSessions] = useState<Record<string, VideoComposerSession>>({})
+  const [prompt, setPrompt] = useState('')
+  const [useLoop, setUseLoop] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [composerError, setComposerError] = useState('')
   const clip = props.project.video_track?.clip
   const src = clip ? renderFileUrl(clip.path) : null
+
+  const sessions = useMemo(() => {
+    const serverSessions = Array.isArray(props.project.metadata?.video_composer_sessions) ? props.project.metadata.video_composer_sessions as VideoComposerSession[] : []
+    const merged = new Map<string, VideoComposerSession>()
+    for (const session of serverSessions) merged.set(session.id, session)
+    for (const session of Object.values(localSessions)) {
+      if (!merged.has(session.id) || (merged.get(session.id)?.messages?.length || 0) < (session.messages?.length || 0)) merged.set(session.id, session)
+    }
+    return [...merged.values()]
+  }, [props.project.metadata, localSessions])
+  const activeSession = sessions.find(session => session.id === activeSessionId) || sessions[sessions.length - 1]
+
+  useEffect(() => {
+    if (activeSession && activeSession.id !== activeSessionId) setActiveSessionId(activeSession.id)
+  }, [activeSession, activeSessionId])
+
+  useEffect(() => {
+    if (activeSessionId) window.localStorage.setItem(`openace_video_composer_active_${props.project.id}`, activeSessionId)
+  }, [activeSessionId, props.project.id])
+
+  useEffect(() => {
+    const element = messagesRef.current
+    if (element) element.scrollTop = element.scrollHeight
+  }, [activeSession?.id, activeSession?.messages?.length])
 
   useEffect(() => {
     const video = videoRef.current
@@ -47,7 +96,44 @@ export default function VideoMonitor(props: Props) {
     return () => cancelAnimationFrame(raf)
   }, [props.project, props.playing, props.playheadTicks, clip?.id, src])
 
+  async function createSession() {
+    setComposerError('')
+    try {
+      const session = await api.createVideoComposerSession(props.project.id)
+      setLocalSessions(current => ({ ...current, [session.id]: session }))
+      setActiveSessionId(session.id)
+    } catch (error: any) {
+      setComposerError(error?.message || String(error))
+    }
+  }
+
+  async function generateMusic() {
+    if (!prompt.trim() || busy) return
+    setBusy(true)
+    setComposerError('')
+    try {
+      let sessionId = activeSession?.id || ''
+      if (!sessionId) {
+        const session = await api.createVideoComposerSession(props.project.id)
+        setLocalSessions(current => ({ ...current, [session.id]: session }))
+        sessionId = session.id
+        setActiveSessionId(session.id)
+      }
+      const result = await api.generateVideoComposerMusic(props.project.id, sessionId, prompt.trim(), useLoop && Boolean(props.loopRange))
+      if (result.session) setLocalSessions(current => ({ ...current, [result.session.id]: result.session }))
+      if (result.job) props.onJobCreated?.(result.job)
+      setPrompt('')
+    } catch (error: any) {
+      setComposerError(error?.message || String(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (!clip) return null
+  const fullSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks)
+  const loopSeconds = props.loopRange ? tickDurationSeconds(props.project, props.loopRange.start, props.loopRange.end - props.loopRange.start) : 0
+  const rangeText = useLoop && props.loopRange ? `Loop range · ${loopSeconds.toFixed(2)}s` : `Full video · ${fullSeconds.toFixed(2)}s`
   return (
     <div className="video-monitor-shell">
       <div className="video-monitor">
@@ -59,6 +145,53 @@ export default function VideoMonitor(props: Props) {
         {src ? <video ref={videoRef} src={src} playsInline preload="auto" controls={false} /> : <div className="inline-error">Video media is outside the served uploads store</div>}
         {blocked && <button className="video-audio-unblock" onClick={() => videoRef.current?.play().then(() => setBlocked(false)).catch(() => setBlocked(true))}>Enable video playback</button>}
         <div className="video-monitor-hint">Timeline-synchronized visual preview. {clip.audio_detached ? 'Embedded audio is detached; the separated clip owns playback.' : 'Embedded audio is mixed through the transport engine.'} Reattach/export-inclusion semantics undocumented in ACE are not faked.</div>
+
+        <details className="video-composer" open>
+          <summary><span>Video Composer</span><em>local music scoring</em></summary>
+          <div className="video-composer-toolbar">
+            <button type="button" className="video-composer-new" title="Start a new scoring session" onClick={() => void createSession()}>+</button>
+            <button type="button" className={showHistory ? 'video-composer-history-toggle active' : 'video-composer-history-toggle'} title="Reopen an earlier scoring session" onClick={() => setShowHistory(current => !current)}>◷</button>
+            <strong>{activeSession?.title || 'New session'}</strong>
+            <select value="music" title="OpenACE currently exposes only real ACE-Step music scoring; third-party sound-effect generation is not faked">
+              <option value="music">Music</option>
+              <option value="sfx" disabled>Sound effects unavailable locally</option>
+            </select>
+          </div>
+          {showHistory && (
+            <select className="video-composer-history" value={activeSession?.id || ''} onChange={event => setActiveSessionId(event.target.value)} title="Video Composer session history">
+              {sessions.length === 0 && <option value="">No sessions yet</option>}
+              {sessions.map(session => <option key={session.id} value={session.id}>{session.title} · {session.messages?.length || 0} messages</option>)}
+            </select>
+          )}
+          <div className="video-composer-range">
+            <span>{rangeText}</span>
+            <label title="OpenACE uses the visible loop/time range as the documented selected range; ACE does not document exact selection boundaries">
+              <input type="checkbox" className="video-composer-loop-toggle" checked={useLoop && Boolean(props.loopRange)} disabled={!props.loopRange} onChange={event => setUseLoop(event.target.checked)} />
+              use loop range
+            </label>
+          </div>
+          <div className="video-composer-messages" ref={messagesRef}>
+            {(activeSession?.messages || []).length === 0 && <div className="video-composer-empty">Describe the cue. Generation uses measurable local brightness/color/motion signals plus real ACE-Step text2music; semantic frame understanding and third-party sound effects are not faked.</div>}
+            {(activeSession?.messages || []).map(message => {
+              const job = message.job_id ? props.jobs.find(item => item.id === message.job_id) : undefined
+              return (
+                <div key={message.id} className={`video-composer-message ${message.role}`}>
+                  <div>{message.text}</div>
+                  {message.job_id && <div className="video-composer-job-status">{job ? `${job.status} · ${Math.round((job.progress || 0) * 100)}%` : 'queued'}</div>}
+                  {message.analysis && <div className="video-composer-analysis">{message.analysis.frames_analyzed} frames · {message.analysis.brightness_class} · {message.analysis.motion_class} motion · {message.analysis.scene_change_count} scene changes</div>}
+                </div>
+              )
+            })}
+          </div>
+          <textarea className="video-composer-prompt" placeholder="Describe mood, timing, style, or events for a music cue…" value={prompt} onChange={event => setPrompt(event.target.value)} onKeyDown={event => {
+            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') void generateMusic()
+          }} />
+          <div className="video-composer-actions">
+            <button type="button" className="video-composer-generate" disabled={!prompt.trim() || busy} onClick={() => void generateMusic()}>{busy ? 'Analyzing…' : 'Generate music cue'}</button>
+            <span>Ctrl/⌘+Enter</span>
+          </div>
+          {composerError && <div className="inline-error video-composer-error" onClick={() => setComposerError('')}>{composerError}</div>}
+        </details>
       </div>
     </div>
   )

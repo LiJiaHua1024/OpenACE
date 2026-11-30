@@ -10,6 +10,7 @@ from typing import List, Optional
 from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, replace_video_clip, update_video_clip
+from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
@@ -457,6 +458,34 @@ async def text2music(project_id: str, caption: str, duration_seconds: float, arr
     result = await render_service.run_music_generation(job.id, None, caption)
     notify_web(store.get(project_id))
     return dumps(result.model_dump(mode="json"))
+
+
+async def video_compose_music(project_id: str, prompt: str, session_id: str = "", use_loop: bool = False) -> str:
+    """Score the project video with measurable local visual signals plus real ACE-Step text2music.
+
+    This is music-only: OpenACE does not fake proprietary semantic frame understanding or
+    third-party sound-effect generation. Pass an existing session_id to refine within that
+    session; omit it to create a new session.
+    """
+    project = store.get(project_id)
+    actual_session_id = session_id or create_video_composer_session(project)["id"]
+    existing_session = next((item for item in project.metadata.get("video_composer_sessions", []) if item.get("id") == actual_session_id), None)
+    if session_id and existing_session is None:
+        raise KeyError("video composer session not found")
+    prior_prompts = [message.get("text", "") for message in (existing_session or {}).get("messages", []) if message.get("role") == "user"]
+    prepared = prepare_video_music_scoring(project, prompt, use_loop, prior_prompts)
+    job = render_service.create_job(
+        project_id,
+        RenderMode.TEXT2MUSIC,
+        caption=prepared["caption"],
+        duration_seconds=prepared["duration_seconds"],
+        arrangement_start_ticks=prepared["start_ticks"],
+    )
+    session = record_video_composer_generation(project, actual_session_id, prompt, prepared, job.id)
+    store.save(project)
+    result = await render_service.run_music_generation(job.id, None, prepared["caption"])
+    notify_web(store.get(project_id))
+    return dumps({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
 
 
 async def repaint(project_id: str, source_audio: str, start_s: float, end_s: float, caption: str = "", clip_id: str = "") -> str:
@@ -924,6 +953,7 @@ def build_mcp_server():
     mcp.tool()(extract_stem)
     mcp.tool()(cover_generate)
     mcp.tool()(text2music)
+    mcp.tool()(video_compose_music)
     mcp.tool()(repaint)
     mcp.tool()(svc_convert)
     mcp.tool()(cancel_render_job)

@@ -22,6 +22,7 @@ from openace.core.models import AudioClip, Note, Project, RenderMode, Track, Tra
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, replace_video_clip, update_video_clip, validate_video_track
+from openace.core.video_composer import create_video_composer_session, get_video_composer_session, prepare_video_music_scoring, record_video_composer_generation, video_composer_sessions
 from openace.core.unison import add_unison_voice, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event, validate_chord_track
 from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
@@ -184,6 +185,15 @@ class VideoClipPatchRequest(BaseModel):
     fade_out_ticks: Optional[float] = None
     gain_db: Optional[float] = None
     label: Optional[str] = None
+
+
+class VideoComposerSessionRequest(BaseModel):
+    title: str = ""
+
+
+class VideoComposerGenerateRequest(BaseModel):
+    prompt: str
+    use_loop: bool = False
 
 
 class UnisonConfigureRequest(BaseModel):
@@ -672,6 +682,30 @@ def merge_atomic_video_state(current: Project, incoming: Project) -> Project:
     return incoming
 
 
+def merge_atomic_video_composer_state(current: Project, incoming: Project) -> Project:
+    """Preserve server-owned Video Composer chat sessions across full-project snapshots."""
+    current_sessions = video_composer_sessions(current)
+    incoming_sessions = video_composer_sessions(incoming)
+    if not current_sessions:
+        return incoming
+    merged = {str(session.get("id")): session for session in incoming_sessions if session.get("id")}
+    changed = False
+    for session in current_sessions:
+        session_id = str(session.get("id") or "")
+        if not session_id:
+            continue
+        existing = merged.get(session_id)
+        if existing is None or len(session.get("messages") or []) >= len(existing.get("messages") or []):
+            merged[session_id] = session
+            changed = True
+    if changed or len(merged) != len(incoming_sessions):
+        ordered = sorted(merged.values(), key=lambda item: float(item.get("created_at") or 0.0))
+        metadata = dict(incoming.metadata or {})
+        metadata["video_composer_sessions"] = ordered
+        incoming.metadata = metadata
+    return incoming
+
+
 @app.put("/api/projects/{project_id}")
 def update_project(project_id: str, payload: Dict[str, Any]):
     # Validate the complete project graph before saving. This endpoint is used by the
@@ -690,6 +724,7 @@ def update_project(project_id: str, payload: Dict[str, Any]):
         current = store.get(project_id)
         if project.updated_at + 1e-6 < current.updated_at:
             project = merge_atomic_video_state(current, project)
+        project = merge_atomic_video_composer_state(current, project)
         project = merge_unacknowledged_render_outputs(current, project)
         try:
             retarget_warp_markers_for_tempo_change(current, project, UPLOADS)
@@ -850,6 +885,53 @@ def detach_video_track_audio(project_id: str):
     store.save(project)
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.get("/api/projects/{project_id}/video-composer")
+def get_video_composer_state(project_id: str):
+    project = get_project(project_id)
+    return {"sessions": video_composer_sessions(project)}
+
+
+@app.post("/api/projects/{project_id}/video-composer/sessions")
+def create_video_composer_chat_session(project_id: str, request: VideoComposerSessionRequest):
+    project = get_project(project_id)
+    if project.video_track.clip is None:
+        raise HTTPException(422, "Video Composer requires an imported video")
+    session = create_video_composer_session(project, request.title)
+    store.save(project)
+    publish_project(project)
+    return session
+
+
+@app.post("/api/projects/{project_id}/video-composer/sessions/{session_id}/generate-music")
+async def generate_video_composer_music(project_id: str, session_id: str, request: VideoComposerGenerateRequest):
+    project = get_project(project_id)
+    try:
+        existing_session = get_video_composer_session(project, session_id)
+        prior_prompts = [message.get("text", "") for message in existing_session.get("messages", []) if message.get("role") == "user"]
+        prepared = await asyncio.to_thread(prepare_video_music_scoring, project, request.prompt, request.use_loop, prior_prompts)
+        job = render_service.create_job(
+            project_id,
+            RenderMode.TEXT2MUSIC,
+            caption=prepared["caption"],
+            duration_seconds=prepared["duration_seconds"],
+            arrangement_start_ticks=prepared["start_ticks"],
+        )
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    record_video_composer_generation(project, session_id, request.prompt, prepared, job.id)
+    store.save(project)
+    publish_project(project)
+    render_service.enqueue_job(job.id)
+    return {
+        "session": get_video_composer_session(project, session_id),
+        "job": job.model_dump(mode="json"),
+        "analysis": prepared["analysis"],
+        "caption": prepared["caption"],
+    }
 
 
 def _unison_error(exc: Exception):

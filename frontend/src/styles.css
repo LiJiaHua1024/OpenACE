@@ -1571,3 +1571,29 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .video-export-editor select { min-width: 112px; max-width: 136px; background: #0b101a; color: #eef8ff; border: 1px solid #354158; border-radius: 5px; padding: 4px 5px; font-size: 10px; }
 .video-export-copy { justify-content: flex-start !important; }
 .video-export-button { text-align: center; border-color: #7558c9 !important; background: linear-gradient(180deg, #35215e, #211638) !important; }
+
+.video-composer { margin-top: 8px; padding-top: 7px; border-top: 1px solid #29334a; color: #dce7f8; font-size: 11px; }
+.video-composer summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; user-select: none; }
+.video-composer summary::-webkit-details-marker { display: none; }
+.video-composer summary span { font-weight: 700; color: #eef5ff; }
+.video-composer summary em { margin-left: auto; color: #7f91ad; font-size: 9px; font-style: normal; text-transform: uppercase; letter-spacing: .06em; }
+.video-composer-toolbar { display: flex; align-items: center; gap: 6px; margin-top: 7px; }
+.video-composer-toolbar strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: #d7e6ff; }
+.video-composer-toolbar button, .video-composer-toolbar select, .video-composer-history { background: #0b101a; color: #e8f2ff; border: 1px solid #354158; border-radius: 5px; min-height: 24px; font-size: 10px; }
+.video-composer-toolbar button { width: 25px; cursor: pointer; }
+.video-composer-toolbar button.active { border-color: #61d5ff; color: #8fe5ff; }
+.video-composer-toolbar select { max-width: 178px; padding: 2px 4px; }
+.video-composer-history { width: 100%; margin-top: 5px; padding: 3px 5px; }
+.video-composer-range { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; color: #91a3bf; font-size: 10px; }
+.video-composer-range label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.video-composer-messages { display: grid; gap: 5px; max-height: 136px; overflow-y: auto; margin-top: 7px; padding-right: 3px; }
+.video-composer-empty { color: #74879f; font-size: 10px; line-height: 1.4; border: 1px dashed #2d3850; border-radius: 6px; padding: 7px; }
+.video-composer-message { border-radius: 7px; padding: 6px 7px; line-height: 1.35; font-size: 10px; }
+.video-composer-message.user { justify-self: end; max-width: 88%; background: #263b62; color: #eef6ff; }
+.video-composer-message.assistant { justify-self: start; max-width: 94%; background: #151d2d; border: 1px solid #28344b; color: #c6d5ea; }
+.video-composer-job-status { margin-top: 4px; color: #7fddff; font-size: 9px; text-transform: uppercase; letter-spacing: .04em; }
+.video-composer-analysis { margin-top: 3px; color: #7f91aa; font-size: 9px; }
+.video-composer-prompt { box-sizing: border-box; width: 100%; height: 54px; resize: vertical; margin-top: 7px; background: #080d16; color: #eef7ff; border: 1px solid #344058; border-radius: 6px; padding: 7px; font: inherit; font-size: 11px; }
+.video-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; color: #6f8099; font-size: 9px; }
+.video-composer-generate { border-color: #7558c9 !important; background: linear-gradient(180deg, #35215e, #211638) !important; color: #f1eaff !important; }
+.video-composer-error { margin-top: 6px; }

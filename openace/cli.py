@@ -11,6 +11,7 @@ from typing import Any
 from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, replace_video_clip, update_video_clip
+from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
@@ -441,6 +442,29 @@ def cmd_text2music(args) -> None:
     result = asyncio.run(service.run_music_generation(job.id, None, args.caption))
     notify_web(store.get(args.project))
     emit(result.model_dump(mode="json"))
+
+
+def cmd_video_compose(args) -> None:
+    store, service = services()
+    project = store.get(args.project)
+    session_id = args.session_id or create_video_composer_session(project, args.session_title)["id"]
+    existing_session = next((item for item in project.metadata.get("video_composer_sessions", []) if item.get("id") == session_id), None) if session_id else None
+    if args.session_id and existing_session is None:
+        raise KeyError("video composer session not found")
+    prior_prompts = [message.get("text", "") for message in (existing_session or {}).get("messages", []) if message.get("role") == "user"]
+    prepared = prepare_video_music_scoring(project, args.prompt, args.use_loop, prior_prompts)
+    job = service.create_job(
+        project.id,
+        RenderMode.TEXT2MUSIC,
+        caption=prepared["caption"],
+        duration_seconds=prepared["duration_seconds"],
+        arrangement_start_ticks=prepared["start_ticks"],
+    )
+    session = record_video_composer_generation(project, session_id, args.prompt, prepared, job.id)
+    store.save(project)
+    result = asyncio.run(service.run_music_generation(job.id, None, prepared["caption"]))
+    notify_web(store.get(args.project))
+    emit({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
 
 
 def cmd_repaint(args) -> None:
@@ -1079,6 +1103,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--duration", type=float, required=True, help="instrumental duration in seconds, 1-180")
     p.add_argument("--start-ticks", type=int, default=0, help="arrangement insertion position")
     p.set_defaults(func=cmd_text2music)
+
+    p = sub.add_parser("video-compose")
+    p.add_argument("project")
+    p.add_argument("--prompt", required=True, help="creative direction for the real ACE-Step music cue")
+    p.add_argument("--session-id", default="", help="existing Video Composer session to continue; omitted creates a new session")
+    p.add_argument("--session-title", default="", help="title when creating a new session")
+    p.add_argument("--use-loop", action="store_true", help="score the saved loop/time range instead of the full video")
+    p.set_defaults(func=cmd_video_compose)
 
     p = sub.add_parser("repaint")
     p.add_argument("project")

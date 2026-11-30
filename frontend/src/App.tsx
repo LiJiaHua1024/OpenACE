@@ -2799,7 +2799,7 @@ export default function App() {
         />
       </div>
       {videoMonitorOpen && project.video_track?.clip && (
-        <VideoMonitor project={project} playing={playing} playheadTicks={playheadTicks} onClose={() => setVideoMonitorOpen(false)} />
+        <VideoMonitor project={project} playing={playing} playheadTicks={playheadTicks} loopRange={loopRange} jobs={jobs} onJobCreated={job => setJobs(current => [job, ...current.filter(j => j.id !== job.id)])} onClose={() => setVideoMonitorOpen(false)} />
       )}
       {error && <div className="error-banner global" onClick={() => setError('')}>{error}</div>}
     </div>
