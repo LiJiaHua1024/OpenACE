@@ -36,6 +36,7 @@ interface Props {
   recordingTrackId?: string
   recordingTrackType?: string
   recordingInputDeviceId?: string
+  recordingInputChannel?: number
   onAudioInputRefresh?(): void
   midiRecording?: boolean
   onMidiRecordToggle?(trackIdOverride?: string): void
@@ -100,6 +101,12 @@ function encodeWav(buffer: AudioBuffer): Blob {
     }
   }
   return new Blob([output], { type: 'audio/wav' })
+}
+
+function extractAudioBufferChannel(decoder: BaseAudioContext, buffer: AudioBuffer, channelIndex: number): AudioBuffer {
+  const output = decoder.createBuffer(1, buffer.length, buffer.sampleRate)
+  output.copyToChannel(buffer.getChannelData(channelIndex), 0)
+  return output
 }
 
 function trimAudioBuffer(decoder: BaseAudioContext, buffer: AudioBuffer, trimSeconds: number): AudioBuffer {
@@ -204,7 +211,7 @@ export default function TransportBar(props: Props) {
   const [signatureEdit, setSignatureEdit] = useState<string | null>(null)
   const [signatureEditError, setSignatureEditError] = useState('')
   const allFolders = Array.from(new Set(props.projects.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
-  async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string) {
+  async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string, inputChannel = 0) {
     setRecordBusy(true)
     setRecordError('')
     try {
@@ -215,7 +222,14 @@ export default function TransportBar(props: Props) {
       try {
         const decoded = await withTimeout(decoder.decodeAudioData(encoded.slice(0)), 5000, 'Recording decode')
         if (!decoded.length || decoded.duration < 0.05) throw new Error('recording is too short or empty')
-        const compensated = trimAudioBuffer(decoder, decoded, latencyCompMs / 1000)
+        let captured = decoded
+        if (inputChannel > 0) {
+          if (decoded.numberOfChannels < inputChannel) {
+            throw new Error(`Input channel ${inputChannel} is unavailable; captured audio contains ${decoded.numberOfChannels || 'no'} channel${decoded.numberOfChannels === 1 ? '' : 's'}`)
+          }
+          captured = extractAudioBufferChannel(decoder, decoded, inputChannel - 1)
+        }
+        const compensated = trimAudioBuffer(decoder, captured, latencyCompMs / 1000)
         if (compensated.duration < 0.05) throw new Error('recording is too short after latency compensation')
         const wav = encodeWav(compensated)
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
@@ -239,13 +253,21 @@ export default function TransportBar(props: Props) {
     }
     setRecordBusy(true)
     try {
-      const audioConstraints: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      const requestedChannel = Math.max(0, Math.min(64, Math.round(props.recordingInputChannel || 0)))
+      const audioConstraints: MediaTrackConstraints = requestedChannel
+        ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: Math.max(2, requestedChannel) } }
+        : { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       if (props.recordingInputDeviceId) audioConstraints.deviceId = { exact: props.recordingInputDeviceId }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
       props.onAudioInputRefresh?.()
       recordStreamRef.current = stream
+      const settingsChannelCount = Number(stream.getAudioTracks()[0]?.getSettings().channelCount || 0)
+      if (requestedChannel && settingsChannelCount && settingsChannelCount < requestedChannel) {
+        throw new Error(`Input channel ${requestedChannel} is unavailable; this device exposes ${settingsChannelCount} channel${settingsChannelCount === 1 ? '' : 's'}`)
+      }
+      const captureStream = stream
       const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(candidate => MediaRecorder.isTypeSupported(candidate))
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+      const recorder = new MediaRecorder(captureStream, mimeType ? { mimeType } : undefined)
       const chunks: Blob[] = []
       // Capture the live position after asynchronous input-device acquisition, not the
       // stale position from the click that merely requested microphone access.
@@ -256,7 +278,7 @@ export default function TransportBar(props: Props) {
         stream.getTracks().forEach(track => track.stop())
         recordStreamRef.current = null
         recorderRef.current = null
-        void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), startTicks, targetTrackId)
+        void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), startTicks, targetTrackId, requestedChannel)
       }
       recorderRef.current = recorder
       const beginCapture = () => {

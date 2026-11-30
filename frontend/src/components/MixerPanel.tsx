@@ -23,7 +23,9 @@ interface Props {
   audioInputDevices?: MediaDeviceInfo[]
   midiInputDevices?: { id: string; name: string }[]
   audioInputForTrack?(trackId: string): string
+  audioInputChannelForTrack?(trackId: string): number
   onAudioInputChange?(trackId: string, deviceId: string): void
+  onAudioInputChannelChange?(trackId: string, channel: number): void
   inputMonitorActive?(trackId: string): boolean
   inputMonitorError?(trackId: string): string
   onInputMonitorToggle?(trackId: string): void
@@ -1344,7 +1346,7 @@ export default function MixerPanel(props: Props) {
               <span>R</span>
             </div>
             {track.type !== 'vocal' && props.onAudioInputChange && (
-              <label className="mixer-input-row" onClick={event => event.stopPropagation()}>
+              <label className="mixer-input-row audio-input" title="Audio input device and hardware channel. Auto uses the browser/device mix; numeric channels are validated at capture because browsers cannot enumerate interface channels before opening input." onClick={event => event.stopPropagation()}>
                 <span>Input</span>
                 <select
                   aria-label={`${track.name} audio input`}
@@ -1357,6 +1359,18 @@ export default function MixerPanel(props: Props) {
                     <option value={props.audioInputForTrack(track.id)}>Unavailable input</option>
                   )}
                 </select>
+                <input
+                  className="mixer-audio-channel"
+                  aria-label={`${track.name} audio input channel`}
+                  title="Input channel: empty/0 = Auto; 1-64 validated when recording or monitoring starts"
+                  type="number"
+                  min="0"
+                  max="64"
+                  step="1"
+                  placeholder="Auto"
+                  value={props.audioInputChannelForTrack?.(track.id) || ''}
+                  onChange={event => props.onAudioInputChannelChange?.(track.id, event.target.value === '' ? 0 : Number(event.target.value))}
+                />
               </label>
             )}
             {track.type === 'vocal' && (

@@ -1117,6 +1117,28 @@ export default function App() {
     }, false)
   }, [updateProject])
 
+
+  const audioInputChannelForTrack = useCallback((trackId?: string) => {
+    if (!trackId) return 0
+    const channels = projectRef.current?.metadata?.audio_input_channels
+    const value = channels && typeof channels === 'object' ? Number(channels[trackId] || 0) : 0
+    return Number.isInteger(value) && value >= 1 && value <= 64 ? value : 0
+  }, [])
+
+  const setTrackAudioInputChannel = useCallback((trackId: string, channel: number) => {
+    stopInputMonitor(trackId)
+    const normalized = Number.isInteger(channel) && channel >= 1 && channel <= 64 ? channel : 0
+    updateProject(next => {
+      const metadata = { ...(next.metadata || {}) }
+      const channels = { ...((metadata.audio_input_channels && typeof metadata.audio_input_channels === 'object') ? metadata.audio_input_channels : {}) }
+      if (normalized) channels[trackId] = normalized
+      else delete channels[trackId]
+      if (Object.keys(channels).length) metadata.audio_input_channels = channels
+      else delete metadata.audio_input_channels
+      next.metadata = metadata
+    }, false)
+  }, [updateProject])
+
   const stopInputMonitor = useCallback((trackId: string) => {
     inputMonitorRequestsRef.current.set(trackId, (inputMonitorRequestsRef.current.get(trackId) || 0) + 1)
     const graph = inputMonitorGraphsRef.current.get(trackId)
@@ -1155,6 +1177,8 @@ export default function App() {
       let stream: MediaStream | null = null
       try {
         const constraints: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+        const requestedChannel = audioInputChannelForTrack(trackId)
+        if (requestedChannel) constraints.channelCount = { ideal: Math.max(2, requestedChannel) }
         const deviceId = audioInputForTrack(trackId)
         if (deviceId) constraints.deviceId = { exact: deviceId }
         stream = await navigator.mediaDevices.getUserMedia({ audio: constraints })
@@ -1169,6 +1193,19 @@ export default function App() {
           return
         }
         const source = ctx.createMediaStreamSource(stream)
+        let chainInput: AudioNode = source
+        const inputRoutingNodes: AudioNode[] = []
+        if (requestedChannel) {
+          if (source.channelCount < requestedChannel) {
+            throw new Error(`Input channel ${requestedChannel} is unavailable; this device exposes ${source.channelCount || 'no'} channel${source.channelCount === 1 ? '' : 's'}`)
+          }
+          const splitter = ctx.createChannelSplitter(source.channelCount)
+          const merger = ctx.createChannelMerger(1)
+          source.connect(splitter)
+          splitter.connect(merger, requestedChannel - 1, 0)
+          inputRoutingNodes.push(splitter, merger)
+          chainInput = merger
+        }
         const gain = ctx.createGain()
         gain.gain.value = 1
         const analyser = ctx.createAnalyser()
@@ -1181,7 +1218,8 @@ export default function App() {
         gain.gain.value = audible && currentProject ? track.volume * projectMasterVolume(currentProject) : 0
         const effectNodes: AudioNode[] = []
         const meterOwner = {}
-        effectChainTail(ctx, source, track.effects, effectNodes, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(currentProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(gain)
+        effectNodes.push(...inputRoutingNodes)
+        effectChainTail(ctx, chainInput, track.effects, effectNodes, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(currentProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(gain)
         gain.connect(panner).connect(analyser)
         analyser.connect(ctx.destination)
         inputMonitorGraphsRef.current.set(trackId, { stream, source, gain, panner, analyser, effectNodes, effectSignature: JSON.stringify((currentProject?.tracks || []).map(item => item.effects || [])), meterOwner })
@@ -1194,7 +1232,7 @@ export default function App() {
         }
       }
     })()
-  }, [audioInputForTrack, stopInputMonitor])
+  }, [audioInputChannelForTrack, audioInputForTrack, stopInputMonitor])
 
   useEffect(() => {
     const current = project
@@ -2603,6 +2641,7 @@ export default function App() {
         recordingTrackId={recordingArmTrack?.type !== 'vocal' ? recordingArmTrack?.id : undefined}
         recordingTrackType={recordingArmTrack?.type}
         recordingInputDeviceId={recordingArmTrack?.type !== 'vocal' ? audioInputForTrack(recordingArmTrack?.id) : ''}
+        recordingInputChannel={recordingArmTrack?.type !== 'vocal' ? audioInputChannelForTrack(recordingArmTrack?.id) : 0}
         onAudioInputRefresh={() => void refreshAudioInputDevices()}
         midiRecording={midiRecording}
         onMidiRecordToggle={toggleMidiRecording}
@@ -2687,7 +2726,9 @@ export default function App() {
             audioInputDevices={audioInputDevices}
             midiInputDevices={midiInputDevices}
             audioInputForTrack={audioInputForTrack}
+            audioInputChannelForTrack={audioInputChannelForTrack}
             onAudioInputChange={setTrackAudioInput}
+            onAudioInputChannelChange={setTrackAudioInputChannel}
             inputMonitorActive={trackId => Boolean(inputMonitorStates[trackId]?.active)}
             inputMonitorError={trackId => inputMonitorStates[trackId]?.error || ''}
             onInputMonitorToggle={toggleInputMonitor}

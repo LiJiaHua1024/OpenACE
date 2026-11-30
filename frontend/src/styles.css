@@ -1212,6 +1212,10 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   font-size: 10px;
 }
 
+.mixer-input-row.audio-input { grid-template-columns: 34px minmax(0, 1fr) 46px; }
+
+.mixer-audio-channel { min-width: 0; width: 46px; background: #0d111b; color: #cfd7ed; border: 1px solid #30384f; border-radius: 5px; padding: 3px 4px; font-size: 10px; box-sizing: border-box; }
+
 .mixer-input-row select { min-width: 0; background: #0d111b; color: #cfd7ed; border: 1px solid #30384f; border-radius: 5px; padding: 3px 4px; font-size: 10px; }
 
 .toggle.monitor.active { border-color: #ff9f43; color: #ffd29c; box-shadow: 0 0 10px rgba(255, 159, 67, .24); }
