@@ -279,3 +279,38 @@ def move_clip_time_range(project: Project, start_ticks: int, end_ticks: int, del
         track.midi_clips = sorted(track.midi_clips or [], key=lambda item: (item.start_ticks, item.id))
     project.touch()
     return {"audio_clips_moved": len(moved_audio), "midi_clips_moved": len(moved_midi), "delta_ticks": allowed_delta}
+
+def set_clip_time_range_disabled(project: Project, start_ticks: int, end_ticks: int, disabled: bool = True) -> dict[str, int]:
+    """Split out intersecting clip portions and activate/deactivate only those pieces."""
+    start, end = _validate_range(start_ticks, end_ticks)
+    audio_changed = 0
+    midi_changed = 0
+    target_disabled = bool(disabled)
+    for track in project.tracks:
+        next_audio = []
+        for clip in track.clips:
+            pieces = split_audio_clip_range(project, clip, start, end)
+            overlap_start = max(int(clip.start_ticks), start)
+            overlap_end = min(int(clip.start_ticks) + audio_clip_duration(project, clip), end)
+            if overlap_end > overlap_start:
+                selected = next((piece for piece in pieces if int(piece.start_ticks) == overlap_start and audio_clip_duration(project, piece) == overlap_end - overlap_start), None)
+                if selected is not None:
+                    selected.disabled = target_disabled
+                    audio_changed += 1
+            next_audio.extend(pieces)
+        track.clips = sorted(next_audio, key=lambda item: (item.start_ticks, item.id))
+
+        next_midi = []
+        for clip in track.midi_clips or []:
+            pieces = split_midi_clip_range(clip, start, end)
+            overlap_start = max(int(clip.start_ticks), start)
+            overlap_end = min(int(clip.start_ticks) + int(clip.duration_ticks), end)
+            if overlap_end > overlap_start:
+                selected = next((piece for piece in pieces if int(piece.start_ticks) == overlap_start and int(piece.duration_ticks) == overlap_end - overlap_start), None)
+                if selected is not None:
+                    selected.disabled = target_disabled
+                    midi_changed += 1
+            next_midi.extend(pieces)
+        track.midi_clips = sorted(next_midi, key=lambda item: (item.start_ticks, item.id))
+    project.touch()
+    return {"audio_clips_changed": audio_changed, "midi_clips_changed": midi_changed, "disabled": target_disabled}

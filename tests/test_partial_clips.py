@@ -184,5 +184,29 @@ def test_project_range_move_atoms(tmp_path, monkeypatch):
     assert sorted((item.start_ticks, item.duration_ticks) for item in audio_saved.clips) == [(0, 240), (0, 720), (960, 960)]
     assert sorted((item.start_ticks, item.duration_ticks) for item in midi_saved.midi_clips) == [(0, 240), (0, 720), (960, 960)]
 
+    disabled_project, disabled_audio_track, disabled_midi_track = fresh_project("Partial range deactivate")
+    response = client.post(f"/api/projects/{disabled_project.id}/clips/range/disabled", json={"start_ticks": 240, "end_ticks": 960, "disabled": True})
+    assert response.status_code == 200, response.text
+    assert response.json()["audio_clips_changed"] == 1
+    saved = store.get(disabled_project.id)
+    audio_saved = next(track for track in saved.tracks if track.id == disabled_audio_track.id)
+    midi_saved = next(track for track in saved.tracks if track.id == disabled_midi_track.id)
+    audio_middle = next(item for item in audio_saved.clips if item.start_ticks == 240)
+    midi_middle = next(item for item in midi_saved.midi_clips if item.start_ticks == 240)
+    assert audio_middle.disabled is True and midi_middle.disabled is True
+    assert sorted((item.start_ticks, item.disabled) for item in audio_saved.clips) == [(0, False), (240, True), (960, False)]
+
+    payload = json.loads(mcp.set_clip_time_range_disabled_tool(disabled_project.id, 240, 960, False))
+    assert payload["disabled"] is False
+    saved = store.get(disabled_project.id)
+    audio_saved = next(track for track in saved.tracks if track.id == disabled_audio_track.id)
+    assert next(item for item in audio_saved.clips if item.start_ticks == 240).disabled is False
+
+    cli_project2, cli_audio_track2, _ = fresh_project("Partial range deactivate cli")
+    cli.cmd_set_clip_time_range_disabled(SimpleNamespace(project=cli_project2.id, start_ticks=240, end_ticks=960, enable=False))
+    saved = store.get(cli_project2.id)
+    audio_saved = next(track for track in saved.tracks if track.id == cli_audio_track2.id)
+    assert next(item for item in audio_saved.clips if item.start_ticks == 240).disabled is True
+
     response = client.post(f"/api/projects/{project.id}/clips/range/move", json={"start_ticks": 5000, "end_ticks": 4800, "delta_ticks": 1})
     assert response.status_code == 422

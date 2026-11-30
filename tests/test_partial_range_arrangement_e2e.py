@@ -99,6 +99,14 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
                 page.mouse.up()
                 page.wait_for_timeout(260)
 
+            # A simple title-bar click creates a whole-clip selection, matching
+            # ACE's documented clip-selection model.
+            page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 35)
+            page.wait_for_timeout(180)
+            page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 35, button="right")
+            assert page.get_by_role("button", name="Copy selected part").is_visible()
+            page.mouse.click(box["x"] + x_for_tick(3000), box["y"] + 41)
+
             # Dragging through the clip body creates a persistent half-open musical
             # time-range selection over both the audio and MIDI rows.
             drag_range()
@@ -129,9 +137,9 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             # that portion and moves it as one object. Undo restores the original
             # unsplit clips as one transaction.
             drag_range()
-            page.mouse.move(box["x"] + x_for_tick(480), box["y"] + 41)
+            page.mouse.move(box["x"] + x_for_tick(480), box["y"] + 35)
             page.mouse.down()
-            page.mouse.move(box["x"] + x_for_tick(600), box["y"] + 41, steps=5)
+            page.mouse.move(box["x"] + x_for_tick(600), box["y"] + 35, steps=5)
             page.mouse.up()
             wait_saved(base, project.id, lambda current: any(item["start_ticks"] == 360 for item in next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]))
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -166,6 +174,38 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             pasted_midi = next(item for item in midi_saved["midi_clips"] if item["start_ticks"] == 2400)
             assert pasted_midi["duration_ticks"] == 720
             assert sorted((note["start_ticks"], note["duration_ticks"], note["pitch"]) for note in pasted_midi["notes"]) == [(0, 720, 60), (0, 720, 64)]
+
+            # Duplicating clones the selected portions immediately after the selected
+            # span as a bounded OpenACE interpretation; undo removes both clones.
+            page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
+            page.get_by_role("button", name="Duplicate selected part").click()
+            wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 3)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            audio_saved = next(t for t in saved["tracks"] if t["id"] == audio_track.id)
+            midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
+            duplicated_audio = next(item for item in audio_saved["clips"] if item["start_ticks"] == 960 and item["duration_ticks"] == 720)
+            duplicated_midi = next(item for item in midi_saved["midi_clips"] if item["start_ticks"] == 960 and item["duration_ticks"] == 720)
+            assert duplicated_audio["offset_ticks"] == 240
+            assert len(duplicated_midi["notes"]) == 2
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 2)
+
+            # Activate/Deactivate splits the selected part and toggles only that piece;
+            # undo restores the unsplit original clips.
+            drag_range()
+            page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
+            page.get_by_role("button", name="Activate/Deactivate selected part").click()
+            wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 4)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            audio_saved = next(t for t in saved["tracks"] if t["id"] == audio_track.id)
+            midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
+            assert next(item for item in audio_saved["clips"] if item["start_ticks"] == 240)["disabled"] is True
+            assert next(item for item in midi_saved["midi_clips"] if item["start_ticks"] == 240)["disabled"] is True
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 2)
+
+            # Re-select the still-original clips before testing deletion.
+            drag_range()
 
             # Delete removes only the selected portion of the original clips. The
             # pasted copies at 2400 are outside the original selection and survive.
