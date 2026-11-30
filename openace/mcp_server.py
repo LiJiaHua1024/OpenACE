@@ -9,6 +9,7 @@ from typing import List, Optional
 
 from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
+from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, replace_video_clip, update_video_clip
 from openace.core.unison import add_unison_voice, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
@@ -305,6 +306,26 @@ def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: st
         raise ValueError(f"unsupported chord operation: {operation}")
     store.save(project); notify_web(project)
     return dumps(result.model_dump(mode="json"))
+
+
+def edit_video_track(project_id: str, operation: str, visible: Optional[bool] = None, mute: Optional[bool] = None, solo: Optional[bool] = None, volume: Optional[float] = None, path: str = "", start_ticks: int = 0, patch_json: str = "{}") -> str:
+    """Atomically configure/import/replace/update/detach the single documented global Video Track segment."""
+    project = store.get(project_id)
+    uploads = DATA / "uploads"
+    if operation == "configure":
+        result = configure_video_track(project, visible, mute, solo, volume).model_dump(mode="json")
+    elif operation == "import":
+        result = import_video_clip(project, Path(path), uploads, start_ticks).model_dump(mode="json")
+    elif operation == "replace":
+        result = replace_video_clip(project, Path(path), uploads).model_dump(mode="json")
+    elif operation == "update":
+        result = update_video_clip(project, json.loads(patch_json)).model_dump(mode="json")
+    elif operation == "detach-audio":
+        result = detach_video_audio(project, uploads).model_dump(mode="json")
+    else:
+        raise ValueError(f"unsupported video operation: {operation}")
+    save_and_notify(project)
+    return dumps(result)
 
 
 def configure_vocal_unison(project_id: str, track_id: str, enabled: Optional[bool] = None, offset_ms: Optional[float] = None, spread: Optional[float] = None) -> str:
@@ -851,6 +872,7 @@ def build_mcp_server():
     mcp.tool()(configure_chord_track_tool)
     mcp.tool()(create_chord_clip)
     mcp.tool()(edit_chord_track)
+    mcp.tool()(edit_video_track)
     mcp.tool()(configure_vocal_unison)
     mcp.tool()(edit_vocal_unison)
     mcp.tool()(create_vocal_doubles)

@@ -9,6 +9,8 @@ import MixerPanel from './components/MixerPanel'
 import TempoLane from './components/TempoLane'
 import SignatureLane from './components/SignatureLane'
 import ChordLane from './components/ChordLane'
+import VideoLane from './components/VideoLane'
+import VideoMonitor from './components/VideoMonitor'
 import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals } from './crossfade'
 import { canonicalJson } from './renderFingerprint'
@@ -16,6 +18,7 @@ import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTick
 import type { AudioClip, EffectInstance, LoudnessReading, Note, Project, RenderJob, TimelineState, Track } from './types'
 import { projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
+import { videoTrack } from './video'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -646,6 +649,7 @@ export default function App() {
   const [firstSelectedTrackId, setFirstSelectedTrackId] = useState<string>()
   const [playheadTicks, setPlayheadTicks] = useState(0)
   const [playing, setPlaying] = useState(false)
+  const [videoMonitorOpen, setVideoMonitorOpen] = useState(false)
   const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4), gridMode: (window.localStorage.getItem('openace_grid_mode') || 'fixed') as TimelineState['gridMode'] })
   const [repaintRange, setRepaintRange] = useState({ start: 0, end: 0 })
   const [sourceAudio, setSourceAudio] = useState('')
@@ -918,10 +922,12 @@ export default function App() {
     const previous = past[past.length - 1]
     setPast(items => items.slice(0, -1))
     setFuture(items => [...items, clone(current)])
-    rememberUndoSignature(previous)
-    setProjectRef(previous)
-    applyLoopFromProject(previous)
-    void saveProjectNow(previous)
+    const versioned = clone(previous)
+    versioned.updated_at = Date.now() / 1000
+    rememberUndoSignature(versioned)
+    setProjectRef(versioned)
+    applyLoopFromProject(versioned)
+    void saveProjectNow(versioned)
   }, [past, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature])
 
   const redo = useCallback(() => {
@@ -930,10 +936,12 @@ export default function App() {
     const next = future[future.length - 1]
     setFuture(items => items.slice(0, -1))
     setPast(items => [...items, clone(current)])
-    rememberUndoSignature(next)
-    setProjectRef(next)
-    applyLoopFromProject(next)
-    void saveProjectNow(next)
+    const versioned = clone(next)
+    versioned.updated_at = Date.now() / 1000
+    rememberUndoSignature(versioned)
+    setProjectRef(versioned)
+    applyLoopFromProject(versioned)
+    void saveProjectNow(versioned)
   }, [future, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature])
 
 
@@ -1168,7 +1176,7 @@ export default function App() {
         const panner = ctx.createStereoPanner()
         panner.pan.value = track.pan
         const currentProject = projectRef.current
-        const soloed = Boolean(currentProject?.tracks.some(item => item.solo))
+        const soloed = Boolean(currentProject?.tracks.some(item => item.solo) || currentProject?.video_track?.solo)
         const audible = !track.mute && (!soloed || track.solo)
         gain.gain.value = audible && currentProject ? track.volume * projectMasterVolume(currentProject) : 0
         const effectNodes: AudioNode[] = []
@@ -1192,7 +1200,7 @@ export default function App() {
     const current = project
     if (!current) return
     const ctx = inputMonitorGraphsRef.current.size ? playbackContext() : playback.current.ctx
-    const soloed = current.tracks.some(track => track.solo)
+    const soloed = current.tracks.some(track => track.solo) || Boolean(current.video_track?.solo)
     for (const [trackId, graph] of inputMonitorGraphsRef.current.entries()) {
       const track = current.tracks.find(item => item.id === trackId)
       if (!track) continue
@@ -1420,8 +1428,9 @@ export default function App() {
         target.solo = !target.solo
         return
       }
-      const exclusivelySoloed = target.solo && next.tracks.every(track => track.id === trackId || !track.solo)
+      const exclusivelySoloed = target.solo && !next.video_track?.solo && next.tracks.every(track => track.id === trackId || !track.solo)
       for (const track of next.tracks) track.solo = track.id === trackId && !exclusivelySoloed
+      if (!additive && !exclusivelySoloed && next.video_track) next.video_track.solo = false
     }, false)
   }, [updateProject])
 
@@ -1728,7 +1737,7 @@ export default function App() {
     const deferred = deferredStartClock !== undefined && Number.isFinite(deferredStartClock)
     const generation = deferred ? playback.current.generation : playback.current.generation + 1
     if (!deferred) playback.current.generation = generation
-    const rendered = targetProject.tracks
+    const renderedTracks = targetProject.tracks
       .map(track => {
         const clipPaths = new Set((track.clips || []).map(clip => clip.path))
         const sources: { path: string; startTicks: number; offsetTicks: number; durationTicks: number | null; fadeInTicks: number; fadeOutTicks: number; gainDb: number; clip: AudioClip | null }[] = (track.clips || []).filter(clip => !clip.disabled).map(clip => ({
@@ -1744,8 +1753,40 @@ export default function App() {
         if (track.render_path && !clipPaths.has(track.render_path)) sources.push({ path: track.render_path, startTicks: 0, offsetTicks: 0, durationTicks: null, fadeInTicks: 0, fadeOutTicks: 0, gainDb: 0, clip: null })
         return { ...track, playbackSources: sources }
       })
-      .filter(track => !track.mute && track.playbackSources.length)
-    const anySolo = rendered.some(track => track.solo)
+    const videoState = targetProject.video_track
+    const videoClip = videoState?.clip
+    if (videoClip?.has_audio && !videoClip.audio_detached) {
+      renderedTracks.push({
+        id: 'openace-video-track',
+        name: 'Video Track',
+        type: 'audio',
+        color: '#b48cff',
+        voice_id: null,
+        reference_voice_path: null,
+        language: 'en',
+        notes: [],
+        clips: [],
+        automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] },
+        breaths: [],
+        mute: Boolean(videoState?.mute),
+        solo: Boolean(videoState?.solo),
+        volume: videoState?.volume ?? 0.8,
+        pan: 0,
+        effects: [],
+        playbackSources: [{
+          path: videoClip.path,
+          startTicks: videoClip.start_ticks,
+          offsetTicks: 0,
+          durationTicks: videoClip.duration_ticks,
+          fadeInTicks: videoClip.fade_in_ticks || 0,
+          fadeOutTicks: videoClip.fade_out_ticks || 0,
+          gainDb: videoClip.gain_db || 0,
+          clip: null,
+        }],
+      } as any)
+    }
+    const rendered = renderedTracks.filter(track => !track.mute && track.playbackSources.length)
+    const anySolo = rendered.some(track => track.solo) || Boolean(targetProject.video_track?.solo)
     const audible = rendered.filter(track => !anySolo || track.solo)
     const ctx = playbackContext()
     if (!(await ensurePlaybackContextRunning(ctx))) {
@@ -2429,6 +2470,34 @@ export default function App() {
     }, false, false, 'chord-volume')
   }
 
+
+  function patchVideoTrack(patch: { mute?: boolean; solo?: boolean; volume?: number }) {
+    updateProject(next => {
+      const state = videoTrack(next)
+      if (patch.mute !== undefined) state.mute = patch.mute
+      if (patch.solo !== undefined) {
+        state.solo = patch.solo
+        if (patch.solo) for (const track of next.tracks) track.solo = false
+      }
+      if (patch.volume !== undefined) state.volume = Math.max(0, Math.min(2, patch.volume))
+    }, false, false, 'video-volume')
+  }
+
+  const adoptServerProject = useCallback((serverProject: Project) => {
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    saveVersion.current += 1
+    const current = projectRef.current
+    if (current) {
+      setPast(items => [...items.slice(-80), clone(current)])
+      setFuture([])
+    }
+    setProjectRef(serverProject)
+    rememberUndoSignature(serverProject)
+  }, [setProjectRef, rememberUndoSignature])
+
   function patchRoomSize(roomSize: 'studio_8' | 'choir_16' | 'church_30') {
     updateProject(next => {
       next.room_size = roomSize
@@ -2595,6 +2664,8 @@ export default function App() {
           onGlobalTracksToggle={() => setGlobalTracksVisible(value => { const next = !value; window.localStorage.setItem('openace_global_tracks', next ? 'on' : 'off'); return next })}
           chordTrackVisible={project.chord_track?.visible !== false}
           onChordTrackToggle={() => updateProject(next => { chordTrack(next).visible = !chordTrack(next).visible }, false)}
+          videoTrackVisible={project.video_track?.visible === true}
+          onVideoTrackToggle={() => updateProject(next => { videoTrack(next).visible = !videoTrack(next).visible }, false)}
         />
         {mixerOpen && (
           <MixerPanel
@@ -2604,6 +2675,7 @@ export default function App() {
             onPatchTrack={patchTrack}
             onMasterVolume={patchMasterVolume}
             onChordTrackPatch={patchChordTrack}
+            onVideoTrackPatch={patchVideoTrack}
             onMasterEffects={patchMasterEffects}
             onRoomSizeChange={patchRoomSize}
             onSoloTrack={soloTrackAce}
@@ -2651,6 +2723,19 @@ export default function App() {
                   beginTransaction={beginTransaction}
                   endTransaction={endTransaction}
                   updateProject={updateProject}
+                />
+              )}
+              {project.video_track?.visible === true && (
+                <VideoLane
+                  project={project}
+                  timeline={timeline}
+                  playheadTicks={playheadTicks}
+                  onTimelineChange={handleUserTimelineChange}
+                  beginTransaction={beginTransaction}
+                  endTransaction={endTransaction}
+                  updateProject={updateProject}
+                  onOpenMonitor={() => setVideoMonitorOpen(true)}
+                  onProjectAdopted={adoptServerProject}
                 />
               )}
             </>
@@ -2713,6 +2798,9 @@ export default function App() {
           onJobCreated={job => setJobs(current => [job, ...current.filter(j => j.id !== job.id)])}
         />
       </div>
+      {videoMonitorOpen && project.video_track?.clip && (
+        <VideoMonitor project={project} playing={playing} playheadTicks={playheadTicks} onClose={() => setVideoMonitorOpen(false)} />
+      )}
       {error && <div className="error-banner global" onClick={() => setError('')}>{error}</div>}
     </div>
   )

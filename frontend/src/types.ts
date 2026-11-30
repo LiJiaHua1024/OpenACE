@@ -254,6 +254,31 @@ export interface ChordTrackState {
   clips: ChordClip[]
 }
 
+export interface VideoClip {
+  id: string
+  path: string
+  start_ticks: number
+  duration_ticks: number
+  fade_in_ticks?: number
+  fade_out_ticks?: number
+  gain_db?: number
+  audio_detached?: boolean
+  detached_clip_id?: string | null
+  duration_seconds?: number
+  width?: number
+  height?: number
+  has_audio?: boolean
+  label?: string
+}
+
+export interface VideoTrackState {
+  visible: boolean
+  mute: boolean
+  solo: boolean
+  volume: number
+  clip?: VideoClip | null
+}
+
 export interface Project {
   id: string
   schema_version: number
@@ -264,6 +289,7 @@ export interface Project {
   time_signature: { numerator: number; denominator: number }
   signature_map?: { bar: number; numerator: number; denominator: number }[]
   chord_track?: ChordTrackState
+  video_track?: VideoTrackState
   tracks: Track[]
   master_effects?: EffectInstance[]
   room_size?: 'studio_8' | 'choir_16' | 'church_30'

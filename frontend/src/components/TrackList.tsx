@@ -22,6 +22,8 @@ interface Props {
   onGlobalTracksToggle?(): void
   chordTrackVisible?: boolean
   onChordTrackToggle?(): void
+  videoTrackVisible?: boolean
+  onVideoTrackToggle?(): void
 }
 
 interface MenuState {
@@ -283,6 +285,7 @@ export default function TrackList(props: Props) {
         <div className="panel-title">Tracks</div>
         <button className={`tiny-button ${props.globalTracksVisible === false ? '' : 'active'}`} title="Show/hide Tempo and Signature tracks" onClick={props.onGlobalTracksToggle}>BPM/SIG</button>
         <button className={`tiny-button ${props.chordTrackVisible === false ? '' : 'active'}`} title="Show/hide Chord Track" onClick={props.onChordTrackToggle}>Chord</button>
+        <button className={`tiny-button ${props.videoTrackVisible === false ? '' : 'active'}`} title="Show/hide Video Track" onClick={props.onVideoTrackToggle}>Video</button>
         <button className="tiny-button" onClick={() => props.onAddTrack('vocal')}>+ Vocal</button>
         <button className="tiny-button" onClick={() => props.onAddTrack('accompaniment')}>+ BGM</button>
       </div>

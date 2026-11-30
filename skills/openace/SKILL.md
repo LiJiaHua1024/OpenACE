@@ -77,6 +77,11 @@ openace-tool repaint <project-id> <source.wav> --start 1.0 --end 5.0 [--clip-id 
 # start/end are arrangement seconds; the source must exist as an intersecting arrangement clip
 openace-tool separate <project-id> [source.wav] [--clip-id <clip-id>]
 openace-tool svc <project-id> <source.wav> <reference.wav> [--clip-id <clip-id>] [--pitch-shift -2 | --auto-shift]
+openace-tool video-track <project-id> import --path /path/scoring-video.mp4 --start-ticks 0
+openace-tool video-track <project-id> configure --visible true --volume 0.8
+openace-tool video-track <project-id> update --patch-json '{"fade_in_ticks":120,"fade_out_ticks":240,"gain_db":-3}'
+openace-tool video-track <project-id> replace --path /path/replacement.mp4
+openace-tool video-track <project-id> detach-audio
 openace-tool update-track <project-id> <track-id> '{"name":"Lead","volume":0.8,"pan":0}'
 openace-tool duplicate-track <project-id> <track-id> --name "Harmony"
 openace-tool reorder-track <project-id> <track-id> 0
@@ -105,5 +110,5 @@ openace-mcp --transport stdio
 openace-mcp --transport streamable-http --host 127.0.0.1 --port 8788
 ```
 
-Use tools with the same semantics as the CLI. Prefer many small atomic calls over ad-hoc JSON mutation so validation and SSE synchronization remain intact. Available editing tools include `batch_add_notes`, `update_note`, `delete_note`, `insert_melisma`, `ripple_delete_range`, `set_expression_lane`, `upsert_breath`, `delete_breath`, `upsert_audio_clip`, `process_clip`, `clip_vocal_to_midi`, `set_clip_bpm`, `delete_audio_clip`, `set_tempo_map`, `organize_project`, voice-library atoms (`list_voices`, `import_voice`, `trim_voice`, `rename_voice`, `delete_voice`), `assign_voice`, and `import_midi_project`, in addition to project/track/note creation, transposition, rendering, text2music instrumental generation, queued/running render cancellation (`cancel_render_job`), separation, conversion (including `pitch_shift`/`auto_shift` key modes), repaint, and export.
+Use tools with the same semantics as the CLI. Prefer many small atomic calls over ad-hoc JSON mutation so validation and SSE synchronization remain intact. Available editing tools include `batch_add_notes`, `update_note`, `delete_note`, `insert_melisma`, `ripple_delete_range`, `set_expression_lane`, `upsert_breath`, `delete_breath`, `upsert_audio_clip`, `process_clip`, `clip_vocal_to_midi`, `set_clip_bpm`, `delete_audio_clip`, `set_tempo_map`, `organize_project`, voice-library atoms (`list_voices`, `import_voice`, `trim_voice`, `rename_voice`, `delete_voice`), `assign_voice`, `edit_video_track`, and `import_midi_project`, in addition to project/track/note creation, transposition, rendering, text2music instrumental generation, queued/running render cancellation (`cancel_render_job`), separation, conversion (including `pitch_shift`/`auto_shift` key modes), repaint, and export.
 Media-library atoms: `openace-tool list-media`, `openace-tool place-media-clip <project> <media_name> --start-ticks <ticks> [--track-id <id>]`, and `openace-tool delete-media <media_name>`. Deletion is safe and fails while arrangement clips reference the media.

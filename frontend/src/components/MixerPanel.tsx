@@ -11,6 +11,7 @@ interface Props {
   onPatchTrack(trackId: string, patch: Partial<Track>): void
   onMasterVolume(volume: number): void
   onChordTrackPatch?(patch: { mute?: boolean; volume?: number }): void
+  onVideoTrackPatch?(patch: { mute?: boolean; solo?: boolean; volume?: number }): void
   onMasterEffects?(effects: EffectInstance[]): void
   onRoomSizeChange?(roomSize: 'studio_8' | 'choir_16' | 'church_30'): void
   onSoloTrack(trackId: string, additive: boolean): void
@@ -1271,6 +1272,33 @@ export default function MixerPanel(props: Props) {
             </div>
             <div className="mixer-buttons">
               <button className={props.project.chord_track.mute ? 'toggle active' : 'toggle'} title="Mute chord track" onClick={() => props.onChordTrackPatch?.({ mute: !props.project.chord_track!.mute })}>M</button>
+            </div>
+          </div>
+        )}
+        {props.project.video_track?.clip && (
+          <div className="mixer-strip mixer-video-strip" aria-label="Video mixer strip" onClick={event => event.stopPropagation()}>
+            <div className="mixer-strip-head">
+              <span className="mixer-track-color video-color" />
+              <span className="mixer-strip-name" title="Video Track">Video</span>
+            </div>
+            <div className="mixer-fader-row">
+              <input
+                className="mixer-fader"
+                aria-label="Video volume"
+                title="Video audio fader — drag vertically; double-click resets to −1.9 dB OpenACE default"
+                type="range"
+                min="0"
+                max="2"
+                step="0.01"
+                value={props.project.video_track.volume}
+                onChange={event => props.onVideoTrackPatch?.({ volume: Number(event.target.value) })}
+                onDoubleClick={() => props.onVideoTrackPatch?.({ volume: 0.8 })}
+              />
+              <div className="mixer-db-readout">{volumeDb(props.project.video_track.volume)}</div>
+            </div>
+            <div className="mixer-buttons">
+              <button className={props.project.video_track.mute ? 'toggle active' : 'toggle'} title="Mute video audio" onClick={() => props.onVideoTrackPatch?.({ mute: !props.project.video_track!.mute })}>M</button>
+              <button className={props.project.video_track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo video audio" onClick={() => props.onVideoTrackPatch?.({ solo: !props.project.video_track!.solo })}>S</button>
             </div>
           </div>
         )}

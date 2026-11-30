@@ -10,6 +10,7 @@ from typing import Any
 
 from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
+from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, replace_video_clip, update_video_clip
 from openace.core.unison import add_unison_voice, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
@@ -177,6 +178,26 @@ def cmd_chord_track(args) -> None:
         result = {"deleted": delete_chord_clip(project, args.clip)}
     else:
         raise ValueError(f"unsupported chord operation: {operation}")
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_video_track(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    uploads = DATA / "uploads"
+    if args.operation == "configure":
+        result = configure_video_track(project, args.visible, args.mute, args.solo, args.volume).model_dump(mode="json")
+    elif args.operation == "import":
+        result = import_video_clip(project, Path(args.path), uploads, args.start_ticks).model_dump(mode="json")
+    elif args.operation == "replace":
+        result = replace_video_clip(project, Path(args.path), uploads).model_dump(mode="json")
+    elif args.operation == "update":
+        result = update_video_clip(project, json_payload(args.patch_json)).model_dump(mode="json")
+    elif args.operation == "detach-audio":
+        result = detach_video_audio(project, uploads).model_dump(mode="json")
+    else:
+        raise ValueError(f"unsupported video operation: {args.operation}")
     save_and_notify(store, project)
     emit(result)
 
@@ -1251,6 +1272,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--duration-ticks", type=int, default=0)
     p.add_argument("--loop-count", type=int, default=0)
     p.set_defaults(func=cmd_chord_track)
+
+    p = sub.add_parser("video-track")
+    p.add_argument("project")
+    p.add_argument("operation", choices=["configure", "import", "replace", "update", "detach-audio"])
+    p.add_argument("--path", default="")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--visible", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--mute", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--solo", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--volume", type=float, default=None)
+    p.add_argument("--patch-json", default="{}")
+    p.set_defaults(func=cmd_video_track)
 
     p = sub.add_parser("unison")
     p.add_argument("project")

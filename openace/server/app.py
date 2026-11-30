@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.consolidation import consolidate_track_clips
+from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, replace_video_clip, update_video_clip, validate_video_track
 from openace.core.unison import add_unison_voice, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event, validate_chord_track
 from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
@@ -167,6 +168,21 @@ class AudioClipWarpRequest(BaseModel):
     mode: Optional[str] = None
     set_clip_start: Optional[float] = None
     slide: Optional[float] = None
+
+
+class VideoTrackConfigRequest(BaseModel):
+    visible: Optional[bool] = None
+    mute: Optional[bool] = None
+    solo: Optional[bool] = None
+    volume: Optional[float] = None
+
+
+class VideoClipPatchRequest(BaseModel):
+    start_ticks: Optional[float] = None
+    fade_in_ticks: Optional[float] = None
+    fade_out_ticks: Optional[float] = None
+    gain_db: Optional[float] = None
+    label: Optional[str] = None
 
 
 class UnisonConfigureRequest(BaseModel):
@@ -608,6 +624,53 @@ def remove_master_effect(project_id: str, effect_id: str):
     return {"deleted": True, "effect": effect_id}
 
 
+def merge_atomic_video_state(current: Project, incoming: Project) -> Project:
+    """Preserve server-side atomic Video Track operations in an older full-project snapshot.
+
+    Full-project autosaves are user snapshots, not linear database transactions: they may
+    legitimately be older while still carrying newer user edits elsewhere. Video import,
+    replacement, and detach are server-side atomic operations, so merge those facts without
+    discarding ordinary user-editable video controls from the snapshot.
+    """
+    current_clip = current.video_track.clip
+    incoming_clip = incoming.video_track.clip
+    if current_clip is None:
+        return incoming
+    if incoming_clip is None:
+        incoming.video_track.clip = current_clip.model_copy(deep=True)
+    elif incoming_clip.id != current_clip.id:
+        # Replacement creates a new clip id server-side. Keep the replacement identity,
+        # media metadata, and detach linkage, while retaining timing/fade/gain edits from
+        # the user's snapshot because ACE replacement preservation is only an explicit
+        # OpenACE interpretation and those controls remain user editable.
+        editable = {
+            "start_ticks": incoming_clip.start_ticks,
+            "fade_in_ticks": incoming_clip.fade_in_ticks,
+            "fade_out_ticks": incoming_clip.fade_out_ticks,
+            "gain_db": incoming_clip.gain_db,
+        }
+        incoming.video_track.clip = current_clip.model_copy(deep=True, update=editable)
+    elif current_clip.audio_detached and not incoming_clip.audio_detached:
+        incoming_clip.audio_detached = True
+        incoming_clip.detached_clip_id = current_clip.detached_clip_id
+
+    detached_id = current_clip.detached_clip_id if current_clip.audio_detached else None
+    incoming_detached = incoming.video_track.clip
+    if detached_id and incoming_detached and incoming_detached.audio_detached:
+        incoming_has_clip = any(item.id == detached_id for track in incoming.tracks for item in track.clips)
+        if not incoming_has_clip:
+            source_track = next((track for track in current.tracks if any(item.id == detached_id for item in track.clips)), None)
+            if source_track is not None:
+                existing_track = next((track for track in incoming.tracks if track.id == source_track.id), None)
+                if existing_track is None:
+                    incoming.tracks.append(source_track.model_copy(deep=True))
+                else:
+                    source_clip = next((item for item in source_track.clips if item.id == detached_id), None)
+                    if source_clip is not None:
+                        existing_track.clips.append(source_clip.model_copy(deep=True))
+    return incoming
+
+
 @app.put("/api/projects/{project_id}")
 def update_project(project_id: str, payload: Dict[str, Any]):
     # Validate the complete project graph before saving. This endpoint is used by the
@@ -619,10 +682,13 @@ def update_project(project_id: str, payload: Dict[str, Any]):
     validate_project_editing_invariants(project)
     try:
         validate_chord_track(project)
+        validate_video_track(project)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     try:
         current = store.get(project_id)
+        if project.updated_at + 1e-6 < current.updated_at:
+            project = merge_atomic_video_state(current, project)
         project = merge_unacknowledged_render_outputs(current, project)
         try:
             retarget_warp_markers_for_tempo_change(current, project, UPLOADS)
@@ -702,6 +768,87 @@ def patch_track(project_id: str, track_id: str, payload: Dict[str, Any]):
     store.save(project)
     publish_project(project)
     return track.model_dump(mode="json")
+
+
+def _video_error(exc: Exception):
+    if isinstance(exc, KeyError):
+        return HTTPException(404, str(exc))
+    return HTTPException(422, str(exc))
+
+
+def _uploaded_video_temp(file: UploadFile) -> Path:
+    suffix = Path(file.filename or "video.mp4").suffix.lower() or ".mp4"
+    UPLOADS.mkdir(parents=True, exist_ok=True)
+    temporary = UPLOADS / f"{new_id('uploadtmp')}{suffix}"
+    with temporary.open("wb") as handle:
+        shutil.copyfileobj(file.file, handle)
+    return temporary
+
+
+@app.patch("/api/projects/{project_id}/video-track")
+def patch_video_track(project_id: str, request: VideoTrackConfigRequest):
+    project = get_project(project_id)
+    try:
+        state = configure_video_track(project, request.visible, request.mute, request.solo, request.volume)
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return state.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/video-track/import")
+async def import_video_track_clip(project_id: str, file: UploadFile = File(...), start_ticks: int = Form(0)):
+    project = get_project(project_id)
+    temporary = _uploaded_video_temp(file)
+    try:
+        clip = import_video_clip(project, temporary, UPLOADS, start_ticks, Path(file.filename or "").stem, move_source=True)
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/video-track/replace")
+async def replace_video_track_clip(project_id: str, file: UploadFile = File(...)):
+    project = get_project(project_id)
+    temporary = _uploaded_video_temp(file)
+    try:
+        clip = replace_video_clip(project, temporary, UPLOADS, Path(file.filename or "").stem, move_source=True)
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.patch("/api/projects/{project_id}/video-track/clip")
+def patch_video_track_clip(project_id: str, request: VideoClipPatchRequest):
+    project = get_project(project_id)
+    try:
+        clip = update_video_clip(project, request.model_dump(exclude_unset=True))
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/video-track/detach-audio")
+def detach_video_track_audio(project_id: str):
+    project = get_project(project_id)
+    try:
+        clip = detach_video_audio(project, UPLOADS)
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
 
 
 def _unison_error(exc: Exception):

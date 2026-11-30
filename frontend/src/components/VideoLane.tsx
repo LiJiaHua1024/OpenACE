@@ -1,0 +1,218 @@
+import { useEffect, useRef, useState } from 'react'
+import type { Project, TimelineState } from '../types'
+import { barForTick, ticksForBar } from '../tempo'
+import { zoomTimelineAt } from '../timelineZoom'
+import { videoTrack } from '../video'
+import { api } from '../api'
+
+const HEIGHT = 58
+const LABEL_WIDTH = 64
+const CLIP_TOP = 14
+const CLIP_HEIGHT = 34
+
+interface Props {
+  project: Project
+  timeline: TimelineState
+  playheadTicks: number
+  onTimelineChange(timeline: TimelineState): void
+  beginTransaction(): void
+  endTransaction(): void
+  updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
+  onOpenMonitor(): void
+  onProjectAdopted(project: Project): void
+}
+
+export default function VideoLane(props: Props) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const dragRef = useRef<{ startX: number; originalStart: number; moved: boolean } | null>(null)
+  const importInput = useRef<HTMLInputElement | null>(null)
+  const replaceInput = useRef<HTMLInputElement | null>(null)
+  const [actionError, setActionError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const ppq = props.project.ppq
+  const scrollTicks = props.timeline.scrollTicks
+  const pxPerBeat = props.timeline.pxPerBeat
+  const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
+  const tickForX = (x: number) => Math.max(0, scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
+  const state = videoTrack(props.project)
+  const clip = state.clip
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const parent = canvas.parentElement!
+    const draw = () => {
+      const rect = parent.getBoundingClientRect()
+      const dpr = window.devicePixelRatio || 1
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr))
+      canvas.height = Math.max(1, Math.floor(HEIGHT * dpr))
+      canvas.style.width = `${rect.width}px`
+      canvas.style.height = `${HEIGHT}px`
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.save(); ctx.scale(dpr, dpr)
+      const width = rect.width
+      ctx.fillStyle = '#0d1119'; ctx.fillRect(0, 0, width, HEIGHT)
+      const endTick = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
+      for (let bar = Math.max(0, barForTick(props.project, scrollTicks) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
+        const x = xForTick(ticksForBar(props.project, bar))
+        ctx.strokeStyle = '#30394f'; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
+        ctx.fillStyle = '#6e799a'; ctx.font = '8px Inter'; ctx.fillText(String(bar + 1), x + 3, 10)
+      }
+      if (clip) {
+        const x = xForTick(clip.start_ticks)
+        const w = Math.max(8, (clip.duration_ticks / ppq) * pxPerBeat)
+        if (x + w >= LABEL_WIDTH && x <= width) {
+          ctx.fillStyle = clip.audio_detached ? '#25334acc' : '#46316ccc'
+          ctx.strokeStyle = clip.audio_detached ? '#6d82aa' : '#b48cff'
+          ctx.lineWidth = 1.2
+          ctx.beginPath(); ctx.roundRect(x + 1, CLIP_TOP, w - 2, CLIP_HEIGHT, 5); ctx.fill(); ctx.stroke()
+          ctx.fillStyle = '#e8ddff'; ctx.font = 'bold 10px Inter'
+          ctx.fillText(`▶ ${clip.label || 'Video'}`, x + 8, CLIP_TOP + 14)
+          ctx.fillStyle = '#aeb9dc'; ctx.font = '8px Inter'
+          ctx.fillText(`${clip.width}×${clip.height} · ${clip.has_audio ? (clip.audio_detached ? 'audio detached' : 'embedded audio') : 'no audio'}`, x + 8, CLIP_TOP + 26)
+          if ((clip.fade_in_ticks || 0) > 0) {
+            const fw = (clip.fade_in_ticks! / ppq) * pxPerBeat
+            ctx.fillStyle = '#ffffff22'; ctx.beginPath(); ctx.moveTo(x + 1, CLIP_TOP + CLIP_HEIGHT); ctx.lineTo(x + 1 + fw, CLIP_TOP); ctx.lineTo(x + 1 + fw, CLIP_TOP + CLIP_HEIGHT); ctx.closePath(); ctx.fill()
+          }
+          if ((clip.fade_out_ticks || 0) > 0) {
+            const fw = (clip.fade_out_ticks! / ppq) * pxPerBeat
+            ctx.fillStyle = '#ffffff22'; ctx.beginPath(); ctx.moveTo(x + w - 1, CLIP_TOP + CLIP_HEIGHT); ctx.lineTo(x + w - 1 - fw, CLIP_TOP); ctx.lineTo(x + w - 1 - fw, CLIP_TOP + CLIP_HEIGHT); ctx.closePath(); ctx.fill()
+          }
+        }
+      } else {
+        ctx.fillStyle = '#59637c'; ctx.font = '10px Inter'; ctx.fillText('Import a video file onto the Video Track', LABEL_WIDTH + 12, 34)
+      }
+      const px = xForTick(props.playheadTicks)
+      ctx.strokeStyle = '#f8f8ffaa'; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, HEIGHT); ctx.stroke()
+      ctx.restore()
+    }
+    draw()
+    const observer = new ResizeObserver(draw)
+    observer.observe(parent)
+    return () => observer.disconnect()
+  })
+
+  function clipHit(x: number, y: number) {
+    if (!clip || y < CLIP_TOP || y > CLIP_TOP + CLIP_HEIGHT) return false
+    const cx = xForTick(clip.start_ticks)
+    const cw = Math.max(8, (clip.duration_ticks / ppq) * pxPerBeat)
+    return x >= cx && x <= cx + cw
+  }
+
+  function onPointerDown(event: React.PointerEvent) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = event.clientX - rect.left, y = event.clientY - rect.top
+    if (!clip || !clipHit(x, y)) return
+    dragRef.current = { startX: x, originalStart: clip.start_ticks, moved: false }
+    canvasRef.current?.setPointerCapture(event.pointerId)
+    props.beginTransaction()
+  }
+
+  function onPointerMove(event: React.PointerEvent) {
+    const drag = dragRef.current
+    if (!drag) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = event.clientX - rect.left
+    const deltaTicks = Math.round(((x - drag.startX) / pxPerBeat) * ppq)
+    if (Math.abs(deltaTicks) > 2) drag.moved = true
+    if (!drag.moved) return
+    props.updateProject(project => {
+      const target = videoTrack(project).clip
+      if (target) target.start_ticks = Math.max(0, drag.originalStart + deltaTicks)
+    }, true)
+  }
+
+  function onPointerUp(event: React.PointerEvent) {
+    if (dragRef.current) {
+      dragRef.current = null
+      props.endTransaction()
+    }
+    canvasRef.current?.releasePointerCapture(event.pointerId)
+  }
+
+  function onWheel(event: React.WheelEvent) {
+    if (event.ctrlKey || event.metaKey) {
+      const rect = event.currentTarget.getBoundingClientRect()
+      props.onTimelineChange(zoomTimelineAt(props.timeline, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, ppq))
+    } else {
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
+    }
+  }
+
+  async function importVideo(file: File, startTicks = props.playheadTicks) {
+    setBusy(true); setActionError('')
+    try {
+      const result = await api.importVideoTrack(props.project.id, file, startTicks)
+      props.onProjectAdopted(result.project)
+      props.onOpenMonitor()
+    } catch (error: any) { setActionError(error?.message || String(error)) }
+    finally { setBusy(false) }
+  }
+
+  async function replaceVideo(file: File) {
+    setBusy(true); setActionError('')
+    try {
+      const result = await api.replaceVideoTrack(props.project.id, file)
+      props.onProjectAdopted(result.project)
+    } catch (error: any) { setActionError(error?.message || String(error)) }
+    finally { setBusy(false) }
+  }
+
+  async function detachAudio() {
+    setBusy(true); setActionError('')
+    try {
+      const result = await api.detachVideoAudio(props.project.id)
+      props.onProjectAdopted(result.project)
+    } catch (error: any) { setActionError(error?.message || String(error)) }
+    finally { setBusy(false) }
+  }
+
+  function patchClip(patch: Record<string, number | string>) {
+    props.updateProject(project => {
+      const target = videoTrack(project).clip
+      if (target) Object.assign(target, patch)
+    }, false)
+  }
+
+  function onDragOver(event: React.DragEvent) {
+    if (Array.from(event.dataTransfer.types).includes('Files')) {
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'copy'
+    }
+  }
+
+  function onDrop(event: React.DragEvent) {
+    const file = Array.from(event.dataTransfer.files).find(item => /\.(mp4|webm|mov|m4v)$/i.test(item.name))
+    if (!file) return
+    event.preventDefault()
+    const rect = event.currentTarget.getBoundingClientRect()
+    // ACE documents dragging video onto the Canvas but not exact placement semantics;
+    // OpenACE uses the musical drop position explicitly.
+    void importVideo(file, tickForX(event.clientX - rect.left))
+  }
+
+  return (
+    <div className="video-lane" onDragOver={onDragOver} onDrop={onDrop}>
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={() => clip && props.onOpenMonitor()} onWheel={onWheel} />
+      <div className="video-lane-controls" onPointerDown={event => event.stopPropagation()}>
+        <button className={state.mute ? 'toggle active' : 'toggle'} title="Mute video audio" onClick={() => props.updateProject(project => { videoTrack(project).mute = !videoTrack(project).mute }, false)}>M</button>
+        <button className={state.solo ? 'toggle active solo' : 'toggle solo'} title="Solo video audio" onClick={() => props.updateProject(project => { const state = videoTrack(project); state.solo = !state.solo; if (state.solo) project.tracks.forEach(track => { track.solo = false }) }, false)}>S</button>
+        <input title="Video volume" type="range" min="0" max="2" step="0.01" value={state.volume} onChange={event => props.updateProject(project => { videoTrack(project).volume = Number(event.target.value) }, false, undefined, 'video-volume')} />
+      </div>
+      <input ref={importInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) importVideo(file); event.target.value = '' }} />
+      <input ref={replaceInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) replaceVideo(file); event.target.value = '' }} />
+      {!clip && <button className="video-import-button" disabled={busy} onClick={() => importInput.current?.click()}>{busy ? 'Importing…' : 'Import video'}</button>}
+      {clip && (
+        <div className="video-clip-controls" onPointerDown={event => event.stopPropagation()}>
+          <label>gain<input aria-label="Video clip gain" type="number" min="-60" max="12" step="0.5" value={clip.gain_db || 0} onChange={event => patchClip({ gain_db: Number(event.target.value) })} /></label>
+          <label>in<input aria-label="Video fade in ticks" type="number" min="0" max={clip.duration_ticks} step="120" value={clip.fade_in_ticks || 0} onChange={event => patchClip({ fade_in_ticks: Number(event.target.value) })} /></label>
+          <label>out<input aria-label="Video fade out ticks" type="number" min="0" max={clip.duration_ticks} step="120" value={clip.fade_out_ticks || 0} onChange={event => patchClip({ fade_out_ticks: Number(event.target.value) })} /></label>
+          <button disabled={busy} onClick={() => replaceInput.current?.click()}>Replace</button>
+          <button disabled={busy || !clip.has_audio || clip.audio_detached} title={clip.audio_detached ? 'Audio already detached; ACE reattach semantics are undocumented' : 'Detach embedded audio to an audio track'} onClick={detachAudio}>Detach</button>
+        </div>
+      )}
+      {actionError && <div className="video-lane-error" onClick={() => setActionError('')}>{actionError}</div>}
+    </div>
+  )
+}

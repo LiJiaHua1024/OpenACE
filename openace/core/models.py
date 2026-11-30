@@ -523,6 +523,33 @@ class ChordTrackState(BaseModel):
 
 
 
+class VideoClip(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("videoclip"))
+    path: str
+    start_ticks: int = Field(ge=0)
+    duration_ticks: int = Field(gt=0)
+    fade_in_ticks: int = Field(default=0, ge=0)
+    fade_out_ticks: int = Field(default=0, ge=0)
+    gain_db: float = Field(default=0.0, ge=-60.0, le=12.0)
+    audio_detached: bool = False
+    detached_clip_id: Optional[str] = None
+    duration_seconds: float = Field(default=0.0, ge=0.0)
+    width: int = Field(default=0, ge=0)
+    height: int = Field(default=0, ge=0)
+    has_audio: bool = False
+    label: str = ""
+
+
+class VideoTrackState(BaseModel):
+    # ACE does not publish the initial visibility default. OpenACE keeps the
+    # specialized scoring lane hidden until shown or until a video is imported.
+    visible: bool = False
+    mute: bool = False
+    solo: bool = False
+    volume: float = Field(default=0.8, ge=0.0, le=2.0)
+    clip: Optional[VideoClip] = None
+
+
 class Project(BaseModel):
     model_config = ConfigDict(validate_assignment=True)
 
@@ -535,6 +562,7 @@ class Project(BaseModel):
     time_signature: TimeSignature = Field(default_factory=TimeSignature)
     signature_map: List[TimeSignaturePoint] = Field(default_factory=list)
     chord_track: ChordTrackState = Field(default_factory=ChordTrackState)
+    video_track: VideoTrackState = Field(default_factory=VideoTrackState)
     tracks: List[Track] = Field(default_factory=list)
     master_effects: List[EffectInstance] = Field(default_factory=list)
     room_size: Literal["studio_8", "choir_16", "church_30"] = "studio_8"
@@ -563,6 +591,8 @@ class Project(BaseModel):
         ends = [note.end_ticks for track in self.tracks for note in track.notes]
         for clip in self.chord_track.clips:
             ends.append(clip.start_ticks + clip.duration_ticks * (clip.loop_count + 1))
+        if self.video_track.clip is not None:
+            ends.append(self.video_track.clip.start_ticks + self.video_track.clip.duration_ticks)
         for track in self.tracks:
             for clip in track.clips:
                 if clip.duration_ticks is not None:
