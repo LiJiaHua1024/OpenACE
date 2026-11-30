@@ -10,7 +10,7 @@
 - Ufdata phonemes are untimed in the public schema. OpenACE re-times imported symbols through documented beat-anchored manual-override rules; unknown/vowel-less inventories fail closed instead of becoming placeholder lyrics.
 - Exact stepped relative/absolute pitch automation imports and exports. Continuous linear OpenACE pitch automation, explicit voiceless regions, and merged-track pitch are omitted from `.ufdata` rather than falsely converted to staircase data.
 - Piecewise tempo labels round-trip, but OpenACE linear/curved tempo ramps densify to stepped Ufdata labels because the schema has no ramp/curve metadata.
-- Schema-level roundtrip and browser-verified OpenACE downloads exist; validation in real UtaFormatix/OpenUtau host UI is still pending.
+- Real OpenUtau 0.1.576 validation confirms OpenACE `.ufdata` opens with correct tempo/signatures/notes/lyrics. The installed host creates an extra empty track, treats Ufdata track names as part names, ignores phonemes and pitch, and exposes no UFDATA writer; those are documented host limitations, not OpenACE schema defects.
 
 ## Critical validation gaps
 
