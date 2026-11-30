@@ -45,6 +45,19 @@ function fittedCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth:
   }
   return low > 0 ? text.slice(0, low) + ellipsis : ''
 }
+function vocalNoteGroups(track: Track, ppq: number) {
+  const groups: { start: number; end: number; count: number }[] = []
+  const sorted = [...track.notes].sort((a, b) => a.start_ticks - b.start_ticks)
+  for (const note of sorted) {
+    const last = groups[groups.length - 1]
+    if (last && note.start_ticks - last.end <= ppq * 2) {
+      last.end = note.start_ticks + note.duration_ticks
+      last.count++
+    } else groups.push({ start: note.start_ticks, end: note.start_ticks + note.duration_ticks, count: 1 })
+  }
+  return groups
+}
+
 const CLIP_COLORS = ['#7c5cff', '#2fb996', '#e6a23c', '#e45c7a', '#46a3ff', '#9b7e46']
 const ACESTEP_STEM_TRACKS = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 
@@ -67,6 +80,7 @@ interface Props {
   onLoopToggle?(): void
   onSelectClip?(clip: AudioClip): void
   onSelectMidiClip?(trackId: string, clipId: string): void
+  onOpenEditor?(): void
   selectedMidiClipId?: string
 }
 
@@ -371,15 +385,7 @@ export default function ArrangementView(props: Props) {
         ctx.fillText(track.name, 8, y + 20, 50)
 
         if (track.type === 'vocal' && track.notes.length) {
-          const groups: { start: number; end: number; count: number }[] = []
-          const sorted = [...track.notes].sort((a, b) => a.start_ticks - b.start_ticks)
-          for (const note of sorted) {
-            const last = groups[groups.length - 1]
-            if (last && note.start_ticks - last.end <= ppq * 2) {
-              last.end = note.start_ticks + note.duration_ticks; last.count++
-            } else groups.push({ start: note.start_ticks, end: note.start_ticks + note.duration_ticks, count: 1 })
-          }
-          for (const group of groups) {
+          for (const group of vocalNoteGroups(track, ppq)) {
             const x = xForTick(group.start)
             const w = Math.max(10, ((group.end - group.start) / ppq) * pxPerBeat)
             const grad = ctx.createLinearGradient(x, y, x, y + ROW_HEIGHT)
@@ -2747,6 +2753,7 @@ export default function ArrangementView(props: Props) {
       const existing = midiClipAt(track, pos.x)
       if (existing) {
         props.onSelectMidiClip?.(track.id, existing.id)
+        props.onOpenEditor?.()
         return
       }
       const ticks = snapMusicalTicks(tickForX(pos.x))
@@ -2764,7 +2771,16 @@ export default function ArrangementView(props: Props) {
         }].sort((a, b) => a.start_ticks - b.start_ticks)
       }, false)
       props.onSelectMidiClip?.(track.id, id)
+      props.onOpenEditor?.()
       return
+    }
+    if (track.type === 'vocal') {
+      const tick = tickForX(pos.x)
+      if (vocalNoteGroups(track, ppq).some(group => tick >= group.start && tick < group.end)) {
+        props.onSelect(track.id)
+        props.onOpenEditor?.()
+        return
+      }
     }
     const clip = clipAt(track, pos.x)
     if (clip) openClipEditor({ trackId: track.id, clipId: clip.id })

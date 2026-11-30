@@ -1857,3 +1857,23 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .ufdata-export-options > span { color: #515c73; font-weight: 700; letter-spacing: 0.08em; }
 .ufdata-export-options label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ufdata-export-options input { accent-color: #d8a94f; }
+
+.editor-visibility-toggle {
+  flex: none;
+  height: 18px;
+  border: 0;
+  border-bottom: 1px solid #24272a;
+  background: #101214;
+  color: #69737f;
+  font-size: 9px;
+  letter-spacing: .04em;
+  cursor: pointer;
+  text-align: center;
+  padding: 0;
+}
+.editor-visibility-toggle:hover { background: #181b1e; color: #c6d0db; }
+.center-workspace.editor-collapsed .arrangement-view {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 260px;
+}

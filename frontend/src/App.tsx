@@ -671,6 +671,11 @@ export default function App() {
   const [followPlayback, setFollowPlayback] = useState(() => window.localStorage.getItem('openace_follow_playback') !== 'off')
   const [followSuspended, setFollowSuspended] = useState(false)
   const [globalTracksVisible, setGlobalTracksVisible] = useState(() => window.localStorage.getItem('openace_global_tracks') !== 'off')
+  const [clipEditorVisible, setClipEditorVisible] = useState(() => window.localStorage.getItem('openace_clip_editor') !== 'hidden')
+  const setClipEditorVisibility = useCallback((visible: boolean) => {
+    window.localStorage.setItem('openace_clip_editor', visible ? 'visible' : 'hidden')
+    setClipEditorVisible(visible)
+  }, [])
   const [metronomeEnabled, setMetronomeEnabled] = useState(() => window.localStorage.getItem('openace_metronome') === 'on')
   const metronomeEnabledRef = useRef(false)
   const metronomeTimer = useRef<number | null>(null)
@@ -2993,7 +2998,7 @@ export default function App() {
             onInputMonitorToggle={toggleInputMonitor}
           />
         )}
-        <main className="center-workspace">
+        <main className={`center-workspace ${clipEditorVisible ? '' : 'editor-collapsed'}`}>
           {globalTracksVisible && (
             <>
               <TempoLane
@@ -3060,8 +3065,17 @@ export default function App() {
             onSelectClip={clip => changeSourceAudio(clip.path, clip.id)}
             onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId) }}
             selectedMidiClipId={selectedMidiClipId}
+            onOpenEditor={() => setClipEditorVisibility(true)}
           />
-          {(selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? (
+          <button
+            type="button"
+            className="editor-visibility-toggle"
+            title={clipEditorVisible ? 'Hide Clip Editor; double-click a vocal or MIDI clip to reopen' : 'Show Clip Editor'}
+            onClick={() => setClipEditorVisibility(!clipEditorVisible)}
+          >
+            {clipEditorVisible ? '▾ Clip Editor' : '▴ Clip Editor'}
+          </button>
+          {clipEditorVisible && ((selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? (
             <GeneralMidiEditor
               project={project}
               track={selectedTrack}
@@ -3109,7 +3123,7 @@ export default function App() {
                 onTimelineChange={handleUserTimelineChange}
               />
             </>
-          )}
+          ))}
         </main>
         <RenderPanel
           project={project}
