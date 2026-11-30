@@ -149,6 +149,13 @@ export interface EffectInstance {
   little_limiter?: LimiterSettings | null
 }
 
+export interface UnisonVoice {
+  id: string
+  voice_id: string
+  reference_voice_path?: string | null
+  gain: number
+}
+
 export interface Track {
   id: string
   name: string
@@ -156,6 +163,10 @@ export interface Track {
   color: string
   voice_id: string
   reference_voice_path?: string | null
+  unison_enabled?: boolean
+  unison_offset_ms?: number
+  unison_spread?: number
+  unison_voices?: UnisonVoice[]
   openutau_singer?: string
   openutau_phonemizer?: string
   language: string

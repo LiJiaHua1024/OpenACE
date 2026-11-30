@@ -9,6 +9,7 @@ from typing import List, Optional
 
 from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
+from openace.core.unison import add_unison_voice, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
@@ -304,6 +305,35 @@ def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: st
         raise ValueError(f"unsupported chord operation: {operation}")
     store.save(project); notify_web(project)
     return dumps(result.model_dump(mode="json"))
+
+
+def configure_vocal_unison(project_id: str, track_id: str, enabled: Optional[bool] = None, offset_ms: Optional[float] = None, spread: Optional[float] = None) -> str:
+    """Configure documented vocal Unison state; Offset/Spread are OpenACE bounded approximations because ACE exact internals are undocumented."""
+    project = store.get(project_id)
+    track = configure_unison(project, track_id, enabled, offset_ms, spread)
+    save_and_notify(project)
+    return dumps(track.model_dump(mode="json"))
+
+
+def edit_vocal_unison(project_id: str, track_id: str, operation: str, unison_voice_id: str = "", voice_id: str = "zero-shot-reference", reference_voice_path: Optional[str] = None, gain: float = 1.0, patch_json: str = "{}", direction: int = 1) -> str:
+    """Atomically add/update/delete/reorder vocal Unison voice layers."""
+    project = store.get(project_id)
+    if operation == "add":
+        result = add_unison_voice(project, track_id, voice_id, reference_voice_path, gain).model_dump(mode="json")
+    elif operation == "update":
+        result = update_unison_voice(project, track_id, unison_voice_id, json.loads(patch_json)).model_dump(mode="json")
+    elif operation == "duplicate":
+        result = duplicate_unison_voice(project, track_id, unison_voice_id).model_dump(mode="json")
+    elif operation == "delete":
+        delete_unison_voice(project, track_id, unison_voice_id)
+        result = {"deleted": True, "unison_voice_id": unison_voice_id}
+    elif operation == "reorder":
+        reorder_unison_voice(project, track_id, unison_voice_id, direction)
+        result = {"reordered": True, "unison_voice_id": unison_voice_id}
+    else:
+        raise ValueError(f"unsupported unison operation: {operation}")
+    save_and_notify(project)
+    return dumps(result)
 
 
 def create_vocal_doubles(project_id: str, track_id: str, count: int = 2, similarity: float = 87.5, randomize_user_pitch: bool = False, seed: Optional[int] = None) -> str:
@@ -821,6 +851,8 @@ def build_mcp_server():
     mcp.tool()(configure_chord_track_tool)
     mcp.tool()(create_chord_clip)
     mcp.tool()(edit_chord_track)
+    mcp.tool()(configure_vocal_unison)
+    mcp.tool()(edit_vocal_unison)
     mcp.tool()(create_vocal_doubles)
     mcp.tool()(duplicate_track)
     mcp.tool()(delete_track)

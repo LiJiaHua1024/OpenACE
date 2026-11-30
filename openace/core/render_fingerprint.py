@@ -78,5 +78,12 @@ def vocal_render_input_hash(project: Project, track: Track) -> str:
         "reference_voice_path": track.reference_voice_path,
         "tempo_map": [point.model_dump(mode="json") for point in project.normalized_tempo_map()],
         "voice_id": track.voice_id,
+        "unison_enabled": track.unison_enabled,
+        "unison_offset_ms": track.unison_offset_ms,
+        "unison_spread": track.unison_spread,
+        "unison_voices": [
+            {key: value for key, value in voice.model_dump(mode="json").items() if key != "id"}
+            for voice in track.unison_voices
+        ],
     }
     return fnv1a64(canonical_json(payload))

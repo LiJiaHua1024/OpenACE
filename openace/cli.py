@@ -10,6 +10,7 @@ from typing import Any
 
 from openace.core import editing
 from openace.core.consolidation import consolidate_track_clips
+from openace.core.unison import add_unison_voice, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
 from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
@@ -176,6 +177,29 @@ def cmd_chord_track(args) -> None:
         result = {"deleted": delete_chord_clip(project, args.clip)}
     else:
         raise ValueError(f"unsupported chord operation: {operation}")
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_unison(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    if args.operation == "configure":
+        result = configure_unison(project, args.track, args.enabled, args.offset_ms, args.spread).model_dump(mode="json")
+    elif args.operation == "add":
+        result = add_unison_voice(project, args.track, args.voice_id, args.reference_voice_path, args.gain).model_dump(mode="json")
+    elif args.operation == "update":
+        result = update_unison_voice(project, args.track, args.unison_voice, json_payload(args.patch_json)).model_dump(mode="json")
+    elif args.operation == "duplicate":
+        result = duplicate_unison_voice(project, args.track, args.unison_voice).model_dump(mode="json")
+    elif args.operation == "delete":
+        delete_unison_voice(project, args.track, args.unison_voice)
+        result = {"deleted": True, "unison_voice": args.unison_voice}
+    elif args.operation == "reorder":
+        reorder_unison_voice(project, args.track, args.unison_voice, args.direction)
+        result = {"reordered": True, "unison_voice": args.unison_voice}
+    else:
+        raise ValueError(f"unsupported unison operation: {args.operation}")
     save_and_notify(store, project)
     emit(result)
 
@@ -1227,6 +1251,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--duration-ticks", type=int, default=0)
     p.add_argument("--loop-count", type=int, default=0)
     p.set_defaults(func=cmd_chord_track)
+
+    p = sub.add_parser("unison")
+    p.add_argument("project")
+    p.add_argument("operation", choices=["configure", "add", "update", "duplicate", "delete", "reorder"])
+    p.add_argument("--track", required=True)
+    p.add_argument("--enabled", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--offset-ms", type=float, default=None)
+    p.add_argument("--spread", type=float, default=None)
+    p.add_argument("--voice-id", default="zero-shot-reference")
+    p.add_argument("--reference-voice-path", default=None)
+    p.add_argument("--gain", type=float, default=1.0)
+    p.add_argument("--unison-voice", default="")
+    p.add_argument("--patch-json", default="{}")
+    p.add_argument("--direction", type=int, default=1)
+    p.set_defaults(func=cmd_unison)
 
     p = sub.add_parser("import-audio")
     p.add_argument("path"); p.add_argument("--title")

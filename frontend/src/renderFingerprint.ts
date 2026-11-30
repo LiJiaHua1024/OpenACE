@@ -39,13 +39,13 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
       const { id: _id, ...payload } = breath
       return payload
     })
-  const tempoMap: { ticks: number; bpm: number; curve?: 'step' | 'linear' }[] = []
+  const tempoMap: { ticks: number; bpm: number; curve?: 'step' | 'linear'; curve_mid_bpm: number | null }[] = []
   for (const point of [...(project.tempo_map || [])].filter(point => point.ticks > 0).sort((a, b) => a.ticks - b.ticks)) {
-    const normalized = { ticks: Math.trunc(point.ticks), bpm: Math.max(1, point.bpm), curve: point.curve || 'step' as const }
+    const normalized = { ticks: Math.trunc(point.ticks), bpm: Math.min(360, Math.max(1, point.bpm)), curve: point.curve || 'step' as const, curve_mid_bpm: point.curve_mid_bpm ?? null }
     if (tempoMap.length && tempoMap[tempoMap.length - 1].ticks === normalized.ticks) tempoMap[tempoMap.length - 1] = normalized
     else tempoMap.push(normalized)
   }
-  tempoMap.unshift({ ticks: 0, bpm: Math.max(1, project.bpm), curve: 'step' })
+  tempoMap.unshift({ ticks: 0, bpm: Math.min(360, Math.max(1, project.bpm)), curve: 'step', curve_mid_bpm: null })
   const automation = { ...(track.automation as any) }
   delete automation.volume
   delete automation.pan
@@ -65,6 +65,13 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
     reference_voice_path: track.reference_voice_path ?? null,
     tempo_map: tempoMap,
     voice_id: (track as any).voice_id ?? null,
+    unison_enabled: Boolean((track as any).unison_enabled),
+    unison_offset_ms: Number((track as any).unison_offset_ms ?? 12),
+    unison_spread: Number((track as any).unison_spread ?? 0.5),
+    unison_voices: (((track as any).unison_voices || []) as any[]).map(voice => {
+      const { id: _id, ...payload } = voice
+      return payload
+    }),
   }))
 }
 

@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
 from openace.core.consolidation import consolidate_track_clips
+from openace.core.unison import add_unison_voice, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event, validate_chord_track
 from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
@@ -166,6 +167,28 @@ class AudioClipWarpRequest(BaseModel):
     mode: Optional[str] = None
     set_clip_start: Optional[float] = None
     slide: Optional[float] = None
+
+
+class UnisonConfigureRequest(BaseModel):
+    enabled: Optional[bool] = None
+    offset_ms: Optional[float] = None
+    spread: Optional[float] = None
+
+
+class UnisonVoiceAddRequest(BaseModel):
+    voice_id: str
+    reference_voice_path: Optional[str] = None
+    gain: float = 1.0
+
+
+class UnisonVoicePatchRequest(BaseModel):
+    voice_id: Optional[str] = None
+    reference_voice_path: Optional[str] = None
+    gain: Optional[float] = None
+
+
+class UnisonReorderRequest(BaseModel):
+    direction: int
 
 
 class VocalDoublesRequest(BaseModel):
@@ -679,6 +702,90 @@ def patch_track(project_id: str, track_id: str, payload: Dict[str, Any]):
     store.save(project)
     publish_project(project)
     return track.model_dump(mode="json")
+
+
+def _unison_error(exc: Exception):
+    if isinstance(exc, KeyError):
+        return HTTPException(404, str(exc))
+    return HTTPException(422, str(exc))
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unison/configure")
+def configure_track_unison(project_id: str, track_id: str, request: UnisonConfigureRequest):
+    project = get_project(project_id)
+    try:
+        track = configure_unison(project, track_id, request.enabled, request.offset_ms, request.spread)
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return track.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unison/voices")
+def add_track_unison_voice(project_id: str, track_id: str, request: UnisonVoiceAddRequest):
+    project = get_project(project_id)
+    try:
+        voice = add_unison_voice(project, track_id, request.voice_id, request.reference_voice_path, request.gain)
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return voice.model_dump(mode="json")
+
+
+@app.patch("/api/projects/{project_id}/tracks/{track_id}/unison/voices/{voice_row_id}")
+def patch_track_unison_voice(project_id: str, track_id: str, voice_row_id: str, request: UnisonVoicePatchRequest):
+    project = get_project(project_id)
+    try:
+        voice = update_unison_voice(project, track_id, voice_row_id, request.model_dump(exclude_unset=True))
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return voice.model_dump(mode="json")
+
+
+@app.delete("/api/projects/{project_id}/tracks/{track_id}/unison/voices/{voice_row_id}")
+def delete_track_unison_voice(project_id: str, track_id: str, voice_row_id: str):
+    project = get_project(project_id)
+    try:
+        delete_unison_voice(project, track_id, voice_row_id)
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unison/voices/{voice_row_id}/duplicate")
+def duplicate_track_unison_voice(project_id: str, track_id: str, voice_row_id: str):
+    project = get_project(project_id)
+    try:
+        voice = duplicate_unison_voice(project, track_id, voice_row_id)
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return voice.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unison/voices/{voice_row_id}/reorder")
+def reorder_track_unison_voice(project_id: str, track_id: str, voice_row_id: str, request: UnisonReorderRequest):
+    project = get_project(project_id)
+    try:
+        reorder_unison_voice(project, track_id, voice_row_id, request.direction)
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"ok": True}
 
 
 def _chord_error(exc: Exception):

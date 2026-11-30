@@ -370,6 +370,13 @@ class AudioClip(BaseModel):
     updated_by_job_id: Optional[str] = None
 
 
+class UnisonVoice(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("unisonvoice"))
+    voice_id: str = "zero-shot-reference"
+    reference_voice_path: Optional[str] = None
+    gain: float = Field(default=1.0, ge=0.0, le=2.0)
+
+
 class Track(BaseModel):
     id: str = Field(default_factory=lambda: new_id("track"))
     name: str
@@ -377,6 +384,10 @@ class Track(BaseModel):
     color: str = "#7c5cff"
     voice_id: str = "zero-shot-reference"
     reference_voice_path: Optional[str] = None
+    unison_enabled: bool = False
+    unison_offset_ms: float = Field(default=12.0, ge=0.0, le=50.0)
+    unison_spread: float = Field(default=0.5, ge=0.0, le=1.0)
+    unison_voices: List[UnisonVoice] = Field(default_factory=list)
     openutau_singer: str = ""
     openutau_phonemizer: str = ""
     language: str = "zh"
@@ -402,6 +413,12 @@ class Track(BaseModel):
     render_path: Optional[str] = None
     render_revision: int = 0
     render_fingerprint: Optional[str] = None
+
+    @model_validator(mode="after")
+    def unison_invariants(self):
+        if self.unison_enabled and not 1 <= len(self.unison_voices) <= 8:
+            raise ValueError("enabled vocal unison requires 1-8 voices")
+        return self
 
     def sorted_notes(self) -> List[Note]:
         return sorted(self.notes, key=lambda n: (n.start_ticks, n.pitch))

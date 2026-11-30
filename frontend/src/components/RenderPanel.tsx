@@ -222,6 +222,81 @@ export default function RenderPanel(props: Props) {
     })
   }
 
+  function patchUnison(mutator: (track: Track) => void) {
+    if (!props.track) return
+    props.updateProject(project => {
+      const track = project.tracks.find(item => item.id === props.track!.id)
+      if (track) mutator(track)
+    }, false)
+  }
+
+  function setUnisonEnabled(enabled: boolean) {
+    patchUnison(track => {
+      track.unison_enabled = enabled
+      if (enabled) {
+        if (!track.unison_voices?.length) {
+          track.unison_voices = [{ id: `uv_${crypto.randomUUID().slice(0, 12)}`, voice_id: track.voice_id || 'zero-shot-reference', reference_voice_path: track.reference_voice_path || null, gain: 1 }]
+        }
+      } else {
+        // ACE documents that disabling Unison clears its settings.
+        track.unison_voices = []
+        track.unison_offset_ms = 12
+        track.unison_spread = 0.5
+      }
+    })
+  }
+
+  function addUnisonVoice() {
+    const fallback = voices[0]
+    patchUnison(track => {
+      const voicesList = track.unison_voices || []
+      if (voicesList.length >= 8) return
+      voicesList.push({ id: `uv_${crypto.randomUUID().slice(0, 12)}`, voice_id: fallback?.id || track.voice_id || 'zero-shot-reference', reference_voice_path: fallback?.path || track.reference_voice_path || null, gain: 1 })
+      track.unison_voices = voicesList
+      track.unison_enabled = true
+    })
+  }
+
+  function patchUnisonVoice(rowId: string, patch: Record<string, unknown>) {
+    patchUnison(track => {
+      track.unison_voices = (track.unison_voices || []).map(voice => voice.id === rowId ? { ...voice, ...patch } : voice)
+    })
+  }
+
+  function assignUnisonVoice(rowId: string, voiceId: string) {
+    const voice = voices.find(item => item.id === voiceId)
+    patchUnisonVoice(rowId, { voice_id: voice?.id || 'zero-shot-reference', reference_voice_path: voice?.path || null })
+  }
+
+  function moveUnisonVoice(rowId: string, direction: -1 | 1) {
+    patchUnison(track => {
+      const list = [...(track.unison_voices || [])]
+      const index = list.findIndex(voice => voice.id === rowId)
+      const target = index + direction
+      if (index < 0 || target < 0 || target >= list.length) return
+      ;[list[index], list[target]] = [list[target], list[index]]
+      track.unison_voices = list
+    })
+  }
+
+  function duplicateUnisonVoice(rowId: string) {
+    patchUnison(track => {
+      const list = [...(track.unison_voices || [])]
+      const index = list.findIndex(voice => voice.id === rowId)
+      if (index < 0 || list.length >= 8) return
+      const source = list[index]
+      list.splice(index + 1, 0, { ...source, id: `uv_${crypto.randomUUID().slice(0, 12)}` })
+      track.unison_voices = list
+    })
+  }
+
+  function deleteUnisonVoice(rowId: string) {
+    patchUnison(track => {
+      track.unison_voices = (track.unison_voices || []).filter(voice => voice.id !== rowId)
+      if (!track.unison_voices.length) track.unison_enabled = false
+    })
+  }
+
   async function renameSelectedVoice() {
     const voice = selectedVoice
     if (!voice) return
@@ -646,6 +721,37 @@ export default function RenderPanel(props: Props) {
               <button disabled={!selectedVoice} onClick={renameSelectedVoice}>Rename</button>
               <button disabled={!selectedVoice} onClick={deleteSelectedVoice}>Delete</button>
             </div>
+            <section className="unison-panel" aria-label="Vocal unison controls">
+              <label className="unison-toggle">
+                <input type="checkbox" checked={Boolean(props.track.unison_enabled)} onChange={event => setUnisonEnabled(event.target.checked)} />
+                Unison voices
+              </label>
+              {props.track.unison_enabled && (
+                <>
+                  <div className="unison-hint">Independent voice layers. ACE does not document exact Offset/Spread distributions or internals; OpenACE uses centered bounded approximations.</div>
+                  <label className="unison-slider">Offset {(props.track.unison_offset_ms ?? 12).toFixed(0)}ms
+                    <input aria-label="Unison offset" type="range" min="0" max="50" step="1" value={props.track.unison_offset_ms ?? 12} onChange={event => patchUnison(track => { track.unison_offset_ms = Number(event.target.value) })} />
+                  </label>
+                  <label className="unison-slider">Spread {Math.round((props.track.unison_spread ?? 0.5) * 100)}%
+                    <input aria-label="Unison spread" type="range" min="0" max="1" step="0.01" value={props.track.unison_spread ?? 0.5} onChange={event => patchUnison(track => { track.unison_spread = Number(event.target.value) })} />
+                  </label>
+                  {(props.track.unison_voices || []).map((voice, index) => (
+                    <div className="unison-voice-row" key={voice.id}>
+                      <select aria-label={`Unison voice ${index + 1}`} value={voice.voice_id} onChange={event => assignUnisonVoice(voice.id, event.target.value)}>
+                        {!voices.some(item => item.id === voice.voice_id) && <option value={voice.voice_id}>Project reference</option>}
+                        {voices.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                      </select>
+                      <input aria-label={`Unison voice ${index + 1} gain`} title={`Gain ${voice.gain.toFixed(2)}`} type="range" min="0" max="2" step="0.01" value={voice.gain} onChange={event => patchUnisonVoice(voice.id, { gain: Number(event.target.value) })} />
+                      <button title="Move voice up" disabled={index === 0} onClick={() => moveUnisonVoice(voice.id, -1)}>↑</button>
+                      <button title="Move voice down" disabled={index === (props.track!.unison_voices || []).length - 1} onClick={() => moveUnisonVoice(voice.id, 1)}>↓</button>
+                      <button title="Duplicate voice" disabled={(props.track!.unison_voices || []).length >= 8} onClick={() => duplicateUnisonVoice(voice.id)}>⧉</button>
+                      <button title="Delete voice" onClick={() => deleteUnisonVoice(voice.id)}>×</button>
+                    </div>
+                  ))}
+                  <button className="wide-action secondary" disabled={(props.track.unison_voices || []).length >= 8} onClick={addUnisonVoice}>Add unison voice</button>
+                </>
+              )}
+            </section>
             <label className="field-label">Language
               <select value={props.track.language} onChange={e => props.onPatchTrack(props.track!.id, { language: e.target.value })}>
                 <option value="zh">Mandarin</option><option value="en">English</option><option value="mixed">Mixed Mandarin/English</option><option value="mixed-yue">Mixed Cantonese/English</option><option value="yue">Cantonese</option>

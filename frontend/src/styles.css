@@ -1530,3 +1530,11 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .chord-editor-hint { color: #7e8ba9; font-size: 9px; max-width: 240px; }
 .mixer-chord-strip { border-color: #2d6f70; background: linear-gradient(180deg, #10202688, #101722cc); }
 .chord-color { background: #6be0d0; box-shadow: 0 0 7px #6be0d066; }
+
+.unison-panel { margin-top: 8px; padding-top: 8px; border-top: 1px solid #263244; display: grid; gap: 7px; }
+.unison-toggle { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #d9e5f5; }
+.unison-hint { font-size: 10px; line-height: 1.35; color: #8fa1b8; }
+.unison-slider { display: grid; gap: 3px; font-size: 11px; color: #aeb9ca; }
+.unison-voice-row { display: grid; grid-template-columns: minmax(0, 1fr) 62px 22px 22px 22px 22px; gap: 4px; align-items: center; }
+.unison-voice-row select { min-width: 0; font-size: 11px; }
+.unison-voice-row button { height: 22px; padding: 0; }

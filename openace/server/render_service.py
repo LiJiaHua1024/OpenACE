@@ -17,6 +17,7 @@ from openace.core.expression import apply_air_envelope, apply_dynamic_envelope, 
 from openace.core.models import AudioClip, Project, RenderJob, RenderJobStatus, RenderMode, TimedLyric, Track, TrackType
 from openace.core.project_store import ProjectStore
 from openace.core.render_fingerprint import vocal_render_input_hash
+from openace.core.unison import mix_unison_layers, validate_unison
 from openace.engines.acestep import ACEStepEngine, normalize_complete_track_classes, normalize_extract_track_name, normalize_instrument_track_name
 from openace.engines.base import EngineUnavailable
 from openace.engines.fixture import FixtureMusicEngine, FixtureVocalEngine, fixture_enabled, fixture_separate_stems
@@ -594,6 +595,67 @@ class RenderService:
         self._publish_job(job)
         return job
 
+    async def _render_vocal_source(self, job_id: str, project: Project, track: Track, wav: Path) -> None:
+        """Render one vocal or independently synthesized unison layers, then mix layers.
+
+        ACE does not document its internal unison renderer or exact Offset/Spread
+        distributions. OpenACE still performs real independent synthesis per voice and
+        uses the explicit bounded mixing approximation documented in core.unison.
+        """
+        if not track.unison_enabled:
+            await asyncio.to_thread(
+                self.vocal_engine.render_score,
+                project,
+                track,
+                wav,
+                cancellation=self.cancellation_token(job_id),
+                progress=self._progress_callback(job_id),
+            )
+            return
+        validate_unison(track)
+        outdir = wav.parent
+        layers = []
+        sample_rates = []
+        engine_progress = self._progress_callback(job_id)
+        count = len(track.unison_voices)
+        for index, voice in enumerate(track.unison_voices):
+            self.raise_if_cancelled(job_id)
+            layer_track = track.model_copy(deep=True)
+            layer_track.unison_enabled = False
+            layer_track.unison_voices = []
+            layer_track.voice_id = voice.voice_id
+            layer_track.reference_voice_path = voice.reference_voice_path
+            layer_wav = outdir / f"unison_layer_{index + 1}.wav"
+            base = 0.08 + 0.68 * index / max(1, count)
+            span = 0.68 / max(1, count)
+
+            def layer_progress(progress: float, message: str, *, layer_index=index, base_progress=base, progress_span=span) -> None:
+                engine_progress(base_progress + max(0.0, min(1.0, progress)) * progress_span, f"unison voice {layer_index + 1}/{count}: {message}")
+
+            reference = Path(voice.reference_voice_path) if voice.reference_voice_path else None
+            await asyncio.to_thread(
+                self.vocal_engine.render_score,
+                project,
+                layer_track,
+                layer_wav,
+                reference_voice=reference,
+                cancellation=self.cancellation_token(job_id),
+                progress=layer_progress,
+            )
+            audio, sr = await asyncio.to_thread(read_audio, layer_wav)
+            layers.append(audio)
+            sample_rates.append(sr)
+        mixed, sr = await asyncio.to_thread(
+            mix_unison_layers,
+            layers,
+            sample_rates,
+            [voice.gain for voice in track.unison_voices],
+            track.unison_offset_ms,
+            track.unison_spread,
+        )
+        wav.parent.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(sf.write, str(wav), mixed, sr, subtype="PCM_24")
+
     async def run_vocal_render(self, job_id: str) -> RenderJob:
         job = self.jobs[job_id]
         job.status = RenderJobStatus.RUNNING
@@ -659,7 +721,7 @@ class RenderService:
                     self._publish_job(job)
                     event_bus.publish("project_updated", {"project_id": job.project_id})
                     return job
-            await asyncio.to_thread(self.vocal_engine.render_score, project, track, wav, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+            await self._render_vocal_source(job_id, project, track, wav)
             self.raise_if_cancelled(job_id)
             audio, sr = await asyncio.to_thread(read_audio, wav)
             self._report_job_progress(job_id, 0.84, "applying expression and breath post-processing")
@@ -717,6 +779,8 @@ class RenderService:
                 if f0_path.exists():
                     f0_path.unlink()
             provenance = "OPENACE_CI_SYNTH_FIXTURE=1 — ORCHESTRATION TEST AUDIO, NOT MODEL OUTPUT" if self.fixture_mode else self.vocal_engine_name
+            if track.unison_enabled:
+                provenance += f" + vocal Unison: {len(track.unison_voices)} independently rendered voice layer(s), OpenACE bounded offset/spread mixing approximation (ACE internals undocumented)"
             if breath_result.applied:
                 provenance += " + Breath events real donor-noise overlays (post-render DSP, not neural conditioning)"
             elif track.breaths:
