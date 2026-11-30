@@ -1565,3 +1565,9 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   .video-monitor-shell { right: 12px; top: 68px; }
   .video-monitor-shell .video-monitor { width: min(520px, 46vw); }
 }
+
+.video-export-editor { margin-top: 8px; padding-top: 8px; border-top: 1px solid #252b3d; display: grid; gap: 6px; }
+.video-export-editor label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #aeb8cc; font-size: 10px; }
+.video-export-editor select { min-width: 112px; max-width: 136px; background: #0b101a; color: #eef8ff; border: 1px solid #354158; border-radius: 5px; padding: 4px 5px; font-size: 10px; }
+.video-export-copy { justify-content: flex-start !important; }
+.video-export-button { text-align: center; border-color: #7558c9 !important; background: linear-gradient(180deg, #35215e, #211638) !important; }

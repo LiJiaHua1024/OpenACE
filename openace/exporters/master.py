@@ -152,8 +152,70 @@ def write_standards_compliant_master(samples: np.ndarray, output_path: Path, sam
 
 def audible_tracks(project: Project):
     """Tracks audible in the current mixer state under standard solo/mute semantics."""
-    soloed = any(track.solo for track in project.tracks)
+    video_solo = bool(project.video_track.clip is not None and project.video_track.solo)
+    soloed = video_solo or any(track.solo for track in project.tracks)
     return [track for track in project.tracks if not track.mute and (not soloed or track.solo)]
+
+
+def embedded_video_audio_audible(project: Project) -> bool:
+    """Whether the Video Track's embedded audio participates in the project mix."""
+    state = project.video_track
+    clip = state.clip
+    if clip is None or not clip.has_audio or clip.audio_detached or state.mute:
+        return False
+    soloed = state.solo or any(track.solo for track in project.tracks)
+    return not soloed or state.solo
+
+
+def _decode_embedded_video_audio(path: Path, sample_rate: int) -> np.ndarray:
+    """Decode video-embedded audio through ffmpeg because soundfile cannot read MP4/MOV."""
+    with tempfile.TemporaryDirectory(prefix="openace-video-audio-") as temporary:
+        wav = Path(temporary) / "embedded.wav"
+        cmd = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(path), "-vn", "-ac", "2", "-ar", str(sample_rate),
+            "-c:a", "pcm_s16le", str(wav),
+        ]
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if result.returncode != 0 or not wav.exists():
+            raise RuntimeError(f"ffmpeg embedded-video audio decode failed: {(result.stderr or result.stdout)[-500:]}")
+        data, _ = read_audio(wav)
+        return data
+
+
+def _embedded_video_audio_buffer(project: Project, sample_rate: int) -> Optional[Tuple[np.ndarray, int]]:
+    """Decode and position embedded video audio with the same audible state as transport."""
+    if not embedded_video_audio_audible(project):
+        return None
+    state = project.video_track
+    clip = state.clip
+    if clip is None:
+        return None
+    path = _resolve(clip.path)
+    if not path.exists():
+        return None
+    data = _decode_embedded_video_audio(path, sample_rate)
+    if data.ndim == 1:
+        data = data[:, None]
+    duration_seconds = project.tick_duration_seconds(clip.start_ticks, clip.duration_ticks)
+    data = data[:max(0, int(round(duration_seconds * sample_rate)))]
+    if not len(data):
+        return None
+    proxy = AudioClip(
+        path=str(path),
+        start_ticks=clip.start_ticks,
+        duration_ticks=clip.duration_ticks,
+        fade_in_ticks=clip.fade_in_ticks,
+        fade_out_ticks=clip.fade_out_ticks,
+        gain_db=clip.gain_db,
+    )
+    data = _apply_clip_fades(data, project, proxy, sample_rate)
+    timeline_offset = int(round(project.ticks_to_seconds(clip.start_ticks) * sample_rate))
+    if timeline_offset:
+        padding = np.zeros((timeline_offset, data.shape[1]), dtype=data.dtype)
+        data = np.concatenate([padding, data], axis=0)
+    gain = (10.0 ** (clip.gain_db / 20.0)) * state.volume
+    return data * gain, sample_rate
 
 
 
@@ -307,6 +369,9 @@ def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48
     buffers: List[Tuple[np.ndarray, int]] = []
     for track in audible_tracks(project):
         buffers.extend(_track_audio_buffers(project, track, sample_rate))
+    video_buffer = _embedded_video_audio_buffer(project, sample_rate)
+    if video_buffer is not None:
+        buffers.append(video_buffer)
     if not project.chord_track.mute and project.chord_track.clips:
         chord_audio = render_chord_track_audio(project, sample_rate)
         if len(chord_audio):

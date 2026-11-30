@@ -24,6 +24,7 @@ from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.master import export_compressed_master, export_lyrics_video_master, export_master_wav, export_stems_zip
+from openace.exporters.video import VideoExportSettings, export_project_video
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
 from openace.exporters.midi_lrc import export_lrc, export_midi
@@ -507,8 +508,8 @@ def cmd_export(args) -> None:
     if args.start_ticks is not None:
         if args.start_ticks < 0 or args.end_ticks <= args.start_ticks:
             raise SystemExit("export range must satisfy 0 <= --start-ticks < --end-ticks")
-        if args.format not in {"wav", "mp3", "flac", "ogg", "stems"}:
-            raise SystemExit(f"range export is currently supported for audio masters/stems, not {args.format}")
+        if args.format not in {"wav", "mp3", "flac", "ogg", "stems", "video"}:
+            raise SystemExit(f"range export is currently supported for audio masters/stems and Export Video, not {args.format}")
     if args.format == "mid":
         export_midi(project, output)
     elif args.format == "lrc":
@@ -527,6 +528,19 @@ def cmd_export(args) -> None:
         export_compressed_master(project, output, args.format, start_ticks=args.start_ticks, end_ticks=args.end_ticks)
     elif args.format == "mp4":
         export_lyrics_video_master(project, output)
+    elif args.format == "video":
+        settings = VideoExportSettings(
+            file_type=args.video_file_type,
+            video_codec=args.video_codec,
+            audio_codec=args.video_audio_codec,
+            width=args.video_width,
+            height=args.video_height,
+            frame_rate=args.video_frame_rate,
+            video_bitrate=args.video_bitrate,
+            audio_bitrate=args.video_audio_bitrate,
+            use_source_codecs=args.use_source_codecs,
+        )
+        export_project_video(project, output, range_mode=args.video_range_mode, settings=settings, start_ticks=args.start_ticks, end_ticks=args.end_ticks)
     else:
         raise SystemExit(f"unsupported format {args.format}")
     emit({"output": str(output), "format": args.format, "bytes": output.stat().st_size})
@@ -1310,10 +1324,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("export")
     p.add_argument("project")
-    p.add_argument("format", choices=["mid", "lrc", "ustx", "svp", "vpr", "wav", "stems", "mp3", "flac", "ogg", "mp4"])
+    p.add_argument("format", choices=["mid", "lrc", "ustx", "svp", "vpr", "wav", "stems", "mp3", "flac", "ogg", "mp4", "video"])
     p.add_argument("output")
-    p.add_argument("--start-ticks", type=int, default=None, help="optional export range start in project ticks for audio masters/stems")
-    p.add_argument("--end-ticks", type=int, default=None, help="optional export range end in project ticks for audio masters/stems")
+    p.add_argument("--start-ticks", type=int, default=None, help="optional export range start in project ticks for audio masters/stems/Export Video")
+    p.add_argument("--end-ticks", type=int, default=None, help="optional export range end in project ticks for audio masters/stems/Export Video")
+    p.add_argument("--video-range-mode", choices=["whole", "loop", "video"], default="video")
+    p.add_argument("--video-file-type", choices=["mp4", "mov", "webm"], default="mp4")
+    p.add_argument("--video-codec", default="h264")
+    p.add_argument("--video-audio-codec", default="aac")
+    p.add_argument("--video-width", type=int, default=None)
+    p.add_argument("--video-height", type=int, default=None)
+    p.add_argument("--video-frame-rate", type=float, default=None)
+    p.add_argument("--video-bitrate", default="8M")
+    p.add_argument("--video-audio-bitrate", default="320k")
+    p.add_argument("--use-source-codecs", action="store_true")
     p.set_defaults(func=cmd_export)
     return parser
 

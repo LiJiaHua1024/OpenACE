@@ -78,6 +78,13 @@ export const api = {
   renameFxChain: (chainId: string, name: string) => request<any>(`/api/fx-library/chains/${encodeURIComponent(chainId)}`, json({ method: 'PATCH', body: JSON.stringify({ name }) })),
   deleteFxChain: (chainId: string) => request<any>(`/api/fx-library/chains/${encodeURIComponent(chainId)}`, { method: 'DELETE' }),
   exportUrl: (projectId: string, fmt: string, range?: { start: number; end: number } | null) => `/api/projects/${projectId}/export/${fmt}${range ? `?start_ticks=${Math.round(range.start)}&end_ticks=${Math.round(range.end)}` : ''}`,
+  exportVideoUrl: (projectId: string, settings: Record<string, string | number | boolean | undefined>) => {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(settings)) {
+      if (value !== undefined && value !== '') params.set(key, String(value))
+    }
+    return `/api/projects/${projectId}/export/video?${params.toString()}`
+  },
 }
 
 export async function uploadFile(file: File): Promise<{ path: string; name: string }> {

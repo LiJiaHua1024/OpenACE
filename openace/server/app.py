@@ -35,6 +35,7 @@ from openace.core.voice_library import VoiceLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.master import export_compressed_master, export_lyrics_video, export_master_wav, export_stems_zip
+from openace.exporters.video import VideoExportSettings, export_project_video
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
 from openace.exporters.ustx import export_ustx
@@ -1854,7 +1855,22 @@ async def import_audio_file(file: UploadFile = File(...)):
 
 
 @app.get("/api/projects/{project_id}/export/{fmt}")
-def export_project(project_id: str, fmt: str, start_ticks: int | None = None, end_ticks: int | None = None):
+def export_project(
+    project_id: str,
+    fmt: str,
+    start_ticks: int | None = None,
+    end_ticks: int | None = None,
+    range_mode: str = "video",
+    file_type: str = "mp4",
+    video_codec: str = "h264",
+    audio_codec: str = "aac",
+    width: int | None = None,
+    height: int | None = None,
+    frame_rate: float | None = None,
+    video_bitrate: str = "8M",
+    audio_bitrate: str = "320k",
+    use_source_codecs: bool = False,
+):
     project = get_project(project_id)
     safe_title = "".join(ch if ch.isalnum() or ch in " _-" else "_" for ch in project.title).strip() or "openace"
     mapping = {
@@ -1885,6 +1901,24 @@ def export_project(project_id: str, fmt: str, start_ticks: int | None = None, en
             export_master_wav(project, wav)
         path = EXPORTS / f"{safe_title}.mp4"
         export_lyrics_video(project, wav, path)
+    elif fmt == "video":
+        try:
+            settings = VideoExportSettings(
+                file_type=file_type,
+                video_codec=video_codec,
+                audio_codec=audio_codec,
+                width=width,
+                height=height,
+                frame_rate=frame_rate,
+                video_bitrate=video_bitrate,
+                audio_bitrate=audio_bitrate,
+                use_source_codecs=use_source_codecs,
+            )
+            suffix = settings.file_type
+            path = EXPORTS / f"{safe_title}_video.{suffix}"
+            export_project_video(project, path, range_mode=range_mode, settings=settings, start_ticks=start_ticks, end_ticks=end_ticks)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     elif fmt in mapping:
         func, path = mapping[fmt]
         func(project, path)

@@ -27,6 +27,7 @@ from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
 from openace.exporters.svp import export_svp
 from openace.exporters.master import export_compressed_master, export_lyrics_video_master, export_master_wav, export_stems_zip
+from openace.exporters.video import VideoExportSettings, export_project_video
 from openace.exporters.ustx import export_ustx
 from openace.exporters.vpr import export_vpr
 from openace.server.render_service import RenderService
@@ -526,6 +527,42 @@ def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int
     return dumps({"output": str(output), "bytes": output.stat().st_size})
 
 
+def export_video(
+    project_id: str,
+    output_path: str,
+    range_mode: str = "video",
+    file_type: str = "mp4",
+    video_codec: str = "h264",
+    audio_codec: str = "aac",
+    width: int = 0,
+    height: int = 0,
+    frame_rate: float = 0.0,
+    video_bitrate: str = "8M",
+    audio_bitrate: str = "320k",
+    use_source_codecs: bool = False,
+    start_ticks: int = -1,
+    end_ticks: int = -1,
+) -> str:
+    """Export the project video with the project master mix using documented ACE Export Video controls."""
+    project = store.get(project_id)
+    settings = VideoExportSettings(
+        file_type=file_type,
+        video_codec=video_codec,
+        audio_codec=audio_codec,
+        width=width or None,
+        height=height or None,
+        frame_rate=frame_rate or None,
+        video_bitrate=video_bitrate,
+        audio_bitrate=audio_bitrate,
+        use_source_codecs=use_source_codecs,
+    )
+    start = None if start_ticks < 0 else start_ticks
+    end = None if end_ticks < 0 else end_ticks
+    output = Path(output_path)
+    export_project_video(project, output, range_mode=range_mode, settings=settings, start_ticks=start, end_ticks=end)
+    return dumps({"output": str(output), "bytes": output.stat().st_size, "range_mode": range_mode, "file_type": settings.file_type})
+
+
 def save_and_notify(project) -> None:
     store.save(project)
     notify_web(project)
@@ -892,6 +929,7 @@ def build_mcp_server():
     mcp.tool()(cancel_render_job)
     mcp.tool()(separate_stems)
     mcp.tool()(export_project)
+    mcp.tool()(export_video)
     mcp.tool()(batch_add_notes)
     mcp.tool()(update_note)
     mcp.tool()(delete_note)

@@ -95,6 +95,15 @@ export default function RenderPanel(props: Props) {
   const [clockNow, setClockNow] = useState(() => Date.now())
   const [autoRender, setAutoRender] = useState(() => window.localStorage.getItem('openace.autoRender') === '1')
   const [exportRangeMode, setExportRangeMode] = useState<'full' | 'loop'>('full')
+  const [videoRangeMode, setVideoRangeMode] = useState<'whole' | 'loop' | 'video'>('video')
+  const [videoFileType, setVideoFileType] = useState<'mp4' | 'mov' | 'webm'>('mp4')
+  const [videoCodec, setVideoCodec] = useState('h264')
+  const [videoAudioCodec, setVideoAudioCodec] = useState('aac')
+  const [videoResolution, setVideoResolution] = useState('source')
+  const [videoFrameRate, setVideoFrameRate] = useState('source')
+  const [videoBitrate, setVideoBitrate] = useState('8M')
+  const [videoAudioBitrate, setVideoAudioBitrate] = useState('320k')
+  const [useSourceCodecs, setUseSourceCodecs] = useState(false)
   const [svcTransposeMode, setSvcTransposeMode] = useState<'preserve' | 'auto' | 'manual'>('preserve')
   const [svcPitchShift, setSvcPitchShift] = useState('0')
   const [instrumentalDuration, setInstrumentalDuration] = useState('8')
@@ -678,6 +687,34 @@ export default function RenderPanel(props: Props) {
   })()
   const exportRange = exportRangeMode === 'loop' && playbackLoop ? playbackLoop : null
   const rangeAudioFormats = new Set(['wav', 'mp3', 'flac', 'ogg', 'stems'])
+  const videoClip = props.project.video_track?.clip || null
+
+  function changeVideoFileType(value: 'mp4' | 'mov' | 'webm') {
+    setVideoFileType(value)
+    if (value === 'webm') {
+      setVideoCodec('vp9')
+      setVideoAudioCodec('opus')
+    } else {
+      setVideoCodec('h264')
+      setVideoAudioCodec('aac')
+    }
+  }
+
+  function exportVideoHref() {
+    const [width, height] = videoResolution === 'source' ? [undefined, undefined] : videoResolution.split('x').map(Number)
+    return api.exportVideoUrl(props.project.id, {
+      range_mode: videoRangeMode,
+      file_type: videoFileType,
+      video_codec: videoCodec,
+      audio_codec: videoAudioCodec,
+      width,
+      height,
+      frame_rate: videoFrameRate === 'source' ? undefined : Number(videoFrameRate),
+      video_bitrate: videoBitrate,
+      audio_bitrate: videoAudioBitrate,
+      use_source_codecs: useSourceCodecs,
+    })
+  }
 
   useEffect(() => {
     if (exportRangeMode === 'loop' && !playbackLoop) setExportRangeMode('full')
@@ -1055,8 +1092,57 @@ export default function RenderPanel(props: Props) {
             <option value="loop" disabled={!playbackLoop}>Playback loop range</option>
           </select>
         </label>
-        {exportRangeMode === 'loop' && playbackLoop && <div className="export-range-hint">Audio/stem exports use loop ticks {playbackLoop.start}–{playbackLoop.end}; project interchange/video formats remain full-length.</div>}
+        {exportRangeMode === 'loop' && playbackLoop && <div className="export-range-hint">Audio/stem exports use loop ticks {playbackLoop.start}–{playbackLoop.end}; karaoke/project interchange formats remain full-length. Export Video has its own range control below.</div>}
         {exportRangeMode === 'loop' && !playbackLoop && <div className="export-range-hint warning">No valid playback loop range is saved in this project.</div>}
+        {videoClip && (
+          <div className="video-export-editor">
+            <div className="panel-subtitle">Export Video</div>
+            <div className="export-range-hint">Source: {videoClip.width}×{videoClip.height} · {videoClip.duration_seconds.toFixed(2)}s · {(videoClip.path.split('.').pop() || 'video').toUpperCase()}</div>
+            <label>Range<select value={videoRangeMode} onChange={event => setVideoRangeMode(event.target.value as 'whole' | 'loop' | 'video')}>
+              <option value="whole">Whole Project</option>
+              <option value="loop" disabled={!playbackLoop}>Loop</option>
+              <option value="video">Video Range</option>
+            </select></label>
+            <label>File Type<select value={videoFileType} onChange={event => changeVideoFileType(event.target.value as 'mp4' | 'mov' | 'webm')}>
+              <option value="mp4">MP4</option>
+              <option value="mov">MOV</option>
+              <option value="webm">WebM</option>
+            </select></label>
+            <label>Video Codec<select value={videoCodec} onChange={event => setVideoCodec(event.target.value)}>
+              {videoFileType === 'webm' ? <><option value="vp9">VP9</option><option value="vp8">VP8</option></> : <><option value="h264">H.264</option><option value="hevc">HEVC</option></>}
+            </select></label>
+            <label>Audio Codec<select value={videoAudioCodec} onChange={event => setVideoAudioCodec(event.target.value)}>
+              {videoFileType === 'webm' ? <><option value="opus">Opus</option><option value="vorbis">Vorbis</option></> : videoFileType === 'mov' ? <><option value="aac">AAC</option><option value="mp3">MP3</option><option value="pcm_s16le">PCM 16-bit</option></> : <><option value="aac">AAC</option><option value="mp3">MP3</option></>}
+            </select></label>
+            <label>Resolution<select value={videoResolution} onChange={event => setVideoResolution(event.target.value)}>
+              <option value="source">Source</option>
+              <option value="1920x1080">1920×1080</option>
+              <option value="1280x720">1280×720</option>
+              <option value="854x480">854×480</option>
+              <option value="640x360">640×360</option>
+            </select></label>
+            <label>Frame Rate<select value={videoFrameRate} onChange={event => setVideoFrameRate(event.target.value)}>
+              <option value="source">Source</option>
+              <option value="24">24 fps</option>
+              <option value="25">25 fps</option>
+              <option value="30">30 fps</option>
+              <option value="60">60 fps</option>
+            </select></label>
+            <label>Video Bitrate<select value={videoBitrate} onChange={event => setVideoBitrate(event.target.value)}>
+              <option value="4M">4 Mbps</option>
+              <option value="8M">8 Mbps</option>
+              <option value="12M">12 Mbps</option>
+            </select></label>
+            <label>Audio Bitrate<select value={videoAudioBitrate} onChange={event => setVideoAudioBitrate(event.target.value)} disabled={videoAudioCodec === 'pcm_s16le'}>
+              <option value="192k">192 kbps</option>
+              <option value="256k">256 kbps</option>
+              <option value="320k">320 kbps</option>
+            </select></label>
+            <label className="video-export-copy"><input type="checkbox" checked={useSourceCodecs} onChange={event => setUseSourceCodecs(event.target.checked)} />Use source codecs when possible</label>
+            <a className="export-button video-export-button" href={exportVideoHref()}>EXPORT VIDEO</a>
+            <div className="export-range-hint">OpenACE interpretation: export audio is the transport/master mix, including embedded video audio unless detached or solo/muted out; Video Range starts at the clip boundary, and larger ranges use black frames outside the single video segment.</div>
+          </div>
+        )}
         <div className="karaoke-style-editor">
           <div className="panel-subtitle">Karaoke video style</div>
           <div className="karaoke-template-row" title="Apply complete export-affecting scene presets; later manual edits mark the scene as custom">
