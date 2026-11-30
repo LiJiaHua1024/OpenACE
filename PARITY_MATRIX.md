@@ -2,7 +2,7 @@
 
 Status legend: **Done** (implemented and exercised end-to-end in this repository), **Partial** (real implementation exists but production depth or validation is incomplete), **Gap** (missing). This is an adversarial living audit, not marketing copy.
 
-Last audit iteration: 2026-11-30, after truthful ACE Chord Track vertical slice.
+Last audit iteration: 2026-11-30, after Chord Track mixer integration.
 
 ## P0 — synthesis cores and acoustic invariants
 
@@ -287,4 +287,10 @@ Validation: production frontend build passed. Automated production-browser QA ve
 
 Implemented the documented global Chord Track as a real project subsystem rather than a static lane. Backend models validate non-overlapping loop-aware chord clips/events; a deterministic additive/modeled piano renderer produces stereo timeline audio with inharmonic partials and damper release, and master export mixes it pre-master-effects at lane volume. Browser playback uses the same explicit OpenACE approximation through the master bus with mute/volume. The fixed lane supports separate visibility, double-click four-chord clip creation, bottom root/quality/bass editor, mute/volume, bounded chord/clip resizing, insertion, Loop+ repetitions, loop-end editing, deletion, undo/save/reload, and synchronized piano-roll chord-tone background. API/CLI/MCP expose shared atoms.
 
-Validation: focused backend/API/CLI/MCP/export tests passed. Production-browser QA verified creation, exact default roots/cycle duration, Dm7/F edit persistence, Loop+ persistence, volume/mute persistence, piano-roll pixel changes in Chord mode, muted-vs-unmuted AudioBufferSource scheduling, screenshots in `artifacts/e2e_screenshots/chord_track_qa/`, and zero console errors. TypeScript build passed. Remaining truthful gaps: no ACE proprietary piano, exact default progression/complete quality list/collision semantics, mixer channel strip, or clip copy/move semantics are claimed.
+Validation: focused backend/API/CLI/MCP/export tests passed. Production-browser QA verified creation, exact default roots/cycle duration, Dm7/F edit persistence, Loop+ persistence, volume/mute persistence, piano-roll pixel changes in Chord mode, muted-vs-unmuted AudioBufferSource scheduling, screenshots in `artifacts/e2e_screenshots/chord_track_qa/`, and zero console errors. TypeScript build passed. Remaining truthful gaps: no ACE proprietary piano, exact default progression/complete quality list/collision semantics, clip copy/move semantics are claimed.
+
+## Iteration 265 — Chord Track mixer integration
+
+Added the documented Chord mixer presence as a global strip with exactly the documented controls: volume fader/dB readout/double-click reset and mute. It intentionally exposes no pan, solo, FX, input, or monitoring controls. The strip shares the same validated project state as the lane, participates in undo/reload, and affects browser playback/master export through the existing chord renderer.
+
+Validation: production TypeScript build passed. Focused browser regression covers mixer/lane/backend volume and mute synchronization, reload persistence, and the full valid 0–2 range after independent QA found that the lane formerly clamped valid 2.0 states at 1.5. Independent production-browser QA passed forbidden-control absence, normal/narrow zero-overflow layout, normal-range bidirectional sync, double-click reset, mute sync, undo/redo/reload, unmuted-vs-muted playback source scheduling, and zero console/network failures; the single range defect was fixed and regression-covered. Evidence: `artifacts/e2e_screenshots/chord_mixer_independent_qa/` plus updated `chord_track_qa`.

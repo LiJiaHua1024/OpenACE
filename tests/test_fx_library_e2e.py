@@ -64,7 +64,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
 
             def open_track_fx():
                 open_mixer()
-                strip = page.locator(".mixer-strip").first
+                strip = page.locator(".mixer-strip:not(.mixer-chord-strip)").first
                 button = strip.locator("button", has_text="FX").first
                 if page.locator(".mixer-fx-drawer").count() == 0 or "Master" in (page.locator(".mixer-fx-head").inner_text() if page.locator(".mixer-fx-head").count() else ""):
                     button.click()
@@ -73,7 +73,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             def open_master_fx():
                 open_mixer()
                 if page.locator(".mixer-fx-drawer").count() and "Master" not in page.locator(".mixer-fx-head").inner_text():
-                    page.locator(".mixer-strip").first.locator("button", has_text="FX").first.click()
+                    page.locator(".mixer-strip:not(.mixer-chord-strip)").first.locator("button", has_text="FX").first.click()
                 page.locator(".mixer-master-strip").locator("button", has_text="FX").click()
                 page.wait_for_selector(".mixer-fx-drawer")
 

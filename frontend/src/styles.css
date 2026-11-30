@@ -1528,3 +1528,5 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .chord-editor-panel label { display: flex; align-items: center; gap: 5px; }
 .chord-editor-panel select { background: #0b101a; color: #eef8ff; border: 1px solid #354158; border-radius: 5px; padding: 4px 5px; }
 .chord-editor-hint { color: #7e8ba9; font-size: 9px; max-width: 240px; }
+.mixer-chord-strip { border-color: #2d6f70; background: linear-gradient(180deg, #10202688, #101722cc); }
+.chord-color { background: #6be0d0; box-shadow: 0 0 7px #6be0d066; }

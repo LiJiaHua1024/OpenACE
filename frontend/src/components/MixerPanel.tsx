@@ -10,6 +10,7 @@ interface Props {
   onSelect(trackId: string): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
   onMasterVolume(volume: number): void
+  onChordTrackPatch?(patch: { mute?: boolean; volume?: number }): void
   onMasterEffects?(effects: EffectInstance[]): void
   onRoomSizeChange?(roomSize: 'studio_8' | 'choir_16' | 'church_30'): void
   onSoloTrack(trackId: string, additive: boolean): void
@@ -1247,6 +1248,32 @@ export default function MixerPanel(props: Props) {
         />
       )}
       <div className="mixer-strips">
+        {props.project.chord_track && (
+          <div className="mixer-strip mixer-chord-strip" aria-label="Chord mixer strip" onClick={event => event.stopPropagation()}>
+            <div className="mixer-strip-head">
+              <span className="mixer-track-color chord-color" />
+              <span className="mixer-strip-name" title="Chord Track">Chord</span>
+            </div>
+            <div className="mixer-fader-row">
+              <input
+                className="mixer-fader"
+                aria-label="Chord volume"
+                title="Chord fader — drag vertically; double-click resets to −1.9 dB OpenACE default"
+                type="range"
+                min="0"
+                max="2"
+                step="0.01"
+                value={props.project.chord_track.volume}
+                onChange={event => props.onChordTrackPatch?.({ volume: Number(event.target.value) })}
+                onDoubleClick={() => props.onChordTrackPatch?.({ volume: 0.8 })}
+              />
+              <div className="mixer-db-readout">{volumeDb(props.project.chord_track.volume)}</div>
+            </div>
+            <div className="mixer-buttons">
+              <button className={props.project.chord_track.mute ? 'toggle active' : 'toggle'} title="Mute chord track" onClick={() => props.onChordTrackPatch?.({ mute: !props.project.chord_track!.mute })}>M</button>
+            </div>
+          </div>
+        )}
         {props.project.tracks.map(track => (
           <div
             key={track.id}

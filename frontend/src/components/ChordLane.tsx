@@ -330,7 +330,7 @@ export default function ChordLane(props: Props) {
       <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onWheel={onWheel} />
       <div className="chord-lane-controls" onPointerDown={event => event.stopPropagation()}>
         <button className={state.mute ? 'toggle active' : 'toggle'} title="Mute chord track" onClick={() => props.updateProject(project => { chordTrack(project).mute = !chordTrack(project).mute }, false)}>M</button>
-        <input title="Chord volume" type="range" min="0" max="1.5" step="0.01" value={state.volume} onChange={event => props.updateProject(project => { chordTrack(project).volume = Number(event.target.value) }, false, undefined, 'chord-volume')} />
+        <input title="Chord volume" type="range" min="0" max="2" step="0.01" value={state.volume} onChange={event => props.updateProject(project => { chordTrack(project).volume = Number(event.target.value) }, false, undefined, 'chord-volume')} />
       </div>
       {error && <div className="chord-lane-error" onClick={() => setError('')}>{error}</div>}
       {selectedClip && selectedChord && (

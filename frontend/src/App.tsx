@@ -2421,6 +2421,14 @@ export default function App() {
     }, false)
   }
 
+  function patchChordTrack(patch: { mute?: boolean; volume?: number }) {
+    updateProject(next => {
+      const state = chordTrack(next)
+      if (patch.mute !== undefined) state.mute = patch.mute
+      if (patch.volume !== undefined) state.volume = Math.max(0, Math.min(2, patch.volume))
+    }, false, false, 'chord-volume')
+  }
+
   function patchRoomSize(roomSize: 'studio_8' | 'choir_16' | 'church_30') {
     updateProject(next => {
       next.room_size = roomSize
@@ -2595,6 +2603,7 @@ export default function App() {
             onSelect={setSelectedTrackId}
             onPatchTrack={patchTrack}
             onMasterVolume={patchMasterVolume}
+            onChordTrackPatch={patchChordTrack}
             onMasterEffects={patchMasterEffects}
             onRoomSizeChange={patchRoomSize}
             onSoloTrack={soloTrackAce}

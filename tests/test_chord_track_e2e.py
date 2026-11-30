@@ -140,6 +140,33 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
             assert len(starts) > muted_starts
             long_sources = [item for item in starts if item["length"] > 100000]
             assert long_sources, starts
+
+            # The documented mixer exposes the same global Chord mute/volume state.
+            page.locator(".mixer-toggle").click()
+            page.wait_for_selector('.mixer-chord-strip')
+            assert "Chord" in page.locator('.mixer-chord-strip').inner_text()
+            page.locator('input[aria-label="Chord volume"]').fill("0.35")
+            page.locator('.mixer-chord-strip button', has_text="M").click()
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                if abs(saved["chord_track"]["volume"] - 0.35) < 0.001 and saved["chord_track"]["mute"]:
+                    break
+                time.sleep(0.12)
+            assert abs(saved["chord_track"]["volume"] - 0.35) < 0.001 and saved["chord_track"]["mute"] is True
+            lane_value = float(page.locator(".chord-lane-controls input").input_value())
+            assert abs(lane_value - 0.35) < 0.001
+            page.screenshot(path=str(ARTIFACTS / "04_chord_mixer_strip.png"))
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector('.chord-lane canvas')
+            if not page.locator('.mixer-panel').count():
+                page.locator(".mixer-toggle").click()
+            page.wait_for_selector('.mixer-chord-strip')
+            assert abs(float(page.locator('input[aria-label="Chord volume"]').input_value()) - 0.35) < 0.001
+            page.locator('input[aria-label="Chord volume"]').press("End")
+            page.wait_for_timeout(650)
+            assert abs(float(page.locator(".chord-lane-controls input").input_value()) - 2.0) < 0.001
+            assert abs(float(page.locator('input[aria-label="Chord volume"]').input_value()) - 2.0) < 0.001
             assert errors == []
             browser.close()
     finally:
