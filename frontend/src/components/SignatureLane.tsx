@@ -3,7 +3,7 @@ import { barForTick, normalizedSignatureMap, signatureAtBar, ticksForBar } from 
 import { zoomTimelineAt } from '../timelineZoom'
 import type { Project, TimelineState } from '../types'
 
-const HEIGHT = 54
+const HEIGHT = 42
 const LABEL_WIDTH = 64
 const CARD_WIDTH = 46
 const CARD_HEIGHT = 24

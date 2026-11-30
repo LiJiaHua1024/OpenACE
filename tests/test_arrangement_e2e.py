@@ -79,7 +79,9 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
                   const data = ctx.getImageData(75, 68, 420, 15).data
                   let count = 0
                   for (let i = 0; i < data.length; i += 4) {
-                    if (data[i] < 160 && data[i + 1] > 145 && data[i + 2] > 105) count++
+                    const darkStroke = data[i] < 80 && data[i + 1] < 100 && data[i + 2] < 90
+                    const lightStroke = data[i] < 160 && data[i + 1] > 145 && data[i + 2] > 105
+                    if (darkStroke || lightStroke) count++
                   }
                   return count
                 }"""

@@ -65,17 +65,17 @@ def test_tempo_lane_ace_interactions(tmp_path):
             # Clicking creates ACE's documented linear transition by default at 120 BPM/tick 1440.
             x0 = tempo_box["x"]
             y0 = tempo_box["y"]
-            page.mouse.click(x0 + 400, y0 + 26)
+            page.mouse.click(x0 + 400, y0 + 20)
             page.wait_for_timeout(650)
             created = next((point for point in positive() if point["ticks"] == 1440), None)
             assert created and created["curve"] == "linear"
             assert created["bpm"] == pytest.approx(120, abs=.15)
 
             # Ctrl/Cmd bypasses horizontal snap without crossing neighboring points.
-            page.mouse.move(x0 + 400, y0 + 26)
+            page.mouse.move(x0 + 400, y0 + 20)
             page.mouse.down()
             page.keyboard.down("Control")
-            page.mouse.move(x0 + 390, y0 + 26, steps=4)
+            page.mouse.move(x0 + 390, y0 + 20, steps=4)
             page.mouse.up()
             page.keyboard.up("Control")
             page.wait_for_timeout(650)
@@ -85,9 +85,9 @@ def test_tempo_lane_ace_interactions(tmp_path):
 
             # A large ordinary drag snaps and cannot pass the adjacent positive point at 960.
             mx = x0 + 64 + moved_tick / 480 * 112
-            page.mouse.move(mx, y0 + 26)
+            page.mouse.move(mx, y0 + 20)
             page.mouse.down()
-            page.mouse.move(mx - 300, y0 + 26, steps=8)
+            page.mouse.move(mx - 300, y0 + 20, steps=8)
             page.mouse.up()
             page.wait_for_timeout(650)
             constrained = next((point for point in positive() if point["bpm"] == pytest.approx(120, abs=.2)), None)
@@ -99,10 +99,10 @@ def test_tempo_lane_ace_interactions(tmp_path):
             handle_tick = (start_tick + end_tick) / 2
             hx = x0 + 64 + handle_tick / 480 * 112
             midpoint_bpm = (100 + constrained["bpm"]) / 2
-            hy = y0 + 8 + (180 - midpoint_bpm) / 120 * 36
+            hy = y0 + 8 + (180 - midpoint_bpm) / 120 * 24
             page.mouse.move(hx, hy)
             page.mouse.down()
-            page.mouse.move(hx, hy - 14, steps=5)
+            page.mouse.move(hx, hy - 9, steps=5)
             page.mouse.up()
             page.wait_for_timeout(650)
             curved = next(point for point in positive() if point["ticks"] == 1080)
@@ -111,20 +111,20 @@ def test_tempo_lane_ace_interactions(tmp_path):
             assert curved["curve_mid_bpm"] > curved["bpm"]
 
             # Double-clicking the handle resets the segment straight; double-clicking the positive point deletes it.
-            page.mouse.move(hx, hy - 14)
-            page.mouse.dblclick(hx, hy - 14)
+            page.mouse.move(hx, hy - 9)
+            page.mouse.dblclick(hx, hy - 9)
             page.wait_for_timeout(650)
             reset = next(point for point in positive() if point["ticks"] == 1080)
             assert reset.get("curve_mid_bpm") in (None, 0)
             delete_x = x0 + 64 + 1080 / 480 * 112
-            page.mouse.dblclick(delete_x, y0 + 26)
+            page.mouse.dblclick(delete_x, y0 + 20)
             page.wait_for_timeout(650)
             assert all(point["ticks"] != 1080 for point in positive())
 
             # Right-click opens the documented typed-value/delete menu instead of deleting immediately.
-            page.mouse.click(x0 + 400, y0 + 26)
+            page.mouse.click(x0 + 400, y0 + 20)
             page.wait_for_timeout(550)
-            page.mouse.click(x0 + 400, y0 + 26, button="right")
+            page.mouse.click(x0 + 400, y0 + 20, button="right")
             page.wait_for_selector(".tempo-context-menu")
             page.locator(".tempo-context-menu input").fill("133.5")
             page.wait_for_timeout(650)
@@ -138,7 +138,7 @@ def test_tempo_lane_ace_interactions(tmp_path):
             page.locator('button[aria-label="Tempo Brush"]').click()
             page.mouse.move(x0 + 250, y0 + 20)
             page.mouse.down()
-            page.mouse.move(x0 + 450, y0 + 34, steps=10)
+            page.mouse.move(x0 + 450, y0 + 25, steps=10)
             page.mouse.up()
             page.wait_for_timeout(800)
             brushed = positive()

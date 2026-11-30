@@ -832,10 +832,10 @@ export default function RenderPanel(props: Props) {
   }, [exportRangeMode, playbackLoop?.start, playbackLoop?.end])
 
   return (
-    <aside className="right-panel">
+    <aside className={`right-panel ${props.track?.type === 'vocal' ? 'vocal-track-panel' : 'no-vocal-track'}`}>
       <section className="side-section">
         <div className="panel-title">Voice</div>
-        {props.track ? (
+        {props.track?.type === 'vocal' ? (
           <>
             <div className="voice-card">
               <div className="voice-avatar">{(selectedVoice?.name || props.track.name).slice(0, 1).toUpperCase()}</div>
@@ -951,9 +951,21 @@ export default function RenderPanel(props: Props) {
               Auto render edits
             </label>
           </>
-        ) : <div className="empty-state">Select a track</div>}
+        ) : <div className="empty-state">Select a vocal track</div>}
       </section>
 
+      {props.track && props.track.type !== 'vocal' && (
+        <section className="side-section track-context-section">
+          <div className="panel-title">{props.track.type === 'midi' ? 'MIDI track' : props.track.type === 'audio' ? 'Audio track' : 'Accompaniment track'}</div>
+          <div className="track-context-card">
+            <strong>{props.track.name}</strong>
+            <span>{props.track.type === 'midi' ? `${(props.track.midi_clips || []).length} General MIDI clips · ${(props.track.midi_clips || []).reduce((count, clip) => count + (clip.notes || []).length, 0)} notes` : `${(props.track.clips || []).length} audio clips`}</span>
+          </div>
+          {props.track.type === 'midi' && <div className="unison-hint">Non-source MIDI tracks use the transparent OpenACE piano-like playback approximation. Vocal voice, lyric, and vocal-render controls are intentionally hidden for this track type.</div>}
+        </section>
+      )}
+
+      {props.track?.type === 'vocal' && (
       <section className="side-section lyric-correction-section">
         <div className="panel-title">Lyric correction</div>
         {props.track?.type === 'vocal' && sortedNotes.length ? (
@@ -995,6 +1007,7 @@ export default function RenderPanel(props: Props) {
           </>
         ) : <div className="empty-state">Select a vocal track with notes</div>}
       </section>
+      )}
 
       {transcribedClips.length > 0 && (
         <section className="side-section clip-lyrics-section">

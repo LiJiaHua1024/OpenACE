@@ -9,6 +9,29 @@ import { zoomTimelineAt } from '../timelineZoom'
 const LABEL_WIDTH = 64
 const RULER_HEIGHT = 24
 const ROW_HEIGHT = 34
+
+function hexChannels(color: string): [number, number, number] {
+  const normalized = color.trim().replace('#', '')
+  const value = normalized.length === 3 ? normalized.split('').map(ch => ch + ch).join('') : normalized.padEnd(6, '0').slice(0, 6)
+  return [parseInt(value.slice(0, 2), 16) || 0, parseInt(value.slice(2, 4), 16) || 0, parseInt(value.slice(4, 6), 16) || 0]
+}
+
+function colorAlpha(color: string, alpha: number) {
+  const [r, g, b] = hexChannels(color)
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
+
+function shadeColor(color: string, amount: number) {
+  const [r, g, b] = hexChannels(color)
+  const mix = (channel: number) => Math.max(0, Math.min(255, Math.round(amount >= 0 ? channel + (255 - channel) * amount : channel * (1 + amount))))
+  return `rgb(${mix(r)}, ${mix(g)}, ${mix(b)})`
+}
+
+function clipTextColor(color: string) {
+  const [r, g, b] = hexChannels(color)
+  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+  return luminance > 0.48 ? '#071013' : '#f3f7fa'
+}
 const ACESTEP_STEM_TRACKS = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 
 interface Props {
@@ -263,27 +286,27 @@ export default function ArrangementView(props: Props) {
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
       const height = rect.height
-      ctx.fillStyle = '#0f121c'; ctx.fillRect(0, 0, width, height)
+      ctx.fillStyle = '#08090a'; ctx.fillRect(0, 0, width, height)
       const barTicks = musicalBarTicks(props.project, scrollTicks)
       const endTicks = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + barTicks
       for (let t = Math.floor(scrollTicks / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
         const x = xForTick(t)
         const measureStart = isMeasureStart(props.project, t)
-        ctx.strokeStyle = measureStart ? '#48516e' : isBeatStart(props.project, t) ? '#2c3349' : '#202638'
+        ctx.strokeStyle = measureStart ? '#3f4449' : isBeatStart(props.project, t) ? '#2b2f34' : '#202327'
         ctx.beginPath(); ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, height); ctx.stroke()
       }
-      ctx.fillStyle = '#151927'; ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
-      ctx.fillStyle = '#151927'; ctx.fillRect(0, 0, LABEL_WIDTH, height)
-      ctx.strokeStyle = '#333b54'; ctx.beginPath(); ctx.moveTo(0, arrangementScrollTop + RULER_HEIGHT - .5); ctx.lineTo(width, arrangementScrollTop + RULER_HEIGHT - .5); ctx.stroke()
+      ctx.fillStyle = '#101112'; ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
+      ctx.fillStyle = '#101112'; ctx.fillRect(0, 0, LABEL_WIDTH, height)
+      ctx.strokeStyle = '#2b2e33'; ctx.beginPath(); ctx.moveTo(0, arrangementScrollTop + RULER_HEIGHT - .5); ctx.lineTo(width, arrangementScrollTop + RULER_HEIGHT - .5); ctx.stroke()
       ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, height); ctx.stroke()
 
       props.project.tracks.forEach((track, index) => {
         const y = RULER_HEIGHT + index * ROW_HEIGHT
-        ctx.fillStyle = index % 2 ? '#121622' : '#141827'
+        ctx.fillStyle = index % 2 ? '#0d0e10' : '#101214'
         ctx.fillRect(0, y, width, ROW_HEIGHT)
-        ctx.strokeStyle = '#262d42'; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
+        ctx.strokeStyle = '#202327'; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
         if (track.id === props.selectedTrackId) {
-          ctx.fillStyle = '#7568ff18'; ctx.fillRect(0, y, width, ROW_HEIGHT)
+          ctx.fillStyle = '#ffffff10'; ctx.fillRect(0, y, width, ROW_HEIGHT)
         }
         ctx.fillStyle = track.color; ctx.fillRect(0, y + 5, 4, ROW_HEIGHT - 10)
         ctx.fillStyle = '#dbe3f6d9'; ctx.font = '9px Inter'
@@ -302,9 +325,9 @@ export default function ArrangementView(props: Props) {
             const x = xForTick(group.start)
             const w = Math.max(10, ((group.end - group.start) / ppq) * pxPerBeat)
             const grad = ctx.createLinearGradient(x, y, x, y + ROW_HEIGHT)
-            grad.addColorStop(0, track.color); grad.addColorStop(1, '#302a68')
+            grad.addColorStop(0, track.color); grad.addColorStop(1, '#25272b')
             ctx.fillStyle = grad
-            ctx.beginPath(); ctx.roundRect(x, y + 7, w, ROW_HEIGHT - 14, 4); ctx.fill()
+            ctx.beginPath(); ctx.roundRect(x, y + 4, w, ROW_HEIGHT - 8, 4); ctx.fill()
             ctx.fillStyle = '#ffffffcc'; ctx.font = '9px Inter'; if (w > 32) ctx.fillText(`${group.count} notes`, x + 5, y + 21)
           }
         }
@@ -312,14 +335,15 @@ export default function ArrangementView(props: Props) {
           const x = xForTick(midiClip.start_ticks)
           const w = Math.max(14, (midiClip.duration_ticks / ppq) * pxPerBeat)
           const clipSelected = props.selectedMidiClipId === midiClip.id && track.id === props.selectedTrackId
-          const fill = midiClip.disabled ? '#2c344880' : '#3f7fd8b8'
+          const clipColor = track.color || '#5aa7ff'
+          const fill = midiClip.disabled ? '#2c344880' : colorAlpha(clipColor, 0.76)
           ctx.fillStyle = fill
-          ctx.beginPath(); ctx.roundRect(x, y + 6, w, ROW_HEIGHT - 12, 4); ctx.fill()
-          ctx.strokeStyle = clipSelected ? '#ffffff' : '#8ec5ff'
+          ctx.beginPath(); ctx.roundRect(x, y + 4, w, ROW_HEIGHT - 8, 4); ctx.fill()
+          ctx.strokeStyle = clipSelected ? '#ffffff' : shadeColor(clipColor, 0.18)
           ctx.lineWidth = clipSelected ? 2 : 1
           ctx.stroke()
           ctx.lineWidth = 1
-          ctx.fillStyle = '#dceeff'; ctx.font = '9px Inter'
+          ctx.fillStyle = clipTextColor(clipColor); ctx.font = '9px Inter'
           if (w > 42) ctx.fillText(midiClip.name || 'MIDI', x + 5, y + 13)
           const visibleNotes = (midiClip.notes || []).filter(note => note.start_ticks < midiClip.duration_ticks)
           if (visibleNotes.length) {
@@ -327,7 +351,7 @@ export default function ArrangementView(props: Props) {
             const low = Math.min(...pitches)
             const high = Math.max(...pitches)
             const span = Math.max(1, high - low + 1)
-            ctx.fillStyle = '#eaf6ffd8'
+            ctx.fillStyle = colorAlpha(clipTextColor(clipColor) === '#071013' ? '#071013' : '#f3f7fa', 0.86)
             for (const note of visibleNotes) {
               const nx = x + Math.max(0, (note.start_ticks / midiClip.duration_ticks) * (w - 6)) + 3
               const nw = Math.max(1.5, (Math.min(note.duration_ticks, midiClip.duration_ticks - note.start_ticks) / midiClip.duration_ticks) * (w - 6))
@@ -346,17 +370,18 @@ export default function ArrangementView(props: Props) {
           const duration = clip.duration_ticks || ppq * 8
           const x = xForTick(clip.start_ticks)
           const w = Math.max(14, (duration / ppq) * pxPerBeat)
-          ctx.fillStyle = clip.disabled ? '#32394988' : '#25b995aa'
-          ctx.beginPath(); ctx.roundRect(x, y + 6, w, ROW_HEIGHT - 12, 4); ctx.fill()
+          const clipColor = track.color || '#25b995'
+          ctx.fillStyle = clip.disabled ? '#32394988' : colorAlpha(clipColor, 0.72)
+          ctx.beginPath(); ctx.roundRect(x, y + 4, w, ROW_HEIGHT - 8, 4); ctx.fill()
           const clipSelected = selectedClips.some(item => item.trackId === track.id && item.clipId === clip.id)
-          ctx.strokeStyle = clipSelected ? '#ffffff' : (clip.disabled ? '#667085' : '#55e7c5')
+          ctx.strokeStyle = clipSelected ? '#ffffff' : (clip.disabled ? '#667085' : shadeColor(clipColor, 0.18))
           ctx.lineWidth = clipSelected ? 2 : 1
           ctx.stroke()
           ctx.lineWidth = 1
           ctx.fillStyle = '#eafff86e'
           ctx.fillRect(x + 1, y + 8, 2, ROW_HEIGHT - 16)
           ctx.fillRect(x + w - 3, y + 8, 2, ROW_HEIGHT - 16)
-          ctx.fillStyle = '#eafff8'; ctx.font = '9px Inter'; if (w > 40) ctx.fillText(clip.label || 'audio', x + 5, y + 21)
+          ctx.fillStyle = clipTextColor(clipColor); ctx.font = '9px Inter'; if (w > 40) ctx.fillText(clip.label || 'audio', x + 5, y + 21)
           if (clip.analyzed_bpm && w > 92) {
             ctx.fillStyle = '#8be5c7'; ctx.font = '8px Inter'; ctx.fillText(`${clip.analyzed_bpm.toFixed(1)} BPM`, x + Math.max(44, w - 43), y + 13)
           }
@@ -365,7 +390,7 @@ export default function ArrangementView(props: Props) {
           }
           const waveform = waveforms[clip.path]
           if (waveform) {
-            ctx.strokeStyle = clip.disabled ? '#8991a65a' : '#eafff866'
+            ctx.strokeStyle = clip.disabled ? '#8991a65a' : colorAlpha(clipTextColor(clipColor) === '#071013' ? '#071013' : '#f3f7fa', 0.48)
             ctx.lineWidth = 1
             const center = y + ROW_HEIGHT / 2 + 2
             const usable = Math.max(1, w - 10)

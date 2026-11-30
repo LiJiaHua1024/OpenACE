@@ -4,7 +4,7 @@ import { zoomTimelineAt } from '../timelineZoom'
 import type { Project, TimelineState } from '../types'
 import { gridStepTicks, snapTicksToStep } from '../types'
 
-const HEIGHT = 54
+const HEIGHT = 42
 const LABEL_WIDTH = 64
 const MIN_BPM = 1
 const MAX_BPM = 360

@@ -291,15 +291,15 @@ export default function PianoRoll(props: Props) {
       const height = canvas.height / dpr
       const velocityTop = Math.max(RULER_HEIGHT + 20, height - VELOCITY_HEIGHT)
       ctx.clearRect(0, 0, width, height)
-      ctx.fillStyle = '#101119'
+      ctx.fillStyle = '#08090a'
       ctx.fillRect(0, 0, width, height)
 
       for (let pitch = MIN_PITCH; pitch <= MAX_PITCH; pitch++) {
         const y = yForPitch(pitch)
         if (y < RULER_HEIGHT - view.rowHeight || y > velocityTop) continue
-        ctx.fillStyle = blackKey(pitch) ? '#131522' : '#181b29'
+        ctx.fillStyle = blackKey(pitch) ? '#0e1012' : '#121417'
         ctx.fillRect(KEY_WIDTH, y, width - KEY_WIDTH, view.rowHeight)
-        ctx.strokeStyle = pitch % 12 === 0 ? '#363b55' : '#242839'
+        ctx.strokeStyle = pitch % 12 === 0 ? '#31353a' : '#222528'
         ctx.beginPath()
         ctx.moveTo(KEY_WIDTH, y)
         ctx.lineTo(width, y)
@@ -307,7 +307,7 @@ export default function PianoRoll(props: Props) {
         ctx.fillStyle = blackKey(pitch) ? '#747b98' : '#b6bed8'
         ctx.font = '10px Inter, sans-serif'
         ctx.fillText(noteName(pitch), 8, y + view.rowHeight * 0.72)
-        ctx.fillStyle = blackKey(pitch) ? '#1a1c27' : '#f2f4fb'
+        ctx.fillStyle = blackKey(pitch) ? '#111315' : '#e8eaeb'
         ctx.fillRect(32, y, 30, view.rowHeight)
       }
 
@@ -335,7 +335,7 @@ export default function PianoRoll(props: Props) {
         const x = xForTick(tick)
         const isBar = isMeasureStart(props.project, tick)
         const isBeat = isBeatStart(props.project, tick)
-        ctx.strokeStyle = isBar ? '#59617f' : isBeat ? '#353b54' : '#232738'
+        ctx.strokeStyle = isBar ? '#454a51' : isBeat ? '#303438' : '#222528'
         ctx.lineWidth = isBar ? 1.4 : 1
         ctx.beginPath()
         ctx.moveTo(x, RULER_HEIGHT)
@@ -347,9 +347,9 @@ export default function PianoRoll(props: Props) {
           ctx.fillText(String(barForTick(props.project, tick) + 1), x + 5, 18)
         }
       }
-      ctx.fillStyle = '#161927'
+      ctx.fillStyle = '#101112'
       ctx.fillRect(0, 0, width, RULER_HEIGHT)
-      ctx.strokeStyle = '#3c425c'
+      ctx.strokeStyle = '#2d3136'
       ctx.beginPath()
       ctx.moveTo(0, RULER_HEIGHT - 0.5)
       ctx.lineTo(width, RULER_HEIGHT - 0.5)
@@ -361,11 +361,11 @@ export default function PianoRoll(props: Props) {
         ctx.fillText(String(bar + 1), x + 5, 19)
       }
 
-      ctx.fillStyle = '#0c0f18'
+      ctx.fillStyle = '#090a0c'
       ctx.fillRect(0, velocityTop, width, VELOCITY_HEIGHT)
-      ctx.fillStyle = '#111626'
+      ctx.fillStyle = '#111315'
       ctx.fillRect(KEY_WIDTH, velocityTop, width - KEY_WIDTH, VELOCITY_HEIGHT)
-      ctx.strokeStyle = '#3a4159'
+      ctx.strokeStyle = '#2c3035'
       ctx.beginPath()
       ctx.moveTo(0, velocityTop + 0.5)
       ctx.lineTo(width, velocityTop + 0.5)

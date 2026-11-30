@@ -4,10 +4,10 @@ import { barForTick, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { chordLabel, chordTrack, makeDefaultChordClip, CHORD_QUALITY_INTERVALS, CHORD_ROOT_NAMES } from '../chords'
 
-const HEIGHT = 58
+const HEIGHT = 46
 const LABEL_WIDTH = 64
-const CLIP_TOP = 16
-const CLIP_HEIGHT = 32
+const CLIP_TOP = 11
+const CLIP_HEIGHT = 27
 
 interface Props {
   project: Project
