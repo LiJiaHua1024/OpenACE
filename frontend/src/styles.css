@@ -1877,3 +1877,40 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   height: auto;
   min-height: 260px;
 }
+
+.import-menu-wrap { position: relative; flex: none; display: flex; align-items: center; margin-left: auto; }
+.import-menu-button { height: 30px; padding: 0 9px; white-space: nowrap; }
+.import-menu-button.importing { color: #d8b66a; border-color: #75602e; cursor: progress; }
+.import-menu-backdrop { position: fixed; inset: 0; z-index: 9; background: transparent; }
+.import-menu-popover {
+  position: fixed; right: 8px; top: 48px; z-index: 10; width: 232px;
+  display: grid; gap: 3px; padding: 5px;
+  background: #15171a; border: 1px solid #383d43; border-radius: 7px;
+  box-shadow: 0 12px 32px #000000a0;
+}
+.import-menu-popover button {
+  display: grid; gap: 2px; text-align: left; padding: 8px 9px;
+  background: transparent; border: 1px solid transparent; border-radius: 5px; color: #e2e7ed; cursor: pointer;
+}
+.import-menu-popover button:hover:not(:disabled) { background: #22262a; border-color: #3a4046; }
+.import-menu-popover button:disabled { opacity: .55; cursor: progress; }
+.import-menu-popover strong { font-size: 11px; }
+.import-menu-popover span { color: #89939f; font-size: 9.5px; line-height: 1.25; }
+.visually-hidden-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+@media (max-width: 1500px) {
+  .import-menu-button { width: 30px; min-width: 30px; max-width: 30px; padding: 0; overflow: hidden; font-size: 0 !important; color: transparent; flex: none; }
+  .import-menu-button::before { content: attr(data-short); font-size: 8.5px; font-weight: 750; color: #cbd4ef; }
+}
+
+@media (min-width: 1350px) and (max-width: 1500px) {
+  .new-project, .project-action, .transport-controls .loop-toggle, .mixer-toggle, .virtual-midi-toggle, .import-menu-button {
+    width: auto; min-width: 30px; max-width: none; padding: 0 6px; overflow: visible;
+    font-size: 9.5px !important; color: #cbd4ef;
+  }
+  .new-project::before, .project-action::before, .transport-controls .loop-toggle::before, .mixer-toggle::before, .virtual-midi-toggle::before, .import-menu-button::before { content: none; }
+  .new-project { padding: 0 8px; font-size: 10.5px !important; }
+  .project-action { padding: 0 7px; }
+  .transport-controls .loop-toggle { min-width: 38px; }
+  .record-toggle { max-width: none; min-width: 48px; padding: 0 5px; font-size: 9px; }
+  .record-prefs-toggle { width: auto; min-width: 38px; padding: 0 5px; font-size: 9px; }
+}

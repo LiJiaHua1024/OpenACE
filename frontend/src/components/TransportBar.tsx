@@ -180,6 +180,7 @@ function formatTime(project: Project, ticks: number) {
 
 export default function TransportBar(props: Props) {
   const [managerOpen, setManagerOpen] = useState(false)
+  const [importMenuOpen, setImportMenuOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [tagEditor, setTagEditor] = useState<{ projectId: string; value: string } | null>(null)
   const [folderEditor, setFolderEditor] = useState<{ projectId: string; value: string } | null>(null)
@@ -204,12 +205,38 @@ export default function TransportBar(props: Props) {
   const recordStreamRef = useRef<MediaStream | null>(null)
   const recordStartedAtRef = useRef(0)
   const countInCancelRef = useRef<(() => void) | null>(null)
+  const midiImportInputRef = useRef<HTMLInputElement | null>(null)
+  const ustxImportInputRef = useRef<HTMLInputElement | null>(null)
+  const audioImportInputRef = useRef<HTMLInputElement | null>(null)
   const propsRef = useRef(props)
   propsRef.current = props
   const tempoDragRef = useRef<{ pointerId: number; startY: number; startBpm: number; moved: boolean } | null>(null)
   const suppressTempoClickRef = useRef(false)
   const [signatureEdit, setSignatureEdit] = useState<string | null>(null)
   const [signatureEditError, setSignatureEditError] = useState('')
+  useEffect(() => {
+    if (!importMenuOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setImportMenuOpen(false) }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [importMenuOpen])
+
+  function chooseImport(kind: 'midi' | 'ustx' | 'audio') {
+    setImportMenuOpen(false)
+    const input = kind === 'midi' ? midiImportInputRef.current : kind === 'ustx' ? ustxImportInputRef.current : audioImportInputRef.current
+    input?.click()
+  }
+
+  function handleImportFile(kind: 'midi' | 'ustx' | 'audio', event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    if (file) {
+      if (kind === 'midi') props.onImportMidi(file)
+      else if (kind === 'ustx') props.onImportUstx(file)
+      else props.onImportAudio(file)
+    }
+    event.target.value = ''
+  }
+
   const allFolders = Array.from(new Set(props.projects.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
   async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string, inputChannel = 0) {
     setRecordBusy(true)
@@ -713,15 +740,38 @@ export default function TransportBar(props: Props) {
           }
         }}
       />
-      <label className="import-midi" data-short="MIDI" title="Import MIDI or score-partwise MusicXML project">Import MIDI/XML
-        <input type="file" accept=".mid,.midi,.musicxml,.xml,.mxl" onChange={e => e.target.files?.[0] && props.onImportMidi(e.target.files[0])} />
-      </label>
-      <label className="import-midi" data-short="USTX" title="Import OpenUtau or UtaFormatix vocal project">Import USTX/UF
-        <input type="file" accept=".ustx,.zip,.ufdata" onChange={e => e.target.files?.[0] && props.onImportUstx(e.target.files[0])} />
-      </label>
-      <label className={`import-midi ${props.importingAudio ? 'importing' : ''}`} data-short="Audio" title="Import/transcribe audio">{props.importingAudio ? 'Transcribing audio…' : 'Import audio'}
-        <input type="file" accept="audio/*,.wav,.mp3,.flac" disabled={props.importingAudio} onChange={e => e.target.files?.[0] && props.onImportAudio(e.target.files[0])} />
-      </label>
+      <div className="import-menu-wrap">
+        <button
+          className={`icon-button import-menu-button ${importMenuOpen ? 'active' : ''} ${props.importingAudio ? 'importing' : ''}`}
+          data-short="Imp"
+          title="Import project, vocal score, or audio"
+          aria-haspopup="menu"
+          aria-expanded={importMenuOpen}
+          onClick={() => setImportMenuOpen(open => !open)}
+        >{props.importingAudio ? 'Importing…' : 'Import'}</button>
+        {importMenuOpen && (
+          <>
+            <div className="import-menu-backdrop" onClick={() => setImportMenuOpen(false)} />
+            <div className="import-menu-popover" role="menu" aria-label="Import files">
+              <button role="menuitem" onClick={() => chooseImport('midi')}>
+                <strong>MIDI / MusicXML</strong>
+                <span>.mid, .midi, .musicxml, .xml, .mxl project import</span>
+              </button>
+              <button role="menuitem" onClick={() => chooseImport('ustx')}>
+                <strong>USTX / UFDATA</strong>
+                <span>OpenUtau or UtaFormatix vocal project</span>
+              </button>
+              <button role="menuitem" disabled={props.importingAudio} onClick={() => chooseImport('audio')}>
+                <strong>{props.importingAudio ? 'Transcribing audio…' : 'Audio'}</strong>
+                <span>Import/transcribe wav, mp3, flac, or browser audio</span>
+              </button>
+            </div>
+          </>
+        )}
+        <input ref={midiImportInputRef} className="visually-hidden-file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl" onChange={event => handleImportFile('midi', event)} />
+        <input ref={ustxImportInputRef} className="visually-hidden-file" type="file" accept=".ustx,.zip,.ufdata" onChange={event => handleImportFile('ustx', event)} />
+        <input ref={audioImportInputRef} className="visually-hidden-file" type="file" accept="audio/*,.wav,.mp3,.flac" disabled={props.importingAudio} onChange={event => handleImportFile('audio', event)} />
+      </div>
     </header>
   )
 }
