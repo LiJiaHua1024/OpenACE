@@ -99,7 +99,16 @@ export const api = {
   saveFxChain: (name: string, effects: EffectInstance[]) => request<any>('/api/fx-library/chains', json({ method: 'POST', body: JSON.stringify({ name, effects }) })),
   renameFxChain: (chainId: string, name: string) => request<any>(`/api/fx-library/chains/${encodeURIComponent(chainId)}`, json({ method: 'PATCH', body: JSON.stringify({ name }) })),
   deleteFxChain: (chainId: string) => request<any>(`/api/fx-library/chains/${encodeURIComponent(chainId)}`, { method: 'DELETE' }),
-  exportUrl: (projectId: string, fmt: string, range?: { start: number; end: number } | null) => `/api/projects/${projectId}/export/${fmt}${range ? `?start_ticks=${Math.round(range.start)}&end_ticks=${Math.round(range.end)}` : ''}`,
+  exportUrl: (projectId: string, fmt: string, range?: { start: number; end: number } | null, extraParams?: Record<string, string | number | boolean>) => {
+    const params = new URLSearchParams()
+    if (range) {
+      params.set('start_ticks', String(Math.round(range.start)))
+      params.set('end_ticks', String(Math.round(range.end)))
+    }
+    for (const [key, value] of Object.entries(extraParams || {})) params.set(key, String(value))
+    const query = params.toString()
+    return `/api/projects/${projectId}/export/${fmt}${query ? `?${query}` : ''}`
+  },
   createVideoComposerSession: (projectId: string, title = '') => request<any>(`/api/projects/${projectId}/video-composer/sessions`, json({ method: 'POST', body: JSON.stringify({ title }) })),
   generateVideoComposerMusic: (projectId: string, sessionId: string, prompt: string, useLoop: boolean) => request<any>(`/api/projects/${projectId}/video-composer/sessions/${sessionId}/generate-music`, json({ method: 'POST', body: JSON.stringify({ prompt, use_loop: useLoop }) })),
   exportVideoUrl: (projectId: string, settings: Record<string, string | number | boolean | undefined>) => {
@@ -149,6 +158,14 @@ export async function importMusicXML(file: File, mode: 'auto' | 'vocal' | 'midi'
   body.append('file', file)
   body.append('mode', mode)
   const response = await fetch('/api/import/musicxml', { method: 'POST', body })
+  if (!response.ok) throw new Error(await response.text())
+  return response.json()
+}
+
+export async function importUfdata(file: File): Promise<Project> {
+  const body = new FormData()
+  body.append('file', file)
+  const response = await fetch('/api/import/ufdata', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }

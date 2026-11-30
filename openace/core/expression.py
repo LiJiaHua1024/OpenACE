@@ -52,6 +52,8 @@ def envelope_value(points: list[EnvelopePoint], ticks: float, default: float = _
         return float(ordered[-1].value)
     for left, right in zip(ordered, ordered[1:]):
         if left.ticks <= ticks <= right.ticks:
+            if left.curve == "step":
+                return float(right.value if ticks >= right.ticks else left.value)
             span = max(1e-9, right.ticks - left.ticks)
             ratio = (ticks - left.ticks) / span
             return float(left.value + (right.value - left.value) * ratio)

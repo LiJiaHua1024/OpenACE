@@ -15,7 +15,7 @@ The global **Video Track** implements a documented first vertical slice for scor
 - **Vocal core**: production adapter for [SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer) (Apache 2.0) score/melody SVS and SoulX-Singer-SVC.
 - **Music/edit core**: production adapter for [ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5) (MIT), including ACE-Step `complete` Vocal2BGM, explicit interval repaint, and instrumental `text2music` generation placed directly in the arrangement.
 - **Agent surface**: `openace-tool` atomic CLI, `openace-mcp` MCP server (`stdio` and `streamable-http`), and `skills/openace/SKILL.md`.
-- **Interop**: MIDI+LRC, OpenUtau `.ustx`, Synthesizer V `.svp`, VOCALOID `.vpr`, mastered `.wav`, lyric `.mp4`, and scoring-video export paths.
+- **Interop**: MIDI+LRC, UtaFormatix `.ufdata`, OpenUtau `.ustx`, Synthesizer V `.svp`, VOCALOID `.vpr`, mastered `.wav`, lyric `.mp4`, and scoring-video export paths.
 
 ## Acoustic invariants
 
@@ -155,6 +155,10 @@ The right-hand **Lyric correction** panel exposes a compact per-note correction 
 ## Multilingual lyric validation
 
 Mixed Mandarin/English mode script-segments Han characters and English words in one track, validates their timed phonemes independently, and emits structurally mixed SoulX `zh_*`/grouped `en_*` tokens. Explicit Mixed Cantonese/English mode provides the same workflow with `yue_*` Cantonese tokens; OpenACE does not pretend it can auto-detect Cantonese from Han orthography. Mandarin uses strict pinyin decomposition, English uses CMUdict-backed phones, and Cantonese uses `pycantonese` tone-bearing Jyutping. Cantonese editor phonemes decompose onset/nucleus/coda explicitly (including syllabic `m̩`/`ŋ̩`), while SoulX metadata emits validated `yue_<jyutping>` phones with canonical language `Cantonese`. Unsupported characters or missing pronunciations fail loudly; Japanese remains unavailable rather than fake because the current SoulX phone set has no Japanese inventory.
+
+## UtaFormatix UFDATA interoperability
+
+`.ufdata` import/export follows the public UtaFormatix JSON schema (`formatVersion` 1, fixed 480 ticks/beat, MIDI key numbers). Import restores multiple vocal tracks, note lyrics, phoneme symbols, measure-addressed time signatures, piecewise tempo labels, and relative/absolute step pitch data. Ufdata phonemes carry no timing, so imported symbols are re-timed through OpenACE's explicit beat-anchored manual-override rules; unknown or vowel-less phoneme inventories fail closed rather than being replaced with placeholder lyrics. Overlapping notes are converted to monophonic sustain continuations using the documented singer-track policy. Export writes vocal tracks with independent include-lyrics/include-phonemes switches and optional multi-track merging through UI, API, CLI, and MCP. Exact stepped pitch automation round-trips; continuous linear pitch automation, explicit voiceless regions, audio clips, MIDI/AI-instrument clips, selection/range export, and host-specific measure-prefix behavior are not silently misrepresented in this vocal-score format slice. Tempo ramps are densified as stepped Ufdata tempo labels because the format has no ramp metadata. Real UtaFormatix/OpenUtau host validation remains pending.
 
 ## OpenUtau USTX interoperability
 

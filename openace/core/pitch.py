@@ -185,6 +185,8 @@ def pitch_envelope_state(points: Sequence, tick: float, reference_pitch: float |
             return float(ordered[-1].value)
         for left, right in zip(ordered, ordered[1:]):
             if left.ticks <= tick <= right.ticks:
+                if getattr(left, "curve", "linear") == "step":
+                    return float(right.value if tick >= right.ticks else left.value)
                 span = max(1e-9, right.ticks - left.ticks)
                 ratio = (tick - left.ticks) / span
                 return float(left.value + (right.value - left.value) * ratio)
@@ -207,9 +209,12 @@ def pitch_envelope_state(points: Sequence, tick: float, reference_pitch: float |
             absolute = None
             for left, right in zip(ordered, ordered[1:]):
                 if left.ticks <= tick <= right.ticks:
-                    span = max(1e-9, right.ticks - left.ticks)
-                    ratio = (tick - left.ticks) / span
-                    absolute = absolute_value(left) + (absolute_value(right) - absolute_value(left)) * ratio
+                    if getattr(left, "curve", "linear") == "step":
+                        absolute = absolute_value(right if tick >= right.ticks else left)
+                    else:
+                        span = max(1e-9, right.ticks - left.ticks)
+                        ratio = (tick - left.ticks) / span
+                        absolute = absolute_value(left) + (absolute_value(right) - absolute_value(left)) * ratio
                     break
             if absolute is None:
                 absolute = float(reference_pitch)

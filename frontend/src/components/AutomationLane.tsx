@@ -87,6 +87,7 @@ export default function AutomationLane(props: Props) {
       const left = ordered[index]
       const right = ordered[index + 1]
       if (ticks >= left.ticks && ticks <= right.ticks) {
+        if (left.curve === 'step') return ticks >= right.ticks ? right.value : left.value
         const ratio = (ticks - left.ticks) / Math.max(1e-9, right.ticks - left.ticks)
         return left.value + (right.value - left.value) * ratio
       }
@@ -335,7 +336,13 @@ export default function AutomationLane(props: Props) {
         points.forEach((p, i) => {
           const x = xForTick(p.ticks)
           const y = yForValue(p.value)
-          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y)
+          if (i === 0) {
+            ctx.moveTo(x, y)
+            return
+          }
+          const previous = points[i - 1]
+          if (previous.curve === 'step') ctx.lineTo(x, yForValue(previous.value))
+          ctx.lineTo(x, y)
         })
         ctx.stroke()
         for (const p of points) {

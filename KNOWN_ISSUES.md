@@ -4,6 +4,14 @@
 - Web playback media now preloads/decodes offline and realistic post-interaction first playback is verified below 20ms audio-clock lag, but a direct cold press of play as the very first browser gesture can still incur the host Chrome/audio-device startup cost (about 2 seconds in this sandbox). In the first long fixture-backed adversarial workflow, the output-clock watchdog fired before retries played normally. Automatic one-shot recovery is now implemented and browser-verified; persistent host output failure still stops explicitly after the rebuilt clock stalls rather than looping or pretending playback.
 - True ACE-style weighted voice mixing is architecturally blocked by current upstream SoulX-Singer: inference accepts only the first prompt segment and conditions on prompt waveform/mel features, not an exposed speaker embedding or weighted multi-prompt interface. OpenACE intentionally does not fake mixing by blending raw reference audio.
 
+## UtaFormatix `.ufdata` interchange boundaries
+
+- Ufdata import/export is a truthful vocal-score slice: audio clips, General MIDI clips, AI-instrument clips, arrangement selection/range export, and host-specific measure-prefix behavior are not represented.
+- Ufdata phonemes are untimed in the public schema. OpenACE re-times imported symbols through documented beat-anchored manual-override rules; unknown/vowel-less inventories fail closed instead of becoming placeholder lyrics.
+- Exact stepped relative/absolute pitch automation imports and exports. Continuous linear OpenACE pitch automation, explicit voiceless regions, and merged-track pitch are omitted from `.ufdata` rather than falsely converted to staircase data.
+- Piecewise tempo labels round-trip, but OpenACE linear/curved tempo ramps densify to stepped Ufdata labels because the schema has no ramp/curve metadata.
+- Schema-level roundtrip and browser-verified OpenACE downloads exist; validation in real UtaFormatix/OpenUtau host UI is still pending.
+
 ## Critical validation gaps
 
 - Real GPU inference has not been run in this CPU-only cloud sandbox. `scripts/verify_local_gpu.py` is the required acceptance gate on a 12GB NVIDIA machine.

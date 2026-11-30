@@ -44,11 +44,13 @@ from openace.exporters.master import export_compressed_master, export_lyrics_vid
 from openace.exporters.video import VideoExportSettings, export_project_video
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
+from openace.exporters.ufdata import export_ufdata
 from openace.exporters.ustx import export_ustx
 from openace.exporters.vpr import export_vpr
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
 from openace.importers.musicxml import import_musicxml
+from openace.importers.ufdata import import_ufdata
 from openace.importers.ustx import import_ustx
 from openace.engines.vram import vram_manager
 
@@ -2478,6 +2480,24 @@ async def import_ustx_file(file: UploadFile = File(...)):
         tmp_path.unlink(missing_ok=True)
 
 
+@app.post("/api/import/ufdata")
+async def import_ufdata_file(file: UploadFile = File(...)):
+    suffix = Path(file.filename or "input.ufdata").suffix.lower() or ".ufdata"
+    if suffix != ".ufdata":
+        raise HTTPException(status_code=400, detail="Ufdata import requires .ufdata")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        project = import_ufdata(tmp_path)
+        store.save(project)
+        publish_project(project)
+        return project.model_dump(mode="json")
+    except RuntimeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
 @app.post("/api/import/audio")
 async def import_audio_file(file: UploadFile = File(...)):
     suffix = Path(file.filename or "input.wav").suffix or ".wav"
@@ -2511,6 +2531,9 @@ def export_project(
     video_bitrate: str = "8M",
     audio_bitrate: str = "320k",
     use_source_codecs: bool = False,
+    include_lyrics: bool = True,
+    include_phonemes: bool = True,
+    merge_tracks: bool = False,
 ):
     project = get_project(project_id)
     safe_title = "".join(ch if ch.isalnum() or ch in " _-" else "_" for ch in project.title).strip() or "openace"
@@ -2518,6 +2541,7 @@ def export_project(
         "mid": (export_midi, EXPORTS / f"{safe_title}.mid"),
         "lrc": (export_lrc, EXPORTS / f"{safe_title}.lrc"),
         "ustx": (export_ustx, EXPORTS / f"{safe_title}.ustx"),
+        "ufdata": (export_ufdata, EXPORTS / f"{safe_title}.ufdata"),
         "svp": (export_svp, EXPORTS / f"{safe_title}.svp"),
         "vpr": (export_vpr, EXPORTS / f"{safe_title}.vpr"),
     }
@@ -2525,7 +2549,7 @@ def export_project(
         raise HTTPException(422, "export range requires both start_ticks and end_ticks")
     if start_ticks is not None and (start_ticks < 0 or end_ticks <= start_ticks):
         raise HTTPException(422, "export range must satisfy 0 <= start_ticks < end_ticks")
-    if start_ticks is not None and fmt in {"mp4", "mid", "lrc", "ustx", "svp", "vpr"}:
+    if start_ticks is not None and fmt in {"mp4", "mid", "lrc", "ustx", "ufdata", "svp", "vpr"}:
         raise HTTPException(422, f"range export is currently supported for audio masters/stems, not {fmt}")
     if fmt == "wav":
         path = EXPORTS / f"{safe_title}.wav"
@@ -2562,7 +2586,10 @@ def export_project(
             raise HTTPException(422, str(exc)) from exc
     elif fmt in mapping:
         func, path = mapping[fmt]
-        func(project, path)
+        if fmt == "ufdata":
+            func(project, path, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
+        else:
+            func(project, path)
     else:
         raise HTTPException(400, f"unsupported export format: {fmt}")
     return FileResponse(str(path), filename=path.name)

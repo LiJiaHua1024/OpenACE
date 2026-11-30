@@ -32,9 +32,11 @@ from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
 from openace.importers.musicxml import import_musicxml
+from openace.importers.ufdata import import_ufdata
 from openace.exporters.svp import export_svp
 from openace.exporters.master import export_compressed_master, export_lyrics_video_master, export_master_wav, export_stems_zip
 from openace.exporters.video import VideoExportSettings, export_project_video
+from openace.exporters.ufdata import export_ufdata
 from openace.exporters.ustx import export_ustx
 from openace.exporters.vpr import export_vpr
 from openace.server.render_service import RenderService
@@ -669,7 +671,7 @@ def cancel_render_job(job_id: str) -> str:
     return dumps(render_service.cancel_job(job_id).model_dump(mode="json"))
 
 
-def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int = -1, end_ticks: int = -1) -> str:
+def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int = -1, end_ticks: int = -1, include_lyrics: bool = True, include_phonemes: bool = True, merge_tracks: bool = False) -> str:
     """Export a project; optional nonnegative tick range applies to audio masters/stems."""
     project = store.get(project_id)
     output = Path(output_path)
@@ -682,7 +684,7 @@ def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int
             raise ValueError("export range must satisfy 0 <= start_ticks < end_ticks")
         if fmt not in {"wav", "mp3", "flac", "ogg", "stems"}:
             raise ValueError(f"range export is currently supported for audio masters/stems, not {fmt}")
-    exporters = {"mid": export_midi, "lrc": export_lrc, "ustx": export_ustx, "svp": export_svp, "vpr": export_vpr, "wav": export_master_wav, "stems": export_stems_zip}
+    exporters = {"mid": export_midi, "lrc": export_lrc, "ustx": export_ustx, "ufdata": export_ufdata, "svp": export_svp, "vpr": export_vpr, "wav": export_master_wav, "stems": export_stems_zip}
     if fmt in {"mp3", "flac", "ogg"}:
         export_compressed_master(project, output, fmt, start_ticks=start, end_ticks=end)
         return dumps({"output": str(output), "bytes": output.stat().st_size})
@@ -695,6 +697,8 @@ def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int
         export_master_wav(project, output, start_ticks=start, end_ticks=end)
     elif fmt == "stems":
         export_stems_zip(project, output, start_ticks=start, end_ticks=end)
+    elif fmt == "ufdata":
+        export_ufdata(project, output, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
     else:
         exporters[fmt](project, output)
     return dumps({"output": str(output), "bytes": output.stat().st_size})
@@ -1136,6 +1140,14 @@ def import_musicxml_project(path: str, title: Optional[str] = None, mode: str = 
     return dumps(project.model_dump(mode="json"))
 
 
+def import_ufdata_project(path: str, title: Optional[str] = None) -> str:
+    """Import a UtaFormatix .ufdata vocal project with notes, phonemes, tempo/signature maps, and stepped pitch where representable."""
+    project = import_ufdata(Path(path), title=title)
+    store.save(project)
+    notify_web(project)
+    return dumps(project.model_dump(mode="json"))
+
+
 def list_instrument_unison_presets() -> str:
     """List local user-saved AI-instrument Unison presets; no ACE cloud/premade preset parity is claimed."""
     return dumps([preset.model_dump(mode="json") for preset in instrument_library().list_presets()])
@@ -1282,6 +1294,7 @@ def build_mcp_server():
     mcp.tool()(import_audio_project)
     mcp.tool()(import_midi_project)
     mcp.tool()(import_musicxml_project)
+    mcp.tool()(import_ufdata_project)
     return mcp
 
 

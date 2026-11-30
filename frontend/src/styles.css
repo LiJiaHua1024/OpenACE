@@ -1849,3 +1849,11 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   font-size: 10px;
   white-space: nowrap;
 }
+
+.ufdata-export-options {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; margin-top: 7px;
+  color: #748099; font-size: 9.5px; letter-spacing: 0.01em;
+}
+.ufdata-export-options > span { color: #515c73; font-weight: 700; letter-spacing: 0.08em; }
+.ufdata-export-options label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.ufdata-export-options input { accent-color: #d8a94f; }

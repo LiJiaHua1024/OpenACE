@@ -35,8 +35,10 @@ from openace.exporters.video import VideoExportSettings, export_project_video
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
 from openace.importers.musicxml import import_musicxml
+from openace.importers.ufdata import import_ufdata
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
+from openace.exporters.ufdata import export_ufdata
 from openace.exporters.ustx import export_ustx
 from openace.exporters.vpr import export_vpr
 from openace.server.render_service import RenderService
@@ -739,6 +741,8 @@ def cmd_export(args) -> None:
         export_lrc(project, output)
     elif args.format == "ustx":
         export_ustx(project, output)
+    elif args.format == "ufdata":
+        export_ufdata(project, output, include_lyrics=not args.ufdata_exclude_lyrics, include_phonemes=not args.ufdata_exclude_phonemes, merge_tracks=args.ufdata_merge_tracks)
     elif args.format == "svp":
         export_svp(project, output)
     elif args.format == "vpr":
@@ -1199,6 +1203,13 @@ def cmd_import_midi(args) -> None:
 def cmd_import_musicxml(args) -> None:
     store, _ = services()
     project = import_musicxml(Path(args.path), title=args.title, mode=args.mode)
+    save_and_notify(store, project)
+    emit(project.model_dump(mode="json"))
+
+
+def cmd_import_ufdata(args) -> None:
+    store, _ = services()
+    project = import_ufdata(Path(args.path), title=args.title)
     save_and_notify(store, project)
     emit(project.model_dump(mode="json"))
 
@@ -1693,9 +1704,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mode", choices=["auto", "vocal", "midi"], default="auto")
     p.set_defaults(func=cmd_import_musicxml)
 
+    p = sub.add_parser("import-ufdata")
+    p.add_argument("path"); p.add_argument("--title")
+    p.set_defaults(func=cmd_import_ufdata)
+
     p = sub.add_parser("export")
     p.add_argument("project")
-    p.add_argument("format", choices=["mid", "lrc", "ustx", "svp", "vpr", "wav", "stems", "mp3", "flac", "ogg", "mp4", "video"])
+    p.add_argument("format", choices=["mid", "lrc", "ustx", "ufdata", "svp", "vpr", "wav", "stems", "mp3", "flac", "ogg", "mp4", "video"])
     p.add_argument("output")
     p.add_argument("--start-ticks", type=int, default=None, help="optional export range start in project ticks for audio masters/stems/Export Video")
     p.add_argument("--end-ticks", type=int, default=None, help="optional export range end in project ticks for audio masters/stems/Export Video")
@@ -1709,6 +1724,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--video-bitrate", default="8M")
     p.add_argument("--video-audio-bitrate", default="320k")
     p.add_argument("--use-source-codecs", action="store_true")
+    p.add_argument("--ufdata-exclude-lyrics", action="store_true")
+    p.add_argument("--ufdata-exclude-phonemes", action="store_true")
+    p.add_argument("--ufdata-merge-tracks", action="store_true")
     p.set_defaults(func=cmd_export)
     return parser
 

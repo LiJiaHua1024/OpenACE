@@ -105,6 +105,9 @@ export default function RenderPanel(props: Props) {
   const [clockNow, setClockNow] = useState(() => Date.now())
   const [autoRender, setAutoRender] = useState(() => window.localStorage.getItem('openace.autoRender') === '1')
   const [exportRangeMode, setExportRangeMode] = useState<'full' | 'loop'>('full')
+  const [ufdataIncludeLyrics, setUfdataIncludeLyrics] = useState(true)
+  const [ufdataIncludePhonemes, setUfdataIncludePhonemes] = useState(true)
+  const [ufdataMergeTracks, setUfdataMergeTracks] = useState(false)
   const [videoRangeMode, setVideoRangeMode] = useState<'whole' | 'loop' | 'video'>('video')
   const [videoFileType, setVideoFileType] = useState<'mp4' | 'mov' | 'webm'>('mp4')
   const [videoCodec, setVideoCodec] = useState('h264')
@@ -1424,9 +1427,15 @@ export default function RenderPanel(props: Props) {
       <section className="side-section">
         <div className="panel-title">Export</div>
         <div className="export-grid">
-          {['wav', 'mp3', 'flac', 'ogg', 'stems', 'mp4', 'mid', 'lrc', 'ustx', 'svp', 'vpr'].map(fmt => (
-            <a key={fmt} className="export-button" href={api.exportUrl(props.project.id, fmt, rangeAudioFormats.has(fmt) ? exportRange : null)}>{fmt.toUpperCase()}</a>
+          {['wav', 'mp3', 'flac', 'ogg', 'stems', 'mp4', 'mid', 'lrc', 'ustx', 'ufdata', 'svp', 'vpr'].map(fmt => (
+            <a key={fmt} className="export-button" href={api.exportUrl(props.project.id, fmt, rangeAudioFormats.has(fmt) ? exportRange : null, fmt === 'ufdata' ? { include_lyrics: ufdataIncludeLyrics, include_phonemes: ufdataIncludePhonemes, merge_tracks: ufdataMergeTracks } : undefined)}>{fmt.toUpperCase()}</a>
           ))}
+        </div>
+        <div className="ufdata-export-options" title="UtaFormatix export options">
+          <span>UFDATA</span>
+          <label><input type="checkbox" checked={ufdataIncludeLyrics} onChange={event => setUfdataIncludeLyrics(event.target.checked)} /> Lyrics</label>
+          <label><input type="checkbox" checked={ufdataIncludePhonemes} onChange={event => setUfdataIncludePhonemes(event.target.checked)} /> Phonemes</label>
+          <label><input type="checkbox" checked={ufdataMergeTracks} onChange={event => setUfdataMergeTracks(event.target.checked)} /> Merge tracks</label>
         </div>
         <label className="export-range-control">Range
           <select value={exportRangeMode} onChange={event => setExportRangeMode(event.target.value as 'full' | 'loop')}>
