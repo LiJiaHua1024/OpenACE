@@ -289,9 +289,85 @@ def _apply_track_mix(project: Project, track, data: np.ndarray, sample_rate: int
     panned = _apply_stereo_panner_series(data, pans)
     return panned * volume[:, None]
 
+
+def _midi_track_buffer(project: Project, track, sample_rate: int, apply_track_mixdown: bool = True) -> Optional[Tuple[np.ndarray, int]]:
+    """Render non-source MIDI clips with the same transparent approximation used by browser playback.
+
+    This is deliberately not represented as ACE's proprietary piano library: it is a deterministic
+    triangle-plus-octave performance approximation so exports do not silently omit audible MIDI.
+    """
+    if getattr(track, "type", None) is None or track.type.value != "midi":
+        return None
+    events = []
+    latest_end = 0.0
+    for clip in sorted(track.midi_clips, key=lambda item: (item.start_ticks, item.id)):
+        if clip.disabled:
+            continue
+        for note in clip.notes:
+            local_start = max(0, note.start_ticks)
+            local_end = min(clip.duration_ticks, note.start_ticks + note.duration_ticks)
+            if local_end <= local_start:
+                continue
+            absolute_start = clip.start_ticks + local_start
+            absolute_end = clip.start_ticks + local_end
+            start_seconds = project.ticks_to_seconds(absolute_start)
+            end_seconds = project.ticks_to_seconds(absolute_end)
+            if end_seconds <= start_seconds:
+                continue
+            events.append((start_seconds, end_seconds, int(note.pitch), int(note.velocity)))
+            latest_end = max(latest_end, end_seconds + 0.07)
+    if not events:
+        return None
+    length = max(1, int(math.ceil(latest_end * sample_rate)) + 1)
+    output = np.zeros(length, dtype=np.float32)
+    for start_seconds, end_seconds, pitch, velocity in events:
+        note_seconds = max(0.001, end_seconds - start_seconds)
+        render_seconds = note_seconds + 0.07
+        count = max(1, int(round(render_seconds * sample_rate)))
+        start_sample = max(0, int(round(start_seconds * sample_rate)))
+        end_sample = min(length, start_sample + count)
+        if end_sample <= start_sample:
+            continue
+        count = end_sample - start_sample
+        time = np.arange(count, dtype=np.float32) / sample_rate
+        frequency = 440.0 * (2.0 ** ((pitch - 69) / 12.0))
+        phase = 2.0 * np.pi * frequency * time
+        triangle = (2.0 / np.pi) * np.arcsin(np.sin(phase))
+        harmonic = np.sin(2.0 * phase) * 0.18
+        velocity_gain = 0.055 + (max(1, min(127, velocity)) / 127.0) * 0.12
+        attack_end = 0.008
+        decay_end = min(0.42, max(0.08, (note_seconds + 0.07) * 0.45))
+        release_start = max(0.01, note_seconds - 0.018)
+        envelope = np.full(count, 0.0001, dtype=np.float32)
+        attack = time <= min(attack_end, count / sample_rate)
+        if np.any(attack):
+            envelope[attack] = 0.0001 * np.power(velocity_gain / 0.0001, np.clip(time[attack] / attack_end, 0.0, 1.0))
+        if decay_end > attack_end:
+            decay = (time > attack_end) & (time <= decay_end)
+            envelope[decay] = velocity_gain * np.power(0.38, (time[decay] - attack_end) / (decay_end - attack_end))
+        sustain = (time > decay_end) & (time < release_start)
+        envelope[sustain] = velocity_gain * 0.38
+        release = time >= release_start
+        if np.any(release):
+            if release_start <= attack_end:
+                release_level = 0.0001 * ((velocity_gain / 0.0001) ** min(1.0, release_start / attack_end))
+            elif release_start <= decay_end and decay_end > attack_end:
+                release_level = velocity_gain * (0.38 ** ((release_start - attack_end) / (decay_end - attack_end)))
+            else:
+                release_level = velocity_gain * 0.38
+            envelope[release] = 0.0001 + (release_level - 0.0001) * np.exp(-(time[release] - release_start) / 0.018)
+        output[start_sample:end_sample] += (triangle + harmonic) * envelope
+    stereo_source = output[:, None]
+    effected = apply_effect_chain(stereo_source, sample_rate, track.effects)
+    processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
+    return processed.astype(np.float32), sample_rate
+
 def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_mixdown: bool = True, clip_ids: Optional[set[str]] = None) -> List[Tuple[np.ndarray, int]]:
     """Decode one track's render/clips into timeline-positioned export buffers."""
     buffers: List[Tuple[np.ndarray, int]] = []
+    midi_buffer = _midi_track_buffer(project, track, sample_rate, apply_track_mixdown) if clip_ids is None else None
+    if midi_buffer is not None:
+        buffers.append(midi_buffer)
     clip_paths = {str(_resolve(clip.path)) for clip in track.clips}
     sources: List[Tuple[Path, AudioClip | None]] = []
     if track.render_path and clip_ids is None:

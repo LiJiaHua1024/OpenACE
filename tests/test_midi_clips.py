@@ -142,3 +142,48 @@ def test_general_midi_import_preserves_polyphony_and_vocal_default_unchanged(tmp
     assert vocal.tracks[0].type.value == "vocal"
     assert vocal.tracks[0].notes
     assert not vocal.tracks[0].midi_clips
+
+
+def test_general_midi_notes_are_audible_in_master_and_stem_exports(tmp_path):
+    import json
+    import zipfile
+    import numpy as np
+
+    from openace.core.audio import read_audio
+    from openace.exporters.master import export_master_wav, export_stems_zip
+
+    project = Project(title="MIDI audio export", ppq=480)
+    track = create_midi_track(project, "Keys")
+    clip = create_midi_clip(project, track.id, 480, 1920)
+    replace_midi_clip_notes(project, clip.id, [
+        {"start_ticks": 0, "duration_ticks": 960, "pitch": 60, "velocity": 110},
+        {"start_ticks": 0, "duration_ticks": 960, "pitch": 64, "velocity": 100},
+        {"start_ticks": 960, "duration_ticks": 720, "pitch": 67, "velocity": 90},
+    ])
+
+    master = export_master_wav(project, tmp_path / "master.wav", sample_rate=24000)
+    audio, sr = read_audio(master)
+    assert sr == 24000
+    assert len(audio) > 24000
+    assert float(np.max(np.abs(audio))) > 0.01
+    first_half_second = audio[: int(0.45 * sr)]
+    attack_region = audio[int(0.52 * sr): int(1.2 * sr)]
+    assert float(np.max(np.abs(first_half_second))) < 1e-5
+    assert float(np.max(np.abs(attack_region))) > 0.01
+
+    stems = export_stems_zip(project, tmp_path / "stems.zip", sample_rate=24000)
+    with zipfile.ZipFile(stems) as archive:
+        manifest = json.loads(archive.read("stems_manifest.json"))
+        assert len(manifest["tracks"]) == 1
+        assert manifest["tracks"][0]["type"] == "midi"
+        assert manifest["tracks"][0]["peak"] > 0.01
+        stem_name = manifest["tracks"][0]["file"]
+        extracted = tmp_path / stem_name
+        extracted.write_bytes(archive.read(stem_name))
+    stem_audio, _ = read_audio(extracted)
+    assert float(np.max(np.abs(stem_audio))) > 0.01
+
+    clip.disabled = True
+    silent = export_master_wav(project, tmp_path / "silent.wav", sample_rate=24000)
+    silent_audio, _ = read_audio(silent)
+    assert len(silent_audio) == 0 or float(np.max(np.abs(silent_audio))) < 1e-7
