@@ -287,7 +287,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 
 .piano-roll-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .editor-toolbar {
-  height: 39px; display: flex; align-items: center; gap: 7px; padding: 0 10px; overflow-x: auto; scrollbar-width: thin; background: #121622;
+  min-height: 39px; display: flex; align-items: center; align-content: center; flex-wrap: wrap; gap: 4px 7px; padding: 5px 10px; overflow-x: hidden; background: #121622;
   border-bottom: 1px solid #252b3f; color: #8e99ba; font-size: 11px;
 }
 .editor-toolbar label { display: flex; align-items: center; gap: 6px; }
@@ -299,7 +299,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   height: 25px; min-width: 31px; border: 1px solid #333b55; border-radius: 6px; background: #181c2a; color: #9fa9c7; font-size: 11px;
 }
 .tool.active { background: #6655d9; color: white; border-color: #8b7cff; box-shadow: 0 0 10px #715cff30; }
-.editor-hint { margin-left: auto; color: #59647f; }
+.editor-hint { margin-left: auto; color: #59647f; flex: none; width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid #30384f; border-radius: 50%; cursor: help; }
 .piano-roll-wrap { flex: 1; min-height: 0; position: relative; outline: none; }
 .piano-roll-wrap canvas { position: absolute; inset: 0; }
 .piano-playhead-overlay { pointer-events: none; z-index: 2; }
@@ -311,9 +311,10 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 
 .automation-panel { height: 194px; flex: none; display: flex; flex-direction: column; border-top: 1px solid #293044; background: #10131d; }
 .automation-header {
-  height: 40px; padding: 0 10px; display: flex; justify-content: space-between; align-items: center;
-  border-bottom: 1px solid #242a3c;
+  min-height: 40px; padding: 5px 10px; display: flex; justify-content: space-between; align-items: center; align-content: center;
+  flex-wrap: wrap; gap: 4px 10px; overflow-x: hidden; border-bottom: 1px solid #242a3c;
 }
+.automation-header .tool-group { flex-wrap: wrap; row-gap: 4px; }
 .param-tab {
   height: 27px; border: 1px solid #333b55; background: #171b28; color: #98a3c0; border-radius: 6px; padding: 0 10px; font-size: 11px;
 }
@@ -667,7 +668,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 
 @media (max-width: 1400px) {
   .editor-hint { display: none; }
-  .editor-toolbar { gap: 5px; padding: 0 7px; }
+  .editor-toolbar { gap: 4px 5px; padding: 4px 7px; }
   .editor-toolbar input[type="range"] { width: 42px; }
   .edit-actions .tool { min-width: 36px; padding: 0 3px; font-size: 9px; }
   .edit-actions { gap: 3px; }

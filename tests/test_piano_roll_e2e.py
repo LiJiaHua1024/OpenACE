@@ -52,6 +52,21 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             # Keep this legacy fixed-coordinate piano-roll regression independent of the optional global tracks.
             page.locator('button[title="Show/hide Tempo and Signature tracks"]').click()
             page.wait_for_timeout(150)
+            toolbar_metrics = page.evaluate("""() => {
+              const toolbar = document.querySelector('.editor-toolbar')
+              const rect = toolbar.getBoundingClientRect()
+              return { client: toolbar.clientWidth, scroll: toolbar.scrollWidth, height: rect.height }
+            }""")
+            assert toolbar_metrics["scroll"] <= toolbar_metrics["client"] + 1
+            assert toolbar_metrics["height"] <= 64
+            automation_metrics = page.evaluate("""() => {
+              const header = document.querySelector('.automation-header')
+              return { client: header.clientWidth, scroll: header.scrollWidth }
+            }""")
+            assert automation_metrics["scroll"] <= automation_metrics["client"] + 1
+            assert page.locator('button', has_text="Lyrics…").first.is_visible()
+            assert page.locator('label', has_text="Grid").first.is_visible()
+
             box = page.locator(".piano-roll-canvas").bounding_box()
             assert box
 
@@ -289,6 +304,28 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             assert len(project["tracks"]) == 2
             assert len(project["tracks"][1]["notes"]) == 1
             assert project["tracks"][1]["notes"][0]["pitch"] == 60
+
+            # Narrower widths may wrap onto additional compact rows, but must not
+            # reintroduce horizontal toolbar scrolling or hide the editing controls.
+            page.set_viewport_size({"width": 1100, "height": 760})
+            page.wait_for_timeout(250)
+            narrow_metrics = page.evaluate("""() => {
+              const toolbar = document.querySelector('.editor-toolbar')
+              return { client: toolbar.clientWidth, scroll: toolbar.scrollWidth, height: toolbar.getBoundingClientRect().height }
+            }""")
+            assert narrow_metrics["scroll"] <= narrow_metrics["client"] + 1
+            assert narrow_metrics["height"] <= 92
+            narrow_automation = page.evaluate("""() => {
+              const header = document.querySelector('.automation-header')
+              return { client: header.clientWidth, scroll: header.scrollWidth, height: header.getBoundingClientRect().height }
+            }""")
+            assert narrow_automation["scroll"] <= narrow_automation["client"] + 1
+            assert narrow_automation["height"] <= 76
+            page.locator('.automation-header button', has_text="Dynamic").first.click()
+            assert page.locator('.automation-header button', has_text="Line").first.is_visible()
+            assert page.locator('.automation-header button', has_text="Erase").first.is_visible()
+            assert page.locator('button', has_text="Lyrics…").first.is_visible()
+            assert page.locator('label', has_text="Grid").first.is_visible()
             assert errors == []
             browser.close()
     finally:

@@ -2381,7 +2381,7 @@ export default function PianoRoll(props: Props) {
           <button className="tool" onClick={() => openVibratoEditor()} disabled={selectedNoteIds.length !== 1} title="Edit vibrato numerically for selected note">Vibrato…</button>
           <button className="tool" onClick={openLyricsPanel} disabled={!props.track?.notes.length} title="Open the ACE-style lyrics panel (Ctrl/⌘+E)">Lyrics…</button>
         </div>
-        <label>Note language
+        <label>Lang
           <select
             disabled={!selectedNoteIds.length}
             value={selectedNoteIds.length === 1 ? (props.track?.notes.find(note => note.id === selectedNoteIds[0])?.language || '') : ''}
@@ -2391,7 +2391,7 @@ export default function PianoRoll(props: Props) {
             <option value="">Track language</option><option value="zh">Mandarin</option><option value="en">English</option><option value="yue">Cantonese</option>
           </select>
         </label>
-        <label>Scale Mode
+        <label>Scale
           <select aria-label="Scale mode" value={scaleMode} onChange={event => {
             const value = event.target.value
             setScaleMode(value)
@@ -2422,7 +2422,7 @@ export default function PianoRoll(props: Props) {
         <label>Row<input type="range" min="8" max="28" value={view.rowHeight} onChange={e => setView(v => ({ ...v, rowHeight: Number(e.target.value) }))} /></label>
         <div className="selection-count">{selectedNoteIds.length ? `${selectedNoteIds.length} selected` : ''}</div>
         <div className="pitch-readout">{pitchReadout || ''}</div>
-        <div className="editor-hint">V/B/X/E/P · arrows move · Shift+←/→ resize · Ctrl/Cmd bypasses snap · Ctrl+C/V/D/J · Ctrl+E lyrics · Ctrl+Shift+E split</div>
+        <div className="editor-hint" title="V/B/X/E/P · arrows move · Shift+←/→ resize · Ctrl/Cmd bypasses snap · Ctrl+C/V/D/J · Ctrl+E lyrics · Ctrl+Shift+E split">?</div>
       </div>
       <div className="piano-roll-wrap" ref={wrapRef} tabIndex={0}>
         {splitError && <div className="split-error">{splitError}</div>}
