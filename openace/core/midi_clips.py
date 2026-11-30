@@ -65,7 +65,7 @@ def replace_midi_clip_notes(project: Project, clip_id: str, raw_notes: Iterable[
 
 
 def update_midi_clip(project: Project, clip_id: str, patch: Dict[str, Any]) -> MidiClip:
-    allowed = {"name", "start_ticks", "duration_ticks", "disabled", "fade_in_ticks", "fade_out_ticks"}
+    allowed = {"name", "start_ticks", "duration_ticks", "disabled", "color", "fade_in_ticks", "fade_out_ticks"}
     unknown = sorted(set(patch) - allowed)
     if unknown:
         raise ValueError("unsupported MIDI clip patch fields: " + ", ".join(unknown))
@@ -85,6 +85,9 @@ def update_midi_clip(project: Project, clip_id: str, patch: Dict[str, Any]) -> M
                     raise ValueError("MIDI clip duration must be positive")
             elif key == "disabled":
                 value = bool(value)
+            elif key == "color":
+                from openace.core.editing import normalize_clip_color
+                value = normalize_clip_color(value)
             elif key in {"fade_in_ticks", "fade_out_ticks"}:
                 value = int(value)
                 if value < 0:
@@ -99,6 +102,7 @@ def update_midi_clip(project: Project, clip_id: str, patch: Dict[str, Any]) -> M
         clip.duration_ticks = original.duration_ticks
         clip.notes = original.notes
         clip.disabled = original.disabled
+        clip.color = original.color
         clip.fade_in_ticks = original.fade_in_ticks
         clip.fade_out_ticks = original.fade_out_ticks
         raise

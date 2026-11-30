@@ -10,7 +10,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from openace.core.instruments import validate_instrument_name
-from openace.core.models import AudioClip, Breath, EffectInstance, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, TimeSignature, TimeSignaturePoint, Track, TrackType, Vibrato, new_id, effective_note_language
+from openace.core.models import AudioClip, Breath, MidiClip, EffectInstance, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, TimeSignature, TimeSignaturePoint, Track, TrackType, Vibrato, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes, ensure_ordered_note_phonemes, phonemes_for_text
 from openace.core.timing import validate_absolute_beat_anchor
 
@@ -875,6 +875,37 @@ def delete_breath(project: Project, track_id: str, breath_id: str) -> bool:
     before = len(track.breaths)
     track.breaths = [breath for breath in track.breaths if breath.id != breath_id]
     return len(track.breaths) != before
+
+
+def normalize_clip_color(value: Any) -> Optional[str]:
+    if value is None or str(value).strip() == "":
+        return None
+    color = str(value).strip().lower()
+    if not re.fullmatch(r"#[0-9a-f]{6}", color):
+        raise ValueError("clip color must be a #RRGGBB hex color or empty to follow the track color")
+    return color
+
+
+def set_clip_color(project: Project, clip_id: str, color: Any) -> tuple[str, AudioClip | MidiClip]:
+    """Set or clear an individual audio/MIDI clip color override.
+
+    `None`/empty means the clip follows its current track color, matching the
+    documented ACE default. The exact ACE picker/palette internals are undocumented;
+    OpenACE stores a plain local #RRGGBB override without claiming proprietary UI parity.
+    """
+    normalized = normalize_clip_color(color)
+    for track in project.tracks:
+        for clip in track.clips:
+            if clip.id == clip_id:
+                clip.color = normalized
+                project.touch()
+                return "audio", clip
+        for clip in track.midi_clips or []:
+            if clip.id == clip_id:
+                clip.color = normalized
+                project.touch()
+                return "midi", clip
+    raise KeyError(f"clip not found: {clip_id}")
 
 
 def upsert_audio_clip(project: Project, track_id: str, payload: Dict[str, Any], clip_id: Optional[str] = None) -> AudioClip:

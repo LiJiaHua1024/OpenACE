@@ -32,6 +32,7 @@ function clipTextColor(color: string) {
   const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
   return luminance > 0.48 ? '#071013' : '#f3f7fa'
 }
+const CLIP_COLORS = ['#7c5cff', '#2fb996', '#e6a23c', '#e45c7a', '#46a3ff', '#9b7e46']
 const ACESTEP_STEM_TRACKS = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 
 interface Props {
@@ -42,7 +43,7 @@ interface Props {
   onSeek(ticks: number): void
   beginTransaction(): void
   endTransaction(): void
-  updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean): void
+  updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   timeline: TimelineState
   onTimelineChange(timeline: TimelineState): void
   repaintRange: { start: number; end: number }
@@ -340,7 +341,7 @@ export default function ArrangementView(props: Props) {
           const x = xForTick(midiClip.start_ticks)
           const w = Math.max(14, (midiClip.duration_ticks / ppq) * pxPerBeat)
           const clipSelected = props.selectedMidiClipId === midiClip.id && track.id === props.selectedTrackId
-          const clipColor = track.color || '#5aa7ff'
+          const clipColor = midiClip.color || track.color || '#5aa7ff'
           const fill = midiClip.disabled ? '#2c344880' : colorAlpha(clipColor, 0.76)
           ctx.fillStyle = fill
           ctx.beginPath(); ctx.roundRect(x, y + 4, w, ROW_HEIGHT - 8, 4); ctx.fill()
@@ -412,7 +413,7 @@ export default function ArrangementView(props: Props) {
           const duration = clip.duration_ticks || ppq * 8
           const x = xForTick(clip.start_ticks)
           const w = Math.max(14, (duration / ppq) * pxPerBeat)
-          const clipColor = track.color || '#25b995'
+          const clipColor = clip.color || track.color || '#25b995'
           ctx.fillStyle = clip.disabled ? '#32394988' : colorAlpha(clipColor, 0.72)
           ctx.beginPath(); ctx.roundRect(x, y + 4, w, ROW_HEIGHT - 8, 4); ctx.fill()
           const clipSelected = selectedClips.some(item => item.trackId === track.id && item.clipId === clip.id)
@@ -1293,6 +1294,30 @@ export default function ArrangementView(props: Props) {
     } finally {
       setClipProcessing('')
     }
+  }
+
+  function setMidiClipColor(menuItem: { trackId: string; midiClipId?: string | null }, color: string | null) {
+    const item = midiMenuClip(menuItem)
+    if (!item) return
+    props.updateProject(project => {
+      const track = project.tracks.find(trackItem => trackItem.id === item.track.id)
+      const clip = track?.midi_clips?.find(clipItem => clipItem.id === item.clip.id)
+      if (clip) clip.color = color
+    }, false, false, `midi-clip-color-${item.clip.id}-${color || 'track'}`)
+    setMenu(null)
+  }
+
+  function setAudioClipColor(menuItem: { trackId: string; clipId: string | null }, color: string | null) {
+    const items = operationClips(menuItem)
+    if (!items.length) return
+    props.updateProject(project => {
+      for (const item of items) {
+        const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
+        const clip = track?.clips.find(clipItem => clipItem.id === item.clipId)
+        if (clip) clip.color = color
+      }
+    }, false, false, `audio-clip-color-${items.map(item => item.clipId).join('-')}-${color || 'track'}`)
+    setMenu(null)
   }
 
   function cloneClip(clip: AudioClip): AudioClip {
@@ -2261,7 +2286,7 @@ export default function ArrangementView(props: Props) {
   const menuTrack = menu ? props.project.tracks.find(item => item.id === menu.trackId) : undefined
   const midiArrangementMenu = Boolean(menuTrack && (menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument'))
   const menuWidth = 204
-  const menuHeight = midiArrangementMenu ? (menu?.midiClipId ? 238 : 122) : menu?.clipId ? 218 : 74
+  const menuHeight = midiArrangementMenu ? (menu?.midiClipId ? 292 : 122) : menu?.clipId ? 270 : 74
   const menuMargin = 4
   const menuLeft = menu ? Math.max(menuMargin, Math.min(menu.x, window.innerWidth - menuWidth - menuMargin)) : 0
   const menuTop = menu ? Math.max(menuMargin, Math.min(menu.y, window.innerHeight - menuHeight - menuMargin)) : 0
@@ -2295,6 +2320,20 @@ export default function ArrangementView(props: Props) {
             {menu.midiClipId && <button onClick={() => deleteMidiClip(menu)}>Delete MIDI clip</button>}
             <button className="wide-menu-action" disabled={clipProcessing === 'midi-import'} title="Import a MIDI file as clip content at this arrangement position; destination project tempo remains authoritative" onClick={() => openMidiClipImport(menu)}>{clipProcessing === 'midi-import' ? 'Importing MIDI…' : 'Import MIDI as clip here'}</button>
           </>}
+          {!midiArrangementMenu && menu.clipId && <div className="clip-color-menu" onClick={event => event.stopPropagation()}>
+            <span>Clip color</span>
+            <div className="clip-color-swatches">
+              {CLIP_COLORS.map(color => <button key={color} className={`track-color-swatch ${operationClips(menu)[0]?.clip.color === color ? 'active' : ''}`} style={{ background: color }} title={`Clip color ${color}`} onClick={() => setAudioClipColor(menu, color)} />)}
+              <button className="clip-color-reset" title="Follow the current track color" onClick={() => setAudioClipColor(menu, null)}>Track</button>
+            </div>
+          </div>}
+          {midiArrangementMenu && menu.midiClipId && <div className="clip-color-menu" onClick={event => event.stopPropagation()}>
+            <span>Clip color</span>
+            <div className="clip-color-swatches">
+              {CLIP_COLORS.map(color => <button key={color} className={`track-color-swatch ${midiMenuClip(menu)?.clip.color === color ? 'active' : ''}`} style={{ background: color }} title={`Clip color ${color}`} onClick={() => setMidiClipColor(menu, color)} />)}
+              <button className="clip-color-reset" title="Follow the current track color" onClick={() => setMidiClipColor(menu, null)}>Track</button>
+            </div>
+          </div>}
           <div className="arrangement-grid-menu" onClick={event => event.stopPropagation()}>
             <span>Grid & Snap</span>
             <select value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(props.timeline.gridDivision ?? 4) : (props.timeline.gridMode ?? 'fixed')} onChange={event => {

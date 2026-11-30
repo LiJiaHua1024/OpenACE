@@ -810,6 +810,14 @@ def delete_breath(project_id: str, track_id: str, breath_id: str) -> str:
     return dumps({"deleted": True, "breath_id": breath_id})
 
 
+def set_clip_color_tool(project_id: str, clip_id: str, color: str = "") -> str:
+    """Set an individual audio/MIDI clip color override; empty color restores track-following color."""
+    project = store.get(project_id)
+    kind, clip = editing.set_clip_color(project, clip_id, color or None)
+    save_and_notify(project)
+    return dumps({"kind": kind, "clip": clip.model_dump(mode="json")})
+
+
 def upsert_audio_clip(project_id: str, track_id: str, clip: dict, clip_id: Optional[str] = None) -> str:
     project = store.get(project_id)
     item = editing.upsert_audio_clip(project, track_id, clip, clip_id)
@@ -1185,6 +1193,7 @@ def build_mcp_server():
     mcp.tool()(set_expression_lane)
     mcp.tool()(upsert_breath)
     mcp.tool()(delete_breath)
+    mcp.tool()(set_clip_color_tool)
     mcp.tool()(upsert_audio_clip)
     mcp.tool()(process_clip)
     mcp.tool()(consolidate_clips)

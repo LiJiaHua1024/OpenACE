@@ -25,7 +25,7 @@ from openace.core.video import configure_video_track, detach_video_audio, import
 from openace.core.video_composer import create_video_composer_session, get_video_composer_session, prepare_video_music_scoring, record_video_composer_generation, video_composer_sessions
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, insert_chord_after, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event, validate_chord_track
-from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
+from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, set_clip_color as set_clip_color_operation, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
@@ -1432,6 +1432,20 @@ async def import_midi_clips_endpoint(
         "ppq_scaled": result["ppq_scaled"],
         "tempo_map_imported": result["tempo_map_imported"],
     }
+
+
+@app.post("/api/projects/{project_id}/clips/{clip_id}/color")
+def set_clip_color_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        kind, clip = set_clip_color_operation(project, clip_id, payload.get("color"))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "kind": kind, "clip": clip.model_dump(mode="json")}
 
 
 @app.delete("/api/projects/{project_id}/midi-clips/{clip_id}")

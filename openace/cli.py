@@ -898,6 +898,14 @@ def cmd_delete_media(args) -> None:
     emit({"ok": True, "deleted": entry})
 
 
+def cmd_set_clip_color(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    kind, clip = editing.set_clip_color(project, args.clip, args.color or None)
+    save_and_notify(store, project)
+    emit({"kind": kind, "clip": clip.model_dump(mode="json")})
+
+
 def cmd_upsert_clip(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -1434,6 +1442,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("delete-breath")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("breath")
     p.set_defaults(func=cmd_delete_breath)
+
+    p = sub.add_parser("set-clip-color")
+    p.add_argument("project"); p.add_argument("clip"); p.add_argument("--color", default="")
+    p.set_defaults(func=cmd_set_clip_color)
 
     p = sub.add_parser("upsert-clip")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("clip_json"); p.add_argument("--clip-id")

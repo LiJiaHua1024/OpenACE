@@ -436,6 +436,33 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   gap: 6px;
 }
 
+.arrangement-context-menu .clip-color-menu {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px solid #303950;
+}
+.arrangement-context-menu .clip-color-menu > span {
+  color: #8ea2cf;
+  font-size: 9px;
+}
+.clip-color-swatches {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(20px, 1fr)) auto;
+  gap: 4px;
+  align-items: center;
+}
+.clip-color-swatches .track-color-swatch {
+  height: 20px;
+  min-width: 20px;
+}
+.clip-color-reset {
+  padding: 4px 6px !important;
+  font-size: 9px !important;
+}
+
 .arrangement-context-menu .arrangement-grid-menu {
   grid-column: 1 / -1;
   display: grid;

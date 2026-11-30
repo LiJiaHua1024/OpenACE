@@ -68,6 +68,7 @@ export interface AudioClip {
   gain_db?: number
   disabled?: boolean
   label?: string
+  color?: string | null
   transcribed_lyrics?: TimedLyric[]
   analyzed_bpm?: number | null
   beat_times?: number[]
@@ -98,6 +99,7 @@ export interface MidiClip {
   duration_ticks: number
   notes: MidiNote[]
   disabled?: boolean
+  color?: string | null
   fade_in_ticks?: number
   fade_out_ticks?: number
 }

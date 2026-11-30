@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 import uuid
 from enum import Enum
@@ -17,6 +18,15 @@ MAX_PITCH = 84  # C6, upper guard for malformed MIDI input only
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def optional_hex_color(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    color = str(value).strip().lower()
+    if not re.fullmatch(r"#[0-9a-f]{6}", color):
+        raise ValueError("clip color must be a #RRGGBB hex color")
+    return color
 
 
 class TrackType(str, Enum):
@@ -353,6 +363,7 @@ class AudioClip(BaseModel):
     gain_db: float = 0.0
     disabled: bool = False
     label: str = ""
+    color: Optional[str] = None
     transcribed_lyrics: List[TimedLyric] = Field(default_factory=list)
     analyzed_bpm: Optional[float] = None
     beat_times: List[float] = Field(default_factory=list)
@@ -371,6 +382,11 @@ class AudioClip(BaseModel):
     warp_source: Optional[dict] = None
     created_by_job_id: Optional[str] = None
     updated_by_job_id: Optional[str] = None
+
+    @field_validator("color")
+    @classmethod
+    def valid_audio_clip_color(cls, value: Optional[str]) -> Optional[str]:
+        return optional_hex_color(value)
 
 
 class MidiNote(BaseModel):
@@ -406,8 +422,14 @@ class MidiClip(BaseModel):
     duration_ticks: int = Field(gt=0)
     notes: List[MidiNote] = Field(default_factory=list)
     disabled: bool = False
+    color: Optional[str] = None
     fade_in_ticks: int = Field(default=0, ge=0)
     fade_out_ticks: int = Field(default=0, ge=0)
+
+    @field_validator("color")
+    @classmethod
+    def valid_midi_clip_color(cls, value: Optional[str]) -> Optional[str]:
+        return optional_hex_color(value)
 
     @property
     def end_ticks(self) -> int:
