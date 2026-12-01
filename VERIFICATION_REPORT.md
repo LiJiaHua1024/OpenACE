@@ -2717,3 +2717,13 @@ Validation: TypeScript `npx tsc --noEmit -p frontend` and production build passe
 Final validation after implementation/docs/QC: full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with captured exit code 0; unrelated generated artifact mutations were restored while intentional simultaneous-lane evidence remains.
 
 Truth boundaries: simultaneous lanes are an open-standard MIDI editing workflow, not proprietary ACE parity. Lane layout persistence is browser-local rather than project metadata; simultaneous multi-lane marquee selection and cross-lane clipboard reparsing remain absent.
+
+
+## Task282 — Vertical vocal arrangement range movement
+
+Implemented vertical/cross-lane dragging for vocal-only arrangement range selections. Dragging inside the selected pseudo-clip title area can now move the same half-open range horizontally and across vocal lanes in one atomic backend transaction. Vocal lanes are indexed among vocal tracks only, vertical movement clamps as a group, and extraction from all source lanes happens before insertion into targets so simultaneous lane-to-lane movement is valid. The existing truthful boundary splitter preserves lyric/phoneme/pitch/vibrato continuation data. Collisions reject without partial writes. API/CLI/MCP expose the operation through optional `track_delta` / `--track-delta`.
+
+Validation: TypeScript and production build passed. Focused `tests/test_vocal_arrangement_range.py` passed, including API/CLI/MCP coverage, single-lane cross-track movement, vertical clamp, atomic collision rollback, and multi-source extraction ordering. Production-browser `test_vertical_vocal_arrangement_range_drag_move_browser` passed valid simultaneous horizontal+vertical movement, exact source continuation geometry, undo, repeat, reload persistence, and zero console errors. Independent visible-browser QC passed cross-track geometry, ghost target lane, collision atomicity, undo/redo/reload, mixed vocal+MIDI vertical no-op boundary, zero document/transport overflow at 1400/1100px, and fresh-backend two-source lane-to-lane movement. Evidence: `artifacts/e2e_screenshots/vertical_vocal_range_move_qa/`, `artifacts/e2e_screenshots/task282_vertical_vocal_move_qc/`, and `artifacts/e2e_screenshots/task282_vertical_multi_move_fix_qc/`.
+
+
+Final validation after implementation/docs/QC: full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with captured exit code 0; unrelated generated artifact mutations were restored while intentional vertical-range evidence remains.

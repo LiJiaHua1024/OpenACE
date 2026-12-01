@@ -1037,11 +1037,11 @@ def vocal_range(project_id: str, track_id: str, operation: str, start_ticks: int
     return dumps(result)
 
 
-def move_vocal_ranges_tool(project_id: str, track_ids: str, start_ticks: int, end_ticks: int, delta_ticks: int) -> str:
-    """Atomically move the same half-open vocal arrangement range on multiple vocal tracks, validating every track before mutating any."""
+def move_vocal_ranges_tool(project_id: str, track_ids: str, start_ticks: int, end_ticks: int, delta_ticks: int, track_delta: int = 0) -> str:
+    """Atomically move the same half-open vocal arrangement range horizontally and across vocal lanes on multiple vocal tracks, validating every track before mutating any."""
     project = store.get(project_id)
     ids = [item.strip() for item in track_ids.split(",") if item.strip()]
-    result = move_vocal_note_ranges(project, ids, start_ticks, end_ticks, delta_ticks)
+    result = move_vocal_note_ranges(project, ids, start_ticks, end_ticks, delta_ticks, track_delta)
     store.save(project)
     notify_web(project)
     return json.dumps(result)

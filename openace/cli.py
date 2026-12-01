@@ -1177,7 +1177,7 @@ def cmd_move_vocal_ranges(args) -> None:
     project = store.get(args.project)
     try:
         track_ids = [item.strip() for item in str(args.track_ids).split(",") if item.strip()]
-        result = move_vocal_note_ranges(project, track_ids, args.start_ticks, args.end_ticks, args.delta_ticks)
+        result = move_vocal_note_ranges(project, track_ids, args.start_ticks, args.end_ticks, args.delta_ticks, getattr(args, "track_delta", 0))
     except (KeyError, TypeError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
     save_and_notify(store, project)
@@ -1689,7 +1689,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_vocal_range)
 
     p = sub.add_parser("move-vocal-ranges")
-    p.add_argument("project"); p.add_argument("track_ids"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("delta_ticks", type=int)
+    p.add_argument("project"); p.add_argument("track_ids"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("delta_ticks", type=int); p.add_argument("--track-delta", type=int, default=0)
     p.set_defaults(func=cmd_move_vocal_ranges)
 
     p = sub.add_parser("paste-vocal-notes")

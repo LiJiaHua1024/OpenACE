@@ -1627,7 +1627,7 @@ def move_vocal_ranges_endpoint(project_id: str, payload: Dict[str, Any]):
     project = get_project(project_id)
     try:
         track_ids = [str(item) for item in payload.get("track_ids") or []]
-        result = move_vocal_note_ranges(project, track_ids, int(payload.get("start_ticks")), int(payload.get("end_ticks")), int(payload.get("delta_ticks")))
+        result = move_vocal_note_ranges(project, track_ids, int(payload.get("start_ticks")), int(payload.get("end_ticks")), int(payload.get("delta_ticks")), int(payload.get("track_delta") or 0))
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except (TypeError, ValueError) as exc:

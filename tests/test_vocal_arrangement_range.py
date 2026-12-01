@@ -323,3 +323,105 @@ def test_multi_vocal_paste_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     saved = store.get(project.id)
     assert [note.start_ticks for note in saved.tracks[0].notes] == [480, 1440, 2400]
     assert [note.start_ticks for note in saved.tracks[1].notes] == [720, 1680, 2640]
+
+
+def test_vertical_vocal_range_move_cross_track_clamped_and_atomic_collision():
+    from openace.core.partial_clips import move_vocal_note_ranges
+
+    project = Project(bpm=120, ppq=480)
+    lead = project.add_track(Track(name="Lead"))
+    harmony = project.add_track(Track(name="Harmony"))
+    lead.notes = [Note(start_ticks=480, duration_ticks=480, pitch=60, lyric="你")]
+
+    result = move_vocal_note_ranges(project, [lead.id], 0, 960, 120, 5)
+
+    assert result["track_delta"] == 1
+    assert result["delta_ticks"] == 120
+    assert lead.notes == []
+    assert [(note.start_ticks, note.duration_ticks, note.lyric) for note in harmony.notes] == [(600, 480, "你")]
+    assert result["tracks"][0]["target_track_id"] == harmony.id
+
+    project = Project(bpm=120, ppq=480)
+    lead = project.add_track(Track(name="Lead"))
+    harmony = project.add_track(Track(name="Harmony"))
+    lead.notes = [Note(start_ticks=480, duration_ticks=480, pitch=60, lyric="你")]
+    harmony.notes = [Note(start_ticks=500, duration_ticks=240, pitch=64, lyric="好")]
+    before_lead = [note.model_copy(deep=True) for note in lead.notes]
+    before_harmony = [note.model_copy(deep=True) for note in harmony.notes]
+    with pytest.raises(ValueError, match="overlaps existing notes"):
+        move_vocal_note_ranges(project, [lead.id], 0, 960, 0, 1)
+    assert lead.notes == before_lead
+    assert harmony.notes == before_harmony
+
+
+def test_vertical_vocal_range_move_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
+    import json
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Vertical vocal move")
+    lead = project.tracks[0]
+    harmony = Track(name="Harmony")
+    project.tracks.append(harmony)
+    lead.notes = [Note(start_ticks=480, duration_ticks=480, pitch=60, lyric="你")]
+    store.save(project)
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    monkeypatch.setattr(mcp, "notify_web", lambda project: None)
+    client = TestClient(app_module.app)
+
+    response = client.post(f"/api/projects/{project.id}/vocal-ranges/move", json={"track_ids": [lead.id], "start_ticks": 0, "end_ticks": 960, "delta_ticks": 0, "track_delta": 1})
+    assert response.status_code == 200, response.text
+    assert response.json()["track_delta"] == 1
+    saved = store.get(project.id)
+    assert saved.tracks[0].notes == []
+    assert [note.start_ticks for note in saved.tracks[1].notes] == [480]
+
+    cli.cmd_move_vocal_ranges(SimpleNamespace(project=project.id, track_ids=harmony.id, start_ticks=0, end_ticks=960, delta_ticks=480, track_delta=-5))
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["track_delta"] == -1
+    saved = store.get(project.id)
+    assert [note.start_ticks for note in saved.tracks[0].notes] == [960]
+    assert saved.tracks[1].notes == []
+
+    payload = json.loads(mcp.move_vocal_ranges_tool(project.id, lead.id, 480, 1440, 0, 1))
+    assert payload["track_delta"] == 1
+    saved = store.get(project.id)
+    assert saved.tracks[0].notes == []
+    assert [note.start_ticks for note in saved.tracks[1].notes] == [960]
+
+
+def test_vertical_multi_vocal_group_move_extracts_all_sources_before_inserting():
+    from openace.core.partial_clips import move_vocal_note_ranges
+
+    project = Project(bpm=120, ppq=480)
+    lead = project.add_track(Track(name="Lead"))
+    harmony = project.add_track(Track(name="Harmony"))
+    third = project.add_track(Track(name="Third"))
+    lead.notes = [Note(start_ticks=480, duration_ticks=480, pitch=60, lyric="你")]
+    harmony.notes = [Note(start_ticks=480, duration_ticks=480, pitch=64, lyric="好")]
+
+    result = move_vocal_note_ranges(project, [lead.id, harmony.id], 0, 960, 0, 5)
+
+    assert result["track_delta"] == 1
+    assert lead.notes == []
+    assert [(note.start_ticks, note.lyric) for note in harmony.notes] == [(480, "你")]
+    assert [(note.start_ticks, note.lyric) for note in third.notes] == [(480, "好")]
+
+    project = Project(bpm=120, ppq=480)
+    lead = project.add_track(Track(name="Lead"))
+    harmony = project.add_track(Track(name="Harmony"))
+    third = project.add_track(Track(name="Third"))
+    lead.notes = [Note(start_ticks=480, duration_ticks=480, pitch=60, lyric="你")]
+    harmony.notes = [Note(start_ticks=480, duration_ticks=480, pitch=64, lyric="好")]
+    third.notes = [Note(start_ticks=500, duration_ticks=240, pitch=65, lyric="呀")]
+    before = [[note.model_copy(deep=True) for note in track.notes] for track in (lead, harmony, third)]
+    with pytest.raises(ValueError, match="overlaps existing notes"):
+        move_vocal_note_ranges(project, [lead.id, harmony.id], 0, 960, 0, 1)
+    assert [[note.model_copy(deep=True) for note in track.notes] for track in (lead, harmony, third)] == before

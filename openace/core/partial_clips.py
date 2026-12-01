@@ -313,13 +313,15 @@ def _vocal_move_floor(project: Project, track_id: str, start_ticks: int, end_tic
     return min((int(note.start_ticks) for note in moving), default=int(start_ticks))
 
 
-def move_vocal_note_ranges(project: Project, track_ids: list[str], start_ticks: int, end_ticks: int, delta_ticks: int) -> dict:
+def move_vocal_note_ranges(project: Project, track_ids: list[str], start_ticks: int, end_ticks: int, delta_ticks: int, track_delta: int = 0) -> dict:
     """Atomically move one half-open vocal range across multiple vocal tracks.
 
     All tracks are validated on a deep project copy before any real track mutates.
     The requested delta is clamped once against the earliest selected piece across
     the whole multi-track group, matching arrangement group movement semantics.
     """
+    if int(track_delta):
+        return move_vocal_note_ranges_vertical(project, track_ids, start_ticks, end_ticks, delta_ticks, int(track_delta))
     start, end = _validate_range(start_ticks, end_ticks)
     if not track_ids:
         raise ValueError("multi-vocal range move requires at least one vocal track")
@@ -351,6 +353,123 @@ def move_vocal_note_ranges(project: Project, track_ids: list[str], start_ticks: 
         "vocal_tracks_moved": sum(1 for item in track_results if int(item.get("vocal_notes_moved", 0)) > 0),
         "vocal_notes_moved": sum(int(item.get("vocal_notes_moved", 0)) for item in track_results),
         "delta_ticks": allowed_delta,
+        "tracks": track_results,
+    }
+
+
+def _vocal_lane_positions(project: Project) -> list[int]:
+    return [index for index, track in enumerate(project.tracks) if track.type == TrackType.VOCAL]
+
+
+def _vertical_vocal_targets(project: Project, track_ids: list[str], track_delta: int) -> tuple[dict[str, str], int]:
+    """Map vocal source lanes to target vocal lanes with one group-wide boundary clamp."""
+    lanes = _vocal_lane_positions(project)
+    positions: list[int] = []
+    lane_by_track: dict[str, int] = {}
+    for track_id in track_ids:
+        track_index = next((index for index, track in enumerate(project.tracks) if track.id == track_id), None)
+        if track_index is None or track_index not in lanes:
+            raise KeyError(track_id)
+        lane_position = lanes.index(track_index)
+        positions.append(lane_position)
+        lane_by_track[track_id] = lane_position
+    if not lanes or not positions:
+        return {}, 0
+    requested = int(track_delta)
+    clamped = max(-min(positions), min(len(lanes) - 1 - max(positions), requested))
+    mapping = {
+        track_id: project.tracks[lanes[lane_by_track[track_id] + clamped]].id
+        for track_id in track_ids
+    }
+    return mapping, clamped
+
+
+def move_vocal_note_ranges_vertical(project: Project, track_ids: list[str], start_ticks: int, end_ticks: int, delta_ticks: int, track_delta: int) -> dict:
+    """Atomically move one vocal arrangement range horizontally and across vocal lanes.
+
+    Vocal lanes are indexed among vocal tracks only, matching whole-clip lane dragging.
+    The vertical delta is clamped once for the whole selected group. Extraction from
+    every source lane happens before insertion into any target lane, so simultaneous
+    lane-to-lane movement cannot falsely collide with notes that are themselves moving
+    out. Everything copies back only after overlap/phoneme/project validation.
+    """
+    start, end = _validate_range(start_ticks, end_ticks)
+    if not track_ids:
+        raise ValueError("vertical vocal range move requires at least one vocal track")
+    if len(set(track_ids)) != len(track_ids):
+        raise ValueError("vertical vocal range move track ids must be unique")
+    for track_id in track_ids:
+        _vocal_track(project, track_id)
+    targets, applied_track_delta = _vertical_vocal_targets(project, track_ids, int(track_delta))
+    if applied_track_delta == 0:
+        return {**move_vocal_note_ranges(project, track_ids, start, end, delta_ticks), "track_delta": 0}
+    floor = min(_vocal_move_floor(project, track_id, start, end) for track_id in track_ids)
+    allowed_delta = max(int(delta_ticks), -floor)
+
+    working = project.model_copy(deep=True)
+    extracted: list[tuple[str, str, list[Note], int]] = []
+    lane_remainders: dict[str, list[Note]] = {}
+    for track_id in track_ids:
+        source = _vocal_track(working, track_id)
+        split_notes = _split_vocal_notes_at_range(working, source, start, end)
+        moving = [note for note in split_notes if int(note.start_ticks) < end and int(note.start_ticks) + int(note.duration_ticks) > start]
+        moving_ids = {note.id for note in moving}
+        lane_remainders[track_id] = [note for note in split_notes if note.id not in moving_ids]
+        moved = []
+        for note in moving:
+            item = note.model_copy(deep=True)
+            item.start_ticks = max(0, int(item.start_ticks) + allowed_delta)
+            moved.append(item)
+        extracted.append((track_id, targets[track_id], moved, len(moved)))
+
+    target_notes: dict[str, list[Note]] = {}
+    for source_track_id, target_track_id, moved, _count in extracted:
+        if not moved:
+            continue
+        if target_track_id not in target_notes:
+            if target_track_id in lane_remainders:
+                base = list(lane_remainders[target_track_id])
+            else:
+                base = list(_vocal_track(working, target_track_id).notes)
+            target_notes[target_track_id] = base
+        target_notes[target_track_id].extend(moved)
+
+    for target_track_id, notes in target_notes.items():
+        notes.sort(key=lambda item: (item.start_ticks, item.pitch, item.id))
+        for previous, following in zip(notes, notes[1:]):
+            if int(following.start_ticks) < int(previous.start_ticks) + int(previous.duration_ticks):
+                raise ValueError("vertical vocal range move destination overlaps existing notes; move or delete the conflicting notes first")
+
+    for source_track_id, remainder in lane_remainders.items():
+        if source_track_id not in target_notes:
+            _vocal_track(working, source_track_id).notes = sorted(remainder, key=lambda item: (item.start_ticks, item.pitch, item.id))
+    for target_track_id, notes in target_notes.items():
+        _vocal_track(working, target_track_id).notes = notes
+
+    working.touch()
+    validate_project(working)
+
+    working_tracks = {track.id: track for track in working.tracks}
+    for track in project.tracks:
+        incoming = working_tracks.get(track.id)
+        if incoming is not None:
+            track.notes = incoming.notes
+    project.updated_at = working.updated_at
+    validate_project(project)
+    track_results = [
+        {
+            "track_id": source_track_id,
+            "target_track_id": target_track_id,
+            "vocal_notes_moved": count,
+            "delta_ticks": allowed_delta if count else 0,
+        }
+        for source_track_id, target_track_id, _moved, count in extracted
+    ]
+    return {
+        "vocal_tracks_moved": sum(1 for item in track_results if int(item.get("vocal_notes_moved", 0)) > 0),
+        "vocal_notes_moved": sum(int(item.get("vocal_notes_moved", 0)) for item in track_results),
+        "delta_ticks": allowed_delta,
+        "track_delta": applied_track_delta,
         "tracks": track_results,
     }
 

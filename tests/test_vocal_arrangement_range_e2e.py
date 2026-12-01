@@ -829,3 +829,92 @@ def test_mixed_arrangement_range_paste_browser(tmp_path):
             server.wait(timeout=4)
         except subprocess.TimeoutExpired:
             server.kill()
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_vertical_vocal_arrangement_range_drag_move_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    project = Project(title="Vertical Vocal Range Move QA", ppq=PPQ)
+    lead = Track(name="Lead Vocal", type=TrackType.VOCAL)
+    lead.notes = [Note(start_ticks=480, duration_ticks=960, pitch=60, lyric="你")]
+    harmony = Track(name="Harmony", type=TrackType.VOCAL)
+    project.tracks.extend([lead, harmony])
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8838"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8838"
+    artifacts = ROOT / "artifacts/e2e_screenshots/vertical_vocal_range_move_qa"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(f"{base}/?qa=vertical-vocal-range-move", wait_until="networkidle")
+            page.wait_for_timeout(900)
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
+            artifacts.mkdir(parents=True, exist_ok=True)
+
+            def select_range():
+                page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 30)
+                page.mouse.down()
+                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 24, steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(240)
+
+            def notes_state(saved):
+                return [
+                    [(n["start_ticks"], n["duration_ticks"], n["lyric"]) for n in track["notes"]]
+                    for track in saved["tracks"][:2]
+                ]
+
+            original = [[(480, 960, "你")], []]
+            moved = [[(1200, 240, "-")], [(240, 720, "你")]]
+
+            select_range()
+            start_x = box["x"] + x_for_tick(720)
+            start_y = box["y"] + 31
+            end_x = start_x + (-240 / PPQ) * PX_PER_BEAT
+            end_y = start_y + 34
+            page.mouse.move(start_x, start_y)
+            page.mouse.down()
+            page.mouse.move(end_x, end_y, steps=10)
+            page.wait_for_timeout(180)
+            page.screenshot(path=str(artifacts / "01_vertical_move_ghost.png"), full_page=True)
+            page.mouse.up()
+            wait_saved(base, project.id, lambda saved: notes_state(saved) == moved)
+            page.wait_for_timeout(250)
+            page.screenshot(path=str(artifacts / "02_vertical_move_committed.png"), full_page=True)
+
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda saved: notes_state(saved) == original)
+
+            select_range()
+            page.mouse.move(start_x, start_y)
+            page.mouse.down()
+            page.mouse.move(end_x, end_y, steps=10)
+            page.mouse.up()
+            wait_saved(base, project.id, lambda saved: notes_state(saved) == moved)
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert notes_state(saved) == moved
+            page.screenshot(path=str(artifacts / "03_vertical_move_reloaded.png"), full_page=True)
+            assert errors == []
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            server.kill()
