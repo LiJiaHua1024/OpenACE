@@ -666,6 +666,9 @@ export default function App() {
   const [selectedMidiClipId, setSelectedMidiClipId] = useState<string>()
   const [firstSelectedTrackId, setFirstSelectedTrackId] = useState<string>()
   const [playheadTicks, setPlayheadTicks] = useState(0)
+  const [clipEditorAnchorTicks, setClipEditorAnchorTicks] = useState(0)
+  const [selectedMidiClipAnchorTicks, setSelectedMidiClipAnchorTicks] = useState(0)
+  const [audioEditorRequest, setAudioEditorRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
   const [playing, setPlaying] = useState(false)
   const [videoMonitorOpen, setVideoMonitorOpen] = useState(false)
   const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4), gridMode: (window.localStorage.getItem('openace_grid_mode') || 'fixed') as TimelineState['gridMode'] })
@@ -877,7 +880,7 @@ export default function App() {
             setProjectRef(next)
             applyLoopFromProject(next)
             setSelectedTrackId(next.tracks[0]?.id)
-            setPast([]); setFuture([]); setPlayheadTicks(0)
+            setPast([]); setFuture([]); setPlayheadTicks(0); setClipEditorAnchorTicks(0)
           })()
         }
       } catch {}
@@ -1012,6 +1015,7 @@ export default function App() {
       setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
       setPlaying(false)
       setPlayheadTicks(0)
+      setClipEditorAnchorTicks(0)
       setSourceAudio('')
       setSourceClipId(undefined)
       const next = await api.getProject(projectId)
@@ -1037,7 +1041,7 @@ export default function App() {
       playbackRecoveryInFlight.current = false
       playbackRecoveryGeneration.current += 1
       setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
-      setPlayheadTicks(0); setPast([]); setFuture([])
+      setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
       setSourceAudio('')
       setSourceClipId(undefined)
       locallyDeletingProjectId.current = null
@@ -1082,7 +1086,7 @@ export default function App() {
       setProjectRef(next)
       applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
-      setPlayheadTicks(0); setPast([]); setFuture([])
+      setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
     } catch (e: any) { setError(e.message || String(e)) }
   }, [projectList, setProjectRef, applyLoopFromProject])
 
@@ -1325,8 +1329,14 @@ export default function App() {
   }, [stopInputMonitor])
 
   const selectedTrack = project?.tracks.find(t => t.id === selectedTrackId) || project?.tracks[0]
-  const activeMidiClip = (selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument')
-    ? ((selectedTrack.midi_clips || []).find(clip => clip.id === selectedMidiClipId) || (selectedTrack.midi_clips || [])[0])
+  const selectedMidiClips = (selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? (selectedTrack.midi_clips || []) : []
+  const markerMidiClip = selectedMidiClips.find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + clip.duration_ticks)
+  const explicitMidiClip = selectedMidiClipAnchorTicks === clipEditorAnchorTicks
+    ? selectedMidiClips.find(clip => clip.id === selectedMidiClipId)
+    : undefined
+  const activeMidiClip = explicitMidiClip || markerMidiClip
+  const markerAudioClip = (selectedTrack?.type === 'audio' || selectedTrack?.type === 'accompaniment')
+    ? (selectedTrack.clips || []).find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + (clip.duration_ticks || 0))
     : undefined
   const scoreEditorKind = selectedTrack?.type === 'vocal' ? 'vocal' : (selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? 'midi' : null
   const contextualClipEditorVisible = clipEditorVisible && Boolean(scoreEditorKind)
@@ -2362,6 +2372,7 @@ export default function App() {
     const target = Math.max(0, Math.floor(ticks))
     playbackAnchorTicksRef.current = target
     setPlayheadTicks(target)
+    setClipEditorAnchorTicks(target)
     if (!playing) return
     const current = projectRef.current
     if (!current) return
@@ -2465,7 +2476,11 @@ export default function App() {
       setPlaying(false)
       stopPlaybackAudio()
       cancelAnimationFrame(playback.current.raf)
-      if (!continueFromPause && playbackAnchorTicksRef.current !== null) setPlayheadTicks(playbackAnchorTicksRef.current)
+      const pausedTicks = continueFromPause
+        ? Math.max(0, Math.round(playheadTicks))
+        : (playbackAnchorTicksRef.current !== null ? playbackAnchorTicksRef.current : Math.max(0, Math.round(playheadTicks)))
+      setPlayheadTicks(pausedTicks)
+      setClipEditorAnchorTicks(pausedTicks)
       return
     }
     if (playback.current.starting) return
@@ -2484,6 +2499,7 @@ export default function App() {
         playbackAnchorTicksRef.current = startTicks
       }
       if (startTicks !== Math.round(playheadTicks)) setPlayheadTicks(startTicks)
+      setClipEditorAnchorTicks(startTicks)
       const scheduled = await schedulePlayback(project, startTicks)
       if (recoveryGeneration !== null && playbackRecoveryGeneration.current !== recoveryGeneration) {
         stopPlaybackAudio()
@@ -2607,7 +2623,10 @@ export default function App() {
     playbackRecoveryInFlight.current = false
     playbackRecoveryGeneration.current += 1
     setPlaying(false)
-    if (playbackAnchorTicksRef.current !== null) setPlayheadTicks(playbackAnchorTicksRef.current)
+    if (playbackAnchorTicksRef.current !== null) {
+      setPlayheadTicks(playbackAnchorTicksRef.current)
+      setClipEditorAnchorTicks(playbackAnchorTicksRef.current)
+    }
     stopPlaybackAudio()
     cancelAnimationFrame(playback.current.raf)
     setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
@@ -3059,6 +3078,8 @@ export default function App() {
             project={project}
             selectedTrackId={selectedTrack?.id}
             playheadTicks={playheadTicks}
+            editorAnchorTicks={clipEditorAnchorTicks}
+            audioEditorRequest={audioEditorRequest}
             onSelect={setSelectedTrackId}
             onSeek={seekTransport}
             beginTransaction={beginTransaction}
@@ -3073,7 +3094,7 @@ export default function App() {
             onLoopRange={setArrangementLoop}
             onLoopToggle={toggleLoop}
             onSelectClip={clip => changeSourceAudio(clip.path, clip.id)}
-            onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId) }}
+            onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId); setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks) }}
             selectedMidiClipId={selectedMidiClipId}
             onOpenEditor={() => setClipEditorVisibility(true)}
             onScoreSelectionChange={setArrangementScoreSelection}
@@ -3081,11 +3102,14 @@ export default function App() {
           <button
             type="button"
             className="editor-visibility-toggle"
-            title={scoreEditorKind ? (clipEditorVisible ? 'Hide Clip Editor; double-click a vocal or MIDI clip to reopen' : 'Show Clip Editor') : 'Clip Editor is available for vocal and MIDI score tracks; edit audio clips in the arrangement waveform editor'}
-            disabled={!scoreEditorKind}
-            onClick={() => setClipEditorVisibility(!clipEditorVisible)}
+            title={scoreEditorKind ? (clipEditorVisible ? 'Hide Clip Editor; double-click a vocal or MIDI clip to reopen' : 'Show Clip Editor') : markerAudioClip ? 'Open Audio Editor for the audio clip at the marker line' : 'Clip Editor is available for vocal and MIDI score tracks; place the marker line on an audio clip or double-click it to edit audio'}
+            disabled={!scoreEditorKind && !markerAudioClip}
+            onClick={() => {
+              if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
+              else if (markerAudioClip && selectedTrack) setAudioEditorRequest({ trackId: selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+            }}
           >
-            {scoreEditorKind ? (clipEditorVisible ? '▾ Clip Editor' : '▴ Clip Editor') : '— Clip Editor'}
+            {scoreEditorKind ? (clipEditorVisible ? '▾ Clip Editor' : '▴ Clip Editor') : markerAudioClip ? '▴ Audio Editor' : '— Clip Editor'}
           </button>
           {contextualClipEditorVisible && ((selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? (
             <GeneralMidiEditor
@@ -3107,6 +3131,7 @@ export default function App() {
                   track.midi_clips = [...(track.midi_clips || []), { id, name: 'MIDI Clip', start_ticks: Math.max(0, Math.floor(ticks)), duration_ticks: barTicks(next, ticks), notes: [], disabled: false }].sort((a, b) => a.start_ticks - b.start_ticks)
                 }, false)
                 setSelectedMidiClipId(id)
+                setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks)
               }}
             />
           ) : selectedTrack && (

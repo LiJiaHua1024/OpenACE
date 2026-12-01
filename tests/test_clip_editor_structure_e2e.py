@@ -37,9 +37,11 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
     project.add_track(vocal)
     midi = Track(name="Keys", type=TrackType.MIDI)
     midi.midi_clips.append(MidiClip(name="Keys clip", start_ticks=0, duration_ticks=960, notes=[MidiNote(start_ticks=0, duration_ticks=480, pitch=60)]))
+    midi.midi_clips.append(MidiClip(name="Keys clip B", start_ticks=1920, duration_ticks=960, notes=[MidiNote(start_ticks=0, duration_ticks=480, pitch=64)]))
     project.add_track(midi)
     audio = Track(name="Reference Audio", type=TrackType.AUDIO)
-    audio.clips.append(AudioClip(path="missing.wav", start_ticks=0, duration_ticks=960, label="ref"))
+    audio.clips.append(AudioClip(path="missing.wav", start_ticks=0, duration_ticks=960, label="ref-a"))
+    audio.clips.append(AudioClip(path="missing.wav", start_ticks=1920, duration_ticks=960, label="ref-b"))
     project.add_track(audio)
     store = ProjectStore(tmp_path / "data" / "projects")
     store.save(project)
@@ -90,10 +92,30 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 34 + 17)
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             assert page.locator(".automation-panel").count() == 0
+            assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip"
+
+            # The documented marker-line rule chooses the MIDI clip under the
+            # marker when the user seeks, without switching merely because playback
+            # time advances. Tick 1920 is x=512 at the default zoom.
+            box = arrangement.bounding_box()
+            assert box
+            page.mouse.click(box["x"] + 512, box["y"] + 10)
+            page.wait_for_timeout(350)
+            assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip B"
+
+            # An explicit double-click away from the marker wins until the user
+            # seeks again; after that seek the marker-line rule takes over.
+            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 34 + 17)
+            page.wait_for_timeout(350)
+            assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip"
+            page.mouse.click(box["x"] + 600, box["y"] + 10)
+            page.wait_for_timeout(350)
+            assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip B"
 
             # Audio tracks do not have a score editor. The bottom pane collapses
-            # contextually instead of showing an empty vocal piano roll, while the
-            # toggle explains why it is unavailable rather than acting as a dead button.
+            # contextually instead of showing an empty vocal piano roll. When the
+            # marker is on an audio clip, the toggle becomes a real Audio Editor
+            # affordance and opens the existing truthful waveform editor.
             box = arrangement.bounding_box()
             assert box
             page.mouse.click(box["x"] + 20, box["y"] + 24 + 68 + 17)
@@ -101,10 +123,30 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             assert page.locator(".general-midi-editor").count() == 0
             assert page.locator(".piano-roll-shell").count() == 0
             assert page.locator(".automation-panel").count() == 0
-            assert page.locator(".editor-visibility-toggle").is_disabled()
-            assert "vocal and MIDI score tracks" in (page.locator(".editor-visibility-toggle").get_attribute("title") or "")
+            assert not page.locator(".editor-visibility-toggle").is_disabled()
+            assert "audio clip at the marker line" in (page.locator(".editor-visibility-toggle").get_attribute("title") or "")
             audio_height = page.locator(".arrangement-view").evaluate("el => el.getBoundingClientRect().height")
             assert audio_height > initial_height + 250
+            page.locator(".editor-visibility-toggle").click()
+            page.wait_for_selector(".audio-clip-editor", timeout=5000)
+            assert "ref-b" in (page.locator(".audio-clip-editor-header").text_content() or "")
+
+            # While the audio editor is open, seeking the static marker onto
+            # another clip on the selected lane switches the edited clip.
+            page.mouse.click(box["x"] + 70, box["y"] + 10)
+            page.wait_for_timeout(350)
+            assert "ref-a" in (page.locator(".audio-clip-editor-header").text_content() or "")
+            # Double-clicking a different clip still opens that explicit clip even
+            # when the marker is elsewhere; marker-line switching resumes only after
+            # the user actually seeks again.
+            page.mouse.dblclick(box["x"] + 512, box["y"] + 24 + 68 + 17)
+            page.wait_for_timeout(350)
+            assert "ref-b" in (page.locator(".audio-clip-editor-header").text_content() or "")
+            page.mouse.click(box["x"] + 100, box["y"] + 10)
+            page.wait_for_timeout(350)
+            assert "ref-a" in (page.locator(".audio-clip-editor-header").text_content() or "")
+            page.locator(".audio-clip-editor-header button", has_text="Close").click()
+            page.wait_for_timeout(200)
 
             # Returning to the vocal lane restores the user's still-visible editor state.
             page.mouse.click(box["x"] + 20, box["y"] + 24 + 17)

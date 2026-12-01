@@ -65,6 +65,8 @@ interface Props {
   project: Project
   selectedTrackId?: string
   playheadTicks: number
+  editorAnchorTicks?: number
+  audioEditorRequest?: { trackId: string; clipId: string; nonce: number } | null
   onSelect(trackId: string): void
   onSeek(ticks: number): void
   beginTransaction(): void
@@ -143,6 +145,31 @@ export default function ArrangementView(props: Props) {
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({})
   const [menu, setMenu] = useState<{ x: number; y: number; trackId: string; clipId: string | null; midiClipId?: string | null; ticks: number } | null>(null)
   const [clipEditorTarget, setClipEditorTarget] = useState<{ trackId: string; clipId: string } | null>(null)
+  const clipEditorOpenedAnchorRef = useRef(0)
+
+  useEffect(() => {
+    const request = props.audioEditorRequest
+    if (!request) return
+    const track = props.project.tracks.find(item => item.id === request.trackId)
+    const clip = track?.clips.find(item => item.id === request.clipId)
+    if (track && clip && (track.type === 'audio' || track.type === 'accompaniment')) {
+      clipEditorOpenedAnchorRef.current = props.editorAnchorTicks ?? props.playheadTicks
+      setClipEditorTarget({ trackId: track.id, clipId: clip.id })
+    }
+  }, [props.audioEditorRequest, props.project])
+
+  useEffect(() => {
+    if (!clipEditorTarget) return
+    const anchorTicks = props.editorAnchorTicks ?? props.playheadTicks
+    const selectedTrack = props.project.tracks.find(item => item.id === props.selectedTrackId)
+    if (!selectedTrack || (selectedTrack.type !== 'audio' && selectedTrack.type !== 'accompaniment')) return
+    if (anchorTicks === clipEditorOpenedAnchorRef.current) return
+    const markerClip = (selectedTrack.clips || []).find(clip => anchorTicks >= clip.start_ticks && anchorTicks < clip.start_ticks + clipDuration(clip))
+    if (markerClip && (markerClip.id !== clipEditorTarget.clipId || selectedTrack.id !== clipEditorTarget.trackId)) {
+      clipEditorOpenedAnchorRef.current = anchorTicks
+      setClipEditorTarget({ trackId: selectedTrack.id, clipId: markerClip.id })
+    }
+  }, [props.editorAnchorTicks, props.playheadTicks, props.selectedTrackId, props.project, clipEditorTarget])
   const [selectedClips, setSelectedClips] = useState<{ trackId: string; clipId: string }[]>([])
   const [marquee, setMarquee] = useState<{ startX: number; startY: number; currentX: number; currentY: number; additive: boolean } | null>(null)
   const [rangeSelection, setRangeSelection] = useState<RangeSelectionState | null>(null)
@@ -3165,6 +3192,7 @@ export default function ArrangementView(props: Props) {
   function openClipEditor(target: { trackId: string; clipId: string }) {
     setMenu(null)
     setClipToolNotice('')
+    clipEditorOpenedAnchorRef.current = props.editorAnchorTicks ?? props.playheadTicks
     setClipEditorTarget(target)
   }
 
