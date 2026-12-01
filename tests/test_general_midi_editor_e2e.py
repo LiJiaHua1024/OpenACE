@@ -82,6 +82,22 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             assert len({note["start_ticks"] for note in clip["notes"]}) == 1
             assert len({note["pitch"] for note in clip["notes"]}) == 2
 
+            # Note audition is a real editor preview tone with a truthful persistent toggle;
+            # it is a simple reference tone, not a claim of proprietary ACE instrument audio.
+            auditioned = page.evaluate("window.__openaceOscillators")
+            assert auditioned >= 2
+            audition_toggle = page.get_by_role("button", name="Audition", exact=True)
+            audition_toggle.click()
+            page.wait_for_timeout(120)
+            page.mouse.click(nx, ebox["y"] + 92)
+            page.wait_for_timeout(250)
+            assert page.evaluate("window.__openaceOscillators") == auditioned
+            audition_toggle.click()
+            page.wait_for_timeout(120)
+            page.mouse.click(nx, ebox["y"] + 92)
+            page.wait_for_timeout(250)
+            assert page.evaluate("window.__openaceOscillators") > auditioned
+
             # Controller lane: double-click adds a pitch-bend anchor and dragging it edits
             # real clip-local curve data; pencil drawing creates continuous sustain-CC anchors.
             page.locator('select[aria-label="MIDI controller lane"]').select_option("pitch_bend")

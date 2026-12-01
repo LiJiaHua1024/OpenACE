@@ -5,6 +5,7 @@ import { ticksForBar, barForTick, beatUnitTicks, signatureAtTick } from '../temp
 import { zoomTimelineAt } from '../timelineZoom'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
+import { auditionNotePitch } from '../noteAudition'
 
 const KEY_WIDTH = 58
 const RULER_HEIGHT = 26
@@ -139,6 +140,8 @@ export default function GeneralMidiEditor(props: Props) {
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([])
   const [topPitch, setTopPitch] = useState(84)
   const dragRef = useRef<DragState | null>(null)
+  const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
+  const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('openace_note_audition') !== 'off')
   const pendingAdditiveNoteRef = useRef<{ noteId: string; wasSelected: boolean; startX: number; startY: number } | null>(null)
   const controlDragRef = useRef<ControlDragState | null>(null)
   const controlMarqueeRef = useRef<ControlMarqueeState | null>(null)
@@ -188,6 +191,24 @@ export default function GeneralMidiEditor(props: Props) {
   const activeControlKey = activeLane?.key || 'velocity'
   const laneKey = laneKind(activeControlKey)
   const otherController = laneKey === 'other' ? Math.max(0, Math.min(127, Number(activeControlKey.slice(2)) || 0)) : 64
+
+
+  function audition(pitch: number, force = false) {
+    if (!auditionEnabled) return
+    const now = performance.now()
+    const last = lastAuditionRef.current
+    if (!force && last && now - last.at < 90) return
+    lastAuditionRef.current = { pitch, at: now }
+    auditionNotePitch(pitch)
+  }
+
+  function toggleAudition() {
+    setAuditionEnabled(current => {
+      const next = !current
+      window.localStorage.setItem('openace_note_audition', next ? 'on' : 'off')
+      return next
+    })
+  }
 
   function updateActiveLaneKey(key: string) {
     if (!activeLane) return
@@ -857,6 +878,7 @@ export default function GeneralMidiEditor(props: Props) {
       const originalNotes = visibleNotes()
         .filter(note => dragIds.includes(note.id))
         .map(note => ({ id: note.id, start: note.start_ticks, duration: note.duration_ticks, pitch: note.pitch, velocity: note.velocity }))
+      audition(hit.note.pitch, true)
       props.beginTransaction()
       dragRef.current = { mode: hit.edge === 'right' ? 'resize' : 'move', noteId: hit.note.id, noteIds: dragIds, startX: pos.x, startY: pos.y, originalStart: hit.note.start_ticks, originalDuration: hit.note.duration_ticks, originalPitch: hit.note.pitch, originalVelocity: hit.note.velocity, originalNotes }
       return
@@ -886,6 +908,7 @@ export default function GeneralMidiEditor(props: Props) {
       mutable.notes.push({ id, start_ticks: start, duration_ticks: duration, pitch, velocity: 96 })
       mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
     }, true)
+    audition(pitch, true)
     dragRef.current = { mode: 'create', noteId: id, startX: pos.x, startY: pos.y, originalStart: start, originalDuration: duration, originalPitch: pitch, originalVelocity: 96 }
     setSelectedControlIds([])
     setSelectedNoteIds([id])
@@ -966,6 +989,8 @@ export default function GeneralMidiEditor(props: Props) {
         const maxPitch = Math.max(...originals.map(note => note.pitch))
         const clampedDeltaTicks = Math.max(-minStart, Math.min(clip.duration_ticks - maxEnd, deltaTicks))
         const pitchDelta = Math.max(MIN_PITCH - minPitch, Math.min(MAX_PITCH - maxPitch, rawPitchDelta))
+        const draggedOriginal = originals.find(note => note.id === drag.noteId) || originals[0]
+        if (draggedOriginal) audition(draggedOriginal.pitch + pitchDelta)
         for (const original of originals) {
           const note = mutable.notes.find(item => item.id === original.id)
           if (!note) continue
@@ -1252,6 +1277,7 @@ export default function GeneralMidiEditor(props: Props) {
       <div className="piano-toolbar general-midi-toolbar">
         <span className="midi-editor-title">{props.track.type === 'ai_instrument' ? 'AI instrument' : 'General MIDI'} {clip ? `— ${clip.name}` : ''}</span>
         {(['select', 'pencil', 'erase'] as Tool[]).map(item => <button key={item} className={tool === item ? 'active' : ''} onClick={() => setTool(item)}>{item}</button>)}
+        <button type="button" className={auditionEnabled ? 'active' : ''} title="Editor note audition preview; simple reference tone, not ACE proprietary instrument audio" onClick={toggleAudition}>Audition</button>
         <select aria-label="MIDI controller lane" value={laneKey} onChange={event => updateActiveLaneKey(controlKeyForKind(event.target.value as LaneKey, otherController))}>
           <option value="velocity">Velocity</option>
           <option value="pitch_bend">Pitch Bend</option>
