@@ -161,6 +161,7 @@ export default function GeneralMidiEditor(props: Props) {
   const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('openace_scale_background') === 'on')
   const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('openace_scale_root') || 0))))
   const [scaleType, setScaleType] = useState(() => window.localStorage.getItem('openace_scale_type') === 'minor' ? 'minor' : 'major')
+  const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('openace_scale_fold') === 'on')
   const [controlLanes, setControlLanes] = useState<ControllerLaneState[]>(loadControllerLanes)
   const [activeControlLaneId, setActiveControlLaneId] = useState('lane_1')
   const ppq = props.project.ppq
@@ -250,8 +251,42 @@ export default function GeneralMidiEditor(props: Props) {
     const absolute = props.timeline.scrollTicks + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq
     return absolute - clip.start_ticks
   }
-  const yForPitch = (pitch: number, rowHeight: number) => RULER_HEIGHT + (topPitch - pitch) * rowHeight
-  const pitchForY = (y: number, rowHeight: number) => Math.max(MIN_PITCH, Math.min(MAX_PITCH, topPitch - Math.floor((y - RULER_HEIGHT) / rowHeight)))
+  const scaleFoldActive = scaleFoldEnabled && scaleMode === 'scale'
+
+  function foldedScalePitches() {
+    if (!scaleFoldActive) return null
+    const pitchClasses = new Set(scalePitchClasses(scaleRoot, scaleType))
+    const pitches: number[] = []
+    for (let pitch = MAX_PITCH; pitch >= MIN_PITCH; pitch--) {
+      if (pitchClasses.has(pitch % 12)) pitches.push(pitch)
+    }
+    return pitches
+  }
+
+  function foldedAnchor(pitches: number[]) {
+    return pitches.find(pitch => pitch <= topPitch) || pitches[pitches.length - 1] || topPitch
+  }
+
+  const yForPitch = (pitch: number, rowHeight: number) => {
+    const folded = foldedScalePitches()
+    if (!folded) return RULER_HEIGHT + (topPitch - pitch) * rowHeight
+    const pitchIndex = folded.indexOf(pitch)
+    if (pitchIndex < 0) return Number.NaN
+    return RULER_HEIGHT + (pitchIndex - folded.indexOf(foldedAnchor(folded))) * rowHeight
+  }
+  const pitchForY = (y: number, rowHeight: number) => {
+    const folded = foldedScalePitches()
+    const row = Math.floor((y - RULER_HEIGHT) / rowHeight)
+    if (!folded) return Math.max(MIN_PITCH, Math.min(MAX_PITCH, topPitch - row))
+    const index = Math.max(0, Math.min(folded.length - 1, folded.indexOf(foldedAnchor(folded)) + row))
+    return folded[index]
+  }
+  const pitchForRow = (row: number) => {
+    const folded = foldedScalePitches()
+    if (!folded) return topPitch - row
+    const index = folded.indexOf(foldedAnchor(folded)) + row
+    return index >= 0 && index < folded.length ? folded[index] : Number.NaN
+  }
 
   function mutateClip(mutator: (clip: MidiClip) => void, transient = false, undoKey?: string) {
     if (!clip) return
@@ -461,15 +496,31 @@ export default function GeneralMidiEditor(props: Props) {
     const clampedTicks = Math.max(-minStart, Math.min(clip.duration_ticks - maxEnd, deltaTicks))
     const clampedPitch = Math.max(MIN_PITCH - minPitch, Math.min(MAX_PITCH - maxPitch, pitchDelta))
     const ids = new Set(selectedNoteIds)
+    const folded = foldedScalePitches()
+    const foldedTargets = new Map<string, number>()
+    let foldedMoved = false
+    if (folded && Math.abs(pitchDelta) === 1) {
+      const indices = selected.map(note => folded.indexOf(note.pitch))
+      if (indices.every(index => index >= 0)) {
+        const direction = pitchDelta > 0 ? -1 : 1
+        const minimum = Math.min(...indices)
+        const maximum = Math.max(...indices)
+        const rowDelta = direction < 0
+          ? Math.max(-minimum, Math.min(0, direction))
+          : Math.min(folded.length - 1 - maximum, Math.max(0, direction))
+        selected.forEach((note, index) => foldedTargets.set(note.id, folded[indices[index] + rowDelta]))
+        foldedMoved = rowDelta !== 0
+      }
+    }
     mutateClip(mutable => {
       for (const note of mutable.notes) {
         if (!ids.has(note.id)) continue
         note.start_ticks += clampedTicks
-        note.pitch += clampedPitch
+        note.pitch = foldedTargets.get(note.id) ?? note.pitch + clampedPitch
       }
       mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
     }, false)
-    return clampedTicks !== 0 || clampedPitch !== 0
+    return clampedTicks !== 0 || clampedPitch !== 0 || foldedMoved
   }
 
   function resizeSelectedNotesBy(deltaTicks: number) {
@@ -589,8 +640,8 @@ export default function GeneralMidiEditor(props: Props) {
       ctx.strokeStyle = '#5aa7ff66'
       ctx.beginPath(); ctx.moveTo(clipStartX, RULER_HEIGHT); ctx.lineTo(clipStartX, noteAreaBottom); ctx.moveTo(clipEndX, RULER_HEIGHT); ctx.lineTo(clipEndX, noteAreaBottom); ctx.stroke()
       for (let row = 0; row <= visibleRows; row++) {
-        const pitch = topPitch - row
-        if (pitch < MIN_PITCH) break
+        const pitch = pitchForRow(row)
+        if (!Number.isFinite(pitch) || pitch < MIN_PITCH) break
         const y = RULER_HEIGHT + row * rowHeight
         ctx.fillStyle = blackKey(pitch) ? '#101522' : '#151b2a'
         ctx.fillRect(KEY_WIDTH, y, width - KEY_WIDTH, rowHeight)
@@ -661,7 +712,7 @@ export default function GeneralMidiEditor(props: Props) {
         if (x2 < KEY_WIDTH || x1 > width) continue
         const y = yForPitch(note.pitch, rowHeight)
         const selected = displayedNoteIds.has(note.id)
-        const pitchRowVisible = y + rowHeight >= RULER_HEIGHT && y <= noteAreaBottom
+        const pitchRowVisible = Number.isFinite(y) && y + rowHeight >= RULER_HEIGHT && y <= noteAreaBottom
         if (pitchRowVisible) {
           ctx.fillStyle = selected ? '#ffd166' : '#69b7ff'
           ctx.beginPath(); ctx.roundRect(Math.max(KEY_WIDTH, x1), y + 1.5, Math.max(3, x2 - x1), rowHeight - 3, 2.5); ctx.fill()
@@ -670,7 +721,7 @@ export default function GeneralMidiEditor(props: Props) {
           ctx.fillStyle = '#07101ed8'
           ctx.fillRect(x2 - 3, y + 2, 3, rowHeight - 4)
         }
-        if (velocityLaneIndex >= 0) {
+        if (velocityLaneIndex >= 0 && Number.isFinite(y)) {
           const bounds = laneBounds(velocityLaneIndex, height)
           const velocityHeight = (note.velocity / 127) * (VELOCITY_HEIGHT - 13)
           ctx.fillStyle = selected ? '#ffd166' : '#69b7ff99'
@@ -764,7 +815,7 @@ export default function GeneralMidiEditor(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.timeline, clip, notes, selectedNoteIds, selectedControlIds, controlMarquee, noteMarquee, topPitch, controlLanes, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool])
+  }, [props.project, props.timeline, clip, notes, selectedNoteIds, selectedControlIds, controlMarquee, noteMarquee, topPitch, controlLanes, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool])
 
   function point(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -1025,13 +1076,28 @@ export default function GeneralMidiEditor(props: Props) {
         const clampedDeltaTicks = Math.max(-minStart, Math.min(clip.duration_ticks - maxEnd, deltaTicks))
         const pitchDelta = Math.max(MIN_PITCH - minPitch, Math.min(MAX_PITCH - maxPitch, rawPitchDelta))
         const draggedOriginal = originals.find(note => note.id === drag.noteId) || originals[0]
-        if (draggedOriginal) audition(draggedOriginal.pitch + pitchDelta)
+        const folded = foldedScalePitches()
+        const foldedTargets = new Map<string, number>()
+        if (folded) {
+          const indices = originals.map(original => folded.indexOf(original.pitch))
+          if (indices.every(index => index >= 0)) {
+            const minIndex = Math.min(...indices)
+            const maxIndex = Math.max(...indices)
+            const desiredRowDelta = -rawPitchDelta
+            const rowDelta = Math.max(-minIndex, Math.min(folded.length - 1 - maxIndex, desiredRowDelta))
+            originals.forEach((original, index) => foldedTargets.set(original.id, folded[indices[index] + rowDelta]))
+          }
+        }
+        if (draggedOriginal) {
+          const foldedPitch = foldedTargets.get(draggedOriginal.id)
+          audition(foldedPitch ?? draggedOriginal.pitch + pitchDelta)
+        }
         for (const original of originals) {
           const note = mutable.notes.find(item => item.id === original.id)
           if (!note) continue
           note.start_ticks = original.start + clampedDeltaTicks
           note.duration_ticks = original.duration
-          note.pitch = original.pitch + pitchDelta
+          note.pitch = foldedTargets.get(original.id) ?? original.pitch + pitchDelta
         }
         mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
       } else if (drag.mode === 'resize' && originals.length) {
@@ -1236,12 +1302,22 @@ export default function GeneralMidiEditor(props: Props) {
       } else {
         event.preventDefault()
         const rows = 18
-        setTopPitch(current => Math.max(60, Math.min(MAX_PITCH, current + (event.deltaY > 0 ? -Math.ceil(rows / 3) : Math.ceil(rows / 3)))))
+        const folded = foldedScalePitches()
+        if (folded) {
+          setTopPitch(current => {
+            const anchor = folded.find(pitch => pitch <= current) || folded[folded.length - 1]
+            const index = folded.indexOf(anchor)
+            const delta = Math.ceil(rows / 3) * (event.deltaY > 0 ? 1 : -1)
+            return folded[Math.max(0, Math.min(folded.length - 1, index + delta))]
+          })
+        } else {
+          setTopPitch(current => Math.max(60, Math.min(MAX_PITCH, current + (event.deltaY > 0 ? -Math.ceil(rows / 3) : Math.ceil(rows / 3)))))
+        }
       }
     }
     canvas.addEventListener('wheel', onWheel, { passive: false })
     return () => canvas.removeEventListener('wheel', onWheel)
-  }, [props.timeline, ppq])
+  }, [props.timeline, ppq, scaleFoldActive, scaleRoot, scaleType, scaleMode])
 
   function duplicateClip() {
     if (!clip) return
@@ -1383,6 +1459,16 @@ export default function GeneralMidiEditor(props: Props) {
           onScaleTypeChange={value => {
             setScaleType(value)
             window.localStorage.setItem('openace_scale_type', value)
+          }}
+          foldEnabled={scaleFoldEnabled}
+          onToggleFold={() => {
+            const next = !scaleFoldEnabled
+            setScaleFoldEnabled(next)
+            setScaleMode('scale')
+            setScaleBackgroundEnabled(true)
+            window.localStorage.setItem('openace_scale_fold', next ? 'on' : 'off')
+            window.localStorage.setItem('openace_scale_mode', 'scale')
+            window.localStorage.setItem('openace_scale_background', 'on')
           }}
         />
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} />
