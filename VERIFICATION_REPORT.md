@@ -2651,3 +2651,12 @@ Implemented horizontal dragging for marquee selections spanning audio/MIDI clips
 Validation: focused backend/API/CLI/MCP tests passed atomic collision nonmutation, exact geometry, validation errors, and group clamping. TypeScript and production build passed. `tests/test_vocal_arrangement_range_e2e.py::test_mixed_arrangement_range_drag_move_browser` passed vocal-collision atomic rejection, shared group clamping, valid mixed movement across vocal/MIDI/audio lanes, one-step Undo, and reload persistence. Evidence: `artifacts/e2e_screenshots/mixed_arrangement_range_move_qa/`. Independent visible-browser QC under `artifacts/e2e_screenshots/task274_mixed_range_move_qc/` additionally passed media-row drag start, click-without-move nonmutation, pure multi-vocal/pure-media regressions, reload persistence, and zero-overflow menus/layout at 1400/1100px. QC's stale mixed ghost label defect was fixed and the focused browser test passed again. Final validation after implementation/docs/QC: full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with captured exit code 0.
 
 Truth boundaries: horizontal-only mixed movement is implemented. Vertical/cross-track movement, exact proprietary ACE internals, continuous automation handling, and durable ACE vocal clip objects remain unclaimed.
+
+
+## Task275 — Truthful mixed arrangement range duplication
+
+`Duplicate selected part` now includes vocal notes using the backend splitter/paste semantics, preserves range-relative vocal positions, prevalidates monophonic destination collisions before any media mutation, and commits successful mixed duplication in one undo transaction.
+
+Validation: TypeScript/build passed. `tests/test_vocal_arrangement_range_e2e.py::test_mixed_arrangement_range_duplicate_browser` passed exact mixed geometry, collision nonmutation, Undo, and reload persistence. Evidence: `artifacts/e2e_screenshots/mixed_arrangement_range_duplicate_qa/`. Independent visible-browser QC under `artifacts/e2e_screenshots/task275_mixed_duplicate_qc/` passed vocal-only/pure-media regressions, relative gaps, atomic collision rejection, reload persistence, and 1400/1100px menus with no defects. Final validation after implementation/docs/QC: full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with captured exit code 0.
+
+Truth boundary: sequential per-track vocal paste after complete prevalidation is not claimed as theoretically atomic across unexpected network/backend failures.

@@ -488,3 +488,118 @@ def test_mixed_arrangement_range_drag_move_browser(tmp_path):
             server.wait(timeout=4)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_mixed_arrangement_range_duplicate_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    project = Project(title="Mixed Range Duplicate QA", ppq=PPQ)
+    vocal = Track(name="Lead Vocal", type=TrackType.VOCAL)
+    vocal.notes = [Note(start_ticks=480, duration_ticks=720, pitch=60, lyric="你")]
+    midi = Track(name="Keys", type=TrackType.MIDI)
+    midi_clip = MidiClip(start_ticks=240, duration_ticks=960, name="Keys part")
+    midi_clip.notes = [MidiNote(start_ticks=0, duration_ticks=480, pitch=60, velocity=96)]
+    midi.midi_clips = [midi_clip]
+    audio = Track(name="Reference", type=TrackType.AUDIO)
+    audio.clips = [AudioClip(path="missing.wav", start_ticks=960, duration_ticks=240, label="ref")]
+    project.tracks.extend([vocal, midi, audio])
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8835"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8835"
+    artifacts = ROOT / "artifacts/e2e_screenshots/mixed_arrangement_range_duplicate_qa"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(f"{base}/?qa=mixed-range-duplicate", wait_until="networkidle")
+            page.wait_for_timeout(900)
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
+            artifacts.mkdir(parents=True, exist_ok=True)
+
+            def select_range():
+                page.mouse.move(box["x"] + x_for_tick(240) + 2, box["y"] + 40)
+                page.mouse.down()
+                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 110, steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(240)
+
+            def duplicate_selection():
+                page.mouse.click(box["x"] + x_for_tick(720), box["y"] + 41, button="right")
+                page.get_by_role("button", name="Duplicate selected part").click()
+                page.wait_for_timeout(350)
+
+            def track_by_name(saved, name):
+                return next(track for track in saved["tracks"] if track["name"] == name)
+
+            def state(saved):
+                lead = track_by_name(saved, "Lead Vocal")
+                keys = track_by_name(saved, "Keys")
+                ref = track_by_name(saved, "Reference")
+                return {
+                    "vocal": [(n["start_ticks"], n["duration_ticks"], n["lyric"]) for n in lead["notes"]],
+                    "midi": sorted((c["start_ticks"], c["duration_ticks"]) for c in keys.get("midi_clips", [])),
+                    "audio": sorted((c["start_ticks"], c["duration_ticks"]) for c in ref.get("clips", [])),
+                }
+
+            original = {
+                "vocal": [(480, 720, "你")],
+                "midi": [(240, 960)],
+                "audio": [(960, 240)],
+            }
+            duplicated = {
+                "vocal": [(480, 720, "你"), (1440, 720, "你")],
+                "midi": [(240, 960), (1200, 960)],
+                "audio": [(960, 240), (1920, 240)],
+            }
+
+            select_range()
+            duplicate_selection()
+            wait_saved(base, project.id, lambda saved: state(saved) == duplicated)
+            page.screenshot(path=str(artifacts / "01_mixed_duplicate_committed.png"), full_page=True)
+
+            # The whole mixed duplicate is one undo transaction across vocal and durable clips.
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda saved: state(saved) == original)
+
+            # Redo, then a second duplicate of the original range collides with the
+            # first pasted vocal notes. The rejection must happen before any media duplication.
+            select_range()
+            duplicate_selection()
+            wait_saved(base, project.id, lambda saved: state(saved) == duplicated)
+            select_range()
+            duplicate_selection()
+            page.wait_for_selector(".audio-tool-toast", timeout=4000)
+            assert "vocal duplicate destination overlaps existing notes" in page.locator(".audio-tool-toast").inner_text()
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert state(saved) == duplicated
+            page.screenshot(path=str(artifacts / "02_mixed_duplicate_collision_atomic.png"), full_page=True)
+
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert state(saved) == duplicated
+            page.screenshot(path=str(artifacts / "03_mixed_duplicate_reloaded.png"), full_page=True)
+
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            assert not unexpected_errors, unexpected_errors
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            server.kill()
