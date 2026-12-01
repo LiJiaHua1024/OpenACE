@@ -29,6 +29,7 @@ from openace.core.project_store import ProjectStore, normalize_project_folders, 
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.core.score_range import slice_project_score_range
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.master import export_compressed_master, export_lyrics_video_master, export_master_wav, export_stems_zip
 from openace.exporters.video import VideoExportSettings, export_project_video
@@ -733,16 +734,16 @@ def cmd_export(args) -> None:
     if args.start_ticks is not None:
         if args.start_ticks < 0 or args.end_ticks <= args.start_ticks:
             raise SystemExit("export range must satisfy 0 <= --start-ticks < --end-ticks")
-        if args.format not in {"wav", "mp3", "flac", "ogg", "stems", "video"}:
-            raise SystemExit(f"range export is currently supported for audio masters/stems and Export Video, not {args.format}")
+        if args.format not in {"wav", "mp3", "flac", "ogg", "stems", "video", "mid", "ufdata"}:
+            raise SystemExit(f"range export is currently supported for audio masters/stems, Export Video, and MIDI/UFDATA score slices, not {args.format}")
     if args.format == "mid":
-        export_midi(project, output)
+        export_midi(slice_project_score_range(project, args.start_ticks, args.end_ticks) if args.start_ticks is not None else project, output)
     elif args.format == "lrc":
         export_lrc(project, output)
     elif args.format == "ustx":
         export_ustx(project, output)
     elif args.format == "ufdata":
-        export_ufdata(project, output, include_lyrics=not args.ufdata_exclude_lyrics, include_phonemes=not args.ufdata_exclude_phonemes, merge_tracks=args.ufdata_merge_tracks)
+        export_ufdata(slice_project_score_range(project, args.start_ticks, args.end_ticks) if args.start_ticks is not None else project, output, include_lyrics=not args.ufdata_exclude_lyrics, include_phonemes=not args.ufdata_exclude_phonemes, merge_tracks=args.ufdata_merge_tracks)
     elif args.format == "svp":
         export_svp(project, output)
     elif args.format == "vpr":
@@ -1712,8 +1713,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("project")
     p.add_argument("format", choices=["mid", "lrc", "ustx", "ufdata", "svp", "vpr", "wav", "stems", "mp3", "flac", "ogg", "mp4", "video"])
     p.add_argument("output")
-    p.add_argument("--start-ticks", type=int, default=None, help="optional export range start in project ticks for audio masters/stems/Export Video")
-    p.add_argument("--end-ticks", type=int, default=None, help="optional export range end in project ticks for audio masters/stems/Export Video")
+    p.add_argument("--start-ticks", type=int, default=None, help="optional export range start in project ticks for audio masters/stems/Export Video/MIDI/UFDATA")
+    p.add_argument("--end-ticks", type=int, default=None, help="optional export range end in project ticks for audio masters/stems/Export Video/MIDI/UFDATA")
     p.add_argument("--video-range-mode", choices=["whole", "loop", "video"], default="video")
     p.add_argument("--video-file-type", choices=["mp4", "mov", "webm"], default="mp4")
     p.add_argument("--video-codec", default="h264")

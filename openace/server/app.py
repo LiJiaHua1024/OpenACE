@@ -39,6 +39,7 @@ from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.core.score_range import slice_project_score_range
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.master import export_compressed_master, export_lyrics_video, export_master_wav, export_stems_zip
 from openace.exporters.video import VideoExportSettings, export_project_video
@@ -2549,8 +2550,8 @@ def export_project(
         raise HTTPException(422, "export range requires both start_ticks and end_ticks")
     if start_ticks is not None and (start_ticks < 0 or end_ticks <= start_ticks):
         raise HTTPException(422, "export range must satisfy 0 <= start_ticks < end_ticks")
-    if start_ticks is not None and fmt in {"mp4", "mid", "lrc", "ustx", "ufdata", "svp", "vpr"}:
-        raise HTTPException(422, f"range export is currently supported for audio masters/stems, not {fmt}")
+    if start_ticks is not None and fmt in {"mp4", "lrc", "ustx", "svp", "vpr"}:
+        raise HTTPException(422, f"range export is currently supported for audio masters/stems plus MIDI/UFDATA score slices, not {fmt}")
     if fmt == "wav":
         path = EXPORTS / f"{safe_title}.wav"
         export_master_wav(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
@@ -2586,10 +2587,11 @@ def export_project(
             raise HTTPException(422, str(exc)) from exc
     elif fmt in mapping:
         func, path = mapping[fmt]
+        export_project = slice_project_score_range(project, start_ticks, end_ticks) if start_ticks is not None and fmt in {"mid", "ufdata"} else project
         if fmt == "ufdata":
-            func(project, path, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
+            func(export_project, path, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
         else:
-            func(project, path)
+            func(export_project, path)
     else:
         raise HTTPException(400, f"unsupported export format: {fmt}")
     return FileResponse(str(path), filename=path.name)

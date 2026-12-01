@@ -916,7 +916,7 @@ export default function RenderPanel(props: Props) {
     return { start: Math.round(raw.start), end: Math.round(raw.end) }
   })()
   const exportRange = exportRangeMode === 'loop' && playbackLoop ? playbackLoop : null
-  const rangeAudioFormats = new Set(['wav', 'mp3', 'flac', 'ogg', 'stems'])
+  const rangeAudioFormats = new Set(['wav', 'mp3', 'flac', 'ogg', 'stems', 'mid', 'ufdata'])
   const videoClip = props.project.video_track?.clip || null
 
   function changeVideoFileType(value: 'mp4' | 'mov' | 'webm') {
@@ -1443,7 +1443,7 @@ export default function RenderPanel(props: Props) {
             <option value="loop" disabled={!playbackLoop}>Playback loop range</option>
           </select>
         </label>
-        {exportRangeMode === 'loop' && playbackLoop && <div className="export-range-hint">Audio/stem exports use loop ticks {playbackLoop.start}–{playbackLoop.end}; karaoke/project interchange formats remain full-length. Export Video has its own range control below.</div>}
+        {exportRangeMode === 'loop' && playbackLoop && <div className="export-range-hint">Audio/stem exports use loop ticks {playbackLoop.start}–{playbackLoop.end}. MIDI/UFDATA use the same ticks as an explicit OpenACE score-range interpretation (overlapping notes/clips are cut and shifted to zero); other karaoke/project interchange formats remain full-length. Export Video has its own range control below.</div>}
         {exportRangeMode === 'loop' && !playbackLoop && <div className="export-range-hint warning">No valid playback loop range is saved in this project.</div>}
         {videoClip && (
           <div className="video-export-editor">

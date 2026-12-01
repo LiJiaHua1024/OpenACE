@@ -27,6 +27,7 @@ from openace.core.project_store import ProjectStore, normalize_project_folders, 
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.core.score_range import slice_project_score_range
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.importers.audio import project_from_audio
@@ -672,7 +673,7 @@ def cancel_render_job(job_id: str) -> str:
 
 
 def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int = -1, end_ticks: int = -1, include_lyrics: bool = True, include_phonemes: bool = True, merge_tracks: bool = False) -> str:
-    """Export a project; optional nonnegative tick range applies to audio masters/stems."""
+    """Export a project; optional nonnegative tick range applies to audio masters/stems and MIDI/UFDATA score slices."""
     project = store.get(project_id)
     output = Path(output_path)
     start = None if start_ticks < 0 else start_ticks
@@ -682,8 +683,8 @@ def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int
     if start is not None:
         if end <= start:
             raise ValueError("export range must satisfy 0 <= start_ticks < end_ticks")
-        if fmt not in {"wav", "mp3", "flac", "ogg", "stems"}:
-            raise ValueError(f"range export is currently supported for audio masters/stems, not {fmt}")
+        if fmt not in {"wav", "mp3", "flac", "ogg", "stems", "mid", "ufdata"}:
+            raise ValueError(f"range export is currently supported for audio masters/stems and MIDI/UFDATA score slices, not {fmt}")
     exporters = {"mid": export_midi, "lrc": export_lrc, "ustx": export_ustx, "ufdata": export_ufdata, "svp": export_svp, "vpr": export_vpr, "wav": export_master_wav, "stems": export_stems_zip}
     if fmt in {"mp3", "flac", "ogg"}:
         export_compressed_master(project, output, fmt, start_ticks=start, end_ticks=end)
@@ -698,7 +699,9 @@ def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int
     elif fmt == "stems":
         export_stems_zip(project, output, start_ticks=start, end_ticks=end)
     elif fmt == "ufdata":
-        export_ufdata(project, output, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
+        export_ufdata(slice_project_score_range(project, start, end) if start is not None else project, output, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
+    elif fmt == "mid":
+        export_midi(slice_project_score_range(project, start, end) if start is not None else project, output)
     else:
         exporters[fmt](project, output)
     return dumps({"output": str(output), "bytes": output.stat().st_size})
