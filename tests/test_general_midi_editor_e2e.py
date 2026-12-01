@@ -161,7 +161,61 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
             initial_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
             initial_count = len(initial_cc)
-            assert initial_count >= 2
+            assert initial_count == 3
+
+            # Dragging one anchor in a multi-selection moves the whole controller-anchor
+            # group with shared time/value deltas while preserving relative spacing.
+            lane_top = ebox["y"] + ebox["height"] - 71
+            lane_bottom = ebox["y"] + ebox["height"] - 8
+            anchor_y = lane_bottom - (90 / 127) * (lane_bottom - lane_top)
+
+            # Edge clamps are group-aware: they clamp the shared delta instead of
+            # collapsing every anchor independently onto the boundary.
+            page.mouse.move(editor_x(240), anchor_y)
+            page.mouse.down()
+            page.mouse.move(editor_x(240) - 300, anchor_y, steps=5)
+            page.mouse.up()
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            clamped_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+            assert [(point["tick"], point["value"]) for point in clamped_cc] == [(0, 20), (120, 90), (240, 40)]
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(650)
+
+            page.mouse.move(editor_x(240), anchor_y)
+            page.mouse.down()
+            page.mouse.move(editor_x(240), anchor_y - 200, steps=5)
+            page.mouse.up()
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            clamped_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+            assert [(point["tick"], point["value"]) for point in clamped_cc] == [(120, 57), (240, 127), (360, 77)]
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(650)
+            page.mouse.move(editor_x(240), anchor_y)
+            page.mouse.down()
+            page.mouse.move(editor_x(240) + 12, anchor_y - 10, steps=4)
+            page.mouse.up()
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            dragged_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+            assert len(dragged_cc) == 3
+            tick_deltas = [after["tick"] - before["tick"] for before, after in zip(initial_cc, dragged_cc)]
+            value_deltas = [after["value"] - before["value"] for before, after in zip(initial_cc, dragged_cc)]
+            assert len(set(tick_deltas)) == 1 and tick_deltas[0] > 0
+            assert len(set(value_deltas)) == 1 and value_deltas[0] > 0
+            assert [b["tick"] - a["tick"] for a, b in zip(dragged_cc, dragged_cc[1:])] == [120, 120]
+            assert [b["value"] - a["value"] for a, b in zip(dragged_cc, dragged_cc[1:])] == [70, -50]
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            restored_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+            assert [(point["tick"], point["value"]) for point in restored_cc] == [(120, 20), (240, 90), (360, 40)]
+
             copy_button.click()
             page.wait_for_timeout(180)
 

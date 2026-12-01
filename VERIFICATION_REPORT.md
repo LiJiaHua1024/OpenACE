@@ -2695,3 +2695,14 @@ Validation: TypeScript `npx tsc --noEmit -p frontend` and production `npm --pref
 Final validation after implementation/docs/QC: full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with captured exit code 0; unrelated generated artifact mutations were restored while intentional General MIDI/controller clipboard evidence remains.
 
 Truth boundaries: clipboard state remains memory-only, only one controller lane is visible/editable at a time, pasted clipboard data must match the visible controller lane, simultaneous multi-lane editing is absent, and no proprietary ACE controller clipboard behavior is claimed.
+
+
+## Iteration 288 — General MIDI controller-anchor group dragging
+
+Implemented group dragging for marquee-selected General MIDI controller anchors. A drag on any selected anchor applies shared tick/value deltas to every selected anchor while preserving relative spacing and value intervals. Clamp calculation is group-aware: raw deltas are constrained by the group's minimum/maximum tick and value before application, so zero, clip-end, high, and low boundaries do not collapse anchors onto one another. Dragging an unselected anchor still selects and moves only that anchor.
+
+Validation: TypeScript and production frontend build passed. Focused production-browser `tests/test_general_midi_editor_e2e.py` passed exact valid shared deltas, left-edge `(0,20),(120,90),(240,40)`, high-edge `(120,57),(240,127),(360,77)`, Undo restoration, copy/paste regression, fresh IDs, and reload persistence. Independent visible-browser QC first caught the per-anchor clamp-collapse defect, then retested the corrected implementation with no defects: valid exact drag, copy/paste after group selection, zero `(0,40),(120,80),(240,120)`, clip-end `(1680,40),(1800,80),(1920,120)`, high `(360,47),(480,87),(600,127)`, low `(360,0),(480,40),(600,80)`, Undo/Redo, single-anchor regression, reload persistence, and zero 1400/1100px overflow. Evidence: `artifacts/e2e_screenshots/task280_controller_group_drag_qc/`; corrected recording `/home/ubuntu/screencasts/task280-group-clamp-corrected/task280-group-clamp-corrected-edited.mp4`.
+
+Final validation after implementation/docs/QC: full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with captured exit code 0; unrelated generated artifact mutations were restored while intentional controller group-drag evidence remains.
+
+Truth boundaries: group movement is horizontal/vertical anchor editing in one visible controller lane, not simultaneous multi-lane editing or documented proprietary ACE parity. Collisions at shared clamp boundaries intentionally compress the available movement delta but never alter relative spacing/intervals.

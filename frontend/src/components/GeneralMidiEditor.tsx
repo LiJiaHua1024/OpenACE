@@ -42,6 +42,9 @@ interface ControlDragState {
   key: string
   pointId?: string
   lastTick?: number
+  startX?: number
+  startY?: number
+  originalPoints?: { id: string; tick: number; value: number }[]
 }
 
 interface ControlMarqueeState {
@@ -176,6 +179,13 @@ export default function GeneralMidiEditor(props: Props) {
     const bottom = height - 8
     const ratio = Math.max(0, Math.min(1, (bottom - y) / Math.max(1, bottom - top)))
     return Math.round(range.low + ratio * (range.high - range.low))
+  }
+
+  function controlValueDeltaForPixels(dy: number, height: number, key = activeControlKey) {
+    const range = controlRange(key)
+    const top = height - VELOCITY_HEIGHT + 7
+    const bottom = height - 8
+    return Math.round((dy / Math.max(1, bottom - top)) * (range.high - range.low))
   }
 
   function mutateControlCurve(key: string, mutator: (points: MidiControlPoint[]) => void, transient = false) {
@@ -516,9 +526,13 @@ export default function GeneralMidiEditor(props: Props) {
         return
       }
       if (hitPoint) {
+        const dragIds = selectedControlIds.includes(hitPoint.id) ? selectedControlIds : [hitPoint.id]
         if (!selectedControlIds.includes(hitPoint.id)) setSelectedControlIds([hitPoint.id])
+        const originalPoints = controlPoints(key)
+          .filter(point => dragIds.includes(point.id))
+          .map(point => ({ id: point.id, tick: point.tick, value: point.value }))
         props.beginTransaction()
-        controlDragRef.current = { mode: 'point', key, pointId: hitPoint.id }
+        controlDragRef.current = { mode: 'point', key, pointId: hitPoint.id, startX: pos.x, startY: pos.y, originalPoints }
       } else if (tool === 'select') {
         const additive = event.ctrlKey || event.metaKey
         const marquee = { startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive, baseIds: additive ? selectedControlIds : [] }
@@ -578,13 +592,34 @@ export default function GeneralMidiEditor(props: Props) {
           controlDrag.lastTick = tick
         }
       } else if (controlDrag.pointId) {
-        mutateControlCurve(controlDrag.key, points => {
-          const point = points.find(item => item.id === controlDrag.pointId)
-          if (point) {
-            point.tick = tick
-            point.value = value
-          }
-        }, true)
+        const originals = controlDrag.originalPoints || []
+        const range = controlRange(controlDrag.key)
+        if (originals.length > 1 && controlDrag.startX !== undefined && controlDrag.startY !== undefined) {
+          const rawDeltaTicks = Math.round(((pos.x - controlDrag.startX) / props.timeline.pxPerBeat) * ppq)
+          const rawDeltaValue = controlValueDeltaForPixels(controlDrag.startY - pos.y, pos.height, controlDrag.key)
+          const minimumTick = Math.min(...originals.map(point => point.tick))
+          const maximumTick = Math.max(...originals.map(point => point.tick))
+          const minimumValue = Math.min(...originals.map(point => point.value))
+          const maximumValue = Math.max(...originals.map(point => point.value))
+          const deltaTicks = Math.max(-minimumTick, Math.min(clip.duration_ticks - maximumTick, rawDeltaTicks))
+          const deltaValue = Math.max(range.low - minimumValue, Math.min(range.high - maximumValue, rawDeltaValue))
+          mutateControlCurve(controlDrag.key, points => {
+            for (const original of originals) {
+              const point = points.find(item => item.id === original.id)
+              if (!point) continue
+              point.tick = original.tick + deltaTicks
+              point.value = original.value + deltaValue
+            }
+          }, true)
+        } else {
+          mutateControlCurve(controlDrag.key, points => {
+            const point = points.find(item => item.id === controlDrag.pointId)
+            if (point) {
+              point.tick = tick
+              point.value = value
+            }
+          }, true)
+        }
       }
       return
     }
