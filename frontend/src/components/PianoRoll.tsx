@@ -173,7 +173,7 @@ export default function PianoRoll(props: Props) {
   const playheadCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const gradientCacheRef = useRef(new Map<string, CanvasGradient>())
   const wrapRef = useRef<HTMLDivElement | null>(null)
-  const [tool, setTool] = useState<Tool>('pencil')
+  const [tool, setTool] = useState<Tool>('select')
   const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('openace_note_audition') !== 'off')
   const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('openace_scale_mode') === 'chord' ? 'chord' : 'scale')
   const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('openace_scale_background') === 'on')
@@ -181,6 +181,7 @@ export default function PianoRoll(props: Props) {
   const [scaleType, setScaleType] = useState(() => window.localStorage.getItem('openace_scale_type') === 'minor' ? 'minor' : 'major')
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
   const newlyCreatedNoteIdRef = useRef<string | null>(null)
+  const emptyGridClickRef = useRef<{ at: number; x: number; y: number } | null>(null)
   const [view, setView] = useState<ViewState>({ rowHeight: 15, topPitch: 79 })
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([])
   const noteSelectionAnchorRef = useRef<string | null>(null)
@@ -1310,6 +1311,8 @@ export default function PianoRoll(props: Props) {
     }
     setMenu(null)
     const { x, y } = pointerPos(event)
+    const previousEmptyGridClick = emptyGridClickRef.current
+    emptyGridClickRef.current = null
     canvasRef.current?.setPointerCapture(event.pointerId)
     if (y < RULER_HEIGHT) {
       props.onSeek(snapMusical(tickForX(x)))
@@ -1559,6 +1562,43 @@ export default function PianoRoll(props: Props) {
       }
       audition(hit.pitch, true)
     } else if (tool === 'select') {
+      const secondClick = !!previousEmptyGridClick && !event.shiftKey
+        && performance.now() - previousEmptyGridClick.at <= 500
+        && Math.hypot(x - previousEmptyGridClick.x, y - previousEmptyGridClick.y) <= 8
+      if (secondClick) {
+        props.beginTransaction()
+        const step = Math.max(1, Math.round(ppq / gridDivision))
+        const rawStart = tickForX(x)
+        const start = event.ctrlKey || event.metaKey ? Math.max(0, Math.round(rawStart)) : snapMusical(rawStart)
+        const pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, pitchForY(y)))
+        const id = `note_${crypto.randomUUID().slice(0, 12)}`
+        const duration = Math.max(1, Math.floor(step / 2))
+        newlyCreatedNoteIdRef.current = id
+        mutateTrack(track => {
+          track.notes.push({
+            id,
+            start_ticks: start,
+            duration_ticks: duration,
+            pitch,
+            lyric: '',
+            velocity: 90,
+            phonemes: [],
+            pitch_curve: [],
+            pitch_snap_first: true,
+            vibrato: null,
+            techniques: [],
+          })
+          track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+        }, true)
+        selectOnly(id)
+        dragRef.current = {
+          mode: 'create', noteId: id, startX: x, startY: y,
+          originalStart: start, originalDuration: duration, originalPitch: pitch,
+          originals: { [id]: { start, duration, pitch } },
+        }
+        audition(pitch, true)
+        return
+      }
       if (!event.shiftKey) { setSelectedNoteIds([]); noteSelectionAnchorRef.current = null }
       dragRef.current = {
         mode: 'marquee', startX: x, startY: y, originalStart: 0, originalDuration: 0, originalPitch: 0, originals: {},
@@ -1687,7 +1727,15 @@ export default function PianoRoll(props: Props) {
       const originals = drag.originals
       const ids = Object.keys(originals)
       if (!ids.length) return
-      if (drag.mode === 'resize') {
+      if (drag.mode === 'create' && drag.noteId) {
+        const note = track.notes.find(item => item.id === drag.noteId)
+        if (note) {
+          const rawEnd = tickForX(x)
+          const snappedEnd = event.ctrlKey || event.metaKey ? Math.max(0, Math.round(rawEnd)) : snapMusical(rawEnd)
+          const endTick = Math.max(drag.originalStart + 1, snappedEnd)
+          note.duration_ticks = Math.max(1, endTick - drag.originalStart)
+        }
+      } else if (drag.mode === 'resize') {
         const maxShrink = Math.min(...ids.map(id => originals[id].duration - step))
         const allowedDelta = Math.max(deltaTicks, -maxShrink)
         for (const id of ids) {
@@ -1784,7 +1832,12 @@ export default function PianoRoll(props: Props) {
       window.setTimeout(() => setPitchReadout(null), 1600)
     }
     const hadDrag = dragRef.current
-    if (hadDrag && (hadDrag.mode === 'move' || hadDrag.mode === 'resize' || hadDrag.mode === 'resize-start')) {
+    if (hadDrag?.mode === 'marquee') {
+      const { x: upX, y: upY } = pointerPos(event)
+      const moved = Math.hypot(upX - hadDrag.startX, upY - hadDrag.startY) > 4
+      if (!moved && !event.shiftKey) emptyGridClickRef.current = { at: performance.now(), x: upX, y: upY }
+    }
+    if (hadDrag && (hadDrag.mode === 'move' || hadDrag.mode === 'resize' || hadDrag.mode === 'resize-start' || hadDrag.mode === 'create')) {
       mutateTrack(track => resolveNoteOverlaps(track), true)
     }
     if (hadDrag && hadDrag.mode !== 'marquee') props.endTransaction()
@@ -2378,9 +2431,9 @@ export default function PianoRoll(props: Props) {
     <div className="piano-roll-shell">
       <div className="editor-toolbar">
         <div className="tool-group">
-          <button className={tool === 'select' ? 'tool active' : 'tool'} onClick={() => setTool('select')} title="Select/move (V)">➤</button>
-          <button className={tool === 'pencil' ? 'tool active' : 'tool'} onClick={() => setTool('pencil')} title="Note brush (B); drag to draw, hold Ctrl/⌘ for off-grid editing">✎</button>
-          <button className={tool === 'slicer' ? 'tool active' : 'tool'} onClick={() => setTool('slicer')} title="Note slicer (X); click inside a note to split at the grid, hold Ctrl/⌘ to split off-grid">Slice</button>
+          <button className={tool === 'select' ? 'tool active' : 'tool'} onClick={() => setTool('select')} title="Note Mover (V); select/move">➤</button>
+          <button className={tool === 'pencil' ? 'tool active' : 'tool'} onClick={() => setTool('pencil')} title="Note Brush (B); drag to draw, hold Ctrl/⌘ for off-grid editing">✎</button>
+          <button className={tool === 'slicer' ? 'tool active' : 'tool'} onClick={() => setTool('slicer')} title="Note Slicer (X); click inside a note to split at the grid, hold Ctrl/⌘ to split off-grid">Slice</button>
           <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')} title="Eraser (E)">⌫</button>
           <button className={tool === 'pitchBrush' ? 'tool active' : 'tool'} onClick={() => setTool('pitchBrush')} title="Freehand user-pitch brush (1); left-drag draws voiced pitch, Alt draws dashed voiceless pitch, voiceless consonants default dashed, Shift+Alt forces voiced, right-drag erases">🖌 Pitch</button>
           <button className={tool === 'fixedBrush' ? 'tool active' : 'tool'} onClick={() => setTool('fixedBrush')} title="Fixed brush (2); lock fresh rendered pitch when available, otherwise the deterministic target pitch, as user pitch">▣ Fixed</button>

@@ -77,12 +77,14 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
                 page.mouse.up()
                 page.wait_for_timeout(60)
 
+            # Creation remains on the documented Note Brush; Note Mover is now the default.
+            page.locator('button[title="Note Brush (B); drag to draw, hold Ctrl/⌘ for off-grid editing"]').click()
             # Three notes at pitches C4/E4/G4-ish rows in the default viewport.
             drag_note(140, 315)
             drag_note(275, 285)
             drag_note(410, 255)
 
-            page.locator('button[title="Select/move (V)"]').click()
+            page.locator('button[title="Note Mover (V); select/move"]').click()
             page.mouse.move(box["x"] + 110, box["y"] + 270)
             page.mouse.down()
             page.mouse.move(box["x"] + 360, box["y"] + 340, steps=6)
@@ -292,7 +294,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             assert len(first["pitch_curve"]) == 2
 
             # Clipboard persists across vocal-track switches inside the shared editor.
-            page.locator('button[title="Select/move (V)"]').click()
+            page.locator('button[title="Note Mover (V); select/move"]').click()
             page.mouse.click(box["x"] + 170, box["y"] + 315)
             page.keyboard.press("Control+c")
             page.locator('button', has_text="+ Vocal").click()
