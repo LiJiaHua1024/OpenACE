@@ -448,7 +448,27 @@ def split_clip_time_range(project: Project, start_ticks: int, end_ticks: int) ->
     project.touch()
     return {"audio_clips_split": audio_split, "midi_clips_split": midi_split}
 
-def move_clip_time_range(project: Project, start_ticks: int, end_ticks: int, delta_ticks: int) -> dict[str, int]:
+def _clip_move_floor(project: Project, start_ticks: int, end_ticks: int, track_ids: Optional[Iterable[str]] = None) -> int:
+    """Return the earliest selected durable-clip piece start used for group zero clamping."""
+    allowed = set(track_ids or [])
+    floors = []
+    for track in project.tracks:
+        if allowed and track.id not in allowed:
+            continue
+        for clip in track.clips:
+            clip_start = int(clip.start_ticks)
+            clip_end = clip_start + audio_clip_duration(project, clip)
+            if clip_start < end_ticks and clip_end > start_ticks:
+                floors.append(max(clip_start, int(start_ticks)))
+        for clip in track.midi_clips or []:
+            clip_start = int(clip.start_ticks)
+            clip_end = clip_start + int(clip.duration_ticks)
+            if clip_start < end_ticks and clip_end > start_ticks:
+                floors.append(max(clip_start, int(start_ticks)))
+    return min(floors, default=int(start_ticks))
+
+
+def move_clip_time_range(project: Project, start_ticks: int, end_ticks: int, delta_ticks: int, track_ids: Optional[Iterable[str]] = None) -> dict[str, int]:
     """Split out intersecting clip portions and move them horizontally as one group.
 
     The group is clamped at tick zero as a whole, matching arrangement clip dragging.
@@ -459,8 +479,11 @@ def move_clip_time_range(project: Project, start_ticks: int, end_ticks: int, del
     delta = int(delta_ticks)
     moved_audio: list[tuple[AudioClip, int]] = []
     moved_midi: list[tuple[MidiClip, int]] = []
+    allowed_tracks = set(track_ids or [])
 
     for track in project.tracks:
+        if allowed_tracks and track.id not in allowed_tracks:
+            continue
         next_audio = []
         for clip in track.clips:
             pieces = split_audio_clip_range(project, clip, start, end)
@@ -496,6 +519,66 @@ def move_clip_time_range(project: Project, start_ticks: int, end_ticks: int, del
         track.midi_clips = sorted(track.midi_clips or [], key=lambda item: (item.start_ticks, item.id))
     project.touch()
     return {"audio_clips_moved": len(moved_audio), "midi_clips_moved": len(moved_midi), "delta_ticks": allowed_delta}
+
+
+def move_arrangement_time_range(project: Project, media_track_ids: list[str], vocal_track_ids: list[str], start_ticks: int, end_ticks: int, delta_ticks: int) -> dict:
+    """Atomically move one half-open arrangement range across durable clips and vocal notes.
+
+    The whole edit is performed on a deep project copy and copied back only after
+    validation succeeds, so a vocal collision cannot leave audio/MIDI clips moved.
+    OpenACE uses one group-wide zero clamp across every selected lane because ACE
+    does not document proprietary mixed-selection clamp internals.
+    """
+    start, end = _validate_range(start_ticks, end_ticks)
+    media_ids = [str(item) for item in media_track_ids]
+    vocal_ids = [str(item) for item in vocal_track_ids]
+    if not media_ids and not vocal_ids:
+        raise ValueError("mixed arrangement range move requires at least one selected track")
+    for label, ids in (("media", media_ids), ("vocal", vocal_ids)):
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"{label} track ids must be unique")
+    if set(media_ids) & set(vocal_ids):
+        raise ValueError("media and vocal track ids must be disjoint")
+    for track_id in media_ids:
+        track = project.track(track_id)
+        if track.type == TrackType.VOCAL:
+            raise ValueError("media arrangement range move tracks must be non-vocal")
+    for track_id in vocal_ids:
+        _vocal_track(project, track_id)
+
+    floors = []
+    if media_ids:
+        floors.append(_clip_move_floor(project, start, end, media_ids))
+    if vocal_ids:
+        floors.append(min(_vocal_move_floor(project, track_id, start, end) for track_id in vocal_ids))
+    allowed_delta = max(int(delta_ticks), -min(floors))
+
+    working = project.model_copy(deep=True)
+    media_result = {"audio_clips_moved": 0, "midi_clips_moved": 0}
+    vocal_result = {"vocal_tracks_moved": 0, "vocal_notes_moved": 0, "tracks": []}
+    if media_ids:
+        media_result = move_clip_time_range(working, start, end, allowed_delta, media_ids)
+    if vocal_ids:
+        vocal_result = move_vocal_note_ranges(working, vocal_ids, start, end, allowed_delta)
+    validate_project(working)
+
+    # Preserve object identity for callers holding track references while copying
+    # only the editable lane contents back after the fully validated transaction.
+    working_tracks = {track.id: track for track in working.tracks}
+    for track in project.tracks:
+        incoming = working_tracks[track.id]
+        track.notes = incoming.notes
+        track.clips = incoming.clips
+        track.midi_clips = incoming.midi_clips
+    project.updated_at = working.updated_at
+    validate_project(project)
+    return {
+        **media_result,
+        "vocal_tracks_moved": int(vocal_result.get("vocal_tracks_moved", 0)),
+        "vocal_notes_moved": int(vocal_result.get("vocal_notes_moved", 0)),
+        "delta_ticks": allowed_delta,
+        "vocal_tracks": vocal_result.get("tracks", []),
+    }
 
 def set_clip_time_range_disabled(project: Project, start_ticks: int, end_ticks: int, disabled: bool = True) -> dict[str, int]:
     """Split out intersecting clip portions and activate/deactivate only those pieces."""

@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.core.models import Note, Project, Track, TrackType
+from openace.core.models import AudioClip, MidiClip, MidiNote, Note, Project, Track, TrackType
 from openace.core.project_store import ProjectStore
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -353,6 +353,131 @@ def test_multi_vocal_arrangement_range_drag_move_browser(tmp_path):
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert notes_state(saved) == moved
             page.screenshot(path=str(artifacts / "04_multi_move_reloaded.png"), full_page=True)
+
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            assert not unexpected_errors, unexpected_errors
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            server.kill()
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_mixed_arrangement_range_drag_move_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    project = Project(title="Mixed Range Move QA", ppq=PPQ)
+    vocal = Track(name="Lead Vocal", type=TrackType.VOCAL)
+    vocal.notes = [
+        Note(start_ticks=480, duration_ticks=960, pitch=60, lyric="你"),
+        Note(start_ticks=1440, duration_ticks=480, pitch=62, lyric="好"),
+    ]
+    midi = Track(name="Keys", type=TrackType.MIDI)
+    midi_clip = MidiClip(start_ticks=240, duration_ticks=960, name="Keys part")
+    midi_clip.notes = [MidiNote(start_ticks=0, duration_ticks=480, pitch=60, velocity=96)]
+    midi.midi_clips = [midi_clip]
+    audio = Track(name="Reference", type=TrackType.AUDIO)
+    audio.clips = [AudioClip(path="missing.wav", start_ticks=960, duration_ticks=240, label="ref")]
+    project.tracks.extend([vocal, midi, audio])
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8834"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8834"
+    artifacts = ROOT / "artifacts/e2e_screenshots/mixed_arrangement_range_move_qa"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(f"{base}/?qa=mixed-arrangement-range-move", wait_until="networkidle")
+            page.wait_for_timeout(900)
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
+            artifacts.mkdir(parents=True, exist_ok=True)
+
+            def select_range():
+                page.mouse.move(box["x"] + x_for_tick(240) + 2, box["y"] + 40)
+                page.mouse.down()
+                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 110, steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(240)
+
+            def drag_selection(delta_ticks: int, screenshot: str | None = None):
+                start_x = box["x"] + x_for_tick(720)
+                start_y = box["y"] + 31
+                end_x = start_x + (delta_ticks / PPQ) * PX_PER_BEAT
+                page.mouse.move(start_x, start_y)
+                page.mouse.down()
+                page.mouse.move(end_x, start_y, steps=10)
+                page.wait_for_timeout(180)
+                if screenshot:
+                    page.screenshot(path=str(artifacts / screenshot), full_page=True)
+                page.mouse.up()
+
+            def track_by_name(saved, name):
+                return next(track for track in saved["tracks"] if track["name"] == name)
+
+            def state(saved):
+                lead = track_by_name(saved, "Lead Vocal")
+                keys = track_by_name(saved, "Keys")
+                ref = track_by_name(saved, "Reference")
+                return {
+                    "vocal": [(n["start_ticks"], n["duration_ticks"], n["lyric"]) for n in lead["notes"]],
+                    "midi": sorted((c["start_ticks"], c["duration_ticks"]) for c in keys.get("midi_clips", [])),
+                    "audio": sorted((c["start_ticks"], c["duration_ticks"]) for c in ref.get("clips", [])),
+                }
+
+            original = {
+                "vocal": [(480, 960, "你"), (1440, 480, "好")],
+                "midi": [(240, 960)],
+                "audio": [(960, 240)],
+            }
+            moved = {
+                "vocal": [(240, 720, "你"), (1200, 240, "-"), (1440, 480, "好")],
+                "midi": [(0, 960)],
+                "audio": [(720, 240)],
+            }
+
+            select_range()
+            # The vocal destination collides with the unselected 好 note. The
+            # unified transaction must reject before any audio/MIDI clip splits or moves.
+            drag_selection(960, "01_mixed_collision_ghost.png")
+            page.wait_for_selector(".audio-tool-toast", timeout=4000)
+            assert "overlaps unselected notes" in page.locator(".audio-tool-toast").inner_text()
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert state(saved) == original
+
+            # A valid far-left drag clamps once against the MIDI piece at tick 240,
+            # so all three media types move together by -240 rather than clamping independently.
+            drag_selection(-480, "02_mixed_move_ghost.png")
+            wait_saved(base, project.id, lambda saved: state(saved) == moved)
+            page.wait_for_timeout(250)
+            page.screenshot(path=str(artifacts / "03_mixed_move_committed.png"), full_page=True)
+
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda saved: state(saved) == original)
+
+            select_range()
+            drag_selection(-480)
+            wait_saved(base, project.id, lambda saved: state(saved) == moved)
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert state(saved) == moved
+            page.screenshot(path=str(artifacts / "04_mixed_move_reloaded.png"), full_page=True)
 
             unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
             assert not unexpected_errors, unexpected_errors

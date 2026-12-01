@@ -4,12 +4,13 @@ from types import SimpleNamespace
 import pytest
 
 from openace.core.midi_clips import create_midi_track
-from openace.core.models import AudioClip, MidiClip, MidiNote, Project, Track, TrackType
+from openace.core.models import AudioClip, MidiClip, MidiNote, Note, Project, Track, TrackType
 from openace.core.partial_clips import (
     cut_audio_clip_range,
     cut_midi_clip_range,
     delete_clip_time_range,
     midi_clip_piece,
+    move_arrangement_time_range,
     move_clip_time_range,
     split_audio_clip_range,
     split_clip_time_range,
@@ -210,3 +211,69 @@ def test_project_range_move_atoms(tmp_path, monkeypatch):
 
     response = client.post(f"/api/projects/{project.id}/clips/range/move", json={"start_ticks": 5000, "end_ticks": 4800, "delta_ticks": 1})
     assert response.status_code == 422
+
+
+def test_mixed_arrangement_range_move_is_atomic_and_group_clamped():
+    project = Project(title="mixed move", bpm=120, ppq=480)
+    audio_track, _ = audio_fixture(project)
+    midi_track, _ = midi_fixture(project)
+    vocal_track = project.add_track(Track(name="Lead"))
+    vocal_track.notes = [Note(start_ticks=480, duration_ticks=960, pitch=60, lyric="你")]
+
+    before_audio = [clip.model_copy(deep=True) for clip in audio_track.clips]
+    before_midi = [clip.model_copy(deep=True) for clip in midi_track.midi_clips]
+    before_vocal = [note.model_copy(deep=True) for note in vocal_track.notes]
+    vocal_track.notes.append(Note(start_ticks=1440, duration_ticks=480, pitch=62, lyric="好"))
+    with pytest.raises(ValueError, match="overlaps unselected notes"):
+        move_arrangement_time_range(project, [audio_track.id, midi_track.id], [vocal_track.id], 240, 1200, 960)
+    assert audio_track.clips == before_audio
+    assert midi_track.midi_clips == before_midi
+    assert vocal_track.notes[:1] == before_vocal
+
+    vocal_track.notes = before_vocal
+    result = move_arrangement_time_range(project, [audio_track.id, midi_track.id], [vocal_track.id], 240, 1200, 960)
+    assert result["delta_ticks"] == 960
+    assert result["audio_clips_moved"] == 1
+    assert result["midi_clips_moved"] == 1
+    assert result["vocal_notes_moved"] == 1
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in audio_track.clips] == [(1200, 1680), (1920, 240)]
+    assert sorted((clip.start_ticks, clip.duration_ticks) for clip in midi_track.midi_clips) == [(0, 240), (1200, 720), (1200, 960)]
+    assert [(note.start_ticks, note.duration_ticks, note.lyric) for note in vocal_track.notes] == [(1200, 240, "-"), (1440, 720, "你")]
+
+    clamped = move_arrangement_time_range(project, [audio_track.id, midi_track.id], [vocal_track.id], 720, 1440, -1440)
+    assert clamped["delta_ticks"] == -1200
+
+
+def test_mixed_arrangement_range_move_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Mixed move atoms")
+    audio_track, _ = audio_fixture(project)
+    midi_track, _ = midi_fixture(project)
+    vocal_track = project.add_track(Track(name="Lead"))
+    vocal_track.notes = [Note(start_ticks=480, duration_ticks=960, pitch=60, lyric="你")]
+    store.save(project)
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    monkeypatch.setattr(mcp, "notify_web", lambda project: None)
+    client = TestClient(app_module.app)
+
+    bad = client.post(f"/api/projects/{project.id}/arrangement-range/move", json={"media_track_ids": audio_track.id, "vocal_track_ids": [vocal_track.id], "start_ticks": 240, "end_ticks": 1200, "delta_ticks": 480})
+    assert bad.status_code == 422
+    response = client.post(f"/api/projects/{project.id}/arrangement-range/move", json={"media_track_ids": [audio_track.id, midi_track.id], "vocal_track_ids": [vocal_track.id], "start_ticks": 240, "end_ticks": 1200, "delta_ticks": 960})
+    assert response.status_code == 200, response.text
+    assert response.json()["vocal_notes_moved"] == 1
+
+    # Exercise the CLI atom on the already-moved range and verify machine-readable counts.
+    cli.cmd_move_arrangement_range(SimpleNamespace(project=project.id, media_track_ids=f"{audio_track.id},{midi_track.id}", vocal_track_ids=vocal_track.id, start_ticks=720, end_ticks=1440, delta_ticks=-720))
+    assert "delta_ticks" in capsys.readouterr().out
+
+    mcp_result = mcp.move_arrangement_range_tool(project.id, f"{audio_track.id},{midi_track.id}", vocal_track.id, 240, 1200, 0)
+    assert "vocal_notes_moved" in mcp_result
