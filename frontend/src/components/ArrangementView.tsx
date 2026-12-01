@@ -943,7 +943,7 @@ export default function ArrangementView(props: Props) {
 
   function beginRangeMove(track: Track, pos: { x: number; y: number }, sourceClipId: string, sourceKind: 'audio' | 'midi') {
     if (!rangeSelection) return
-    if (vocalRangeTrackIds(rangeSelection).length && beginVocalRangeMove(track, pos, true)) return
+    if (beginVocalRangeMove(track, pos, true)) return
     props.beginTransaction()
     dragRef.current = {
       kind: 'range-move',
@@ -1069,7 +1069,8 @@ export default function ArrangementView(props: Props) {
     const endTicks = drag.rangeEndTicks || startTicks
     const deltaTicks = drag.rangeDeltaTicks || 0
     const trackDelta = drag.rangeTrackDelta || 0
-    if (!trackIds.length) return
+    const mediaTrackIds = drag.mediaTrackIds || []
+    if (!trackIds.length && !mediaTrackIds.length) return
     if (!deltaTicks && !trackDelta) return
     setClipToolError('')
     props.beginTransaction()
@@ -1080,7 +1081,6 @@ export default function ArrangementView(props: Props) {
       for (const trackId of trackIds) {
         await api.copyVocalRange(props.project.id, trackId, startTicks, endTicks)
       }
-      const mediaTrackIds = drag.mediaTrackIds || []
       const response = mediaTrackIds.length
         ? await api.moveArrangementRange(props.project.id, mediaTrackIds, trackIds, startTicks, endTicks, deltaTicks, trackDelta)
         : await api.moveVocalRanges(props.project.id, trackIds, startTicks, endTicks, deltaTicks, trackDelta)

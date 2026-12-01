@@ -640,3 +640,16 @@ def test_vertical_mixed_arrangement_move_api_cli_and_mcp(tmp_path, monkeypatch, 
     payload = json.loads(mcp.move_arrangement_range_tool(project.id, audio1.id, vocal1.id, 720, 1920, 0, 1))
     assert payload["track_deltas"]["audio"] == 1
     assert payload["track_deltas"]["vocal"] == 1
+
+
+def test_vertical_media_only_arrangement_range_move_type_lanes():
+    project, audio1, audio2, midi1, midi2, _vocal1, _vocal2 = vertical_mixed_fixture()
+
+    result = move_arrangement_time_range(project, [audio1.id, midi1.id], [], 240, 1200, 120, 1)
+
+    assert result["vocal_notes_moved"] == 0
+    assert result["track_deltas"] == {"audio": 1, "midi": 1, "vocal": 0}
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in audio1.clips] == [(1200, 1680)]
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in audio2.clips] == [(1080, 240)]
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in midi1.midi_clips] == [(0, 240), (1200, 720)]
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in midi2.midi_clips] == [(360, 960)]

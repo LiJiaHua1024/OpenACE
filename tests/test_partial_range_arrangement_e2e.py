@@ -241,3 +241,103 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             server.wait(timeout=3)
         except subprocess.TimeoutExpired:
             server.kill()
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_vertical_media_only_range_drag_move_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    project = Project(title="Vertical Media Range Move QA", ppq=PPQ)
+    audio1 = Track(name="Audio 1", type=TrackType.AUDIO)
+    audio1.clips = [AudioClip(path="missing.wav", start_ticks=0, duration_ticks=1920, label="Take")]
+    midi1 = Track(name="Keys 1", type=TrackType.MIDI)
+    midi = MidiClip(start_ticks=0, duration_ticks=1920, name="Riff")
+    midi.notes = [MidiNote(start_ticks=240, duration_ticks=720, pitch=60, velocity=96)]
+    midi1.midi_clips = [midi]
+    audio2 = Track(name="Audio 2", type=TrackType.AUDIO)
+    midi2 = Track(name="Keys 2", type=TrackType.MIDI)
+    project.tracks.extend([audio1, midi1, audio2, midi2])
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8840"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8840"
+    artifacts = ROOT / "artifacts/e2e_screenshots/vertical_media_range_move_qa"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(f"{base}/?qa=vertical-media-range-move", wait_until="networkidle")
+            page.wait_for_timeout(900)
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
+            artifacts.mkdir(parents=True, exist_ok=True)
+
+            def state(saved):
+                return {
+                    "audio1": sorted((c["start_ticks"], c["duration_ticks"]) for c in saved["tracks"][0]["clips"]),
+                    "midi1": sorted((c["start_ticks"], c["duration_ticks"]) for c in saved["tracks"][1]["midi_clips"]),
+                    "audio2": sorted((c["start_ticks"], c["duration_ticks"]) for c in saved["tracks"][2]["clips"]),
+                    "midi2": sorted((c["start_ticks"], c["duration_ticks"]) for c in saved["tracks"][3]["midi_clips"]),
+                }
+
+            original = {"audio1": [(0, 1920)], "midi1": [(0, 1920)], "audio2": [], "midi2": []}
+            moved = {"audio1": [(0, 240), (960, 960)], "midi1": [(0, 240), (960, 960)], "audio2": [(360, 720)], "midi2": [(360, 720)]}
+
+            def select_range():
+                page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 50)
+                page.mouse.down()
+                page.mouse.move(box["x"] + x_for_tick(960), box["y"] + 75, steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(260)
+
+            select_range()
+            start_x = box["x"] + x_for_tick(480)
+            start_y = box["y"] + 35
+            end_x = box["x"] + x_for_tick(600)
+            end_y = start_y + 68
+            page.mouse.move(start_x, start_y)
+            page.mouse.down()
+            page.mouse.move(end_x, end_y, steps=10)
+            page.wait_for_timeout(180)
+            page.screenshot(path=str(artifacts / "01_vertical_media_ghost.png"), full_page=True)
+            page.mouse.up()
+            wait_saved(base, project.id, lambda saved: state(saved) == moved)
+            page.wait_for_timeout(250)
+            page.screenshot(path=str(artifacts / "02_vertical_media_committed.png"), full_page=True)
+
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda saved: state(saved) == original)
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert state(saved) == original
+
+            select_range()
+            page.mouse.move(start_x, start_y)
+            page.mouse.down()
+            page.mouse.move(end_x, end_y, steps=10)
+            page.mouse.up()
+            wait_saved(base, project.id, lambda saved: state(saved) == moved)
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert state(saved) == moved
+            page.screenshot(path=str(artifacts / "03_vertical_media_reloaded.png"), full_page=True)
+            assert errors == []
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            server.kill()
