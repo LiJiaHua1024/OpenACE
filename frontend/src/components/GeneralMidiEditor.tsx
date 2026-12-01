@@ -29,7 +29,7 @@ interface Props {
 type Tool = 'select' | 'pencil' | 'erase'
 
 interface DragState {
-  mode: 'move' | 'resize' | 'velocity'
+  mode: 'move' | 'resize' | 'velocity' | 'create'
   noteId: string
   noteIds?: string[]
   startX: number
@@ -877,10 +877,13 @@ export default function GeneralMidiEditor(props: Props) {
     if (duration <= 0) return
     const pitch = pitchForY(pos.y, rowHeight)
     const id = `midinote_${crypto.randomUUID().slice(0, 12)}`
+    props.beginTransaction()
     mutateClip(mutable => {
       mutable.notes.push({ id, start_ticks: start, duration_ticks: duration, pitch, velocity: 96 })
       mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
-    }, false)
+    }, true)
+    dragRef.current = { mode: 'create', noteId: id, startX: pos.x, startY: pos.y, originalStart: start, originalDuration: duration, originalPitch: pitch, originalVelocity: 96 }
+    setSelectedControlIds([])
     setSelectedNoteIds([id])
   }
 
@@ -973,6 +976,13 @@ export default function GeneralMidiEditor(props: Props) {
         for (const original of originals) {
           const note = mutable.notes.find(item => item.id === original.id)
           if (note) note.duration_ticks = original.duration + clampedDelta
+        }
+      } else if (drag.mode === 'create') {
+        const note = mutable.notes.find(item => item.id === drag.noteId)
+        if (note) {
+          const step = event.ctrlKey || event.metaKey ? null : musicalStep
+          const endTick = Math.max(drag.originalStart + 1, Math.min(clip.duration_ticks, snapTicksToStep(localTickForX(pos.x), step)))
+          note.duration_ticks = Math.max(1, endTick - drag.originalStart)
         }
       } else if (drag.mode === 'velocity') {
         const note = mutable.notes.find(item => item.id === drag.noteId)

@@ -173,6 +173,29 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             assert not errors, errors[:3]
             assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
             page.screenshot(path=str(ARTIFACTS / "03_reloaded.png"), full_page=True)
+
+            # Pencil drawing is a real brush gesture: a rightward drag determines the
+            # created note length, remains grid-quantized, and is one undo transaction.
+            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.wait_for_selector(".general-midi-editor", timeout=5000)
+            page.wait_for_timeout(300)
+            before_create = state_clip()["notes"]
+            page.mouse.move(editor_x(1440), note_y(70))
+            page.mouse.down()
+            page.mouse.move(editor_x(1800), note_y(70), steps=7)
+            page.mouse.up()
+            page.wait_for_timeout(650)
+            after_create = state_clip()["notes"]
+            assert len(after_create) == len(before_create) + 1
+            created = next(note for note in after_create if note["id"] not in {item["id"] for item in before_create})
+            assert (created["start_ticks"], created["duration_ticks"], created["pitch"], created["velocity"]) == (1440, 360, 70, 96)
+            page.screenshot(path=str(ARTIFACTS / "04_brush_drag_created.png"), full_page=True)
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(550)
+            assert len(state_clip()["notes"]) == len(before_create)
+            page.keyboard.press("Control+y")
+            page.wait_for_timeout(550)
+            assert len(state_clip()["notes"]) == len(before_create) + 1
             browser.close()
     finally:
         server.terminate()

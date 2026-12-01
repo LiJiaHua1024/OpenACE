@@ -2792,3 +2792,9 @@ Hardened the VRAM reservation boundary after the final full suite exposed a load
 Validation: focused `tests/test_vram_lock.py` plus `tests/test_scale_chord_background_e2e.py` passed. Final full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with `pytest-exit:0` after both task289 and task290 changes.
 
 Truth boundaries: this is orchestration robustness only; it does not claim real GPU model validation on this CPU-only session VM.
+
+## Task291 — General MIDI brush drag-length creation
+
+Implemented truthful General MIDI/AI-instrument pencil brush creation: click creates default grid length, dragging right determines duration with grid snapping, Ctrl/⌘ bypasses end snapping, clip-end clamping applies, and create+drag is one undo transaction.
+
+Validation: TypeScript and production build passed. Focused `tests/test_general_midi_note_editing_e2e.py` passed exact `(1440,360,70,96)` drag creation and one-step undo/redo. Independent visible-browser QC passed simple click `(240,120,70,96)`, right drag `(1440,360,70,96)`, Ctrl exact non-grid `(480,250,71,96)`, clip-end clamp `(1680,240,69,96)`, single undo/redo, reload persistence, move/resize/controller-lane regressions, no console errors, and zero 1400/1100px overflow. Evidence: `artifacts/e2e_screenshots/task291_brush_drag_qc/`; recording `/home/ubuntu/screencasts/task291-brush-drag-qc/task291-brush-drag-qc-edited.mp4` on the validation VM. Final full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with `pytest-exit:0`.
