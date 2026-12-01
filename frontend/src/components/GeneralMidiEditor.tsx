@@ -29,12 +29,14 @@ type Tool = 'select' | 'pencil' | 'erase'
 interface DragState {
   mode: 'move' | 'resize' | 'velocity'
   noteId: string
+  noteIds?: string[]
   startX: number
   startY: number
   originalStart: number
   originalDuration: number
   originalPitch: number
   originalVelocity: number
+  originalNotes?: { id: string; start: number; duration: number; pitch: number; velocity: number }[]
 }
 
 interface ControlDragState {
@@ -51,6 +53,15 @@ interface ControlDragState {
 interface ControlMarqueeState {
   laneIndex: number
   key: string
+  startX: number
+  startY: number
+  currentX: number
+  currentY: number
+  additive: boolean
+  baseIds: string[]
+}
+
+interface NoteMarqueeState {
   startX: number
   startY: number
   currentX: number
@@ -123,13 +134,17 @@ function hasOverlap(notes: MidiNote[], clipDuration: number) {
 export default function GeneralMidiEditor(props: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [tool, setTool] = useState<Tool>('pencil')
-  const [selectedNoteId, setSelectedNoteId] = useState('')
+  const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([])
   const [topPitch, setTopPitch] = useState(84)
   const dragRef = useRef<DragState | null>(null)
   const controlDragRef = useRef<ControlDragState | null>(null)
   const controlMarqueeRef = useRef<ControlMarqueeState | null>(null)
+  const noteMarqueeRef = useRef<NoteMarqueeState | null>(null)
   const controlClipboardRef = useRef<{ key: string; points: ControlClipboardItem[]; spanTicks: number } | null>(null)
+  const noteClipboardRef = useRef<{ notes: { start: number; duration: number; pitch: number; velocity: number }[]; spanTicks: number } | null>(null)
+  const clipboardFocusRef = useRef<'note' | 'controller' | null>(null)
   const [controlMarquee, setControlMarquee] = useState<ControlMarqueeState | null>(null)
+  const [noteMarquee, setNoteMarquee] = useState<NoteMarqueeState | null>(null)
   const [selectedControlIds, setSelectedControlIds] = useState<string[]>([])
   const [, setControlClipboardVersion] = useState(0)
   const [controlLanes, setControlLanes] = useState<ControllerLaneState[]>(loadControllerLanes)
@@ -185,8 +200,11 @@ export default function GeneralMidiEditor(props: Props) {
 
   useEffect(() => {
     setSelectedControlIds([])
+    setSelectedNoteIds([])
     setControlMarquee(null)
+    setNoteMarquee(null)
     controlMarqueeRef.current = null
+    noteMarqueeRef.current = null
   }, [clip?.id])
 
   useEffect(() => {
@@ -287,6 +305,154 @@ export default function GeneralMidiEditor(props: Props) {
     return [...new Set([...controlMarquee.baseIds, ...marqueeIds])]
   }
 
+  function orderedClipNotes() {
+    return visibleNotes().slice().sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || a.id.localeCompare(b.id))
+  }
+
+  function selectedNotes() {
+    const ids = new Set(selectedNoteIds)
+    return orderedClipNotes().filter(note => ids.has(note.id))
+  }
+
+  function noteIdsInMarquee(marquee: NoteMarqueeState, height: number) {
+    if (!clip) return [] as string[]
+    const left = Math.min(marquee.startX, marquee.currentX)
+    const right = Math.max(marquee.startX, marquee.currentX)
+    const top = Math.min(marquee.startY, marquee.currentY)
+    const bottom = Math.max(marquee.startY, marquee.currentY)
+    const rowHeight = 12
+    return visibleNotes().filter(note => {
+      const x1 = xForLocal(note.start_ticks)
+      const x2 = xForLocal(Math.min(note.start_ticks + note.duration_ticks, clip.duration_ticks))
+      const y1 = yForPitch(note.pitch, rowHeight)
+      const y2 = y1 + rowHeight
+      return x2 >= left && x1 <= right && y2 >= top && y1 <= bottom
+    }).map(note => note.id)
+  }
+
+  function displayedNoteSelection(height: number) {
+    if (!noteMarquee) return selectedNoteIds
+    const marqueeIds = noteIdsInMarquee(noteMarquee, height)
+    return [...new Set([...noteMarquee.baseIds, ...marqueeIds])]
+  }
+
+  function copySelectedNotes() {
+    const selected = selectedNotes()
+    if (!selected.length) return false
+    const minimum = Math.min(...selected.map(note => note.start_ticks))
+    const maximum = Math.max(...selected.map(note => note.start_ticks + note.duration_ticks))
+    noteClipboardRef.current = {
+      notes: selected.map(note => ({ start: note.start_ticks - minimum, duration: note.duration_ticks, pitch: note.pitch, velocity: note.velocity })),
+      spanTicks: maximum - minimum,
+    }
+    clipboardFocusRef.current = 'note'
+    setControlClipboardVersion(version => version + 1)
+    return true
+  }
+
+  function notePasteProblem() {
+    const clipboard = noteClipboardRef.current
+    if (!clipboard) return 'copy notes first'
+    if (!clip) return 'open a MIDI clip first'
+    const localPlayhead = Math.round(props.playheadTicks - clip.start_ticks)
+    if (localPlayhead < 0 || localPlayhead > clip.duration_ticks) return 'move the playhead inside this clip before pasting notes'
+    if (localPlayhead + clipboard.spanTicks > clip.duration_ticks) return 'copied note range does not fit inside this clip at the playhead'
+    return null
+  }
+
+  function pasteCopiedNotes() {
+    const problem = notePasteProblem()
+    const clipboard = noteClipboardRef.current
+    if (problem || !clipboard || !clip) return false
+    const start = Math.round(props.playheadTicks - clip.start_ticks)
+    const pasted = clipboard.notes.map(note => ({
+      id: `midinote_${crypto.randomUUID().slice(0, 12)}`,
+      start_ticks: start + note.start,
+      duration_ticks: note.duration,
+      pitch: note.pitch,
+      velocity: note.velocity,
+    }))
+    mutateClip(mutable => {
+      mutable.notes.push(...pasted)
+      mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+    }, false)
+    setSelectedNoteIds(pasted.map(note => note.id))
+    return true
+  }
+
+  function duplicateNotesProblem() {
+    const selected = selectedNotes()
+    if (!clip) return 'open a MIDI clip first'
+    if (!selected.length) return 'select notes first'
+    const minimum = Math.min(...selected.map(note => note.start_ticks))
+    const maximum = Math.max(...selected.map(note => note.start_ticks + note.duration_ticks))
+    if (maximum + (maximum - minimum) > clip.duration_ticks) return 'selected note range does not fit again inside this clip'
+    return null
+  }
+
+  function duplicateSelectedNotes() {
+    const selected = selectedNotes()
+    if (!clip || !selected.length || duplicateNotesProblem()) return false
+    const minimum = Math.min(...selected.map(note => note.start_ticks))
+    const maximum = Math.max(...selected.map(note => note.start_ticks + note.duration_ticks))
+    const span = maximum - minimum
+    const copies = selected.map(note => ({
+      id: `midinote_${crypto.randomUUID().slice(0, 12)}`,
+      start_ticks: note.start_ticks + span,
+      duration_ticks: note.duration_ticks,
+      pitch: note.pitch,
+      velocity: note.velocity,
+    }))
+    mutateClip(mutable => {
+      mutable.notes.push(...copies)
+      mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+    }, false)
+    setSelectedNoteIds(copies.map(note => note.id))
+    return true
+  }
+
+  function deleteSelectedNotes() {
+    if (!clip || !selectedNoteIds.length) return false
+    const ids = new Set(selectedNoteIds)
+    mutateClip(mutable => { mutable.notes = mutable.notes.filter(note => !ids.has(note.id)) }, false)
+    setSelectedNoteIds([])
+    return true
+  }
+
+  function moveSelectedNotesBy(deltaTicks: number, pitchDelta: number) {
+    const selected = selectedNotes()
+    if (!clip || !selected.length) return false
+    const minStart = Math.min(...selected.map(note => note.start_ticks))
+    const maxEnd = Math.max(...selected.map(note => note.start_ticks + note.duration_ticks))
+    const minPitch = Math.min(...selected.map(note => note.pitch))
+    const maxPitch = Math.max(...selected.map(note => note.pitch))
+    const clampedTicks = Math.max(-minStart, Math.min(clip.duration_ticks - maxEnd, deltaTicks))
+    const clampedPitch = Math.max(MIN_PITCH - minPitch, Math.min(MAX_PITCH - maxPitch, pitchDelta))
+    const ids = new Set(selectedNoteIds)
+    mutateClip(mutable => {
+      for (const note of mutable.notes) {
+        if (!ids.has(note.id)) continue
+        note.start_ticks += clampedTicks
+        note.pitch += clampedPitch
+      }
+      mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+    }, false)
+    return clampedTicks !== 0 || clampedPitch !== 0
+  }
+
+  function resizeSelectedNotesBy(deltaTicks: number) {
+    const selected = selectedNotes()
+    if (!clip || !selected.length) return false
+    const minDuration = Math.min(...selected.map(note => note.duration_ticks))
+    const maxRoom = Math.min(...selected.map(note => clip.duration_ticks - (note.start_ticks + note.duration_ticks)))
+    const clamped = Math.max(-(minDuration - 1), Math.min(maxRoom, deltaTicks))
+    const ids = new Set(selectedNoteIds)
+    mutateClip(mutable => {
+      for (const note of mutable.notes) if (ids.has(note.id)) note.duration_ticks += clamped
+    }, false)
+    return clamped !== 0
+  }
+
   function copySelectedControlPoints() {
     if (!clip || laneKey === 'velocity') return false
     const selected = controlPoints().filter(point => selectedControlIds.includes(point.id))
@@ -298,6 +464,7 @@ export default function GeneralMidiEditor(props: Props) {
       points: selected.map(point => ({ tick: point.tick - minimum, value: point.value })),
       spanTicks: maximum - minimum,
     }
+    clipboardFocusRef.current = 'controller'
     setControlClipboardVersion(version => version + 1)
     return true
   }
@@ -429,13 +596,14 @@ export default function GeneralMidiEditor(props: Props) {
       ctx.strokeStyle = '#313a52'
       ctx.beginPath(); ctx.moveTo(KEY_WIDTH, noteAreaBottom + .5); ctx.lineTo(width, noteAreaBottom + .5); ctx.stroke()
       const velocityLaneIndex = controlLanes.findIndex(lane => lane.key === 'velocity')
+      const displayedNoteIds = new Set(displayedNoteSelection(height))
       for (const note of visibleNotes()) {
         const x1 = xForLocal(note.start_ticks)
         const end = Math.min(note.start_ticks + note.duration_ticks, clip.duration_ticks)
         const x2 = xForLocal(end)
         if (x2 < KEY_WIDTH || x1 > width) continue
         const y = yForPitch(note.pitch, rowHeight)
-        const selected = note.id === selectedNoteId
+        const selected = displayedNoteIds.has(note.id)
         const pitchRowVisible = y + rowHeight >= RULER_HEIGHT && y <= noteAreaBottom
         if (pitchRowVisible) {
           ctx.fillStyle = selected ? '#ffd166' : '#69b7ff'
@@ -503,6 +671,18 @@ export default function GeneralMidiEditor(props: Props) {
         const laneLabel = kind === 'velocity' ? 'Velocity' : kind === 'pitch_bend' ? 'Pitch Bend' : key === 'cc1' ? 'Modulation' : `CC ${Number(key.slice(2)) || 0}`
         ctx.fillText(laneLabel, 7, bounds.top + 13)
       })
+      if (noteMarquee) {
+        const left = Math.min(noteMarquee.startX, noteMarquee.currentX)
+        const right = Math.max(noteMarquee.startX, noteMarquee.currentX)
+        const top = Math.min(noteMarquee.startY, noteMarquee.currentY)
+        const bottom = Math.max(noteMarquee.startY, noteMarquee.currentY)
+        ctx.fillStyle = '#5aa7ff1c'
+        ctx.fillRect(left, top, right - left, bottom - top)
+        ctx.strokeStyle = '#8fc4ff'
+        ctx.setLineDash([4, 3])
+        ctx.strokeRect(left + .5, top + .5, right - left, bottom - top)
+        ctx.setLineDash([])
+      }
       if (controlMarquee) {
         const left = Math.min(controlMarquee.startX, controlMarquee.currentX)
         const right = Math.max(controlMarquee.startX, controlMarquee.currentX)
@@ -527,7 +707,7 @@ export default function GeneralMidiEditor(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.timeline, clip, notes, selectedNoteId, selectedControlIds, controlMarquee, topPitch, controlLanes, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool])
+  }, [props.project, props.timeline, clip, notes, selectedNoteIds, selectedControlIds, controlMarquee, noteMarquee, topPitch, controlLanes, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool])
 
   function point(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -572,7 +752,8 @@ export default function GeneralMidiEditor(props: Props) {
       if (lane.key === 'velocity') {
         const note = hitVelocityNote(pos.x)
         if (!note) return
-        setSelectedNoteId(note.id)
+        setSelectedControlIds([])
+        setSelectedNoteIds([note.id])
         props.beginTransaction()
         dragRef.current = { mode: 'velocity', noteId: note.id, startX: pos.x, startY: pos.y, originalStart: note.start_ticks, originalDuration: note.duration_ticks, originalPitch: note.pitch, originalVelocity: note.velocity }
         return
@@ -595,6 +776,7 @@ export default function GeneralMidiEditor(props: Props) {
         return
       }
       if (hitPoint) {
+        setSelectedNoteIds([])
         const dragIds = selectedControlIds.includes(hitPoint.id) ? selectedControlIds : [hitPoint.id]
         if (!selectedControlIds.includes(hitPoint.id)) setSelectedControlIds([hitPoint.id])
         const originalPoints = controlPoints(key)
@@ -603,6 +785,7 @@ export default function GeneralMidiEditor(props: Props) {
         props.beginTransaction()
         controlDragRef.current = { mode: 'point', key, laneIndex: controlLaneIndex, pointId: hitPoint.id, startX: pos.x, startY: pos.y, originalPoints }
       } else if (tool === 'select') {
+        setSelectedNoteIds([])
         const additive = event.ctrlKey || event.metaKey
         const marquee = { laneIndex: controlLaneIndex, key, startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive, baseIds: additive && !switchingControllerKey ? selectedControlIds : [] }
         controlMarqueeRef.current = marquee
@@ -612,18 +795,47 @@ export default function GeneralMidiEditor(props: Props) {
     }
     const hit = hitNote(pos.x, pos.y, pos.height)
     if (hit) {
-      setSelectedNoteId(hit.note.id)
       if (tool === 'erase') {
         mutateClip(mutable => { mutable.notes = mutable.notes.filter(note => note.id !== hit.note.id) }, false)
-        setSelectedNoteId('')
+        setSelectedNoteIds(ids => ids.filter(id => id !== hit.note.id))
         return
       }
+      setSelectedControlIds([])
+      const additive = event.ctrlKey || event.metaKey
+      if (event.shiftKey && selectedNoteIds.length) {
+        const ordered = orderedClipNotes()
+        const anchorId = selectedNoteIds[0]
+        const anchorIndex = ordered.findIndex(note => note.id === anchorId)
+        const hitIndex = ordered.findIndex(note => note.id === hit.note.id)
+        if (anchorIndex >= 0 && hitIndex >= 0) {
+          const [from, to] = anchorIndex <= hitIndex ? [anchorIndex, hitIndex] : [hitIndex, anchorIndex]
+          setSelectedNoteIds(ordered.slice(from, to + 1).map(note => note.id))
+          return
+        }
+      }
+      if (additive) {
+        setSelectedNoteIds(ids => ids.includes(hit.note.id) ? ids.filter(id => id !== hit.note.id) : [...ids, hit.note.id])
+        return
+      }
+      const dragIds = selectedNoteIds.includes(hit.note.id) ? selectedNoteIds : [hit.note.id]
+      if (!selectedNoteIds.includes(hit.note.id)) setSelectedNoteIds([hit.note.id])
+      const originalNotes = visibleNotes()
+        .filter(note => dragIds.includes(note.id))
+        .map(note => ({ id: note.id, start: note.start_ticks, duration: note.duration_ticks, pitch: note.pitch, velocity: note.velocity }))
       props.beginTransaction()
-      dragRef.current = { mode: hit.edge === 'right' ? 'resize' : 'move', noteId: hit.note.id, startX: pos.x, startY: pos.y, originalStart: hit.note.start_ticks, originalDuration: hit.note.duration_ticks, originalPitch: hit.note.pitch, originalVelocity: hit.note.velocity }
+      dragRef.current = { mode: hit.edge === 'right' ? 'resize' : 'move', noteId: hit.note.id, noteIds: dragIds, startX: pos.x, startY: pos.y, originalStart: hit.note.start_ticks, originalDuration: hit.note.duration_ticks, originalPitch: hit.note.pitch, originalVelocity: hit.note.velocity, originalNotes }
       return
     }
     if (pos.y < RULER_HEIGHT) {
       props.onSeek(Math.max(0, Math.round(clip.start_ticks + localTickForX(pos.x))))
+      return
+    }
+    if (tool === 'select' && pos.y < pos.height - controlLanes.length * VELOCITY_HEIGHT) {
+      setSelectedControlIds([])
+      const additive = event.ctrlKey || event.metaKey
+      const marquee = { startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive, baseIds: additive ? selectedNoteIds : [] }
+      noteMarqueeRef.current = marquee
+      setNoteMarquee(marquee)
       return
     }
     if (tool !== 'pencil') return
@@ -638,10 +850,18 @@ export default function GeneralMidiEditor(props: Props) {
       mutable.notes.push({ id, start_ticks: start, duration_ticks: duration, pitch, velocity: 96 })
       mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
     }, false)
-    setSelectedNoteId(id)
+    setSelectedNoteIds([id])
   }
 
   function onPointerMove(event: React.PointerEvent) {
+    const noteSelectionMarquee = noteMarqueeRef.current
+    if (noteSelectionMarquee) {
+      const pos = point(event)
+      const next = { ...noteSelectionMarquee, currentX: pos.x, currentY: pos.y }
+      noteMarqueeRef.current = next
+      setNoteMarquee(next)
+      return
+    }
     const marquee = controlMarqueeRef.current
     if (marquee) {
       const pos = point(event)
@@ -697,23 +917,56 @@ export default function GeneralMidiEditor(props: Props) {
     const pos = point(event)
     const deltaTicks = musicalStep === null ? Math.round(((pos.x - drag.startX) / props.timeline.pxPerBeat) * ppq) : Math.round((((pos.x - drag.startX) / props.timeline.pxPerBeat) * ppq) / musicalStep) * musicalStep
     mutateClip(mutable => {
-      const note = mutable.notes.find(item => item.id === drag.noteId)
-      if (!note) return
-      if (drag.mode === 'move') {
+      const originals = drag.originalNotes || []
+      if (drag.mode === 'move' && originals.length) {
         const rowHeight = 12
-        const pitchDelta = Math.round((drag.startY - pos.y) / rowHeight)
-        note.start_ticks = Math.max(0, Math.min(clip.duration_ticks - 1, drag.originalStart + deltaTicks))
-        note.duration_ticks = Math.max(1, Math.min(drag.originalDuration, clip.duration_ticks - note.start_ticks))
-        note.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, drag.originalPitch + pitchDelta))
-      } else if (drag.mode === 'resize') {
-        note.duration_ticks = Math.max(1, Math.min(drag.originalDuration + deltaTicks, clip.duration_ticks - note.start_ticks))
-      } else {
-        note.velocity = Math.max(1, Math.min(127, drag.originalVelocity + Math.round((drag.startY - pos.y) * 1.5)))
+        const rawPitchDelta = Math.round((drag.startY - pos.y) / rowHeight)
+        const minStart = Math.min(...originals.map(note => note.start))
+        const maxEnd = Math.max(...originals.map(note => note.start + note.duration))
+        const minPitch = Math.min(...originals.map(note => note.pitch))
+        const maxPitch = Math.max(...originals.map(note => note.pitch))
+        const clampedDeltaTicks = Math.max(-minStart, Math.min(clip.duration_ticks - maxEnd, deltaTicks))
+        const pitchDelta = Math.max(MIN_PITCH - minPitch, Math.min(MAX_PITCH - maxPitch, rawPitchDelta))
+        for (const original of originals) {
+          const note = mutable.notes.find(item => item.id === original.id)
+          if (!note) continue
+          note.start_ticks = original.start + clampedDeltaTicks
+          note.duration_ticks = original.duration
+          note.pitch = original.pitch + pitchDelta
+        }
+        mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+      } else if (drag.mode === 'resize' && originals.length) {
+        const minDuration = Math.min(...originals.map(note => note.duration))
+        const maxRoom = Math.min(...originals.map(note => clip.duration_ticks - (note.start + note.duration)))
+        const clampedDelta = Math.max(-(minDuration - 1), Math.min(maxRoom, deltaTicks))
+        for (const original of originals) {
+          const note = mutable.notes.find(item => item.id === original.id)
+          if (note) note.duration_ticks = original.duration + clampedDelta
+        }
+      } else if (drag.mode === 'velocity') {
+        const note = mutable.notes.find(item => item.id === drag.noteId)
+        if (note) note.velocity = Math.max(1, Math.min(127, drag.originalVelocity + Math.round((drag.startY - pos.y) * 1.5)))
       }
     }, true)
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    const noteSelectionMarquee = noteMarqueeRef.current
+    if (noteSelectionMarquee) {
+      const pos = point(event)
+      const finalMarquee = { ...noteSelectionMarquee, currentX: pos.x, currentY: pos.y }
+      const moved = Math.hypot(finalMarquee.currentX - finalMarquee.startX, finalMarquee.currentY - finalMarquee.startY) > 3
+      if (moved) {
+        const marqueeIds = noteIdsInMarquee(finalMarquee, pos.height)
+        setSelectedNoteIds([...new Set([...finalMarquee.baseIds, ...marqueeIds])])
+      } else if (!finalMarquee.additive) {
+        setSelectedNoteIds([])
+      }
+      noteMarqueeRef.current = null
+      setNoteMarquee(null)
+      canvasRef.current?.releasePointerCapture(event.pointerId)
+      return
+    }
     const marquee = controlMarqueeRef.current
     if (marquee) {
       const pos = point(event)
@@ -748,7 +1001,23 @@ export default function GeneralMidiEditor(props: Props) {
     const y = event.clientY - rect.top
     if (x < KEY_WIDTH) return
     const controlLaneIndex = laneIndexForY(y, rect.height)
-    if (controlLaneIndex < 0) return
+    if (controlLaneIndex < 0) {
+      const noteAreaBottom = rect.height - controlLanes.length * VELOCITY_HEIGHT
+      if (tool === 'select' && y >= RULER_HEIGHT && y < noteAreaBottom) {
+        const cell = musicalStep ?? snapStep
+        const start = Math.max(0, Math.min(clip.duration_ticks - 1, snapTicksToStep(localTickForX(x), musicalStep)))
+        const duration = Math.max(1, Math.min(Math.max(1, Math.floor(cell / 2)), clip.duration_ticks - start))
+        const pitch = pitchForY(y, 12)
+        const id = `midinote_${crypto.randomUUID().slice(0, 12)}`
+        mutateClip(mutable => {
+          mutable.notes.push({ id, start_ticks: start, duration_ticks: duration, pitch, velocity: 96 })
+          mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+        }, false)
+        setSelectedControlIds([])
+        setSelectedNoteIds([id])
+      }
+      return
+    }
     const lane = controlLanes[controlLaneIndex]
     if (!lane || lane.key === 'velocity') return
     setActiveControlLaneId(lane.id)
@@ -770,14 +1039,55 @@ export default function GeneralMidiEditor(props: Props) {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c' && laneKey !== 'velocity' && selectedControlIds.length) {
+      const mod = event.ctrlKey || event.metaKey
+      const key = event.key.toLowerCase()
+      if (!mod && !event.altKey && key === 'v') {
+        event.preventDefault(); setTool('select'); return
+      }
+      if (!mod && !event.altKey && key === 'b') {
+        event.preventDefault(); setTool('pencil'); return
+      }
+      if (!mod && !event.altKey && key === 'e') {
+        event.preventDefault(); setTool('erase'); return
+      }
+      if (mod && key === 'c' && selectedNoteIds.length) {
+        event.preventDefault(); copySelectedNotes(); return
+      }
+      if (mod && key === 'x' && selectedNoteIds.length) {
+        event.preventDefault(); copySelectedNotes(); deleteSelectedNotes(); return
+      }
+      if (mod && key === 'd' && selectedNoteIds.length) {
+        event.preventDefault(); duplicateSelectedNotes(); return
+      }
+      if (mod && key === 'c' && laneKey !== 'velocity' && selectedControlIds.length) {
         event.preventDefault()
         copySelectedControlPoints()
         return
       }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v' && laneKey !== 'velocity' && controlClipboardRef.current) {
+      if (mod && key === 'v') {
+        if (clipboardFocusRef.current === 'note' && noteClipboardRef.current) {
+          event.preventDefault(); pasteCopiedNotes(); return
+        }
+        if (clipboardFocusRef.current === 'controller' && laneKey !== 'velocity' && controlClipboardRef.current) {
+          event.preventDefault(); pasteCopiedControlPoints(); return
+        }
+      }
+      if (!mod && !event.altKey && selectedNoteIds.length && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
         event.preventDefault()
-        pasteCopiedControlPoints()
+        const step = musicalStep ?? Math.max(1, Math.round(ppq / 4))
+        if (event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+          resizeSelectedNotesBy(event.key === 'ArrowRight' ? step : -step)
+        } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          moveSelectedNotesBy(event.key === 'ArrowRight' ? step : -step, 0)
+        } else {
+          const pitchStep = event.shiftKey ? 12 : 1
+          moveSelectedNotesBy(0, event.key === 'ArrowUp' ? pitchStep : -pitchStep)
+        }
+        return
+      }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedNoteIds.length) {
+        event.preventDefault()
+        deleteSelectedNotes()
         return
       }
       if ((event.key === 'Delete' || event.key === 'Backspace') && laneKey !== 'velocity' && selectedControlIds.length) {
@@ -785,15 +1095,10 @@ export default function GeneralMidiEditor(props: Props) {
         deleteSelectedControlPoints()
         return
       }
-      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedNoteId) {
-        event.preventDefault()
-        mutateClip(mutable => { mutable.notes = mutable.notes.filter(note => note.id !== selectedNoteId) }, false)
-        setSelectedNoteId('')
-      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selectedNoteId, selectedControlIds, laneKey, activeControlKey, clip?.id, props.playheadTicks])
+  })
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -922,7 +1227,10 @@ export default function GeneralMidiEditor(props: Props) {
         {!clip && <button className="primary" onClick={() => props.onCreateClip(props.track.id, props.playheadTicks)}>Create clip at playhead</button>}
         {clip && <input aria-label="MIDI clip name" value={clip.name} onChange={event => mutateClip(mutable => { mutable.name = event.target.value }, false)} />}
         {clip && <button onClick={() => mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)}>{clip.disabled ? 'Enable' : 'Disable'}</button>}
-        {clip && <button title="Delete selected note" disabled={!selectedNoteId} onClick={() => { mutateClip(mutable => { mutable.notes = mutable.notes.filter(note => note.id !== selectedNoteId) }, false); setSelectedNoteId('') }}>Delete note</button>}
+        {clip && <button title="Copy selected notes (Ctrl/⌘+C)" disabled={!selectedNoteIds.length} onClick={() => copySelectedNotes()}>Copy notes</button>}
+        {clip && <button title={notePasteProblem() || 'Paste copied notes at the playhead (Ctrl/⌘+V)'} disabled={Boolean(notePasteProblem())} onClick={() => pasteCopiedNotes()}>Paste notes</button>}
+        {clip && <button title={duplicateNotesProblem() || 'Duplicate selected notes immediately after their range (Ctrl/⌘+D)'} disabled={Boolean(duplicateNotesProblem())} onClick={() => duplicateSelectedNotes()}>Duplicate notes</button>}
+        {clip && <button title="Delete selected notes" disabled={!selectedNoteIds.length} onClick={() => deleteSelectedNotes()}>Delete notes</button>}
         {clip && <button title="Split clip at playhead" onClick={splitClipAtPlayhead}>Split</button>}
         {clip && <button title="Duplicate clip immediately after its end" onClick={duplicateClip}>Duplicate</button>}
         {clip && <button title="Delete this clip" onClick={() => props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false)}>Delete clip</button>}
