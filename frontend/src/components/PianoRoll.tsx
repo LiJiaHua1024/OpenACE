@@ -8,6 +8,7 @@ import { vocalRenderIsStale } from '../renderFingerprint'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
 import { auditionNotePitch } from '../noteAudition'
+import AuditionKeyToggle from './AuditionKeyToggle'
 
 const KEY_WIDTH = 64
 const RULER_HEIGHT = 30
@@ -1314,7 +1315,10 @@ export default function PianoRoll(props: Props) {
       props.onSeek(snapMusical(tickForX(x)))
       return
     }
-    if (x < KEY_WIDTH) return
+    if (x < KEY_WIDTH) {
+      if (y >= RULER_HEIGHT && y < laneTop()) audition(pitchForY(y), true)
+      return
+    }
 
     if (y >= laneTop()) {
       const hit = hitVelocityNote(x, y)
@@ -2383,7 +2387,6 @@ export default function PianoRoll(props: Props) {
           <button className={tool === 'pitchEraser' ? 'tool active' : 'tool'} onClick={() => setTool('pitchEraser')} title="Pitch eraser (3); drag to erase user-pitch automation and per-note anchors while preserving outside automation">⌦ Pitch</button>
           <button className={tool === 'modulation' ? 'tool active' : 'tool'} onClick={() => setTool('modulation')} title="Pitch modulation (5); drag vertically on a note: down flattens deterministic vibrato, up amplifies it">⇕ Mod</button>
           <button className={tool === 'pitch' ? 'tool active' : 'tool'} onClick={() => setTool('pitch')} title="Per-note pitch anchors (P); double-click starts a curve, clicks append, right-click/Escape ends, marquee selects, Alt+click deletes">∿ Anchor</button>
-          <button className={auditionEnabled ? 'tool active' : 'tool'} onClick={toggleAudition} title="Editor note audition preview; not vocal synthesis">♪ Audition</button>
         </div>
         <div className="tool-group edit-actions">
           <button className="tool" onClick={copySelection} disabled={!selectedNoteIds.length} title="Copy (Ctrl+C)">Copy</button>
@@ -2460,6 +2463,7 @@ export default function PianoRoll(props: Props) {
       </div>
       <div className="piano-roll-wrap" ref={wrapRef} tabIndex={0}>
         {splitError && <div className="split-error">{splitError}</div>}
+        <AuditionKeyToggle enabled={auditionEnabled} onToggle={toggleAudition} />
         <canvas
           ref={canvasRef}
           className="piano-roll-canvas"

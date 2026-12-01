@@ -1703,6 +1703,10 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .midi-editor-title { color: #dce9ff; font-weight: 650; margin-right: 8px; }
 .midi-editor-truth { margin-left: auto; color: #7482a3; font-size: 10px; white-space: nowrap; }
 .general-midi-canvas-wrap { flex: 1 1 auto; min-height: 0; position: relative; }
+.audition-key-toggle { position: absolute; z-index: 3; left: 4px; top: 4px; width: 20px; height: 20px; padding: 1px; border: 0; border-radius: 3px; background: transparent; color: #6f7d9a; cursor: pointer; }
+.audition-key-toggle.active { color: #dce8ff; }
+.audition-key-toggle:hover, .audition-key-toggle:focus-visible { background: #ffffff14; color: #f1f6ff; outline: none; }
+.audition-key-toggle svg { display: block; width: 100%; height: 100%; }
 .general-midi-canvas-wrap canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .general-midi-playhead-overlay { position: absolute; top: 0; bottom: 0; left: 0; width: 0; border-left: 1px solid #ff4f78; pointer-events: none; z-index: 2; }
 .general-midi-toolbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }

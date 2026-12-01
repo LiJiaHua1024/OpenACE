@@ -6,6 +6,7 @@ import { zoomTimelineAt } from '../timelineZoom'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
 import { auditionNotePitch } from '../noteAudition'
+import AuditionKeyToggle from './AuditionKeyToggle'
 
 const KEY_WIDTH = 58
 const RULER_HEIGHT = 26
@@ -136,13 +137,15 @@ function hasOverlap(notes: MidiNote[], clipDuration: number) {
 
 export default function GeneralMidiEditor(props: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const [tool, setTool] = useState<Tool>('pencil')
+  const [tool, setTool] = useState<Tool>('select')
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([])
   const [topPitch, setTopPitch] = useState(84)
   const dragRef = useRef<DragState | null>(null)
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
   const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('openace_note_audition') !== 'off')
   const pendingAdditiveNoteRef = useRef<{ noteId: string; wasSelected: boolean; startX: number; startY: number } | null>(null)
+  const emptyGridClickRef = useRef<{ at: number; x: number; y: number } | null>(null)
+  const suppressSelectDoubleClickRef = useRef(false)
   const controlDragRef = useRef<ControlDragState | null>(null)
   const controlMarqueeRef = useRef<ControlMarqueeState | null>(null)
   const noteMarqueeRef = useRef<NoteMarqueeState | null>(null)
@@ -793,7 +796,13 @@ export default function GeneralMidiEditor(props: Props) {
   function onPointerDown(event: React.PointerEvent) {
     if (!clip) return
     const pos = point(event)
-    if (pos.x < KEY_WIDTH) return
+    const previousEmptyGridClick = emptyGridClickRef.current
+    emptyGridClickRef.current = null
+    const noteAreaBottom = pos.height - controlLanes.length * VELOCITY_HEIGHT
+    if (pos.x < KEY_WIDTH) {
+      if (pos.y >= RULER_HEIGHT && pos.y < noteAreaBottom) audition(pitchForY(pos.y, 12), true)
+      return
+    }
     canvasRef.current?.setPointerCapture(event.pointerId)
     const controlLaneIndex = laneIndexForY(pos.y, pos.height)
     if (controlLaneIndex >= 0) {
@@ -890,6 +899,31 @@ export default function GeneralMidiEditor(props: Props) {
     if (tool === 'select' && pos.y < pos.height - controlLanes.length * VELOCITY_HEIGHT) {
       setSelectedControlIds([])
       const additive = event.ctrlKey || event.metaKey
+      const lastEmptyClick = previousEmptyGridClick
+      const secondClick = !!lastEmptyClick && !additive && !event.shiftKey
+        && performance.now() - lastEmptyClick.at <= 500
+        && Math.hypot(pos.x - lastEmptyClick.x, pos.y - lastEmptyClick.y) <= 8
+      if (secondClick) {
+        const rowHeight = 12
+        const cell = musicalStep ?? snapStep
+        const start = Math.max(0, Math.min(clip.duration_ticks - 1, snapTicksToStep(localTickForX(pos.x), musicalStep)))
+        const duration = Math.max(1, Math.min(Math.max(1, Math.floor(cell / 2)), clip.duration_ticks - start))
+        if (duration > 0) {
+          const pitch = pitchForY(pos.y, rowHeight)
+          const id = `midinote_${crypto.randomUUID().slice(0, 12)}`
+          props.beginTransaction()
+          mutateClip(mutable => {
+            mutable.notes.push({ id, start_ticks: start, duration_ticks: duration, pitch, velocity: 96 })
+            mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+          }, true)
+          audition(pitch, true)
+          dragRef.current = { mode: 'create', noteId: id, startX: pos.x, startY: pos.y, originalStart: start, originalDuration: duration, originalPitch: pitch, originalVelocity: 96 }
+          setSelectedNoteIds([id])
+          suppressSelectDoubleClickRef.current = true
+          emptyGridClickRef.current = null
+          return
+        }
+      }
       const marquee = { startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive, baseIds: additive ? selectedNoteIds : [] }
       noteMarqueeRef.current = marquee
       setNoteMarquee(marquee)
@@ -1030,8 +1064,12 @@ export default function GeneralMidiEditor(props: Props) {
       if (moved) {
         const marqueeIds = noteIdsInMarquee(finalMarquee, pos.height)
         setSelectedNoteIds([...new Set([...finalMarquee.baseIds, ...marqueeIds])])
+        emptyGridClickRef.current = null
       } else if (!finalMarquee.additive) {
         setSelectedNoteIds([])
+        emptyGridClickRef.current = { at: performance.now(), x: finalMarquee.currentX, y: finalMarquee.currentY }
+      } else {
+        emptyGridClickRef.current = null
       }
       noteMarqueeRef.current = null
       setNoteMarquee(null)
@@ -1074,6 +1112,10 @@ export default function GeneralMidiEditor(props: Props) {
 
   function onDoubleClick(event: React.MouseEvent) {
     if (!clip) return
+    if (suppressSelectDoubleClickRef.current) {
+      suppressSelectDoubleClickRef.current = false
+      return
+    }
     const rect = canvasRef.current!.getBoundingClientRect()
     const x = event.clientX - rect.left
     const y = event.clientY - rect.top
@@ -1091,6 +1133,7 @@ export default function GeneralMidiEditor(props: Props) {
           mutable.notes.push({ id, start_ticks: start, duration_ticks: duration, pitch, velocity: 96 })
           mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
         }, false)
+        audition(pitch, true)
         setSelectedControlIds([])
         setSelectedNoteIds([id])
       }
@@ -1276,8 +1319,7 @@ export default function GeneralMidiEditor(props: Props) {
     <div className="general-midi-editor">
       <div className="piano-toolbar general-midi-toolbar">
         <span className="midi-editor-title">{props.track.type === 'ai_instrument' ? 'AI instrument' : 'General MIDI'} {clip ? `— ${clip.name}` : ''}</span>
-        {(['select', 'pencil', 'erase'] as Tool[]).map(item => <button key={item} className={tool === item ? 'active' : ''} onClick={() => setTool(item)}>{item}</button>)}
-        <button type="button" className={auditionEnabled ? 'active' : ''} title="Editor note audition preview; simple reference tone, not ACE proprietary instrument audio" onClick={toggleAudition}>Audition</button>
+        {(['select', 'pencil', 'erase'] as Tool[]).map(item => <button key={item} className={tool === item ? 'active' : ''} title={item === 'select' ? 'Note Mover (V)' : item === 'pencil' ? 'Note Brush (B)' : 'Erase (E)'} onClick={() => setTool(item)}>{item === 'select' ? 'Mover' : item === 'pencil' ? 'Brush' : 'Erase'}</button>)}
         <select aria-label="MIDI controller lane" value={laneKey} onChange={event => updateActiveLaneKey(controlKeyForKind(event.target.value as LaneKey, otherController))}>
           <option value="velocity">Velocity</option>
           <option value="pitch_bend">Pitch Bend</option>
@@ -1338,6 +1380,7 @@ export default function GeneralMidiEditor(props: Props) {
         <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlaps render as independent monophonic voice lanes · ' : ''}MIDI-DDSP open render · no ACE proprietary parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
       </div>
       <div className="general-midi-canvas-wrap">
+        <AuditionKeyToggle enabled={auditionEnabled} onToggle={toggleAudition} />
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} />
         <div className="general-midi-playhead-overlay" style={{ transform: `translateX(${absoluteX(props.playheadTicks)}px)` }} />
       </div>

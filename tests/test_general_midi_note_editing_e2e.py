@@ -61,7 +61,7 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             page.wait_for_timeout(650)
             page.locator(f'[data-track-id="{track["id"]}"]').click()
             page.wait_for_selector(".general-midi-editor", timeout=5000)
-            page.get_by_role("button", name="select", exact=True).click()
+            page.get_by_role("button", name="Mover", exact=True).click()
             page.wait_for_timeout(250)
 
             editor = page.locator(".general-midi-canvas-wrap canvas")
@@ -178,6 +178,7 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             # created note length, remains grid-quantized, and is one undo transaction.
             page.locator(f'[data-track-id="{track["id"]}"]').click()
             page.wait_for_selector(".general-midi-editor", timeout=5000)
+            page.get_by_role("button", name="Brush", exact=True).click()
             page.wait_for_timeout(300)
             before_create = state_clip()["notes"]
             page.mouse.move(editor_x(1440), note_y(70))

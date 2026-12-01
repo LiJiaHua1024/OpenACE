@@ -69,7 +69,8 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
             assert ebox
-            # Pencil creation at two pitches at the same time proves General MIDI polyphony is not vocal-monophonic corruption.
+            # Brush creation at two pitches at the same time proves General MIDI polyphony is not vocal-monophonic corruption.
+            page.get_by_role("button", name="Brush", exact=True).click()
             nx = ebox["x"] + 150
             page.mouse.click(nx, ebox["y"] + 92)
             page.wait_for_timeout(450)
@@ -86,7 +87,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             # it is a simple reference tone, not a claim of proprietary ACE instrument audio.
             auditioned = page.evaluate("window.__openaceOscillators")
             assert auditioned >= 2
-            audition_toggle = page.get_by_role("button", name="Audition", exact=True)
+            audition_toggle = page.get_by_role("button", name="Toggle note audition preview", exact=True)
             audition_toggle.click()
             page.wait_for_timeout(120)
             page.mouse.click(nx, ebox["y"] + 92)
@@ -101,7 +102,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             # Controller lane: double-click adds a pitch-bend anchor and dragging it edits
             # real clip-local curve data; pencil drawing creates continuous sustain-CC anchors.
             page.locator('select[aria-label="MIDI controller lane"]').select_option("pitch_bend")
-            page.get_by_role("button", name="select", exact=True).click()
+            page.get_by_role("button", name="Mover", exact=True).click()
             page.wait_for_timeout(150)
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
@@ -131,7 +132,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             ebox = editor.bounding_box()
             assert ebox
             lane_y = ebox["y"] + ebox["height"] - 32
-            page.get_by_role("button", name="pencil", exact=True).click()
+            page.get_by_role("button", name="Brush", exact=True).click()
             page.mouse.move(ebox["x"] + 180, lane_y)
             page.mouse.down()
             page.mouse.move(ebox["x"] + 330, lane_y - 22, steps=8)
@@ -159,7 +160,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             # Select-tool marquee copies controller anchors as a clipboard range. Paste is
             # playhead-based, preserves relative spacing, uses fresh IDs, and replacing the
             # same target span does not accumulate duplicate anchors.
-            page.get_by_role("button", name="select", exact=True).click()
+            page.get_by_role("button", name="Mover", exact=True).click()
             clip_start = clip["start_ticks"]
             ppq = state.get("ppq", 480)
             px_per_beat = 112
@@ -388,7 +389,7 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             assert box
             page.mouse.dblclick(box["x"] + 190, box["y"] + 24 + 34 + 17)
             page.wait_for_selector(".general-midi-editor")
-            page.get_by_role("button", name="select", exact=True).click()
+            page.get_by_role("button", name="Mover", exact=True).click()
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
             assert ebox
