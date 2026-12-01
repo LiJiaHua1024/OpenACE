@@ -76,6 +76,7 @@ def test_scale_and_chord_backgrounds_are_real_and_persistent(tmp_path):
             assert csharp_scale == csharp_before
             d_scale = pixel(gm, *d5)
 
+            page.locator('.general-midi-editor [aria-label="Scale background settings"]').click()
             page.locator('.general-midi-editor select[aria-label="Scale mode"]').select_option("chord")
             page.wait_for_timeout(300)
             d_chord = pixel(gm, *d5)

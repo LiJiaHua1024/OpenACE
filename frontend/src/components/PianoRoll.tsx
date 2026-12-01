@@ -9,6 +9,7 @@ import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
 import { auditionNotePitch } from '../noteAudition'
 import AuditionKeyToggle from './AuditionKeyToggle'
+import ScaleKeyControls from './ScaleKeyControls'
 
 const KEY_WIDTH = 64
 const RULER_HEIGHT = 30
@@ -2462,35 +2463,6 @@ export default function PianoRoll(props: Props) {
             <option value="">Track language</option><option value="zh">Mandarin</option><option value="en">English</option><option value="yue">Cantonese</option>
           </select>
         </label>
-        <button type="button" className={scaleBackgroundEnabled ? 'active' : ''} aria-label="Scale background" title="Toggle scale/chord background highlighting" onClick={() => {
-          const next = !scaleBackgroundEnabled
-          setScaleBackgroundEnabled(next)
-          window.localStorage.setItem('openace_scale_background', next ? 'on' : 'off')
-        }}>Scale bg</button>
-        <label>Scale
-          <select aria-label="Scale mode" value={scaleMode} onChange={event => {
-            const value = event.target.value
-            setScaleMode(value)
-            setScaleBackgroundEnabled(true)
-            window.localStorage.setItem('openace_scale_mode', value)
-            window.localStorage.setItem('openace_scale_background', 'on')
-          }}>
-            <option value="scale">Scale</option>
-            <option value="chord">Chord</option>
-          </select>
-        </label>
-        {scaleMode === 'scale' && <label>Key
-          <select aria-label="Scale root" value={scaleRoot} onChange={event => {
-            const value = Number(event.target.value)
-            setScaleRoot(value)
-            window.localStorage.setItem('openace_scale_root', String(value))
-          }}>{SCALE_ROOT_NAMES.map((name, index) => <option key={name} value={index}>{name}</option>)}</select>
-          <select aria-label="Scale type" value={scaleType} onChange={event => {
-            const value = event.target.value
-            setScaleType(value)
-            window.localStorage.setItem('openace_scale_type', value)
-          }}><option value="major">Major</option><option value="minor">Natural minor</option></select>
-        </label>}
         <label>Grid
           <select value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(gridDivision) : (props.timeline.gridMode ?? 'fixed')} onChange={e => {
             const value = e.target.value
@@ -2517,6 +2489,31 @@ export default function PianoRoll(props: Props) {
       <div className="piano-roll-wrap" ref={wrapRef} tabIndex={0}>
         {splitError && <div className="split-error">{splitError}</div>}
         <AuditionKeyToggle enabled={auditionEnabled} onToggle={toggleAudition} />
+        <ScaleKeyControls
+          enabled={scaleBackgroundEnabled}
+          mode={scaleMode}
+          root={scaleRoot}
+          scaleType={scaleType}
+          onToggleEnabled={() => {
+            const next = !scaleBackgroundEnabled
+            setScaleBackgroundEnabled(next)
+            window.localStorage.setItem('openace_scale_background', next ? 'on' : 'off')
+          }}
+          onModeChange={value => {
+            setScaleMode(value)
+            setScaleBackgroundEnabled(true)
+            window.localStorage.setItem('openace_scale_mode', value)
+            window.localStorage.setItem('openace_scale_background', 'on')
+          }}
+          onRootChange={value => {
+            setScaleRoot(value)
+            window.localStorage.setItem('openace_scale_root', String(value))
+          }}
+          onScaleTypeChange={value => {
+            setScaleType(value)
+            window.localStorage.setItem('openace_scale_type', value)
+          }}
+        />
         <canvas
           ref={canvasRef}
           className="piano-roll-canvas"

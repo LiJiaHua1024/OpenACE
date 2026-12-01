@@ -75,7 +75,7 @@ def test_general_midi_note_mover_creation_and_key_audition(tmp_path):
             speaker_box = page.get_by_role("button", name="Toggle note audition preview", exact=True).bounding_box()
             assert wrap_box and speaker_box
             assert 0 <= speaker_box["x"] - wrap_box["x"] <= 8
-            assert 2 <= speaker_box["y"] - wrap_box["y"] <= 10
+            assert 0 <= speaker_box["y"] - wrap_box["y"] <= 4
             assert speaker_box["x"] + speaker_box["width"] <= wrap_box["x"] + 58
 
             editor = page.locator(".general-midi-canvas-wrap canvas")
@@ -140,7 +140,7 @@ def test_general_midi_note_mover_creation_and_key_audition(tmp_path):
             vocal_speaker_box = page.locator(".piano-roll-wrap").get_by_role("button", name="Toggle note audition preview", exact=True).bounding_box()
             assert vocal_wrap_box and vocal_speaker_box
             assert 0 <= vocal_speaker_box["x"] - vocal_wrap_box["x"] <= 8
-            assert 2 <= vocal_speaker_box["y"] - vocal_wrap_box["y"] <= 10
+            assert 0 <= vocal_speaker_box["y"] - vocal_wrap_box["y"] <= 4
             assert vocal_speaker_box["x"] + vocal_speaker_box["width"] <= vocal_wrap_box["x"] + 64
             vocal_canvas_box = page.locator(".piano-roll-canvas").bounding_box()
             assert vocal_canvas_box

@@ -115,6 +115,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
               const dpr = window.devicePixelRatio || 1
               return Array.from(ctx.getImageData(Math.round(70*dpr), Math.round(40*dpr), Math.round(220*dpr), Math.round(180*dpr)).data)
             }""")
+            page.locator('[aria-label="Scale background settings"]').click()
             page.locator('select[aria-label="Scale mode"]').select_option("chord")
             page.wait_for_timeout(350)
             after = page.evaluate("""() => {

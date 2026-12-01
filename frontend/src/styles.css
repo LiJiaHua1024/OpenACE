@@ -2032,3 +2032,14 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   text-decoration: none; font-size: 9px; font-weight: 800; background: #172033;
 }
 .arrangement-export-actions a:hover { background: #22314f; color: #e5f3ff; }
+
+.audition-key-toggle { width: 12px; height: 12px; left: 2px; top: 1px; }
+.scale-key-controls { position: absolute; z-index: 3; left: 2px; top: 13px; width: 60px; height: 11px; font-size: 8px; line-height: 1; }
+.scale-key-toggle, .scale-settings-toggle { height: 11px; padding: 0; border: 0; background: transparent; color: #72809d; font-size: 8px; line-height: 11px; cursor: pointer; vertical-align: top; }
+.scale-key-toggle { width: 47px; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.scale-settings-toggle { width: 12px; text-align: center; }
+.scale-key-toggle.active, .scale-settings-toggle.active, .scale-key-toggle:hover, .scale-settings-toggle:hover { color: #e4edff; }
+.scale-settings-popover { position: absolute; left: 0; top: 14px; z-index: 8; width: 168px; padding: 8px; border: 1px solid #38435a; border-radius: 6px; background: #171c24f5; box-shadow: 0 8px 24px #0009; color: #cfd8ec; font-size: 11px; }
+.scale-settings-popover label { display: flex; align-items: center; justify-content: space-between; gap: 7px; margin: 0 0 7px; }
+.scale-settings-popover label:last-child { margin-bottom: 0; }
+.scale-settings-popover select { max-width: 108px; background: #0f1319; color: #e5ecfa; border: 1px solid #394359; border-radius: 4px; font-size: 11px; }

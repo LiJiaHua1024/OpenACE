@@ -7,6 +7,7 @@ import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
 import { auditionNotePitch } from '../noteAudition'
 import AuditionKeyToggle from './AuditionKeyToggle'
+import ScaleKeyControls from './ScaleKeyControls'
 
 const KEY_WIDTH = 58
 const RULER_HEIGHT = 26
@@ -1330,28 +1331,6 @@ export default function GeneralMidiEditor(props: Props) {
           const value = Math.max(0, Math.min(127, Math.round(Number(event.target.value) || 0)))
           if (value !== 1) updateActiveLaneKey(`cc${value}`)
         }} />}
-        <button type="button" className={scaleBackgroundEnabled ? 'active' : ''} aria-label="Scale background" title="Toggle scale/chord background highlighting" onClick={() => {
-          const next = !scaleBackgroundEnabled
-          setScaleBackgroundEnabled(next)
-          window.localStorage.setItem('openace_scale_background', next ? 'on' : 'off')
-        }}>Scale bg</button>
-        <select aria-label="Scale mode" value={scaleMode} onChange={event => {
-          const value = event.target.value
-          setScaleMode(value)
-          setScaleBackgroundEnabled(true)
-          window.localStorage.setItem('openace_scale_mode', value)
-          window.localStorage.setItem('openace_scale_background', 'on')
-        }}><option value="scale">Scale</option><option value="chord">Chord</option></select>
-        {scaleMode === 'scale' && <select aria-label="Scale root" value={scaleRoot} onChange={event => {
-          const value = Number(event.target.value)
-          setScaleRoot(value)
-          window.localStorage.setItem('openace_scale_root', String(value))
-        }}>{SCALE_ROOT_NAMES.map((name, index) => <option key={name} value={index}>{name}</option>)}</select>}
-        {scaleMode === 'scale' && <select aria-label="Scale type" value={scaleType} onChange={event => {
-          const value = event.target.value
-          setScaleType(value)
-          window.localStorage.setItem('openace_scale_type', value)
-        }}><option value="major">Major</option><option value="minor">Natural minor</option></select>}
         {clip && <button title="Add another simultaneous controller lane (maximum three)" disabled={controlLanes.length >= 3} onClick={() => {
           const preferred = ['pitch_bend', 'cc1', 'cc7', 'cc64'].find(key => !controlLanes.some(lane => lane.key === key)) || `cc${controlLanes.length + 1}`
           const id = `lane_${crypto.randomUUID().slice(0, 8)}`
@@ -1381,6 +1360,31 @@ export default function GeneralMidiEditor(props: Props) {
       </div>
       <div className="general-midi-canvas-wrap">
         <AuditionKeyToggle enabled={auditionEnabled} onToggle={toggleAudition} />
+        <ScaleKeyControls
+          enabled={scaleBackgroundEnabled}
+          mode={scaleMode}
+          root={scaleRoot}
+          scaleType={scaleType}
+          onToggleEnabled={() => {
+            const next = !scaleBackgroundEnabled
+            setScaleBackgroundEnabled(next)
+            window.localStorage.setItem('openace_scale_background', next ? 'on' : 'off')
+          }}
+          onModeChange={value => {
+            setScaleMode(value)
+            setScaleBackgroundEnabled(true)
+            window.localStorage.setItem('openace_scale_mode', value)
+            window.localStorage.setItem('openace_scale_background', 'on')
+          }}
+          onRootChange={value => {
+            setScaleRoot(value)
+            window.localStorage.setItem('openace_scale_root', String(value))
+          }}
+          onScaleTypeChange={value => {
+            setScaleType(value)
+            window.localStorage.setItem('openace_scale_type', value)
+          }}
+        />
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} />
         <div className="general-midi-playhead-overlay" style={{ transform: `translateX(${absoluteX(props.playheadTicks)}px)` }} />
       </div>
