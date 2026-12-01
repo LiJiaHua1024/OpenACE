@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
 import { barForTick, tickDurationSeconds, ticksToSeconds } from '../tempo'
-import type { MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
+import type { ArrangementScoreSelection, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
 import { vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 
 interface Props {
@@ -16,6 +16,7 @@ interface Props {
   beginTransaction?(): void
   endTransaction?(): void
   onJobCreated(job: RenderJob): void
+  arrangementScoreSelection?: ArrangementScoreSelection | null
   sourceAudio: string
   sourceClipId?: string
   onSourceAudioChange(path: string, clipId?: string): void
@@ -104,7 +105,7 @@ export default function RenderPanel(props: Props) {
   const [lyricScrollTop, setLyricScrollTop] = useState(0)
   const [clockNow, setClockNow] = useState(() => Date.now())
   const [autoRender, setAutoRender] = useState(() => window.localStorage.getItem('openace.autoRender') === '1')
-  const [exportRangeMode, setExportRangeMode] = useState<'full' | 'loop'>('full')
+  const [exportRangeMode, setExportRangeMode] = useState<'full' | 'loop' | 'arrangement'>('full')
   const [ufdataIncludeLyrics, setUfdataIncludeLyrics] = useState(true)
   const [ufdataIncludePhonemes, setUfdataIncludePhonemes] = useState(true)
   const [ufdataMergeTracks, setUfdataMergeTracks] = useState(false)
@@ -915,8 +916,17 @@ export default function RenderPanel(props: Props) {
     if (!raw || typeof raw.start !== 'number' || typeof raw.end !== 'number' || raw.end <= raw.start) return null
     return { start: Math.round(raw.start), end: Math.round(raw.end) }
   })()
-  const exportRange = exportRangeMode === 'loop' && playbackLoop ? playbackLoop : null
+  const arrangementScoreRange = props.arrangementScoreSelection && props.arrangementScoreSelection.endTicks > props.arrangementScoreSelection.startTicks && props.arrangementScoreSelection.trackIds.length
+    ? { start: props.arrangementScoreSelection.startTicks, end: props.arrangementScoreSelection.endTicks }
+    : null
+  const scoreExportRange = exportRangeMode === 'arrangement' && arrangementScoreRange ? arrangementScoreRange : exportRangeMode === 'loop' && playbackLoop ? playbackLoop : null
+  const audioExportRange = exportRangeMode === 'loop' && playbackLoop ? playbackLoop : null
   const rangeAudioFormats = new Set(['wav', 'mp3', 'flac', 'ogg', 'stems', 'mid', 'ufdata'])
+  const rangeForExportFormat = (fmt: string) => {
+    if (!rangeAudioFormats.has(fmt)) return null
+    return fmt === 'mid' || fmt === 'ufdata' ? scoreExportRange : audioExportRange
+  }
+  const scoreTrackParam = exportRangeMode === 'arrangement' && props.arrangementScoreSelection?.trackIds.length ? props.arrangementScoreSelection.trackIds.join(',') : undefined
   const videoClip = props.project.video_track?.clip || null
 
   function changeVideoFileType(value: 'mp4' | 'mov' | 'webm') {
@@ -948,7 +958,8 @@ export default function RenderPanel(props: Props) {
 
   useEffect(() => {
     if (exportRangeMode === 'loop' && !playbackLoop) setExportRangeMode('full')
-  }, [exportRangeMode, playbackLoop?.start, playbackLoop?.end])
+    if (exportRangeMode === 'arrangement' && !arrangementScoreRange) setExportRangeMode('full')
+  }, [exportRangeMode, playbackLoop?.start, playbackLoop?.end, arrangementScoreRange?.start, arrangementScoreRange?.end])
 
   return (
     <aside className={`right-panel ${props.track?.type === 'vocal' ? 'vocal-track-panel' : 'no-vocal-track'}`}>
@@ -1428,7 +1439,7 @@ export default function RenderPanel(props: Props) {
         <div className="panel-title">Export</div>
         <div className="export-grid">
           {['wav', 'mp3', 'flac', 'ogg', 'stems', 'mp4', 'mid', 'lrc', 'ustx', 'ufdata', 'svp', 'vpr'].map(fmt => (
-            <a key={fmt} className="export-button" href={api.exportUrl(props.project.id, fmt, rangeAudioFormats.has(fmt) ? exportRange : null, fmt === 'ufdata' ? { include_lyrics: ufdataIncludeLyrics, include_phonemes: ufdataIncludePhonemes, merge_tracks: ufdataMergeTracks } : undefined)}>{fmt.toUpperCase()}</a>
+            <a key={fmt} className="export-button" href={api.exportUrl(props.project.id, fmt, rangeForExportFormat(fmt), { ...(fmt === 'ufdata' ? { include_lyrics: ufdataIncludeLyrics, include_phonemes: ufdataIncludePhonemes, merge_tracks: ufdataMergeTracks } : {}), ...((fmt === 'mid' || fmt === 'ufdata') && scoreTrackParam ? { track_ids: scoreTrackParam } : {}) })}>{fmt.toUpperCase()}</a>
           ))}
         </div>
         <div className="ufdata-export-options" title="UtaFormatix export options">
@@ -1438,13 +1449,16 @@ export default function RenderPanel(props: Props) {
           <label><input type="checkbox" checked={ufdataMergeTracks} onChange={event => setUfdataMergeTracks(event.target.checked)} /> Merge tracks</label>
         </div>
         <label className="export-range-control">Range
-          <select value={exportRangeMode} onChange={event => setExportRangeMode(event.target.value as 'full' | 'loop')}>
+          <select value={exportRangeMode} onChange={event => setExportRangeMode(event.target.value as 'full' | 'loop' | 'arrangement')}>
             <option value="full">Full project</option>
             <option value="loop" disabled={!playbackLoop}>Playback loop range</option>
+            <option value="arrangement" disabled={!arrangementScoreRange}>Arrangement score selection</option>
           </select>
         </label>
         {exportRangeMode === 'loop' && playbackLoop && <div className="export-range-hint">Audio/stem exports use loop ticks {playbackLoop.start}–{playbackLoop.end}. MIDI/UFDATA use the same ticks as an explicit OpenACE score-range interpretation (overlapping notes/clips are cut and shifted to zero); other karaoke/project interchange formats remain full-length. Export Video has its own range control below.</div>}
         {exportRangeMode === 'loop' && !playbackLoop && <div className="export-range-hint warning">No valid playback loop range is saved in this project.</div>}
+        {exportRangeMode === 'arrangement' && arrangementScoreRange && <div className="export-range-hint">MIDI/UFDATA export ticks {arrangementScoreRange.start}–{arrangementScoreRange.end} from the arrangement marquee selection, restricted to its {props.arrangementScoreSelection?.trackIds.length || 0} selected score track(s). Overlapping notes/clips are cut and shifted to zero under OpenACE's documented interpretation; audio, karaoke, and project interchange exports remain full-length because ACE does not document exact selection semantics for them.</div>}
+        {exportRangeMode === 'arrangement' && !arrangementScoreRange && <div className="export-range-hint warning">No active arrangement score selection. Drag a marquee across vocal or MIDI score clips first.</div>}
         {videoClip && (
           <div className="video-export-editor">
             <div className="panel-subtitle">Export Video</div>

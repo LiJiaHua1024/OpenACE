@@ -555,3 +555,9 @@ export function projectMasterVolume(project: Project): number {
   if (!Number.isFinite(raw)) return 1
   return Math.max(0, Math.min(2, raw))
 }
+
+export interface ArrangementScoreSelection {
+  startTicks: number
+  endTicks: number
+  trackIds: string[]
+}

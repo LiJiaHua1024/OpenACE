@@ -672,7 +672,7 @@ def cancel_render_job(job_id: str) -> str:
     return dumps(render_service.cancel_job(job_id).model_dump(mode="json"))
 
 
-def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int = -1, end_ticks: int = -1, include_lyrics: bool = True, include_phonemes: bool = True, merge_tracks: bool = False) -> str:
+def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int = -1, end_ticks: int = -1, include_lyrics: bool = True, include_phonemes: bool = True, merge_tracks: bool = False, track_ids: str = "") -> str:
     """Export a project; optional nonnegative tick range applies to audio masters/stems and MIDI/UFDATA score slices."""
     project = store.get(project_id)
     output = Path(output_path)
@@ -680,6 +680,16 @@ def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int
     end = None if end_ticks < 0 else end_ticks
     if (start is None) != (end is None):
         raise ValueError("export range requires both start_ticks and end_ticks")
+    selected_track_ids = [item.strip() for item in str(track_ids or "").split(",") if item.strip()] or None
+    if selected_track_ids is not None and start is None:
+        raise ValueError("track_ids requires start_ticks and end_ticks")
+    if selected_track_ids is not None and fmt not in {"mid", "ufdata"}:
+        raise ValueError("track_ids is currently supported only for MIDI/UFDATA score-range export")
+    if selected_track_ids is not None:
+        known_ids = {track.id for track in project.tracks}
+        unknown = [track_id for track_id in selected_track_ids if track_id not in known_ids]
+        if unknown:
+            raise ValueError(f"unknown score export track ids: {', '.join(unknown)}")
     if start is not None:
         if end <= start:
             raise ValueError("export range must satisfy 0 <= start_ticks < end_ticks")
@@ -699,9 +709,9 @@ def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int
     elif fmt == "stems":
         export_stems_zip(project, output, start_ticks=start, end_ticks=end)
     elif fmt == "ufdata":
-        export_ufdata(slice_project_score_range(project, start, end) if start is not None else project, output, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
+        export_ufdata(slice_project_score_range(project, start, end, track_ids=selected_track_ids) if start is not None else project, output, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
     elif fmt == "mid":
-        export_midi(slice_project_score_range(project, start, end) if start is not None else project, output)
+        export_midi(slice_project_score_range(project, start, end, track_ids=selected_track_ids) if start is not None else project, output)
     else:
         exporters[fmt](project, output)
     return dumps({"output": str(output), "bytes": output.stat().st_size})

@@ -725,25 +725,45 @@ def cmd_cancel_render_job(args) -> None:
     emit(service.cancel_job(args.job).model_dump(mode="json"))
 
 
+def _export_track_ids(args) -> list[str] | None:
+    raw_track_ids = getattr(args, "track_ids", None)
+    if raw_track_ids is None:
+        return None
+    values = [item.strip() for item in str(raw_track_ids).split(",") if item.strip()]
+    if not values:
+        raise SystemExit("--track-ids must contain at least one non-empty track id")
+    return values
+
+
 def cmd_export(args) -> None:
     store, _ = services()
     project = store.get(args.project)
     output = Path(args.output)
     if (args.start_ticks is None) != (args.end_ticks is None):
         raise SystemExit("export range requires both --start-ticks and --end-ticks")
+    if getattr(args, "track_ids", None) and args.start_ticks is None:
+        raise SystemExit("--track-ids requires --start-ticks and --end-ticks")
+    requested_track_ids = _export_track_ids(args)
+    if requested_track_ids is not None:
+        known_ids = {track.id for track in project.tracks}
+        unknown = [track_id for track_id in requested_track_ids if track_id not in known_ids]
+        if unknown:
+            raise SystemExit(f"unknown score export track ids: {', '.join(unknown)}")
     if args.start_ticks is not None:
         if args.start_ticks < 0 or args.end_ticks <= args.start_ticks:
             raise SystemExit("export range must satisfy 0 <= --start-ticks < --end-ticks")
+        if getattr(args, "track_ids", None) and args.format not in {"mid", "ufdata"}:
+            raise SystemExit("--track-ids is currently supported only for MIDI/UFDATA score-range export")
         if args.format not in {"wav", "mp3", "flac", "ogg", "stems", "video", "mid", "ufdata"}:
             raise SystemExit(f"range export is currently supported for audio masters/stems, Export Video, and MIDI/UFDATA score slices, not {args.format}")
     if args.format == "mid":
-        export_midi(slice_project_score_range(project, args.start_ticks, args.end_ticks) if args.start_ticks is not None else project, output)
+        export_midi(slice_project_score_range(project, args.start_ticks, args.end_ticks, track_ids=requested_track_ids) if args.start_ticks is not None else project, output)
     elif args.format == "lrc":
         export_lrc(project, output)
     elif args.format == "ustx":
         export_ustx(project, output)
     elif args.format == "ufdata":
-        export_ufdata(slice_project_score_range(project, args.start_ticks, args.end_ticks) if args.start_ticks is not None else project, output, include_lyrics=not args.ufdata_exclude_lyrics, include_phonemes=not args.ufdata_exclude_phonemes, merge_tracks=args.ufdata_merge_tracks)
+        export_ufdata(slice_project_score_range(project, args.start_ticks, args.end_ticks, track_ids=requested_track_ids) if args.start_ticks is not None else project, output, include_lyrics=not args.ufdata_exclude_lyrics, include_phonemes=not args.ufdata_exclude_phonemes, merge_tracks=args.ufdata_merge_tracks)
     elif args.format == "svp":
         export_svp(project, output)
     elif args.format == "vpr":
@@ -1725,6 +1745,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--video-bitrate", default="8M")
     p.add_argument("--video-audio-bitrate", default="320k")
     p.add_argument("--use-source-codecs", action="store_true")
+    p.add_argument("--track-ids", default=None, help="optional comma-separated track ids for MIDI/UFDATA score-range export")
     p.add_argument("--ufdata-exclude-lyrics", action="store_true")
     p.add_argument("--ufdata-exclude-phonemes", action="store_true")
     p.add_argument("--ufdata-merge-tracks", action="store_true")

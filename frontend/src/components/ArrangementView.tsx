@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, renderFileUrl } from '../api'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
-import type { AudioClip, MidiClip, Project, TimelineState, Track, WarpMarker } from '../types'
+import type { ArrangementScoreSelection, AudioClip, MidiClip, Project, TimelineState, Track, WarpMarker } from '../types'
 import { gridStepTicks, snapTicksToStep, sliceMidiControllerCurves, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
@@ -82,6 +82,7 @@ interface Props {
   onSelectMidiClip?(trackId: string, clipId: string): void
   onOpenEditor?(): void
   selectedMidiClipId?: string
+  onScoreSelectionChange?(selection: ArrangementScoreSelection | null): void
 }
 
 interface DragState {
@@ -118,6 +119,7 @@ interface RangeSelectionState {
   startTicks: number
   endTicks: number
   items: RangeClipItem[]
+  scoreTrackIds?: string[]
 }
 
 interface WaveformData {
@@ -141,6 +143,16 @@ export default function ArrangementView(props: Props) {
   const [selectedClips, setSelectedClips] = useState<{ trackId: string; clipId: string }[]>([])
   const [marquee, setMarquee] = useState<{ startX: number; startY: number; currentX: number; currentY: number; additive: boolean } | null>(null)
   const [rangeSelection, setRangeSelection] = useState<RangeSelectionState | null>(null)
+
+  const scoreSelectionKey = rangeSelection ? `${rangeSelection.startTicks}:${rangeSelection.endTicks}:${scoreExportTrackIds(rangeSelection).join(',')}` : ''
+  useEffect(() => {
+    if (!rangeSelection) {
+      props.onScoreSelectionChange?.(null)
+      return
+    }
+    const trackIds = scoreExportTrackIds(rangeSelection)
+    props.onScoreSelectionChange?.(trackIds.length ? { startTicks: rangeSelection.startTicks, endTicks: rangeSelection.endTicks, trackIds } : null)
+  }, [scoreSelectionKey])
   const arrangementHoverRef = useRef(false)
   const [mediaDropTarget, setMediaDropTarget] = useState<{ x: number; y: number; height: number } | null>(null)
   const [clipProcessing, setClipProcessing] = useState('')
@@ -624,6 +636,26 @@ export default function ArrangementView(props: Props) {
           ctx.strokeRect(sx + .5, y + 4.5, ex - sx - 1, ROW_HEIGHT - 9)
           ctx.setLineDash([])
         }
+        for (const trackId of scoreExportTrackIds(rangeSelection)) {
+          const trackIndex = props.project.tracks.findIndex(trackItem => trackItem.id === trackId)
+          if (trackIndex < 0) continue
+          const track = props.project.tracks[trackIndex]
+          if (track.type !== 'vocal') continue
+          const y = RULER_HEIGHT + trackIndex * ROW_HEIGHT
+          for (const group of vocalNoteGroups(track, ppq)) {
+            const selStart = Math.max(rangeSelection.startTicks, group.start)
+            const selEnd = Math.min(rangeSelection.endTicks, group.end)
+            if (selEnd <= selStart) continue
+            const sx = xForTick(selStart)
+            const ex = xForTick(selEnd)
+            ctx.fillStyle = '#ffffff24'
+            ctx.fillRect(sx, y + 4, ex - sx, ROW_HEIGHT - 8)
+            ctx.strokeStyle = '#ffffffc8'
+            ctx.setLineDash([3, 2])
+            ctx.strokeRect(sx + .5, y + 4.5, ex - sx - 1, ROW_HEIGHT - 9)
+            ctx.setLineDash([])
+          }
+        }
       }
       if (marquee) {
         const x1 = Math.min(marquee.startX, marquee.currentX)
@@ -857,7 +889,7 @@ export default function ArrangementView(props: Props) {
     } else {
       const clip = (track.midi_clips || []).find(item => item.id === clipId)
       if (!clip) return
-      setRangeSelection({ startTicks: clip.start_ticks, endTicks: clip.start_ticks + clip.duration_ticks, items: [{ trackId, kind, clipId }] })
+      setRangeSelection({ startTicks: clip.start_ticks, endTicks: clip.start_ticks + clip.duration_ticks, items: [{ trackId, kind, clipId }], scoreTrackIds: [trackId] })
     }
   }
 
@@ -866,6 +898,19 @@ export default function ArrangementView(props: Props) {
     const ticks = tickForX(x)
     return ticks >= rangeSelection.startTicks && ticks < rangeSelection.endTicks &&
       rangeSelection.items.some(item => item.trackId === trackId && item.kind === kind && item.clipId === clipId)
+  }
+
+  function scoreExportTrackIds(selection: RangeSelectionState) {
+    const ids = new Set(selection.scoreTrackIds || [])
+    for (const item of selection.items) {
+      if (item.kind === 'midi') ids.add(item.trackId)
+    }
+    return [...ids].sort()
+  }
+
+  function scoreSelectionExportUrl(fmt: 'mid' | 'ufdata') {
+    if (!rangeSelection) return ''
+    return api.exportUrl(props.project.id, fmt, { start: rangeSelection.startTicks, end: rangeSelection.endTicks }, { track_ids: scoreExportTrackIds(rangeSelection).join(',') })
   }
 
   function beginRangeMove(track: Track, pos: { x: number; y: number }, sourceClipId: string, sourceKind: 'audio' | 'midi') {
@@ -1373,6 +1418,7 @@ export default function ArrangementView(props: Props) {
       if (x2 - x1 > 4 && y2 - y1 > 0) {
         const hits: { trackId: string; clipId: string }[] = []
         const rangeItems: RangeClipItem[] = []
+        const scoreTrackIds = new Set<string>()
         const startTicks = Math.max(0, snapMusicalTicks(tickForX(x1)))
         const endTicks = Math.max(0, snapMusicalTicks(tickForX(x2)))
         props.project.tracks.forEach((track, trackIndex) => {
@@ -1390,17 +1436,25 @@ export default function ArrangementView(props: Props) {
           }
           for (const clip of track.midi_clips || []) {
             const clipEnd = clip.start_ticks + clip.duration_ticks
-            if (clipEnd > startTicks && clip.start_ticks < endTicks) rangeItems.push({ trackId: track.id, clipId: clip.id, kind: 'midi' })
+            if (clipEnd > startTicks && clip.start_ticks < endTicks) {
+              rangeItems.push({ trackId: track.id, clipId: clip.id, kind: 'midi' })
+              scoreTrackIds.add(track.id)
+            }
+          }
+          if (track.type === 'vocal' && vocalNoteGroups(track, ppq).some(group => group.end > startTicks && group.start < endTicks)) {
+            scoreTrackIds.add(track.id)
           }
         })
         setSelectedClips(current => marquee.additive ? Array.from(new Map([...current, ...hits].map(item => [`${item.trackId}:${item.clipId}`, item])).values()) : hits)
-        if (endTicks > startTicks && rangeItems.length) {
+        if (endTicks > startTicks && (rangeItems.length || scoreTrackIds.size)) {
+          const newScoreTrackIds = [...scoreTrackIds].sort()
           setRangeSelection(current => {
             if (!marquee.additive || !current || current.startTicks !== startTicks || current.endTicks !== endTicks) {
-              return { startTicks, endTicks, items: rangeItems }
+              return { startTicks, endTicks, items: rangeItems, scoreTrackIds: newScoreTrackIds }
             }
             const merged = Array.from(new Map([...current.items, ...rangeItems].map(item => [`${item.kind}:${item.trackId}:${item.clipId}`, item])).values())
-            return { startTicks, endTicks, items: merged }
+            const mergedScoreTrackIds = [...new Set([...(current.scoreTrackIds || []), ...newScoreTrackIds])].sort()
+            return { startTicks, endTicks, items: merged, scoreTrackIds: mergedScoreTrackIds }
           })
         } else setRangeSelection(null)
       } else if (!marquee.additive) setRangeSelection(null)
@@ -1764,7 +1818,7 @@ export default function ArrangementView(props: Props) {
         }
       }
     }, false, false, `range-toggle-disabled-${selection.startTicks}-${selection.endTicks}`)
-    setRangeSelection({ startTicks: selection.startTicks, endTicks: selection.endTicks, items: remapped })
+    setRangeSelection({ startTicks: selection.startTicks, endTicks: selection.endTicks, items: remapped, scoreTrackIds: selection.scoreTrackIds })
     setMenu(null)
   }
 
@@ -1803,7 +1857,7 @@ export default function ArrangementView(props: Props) {
         }
       }
     }, false, false, `range-duplicate-${selection.startTicks}-${selection.endTicks}`)
-    if (remapped.length) setRangeSelection({ startTicks: selection.startTicks + span, endTicks: selection.endTicks + span, items: remapped })
+    if (remapped.length) setRangeSelection({ startTicks: selection.startTicks + span, endTicks: selection.endTicks + span, items: remapped, scoreTrackIds: selection.scoreTrackIds })
     setMenu(null)
   }
 
@@ -2871,7 +2925,7 @@ export default function ArrangementView(props: Props) {
   const midiArrangementMenu = Boolean(menuTrack && (menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument'))
   const menuWidth = rangeSelection ? 232 : 204
   const baseMenuHeight = midiArrangementMenu ? (menu?.midiClipId ? 292 : 122) : menu?.clipId ? 270 : 74
-  const menuHeight = baseMenuHeight + (rangeSelection ? 152 : 0)
+  const menuHeight = baseMenuHeight + (rangeSelection ? 208 : 0)
   const menuMargin = 4
   const menuLeft = menu ? Math.max(menuMargin, Math.min(menu.x, window.innerWidth - menuWidth - menuMargin)) : 0
   const menuTop = menu ? Math.max(menuMargin, Math.min(menu.y, window.innerHeight - menuHeight - menuMargin)) : 0
@@ -2890,6 +2944,11 @@ export default function ArrangementView(props: Props) {
             <button className="wide-menu-action" onClick={splitSelectedRange}>Split out selected part</button>
             <button className="wide-menu-action" onClick={toggleSelectedRangeDisabled}>Activate/Deactivate selected part <span className="shortcut-hint">0</span></button>
             <button className="wide-menu-action" onClick={deleteSelectedRange}>Delete selected part <span className="shortcut-hint">Del</span></button>
+            {scoreExportTrackIds(rangeSelection).length > 0 && <div className="arrangement-export-actions" onClick={event => event.stopPropagation()}>
+              <span>Export selected score</span>
+              <a href={scoreSelectionExportUrl('mid')} onClick={() => setMenu(null)}>MID</a>
+              <a href={scoreSelectionExportUrl('ufdata')} onClick={() => setMenu(null)}>UFDATA</a>
+            </div>}
           </>}
           {!midiArrangementMenu && <>
             {menu.clipId && <button onClick={() => toggleClipsDisabled(operationClips(menu))}>{operationClips(menu).every(item => item.clip.disabled) ? 'Enable clip' : 'Disable clip'} <span className="shortcut-hint">0</span></button>}

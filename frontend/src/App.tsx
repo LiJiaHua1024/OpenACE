@@ -16,7 +16,7 @@ import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
-import type { AudioClip, EffectInstance, LoudnessReading, Note, Project, RenderJob, TimelineState, Track } from './types'
+import type { ArrangementScoreSelection, AudioClip, EffectInstance, LoudnessReading, Note, Project, RenderJob, TimelineState, Track } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { videoTrack } from './video'
@@ -672,6 +672,7 @@ export default function App() {
   const [followSuspended, setFollowSuspended] = useState(false)
   const [globalTracksVisible, setGlobalTracksVisible] = useState(() => window.localStorage.getItem('openace_global_tracks') !== 'off')
   const [clipEditorVisible, setClipEditorVisible] = useState(() => window.localStorage.getItem('openace_clip_editor') !== 'hidden')
+  const [arrangementScoreSelection, setArrangementScoreSelection] = useState<ArrangementScoreSelection | null>(null)
   const setClipEditorVisibility = useCallback((visible: boolean) => {
     window.localStorage.setItem('openace_clip_editor', visible ? 'visible' : 'hidden')
     setClipEditorVisible(visible)
@@ -3067,6 +3068,7 @@ export default function App() {
             onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId) }}
             selectedMidiClipId={selectedMidiClipId}
             onOpenEditor={() => setClipEditorVisibility(true)}
+            onScoreSelectionChange={setArrangementScoreSelection}
           />
           <button
             type="button"
@@ -3141,6 +3143,7 @@ export default function App() {
           beginTransaction={beginTransaction}
           endTransaction={endTransaction}
           onJobCreated={job => setJobs(current => [job, ...current.filter(j => j.id !== job.id)])}
+          arrangementScoreSelection={arrangementScoreSelection}
         />
       </div>
       {videoMonitorOpen && project.video_track?.clip && (

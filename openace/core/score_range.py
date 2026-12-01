@@ -42,7 +42,7 @@ def _slice_envelope(points: list[EnvelopePoint], start: int, end: int) -> list[E
     return [by_tick[tick] for tick in sorted(by_tick)]
 
 
-def slice_project_score_range(project: Project, start_ticks: int, end_ticks: int) -> Project:
+def slice_project_score_range(project: Project, start_ticks: int, end_ticks: int, track_ids: list[str] | None = None) -> Project:
     """Return a zero-based score-only project slice for MIDI/Ufdata export.
 
     The half-open `[start_ticks, end_ticks)` range cuts overlapping vocal notes and
@@ -55,9 +55,15 @@ def slice_project_score_range(project: Project, start_ticks: int, end_ticks: int
     if start < 0 or end <= start:
         raise ValueError("score range requires 0 <= start_ticks < end_ticks")
 
+    selected_track_ids = None if track_ids is None else {str(track_id) for track_id in track_ids if str(track_id)}
+    if track_ids is not None and not selected_track_ids:
+        raise ValueError("score range track_ids must contain at least one non-empty track id")
+
     sliced = project.model_copy(deep=True)
     sliced.tracks = []
     for source_track in project.tracks:
+        if selected_track_ids is not None and source_track.id not in selected_track_ids:
+            continue
         if source_track.type not in {TrackType.VOCAL, TrackType.MIDI, TrackType.AI_INSTRUMENT}:
             continue
         track = source_track.model_copy(deep=True)
@@ -151,5 +157,6 @@ def slice_project_score_range(project: Project, start_ticks: int, end_ticks: int
         "source_start_ticks": start,
         "source_end_ticks": end,
         "boundary_semantics": "half-open overlapping notes/clips are cut and shifted to zero; exact ACE selection export semantics are undocumented",
+        "track_ids": sorted(selected_track_ids) if selected_track_ids is not None else None,
     }
     return sliced

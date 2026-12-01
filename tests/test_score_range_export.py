@@ -58,6 +58,9 @@ def test_score_range_slice_and_exporters_cut_shift_and_preserve_stepped_maps(tmp
     assert (sliced.time_signature.numerator, sliced.time_signature.denominator) == (2, 4)
     assert [(point.bar, point.numerator) for point in sliced.signature_map] == [(1, 3)]
     assert sliced.metadata["score_range_export"]["source_start_ticks"] == 480
+    vocal_only = slice_project_score_range(project, 480, 1200, track_ids=[project.tracks[0].id])
+    assert len(vocal_only.tracks) == 1 and vocal_only.tracks[0].type == TrackType.VOCAL
+    assert vocal_only.metadata["score_range_export"]["track_ids"] == [project.tracks[0].id]
 
     midi_path = export_midi(sliced, tmp_path / "range.mid")
     parsed = mido.MidiFile(midi_path)
@@ -95,6 +98,15 @@ def test_score_range_export_api_cli_and_mcp(tmp_path, monkeypatch):
     assert len(parsed.tracks) == 3
     bad = client.get(f"/api/projects/{project.id}/export/ufdata?start_ticks=1200&end_ticks=480")
     assert bad.status_code == 422
+    filtered = client.get(f"/api/projects/{project.id}/export/ufdata?start_ticks=480&end_ticks=1200&track_ids={project.tracks[0].id}")
+    assert filtered.status_code == 200, filtered.text
+    assert len(json.loads(filtered.content)["project"]["tracks"]) == 1
+    unknown = client.get(f"/api/projects/{project.id}/export/ufdata?start_ticks=480&end_ticks=1200&track_ids=missing")
+    assert unknown.status_code == 422
+    no_range = client.get(f"/api/projects/{project.id}/export/ufdata?track_ids={project.tracks[0].id}")
+    assert no_range.status_code == 422
+    wrong_format = client.get(f"/api/projects/{project.id}/export/wav?start_ticks=480&end_ticks=1200&track_ids={project.tracks[0].id}")
+    assert wrong_format.status_code == 422
 
     env = dict(os.environ)
     env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
@@ -107,6 +119,21 @@ def test_score_range_export_api_cli_and_mcp(tmp_path, monkeypatch):
     ], cwd=ROOT, env=env, capture_output=True, text=True)
     assert cli.returncode == 0, cli.stderr + cli.stdout
     assert json.loads(cli_out.read_text(encoding="utf-8"))["project"]["tracks"][0]["notes"][0]["tickOff"] == 240
+    cli_filtered = tmp_path / "cli-filtered.ufdata"
+    cli = subprocess.run([
+        sys.executable, "-m", "openace.cli", "export", project.id, "ufdata", str(cli_filtered),
+        "--start-ticks", "480", "--end-ticks", "1200", "--track-ids", project.tracks[0].id,
+    ], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert cli.returncode == 0, cli.stderr + cli.stdout
+    assert len(json.loads(cli_filtered.read_text(encoding="utf-8"))["project"]["tracks"]) == 1
+    cli_no_range = subprocess.run([
+        sys.executable, "-m", "openace.cli", "export", project.id, "ufdata", str(tmp_path / "bad.ufdata"), "--track-ids", project.tracks[0].id,
+    ], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert cli_no_range.returncode != 0 and "requires --start-ticks" in cli_no_range.stderr
+    cli_unknown = subprocess.run([
+        sys.executable, "-m", "openace.cli", "export", project.id, "ufdata", str(tmp_path / "bad2.ufdata"), "--start-ticks", "480", "--end-ticks", "1200", "--track-ids", "missing",
+    ], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert cli_unknown.returncode != 0 and "unknown score export track ids" in cli_unknown.stderr
 
     monkeypatch.setattr(mcp_module, "DATA", tmp_path / "mcp-data")
     monkeypatch.setattr(mcp_module.store, "root", tmp_path / "mcp-data" / "projects")
@@ -115,3 +142,16 @@ def test_score_range_export_api_cli_and_mcp(tmp_path, monkeypatch):
     result = json.loads(mcp_module.export_project(project.id, "mid", str(mcp_out), start_ticks=480, end_ticks=1200))
     assert result["bytes"] > 0 and mcp_out.exists()
     assert len(mido.MidiFile(mcp_out).tracks) == 3
+    mcp_filtered = tmp_path / "mcp-filtered.mid"
+    result = json.loads(mcp_module.export_project(project.id, "mid", str(mcp_filtered), start_ticks=480, end_ticks=1200, track_ids=project.tracks[0].id))
+    assert result["bytes"] > 0 and len(mido.MidiFile(mcp_filtered).tracks) == 2
+    try:
+        mcp_module.export_project(project.id, "mid", str(tmp_path / "bad.mid"), track_ids=project.tracks[0].id)
+        raise AssertionError("track_ids without a range must fail")
+    except ValueError as exc:
+        assert "requires start_ticks" in str(exc)
+    try:
+        mcp_module.export_project(project.id, "mid", str(tmp_path / "bad2.mid"), start_ticks=480, end_ticks=1200, track_ids="missing")
+        raise AssertionError("unknown track_ids must fail")
+    except ValueError as exc:
+        assert "unknown score export track ids" in str(exc)

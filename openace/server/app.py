@@ -2535,6 +2535,7 @@ def export_project(
     include_lyrics: bool = True,
     include_phonemes: bool = True,
     merge_tracks: bool = False,
+    track_ids: str | None = None,
 ):
     project = get_project(project_id)
     safe_title = "".join(ch if ch.isalnum() or ch in " _-" else "_" for ch in project.title).strip() or "openace"
@@ -2552,6 +2553,10 @@ def export_project(
         raise HTTPException(422, "export range must satisfy 0 <= start_ticks < end_ticks")
     if start_ticks is not None and fmt in {"mp4", "lrc", "ustx", "svp", "vpr"}:
         raise HTTPException(422, f"range export is currently supported for audio masters/stems plus MIDI/UFDATA score slices, not {fmt}")
+    if track_ids and start_ticks is None:
+        raise HTTPException(422, "track_ids requires a MIDI/UFDATA score export range")
+    if track_ids and fmt not in {"mid", "ufdata"}:
+        raise HTTPException(422, "track_ids is currently supported only for MIDI/UFDATA score-range export")
     if fmt == "wav":
         path = EXPORTS / f"{safe_title}.wav"
         export_master_wav(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
@@ -2587,7 +2592,15 @@ def export_project(
             raise HTTPException(422, str(exc)) from exc
     elif fmt in mapping:
         func, path = mapping[fmt]
-        export_project = slice_project_score_range(project, start_ticks, end_ticks) if start_ticks is not None and fmt in {"mid", "ufdata"} else project
+        export_project = project
+        if start_ticks is not None and fmt in {"mid", "ufdata"}:
+            selected_track_ids = [item.strip() for item in (track_ids or "").split(",") if item.strip()] if track_ids is not None else None
+            if selected_track_ids is not None:
+                known_ids = {track.id for track in project.tracks}
+                unknown = [track_id for track_id in selected_track_ids if track_id not in known_ids]
+                if unknown:
+                    raise HTTPException(422, f"unknown score export track ids: {', '.join(unknown)}")
+            export_project = slice_project_score_range(project, start_ticks, end_ticks, track_ids=selected_track_ids)
         if fmt == "ufdata":
             func(export_project, path, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
         else:
