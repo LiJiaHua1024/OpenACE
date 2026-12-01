@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import type { Note, Project, TimelineState, Track } from '../types'
 import { effectiveGridDivision, snapTicksToStep, type GridSnapMode } from '../types'
@@ -180,6 +180,7 @@ export default function PianoRoll(props: Props) {
   const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('openace_scale_background') === 'on')
   const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('openace_scale_root') || 0))))
   const [scaleType, setScaleType] = useState(() => window.localStorage.getItem('openace_scale_type') === 'minor' ? 'minor' : 'major')
+  const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('openace_scale_fold') === 'on')
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
   const newlyCreatedNoteIdRef = useRef<string | null>(null)
   const emptyGridClickRef = useRef<{ at: number; x: number; y: number } | null>(null)
@@ -247,11 +248,91 @@ export default function PianoRoll(props: Props) {
   const snapMusical = (ticks: number) => snapTicksToStep(ticks, snapStep)
   const selectedSet = new Set(selectedNoteIds)
 
+  const scaleFoldActive = scaleFoldEnabled && scaleMode === 'scale'
+
+  const foldedPitches = useMemo(() => {
+    if (!scaleFoldActive) return null
+    const pitchClasses = new Set(scalePitchClasses(scaleRoot, scaleType))
+    const pitches: number[] = []
+    for (let pitch = MAX_PITCH; pitch >= MIN_PITCH; pitch--) {
+      if (pitchClasses.has(pitch % 12)) pitches.push(pitch)
+    }
+    return pitches
+  }, [scaleFoldActive, scaleRoot, scaleType])
+
+  function foldedScalePitches() {
+    return foldedPitches
+  }
+
+  function foldedAnchorIndex(pitches: number[]) {
+    const anchor = pitches.find(pitch => pitch <= view.topPitch) || pitches[pitches.length - 1]
+    return Math.max(0, pitches.indexOf(anchor))
+  }
+
+  const foldedPitchClasses = useMemo(() => new Set(scalePitchClasses(scaleRoot, scaleType)), [scaleRoot, scaleType])
+
+  function pitchVisibleWhenFolded(pitch: number) {
+    return !scaleFoldActive || foldedPitchClasses.has(((Math.round(pitch) % 12) + 12) % 12)
+  }
+
+  useEffect(() => {
+    if (!scaleFoldActive || !props.track) return
+    const visibleIds = new Set(props.track.notes.filter(note => pitchVisibleWhenFolded(note.pitch)).map(note => note.id))
+    const pruneIds = (ids: string[]) => ids.filter(id => visibleIds.has(id))
+    setSelectedNoteIds(current => {
+      const next = pruneIds(current)
+      return next.length === current.length ? current : next
+    })
+    setSelectedVibratoNoteIds(current => {
+      const next = pruneIds(current)
+      return next.length === current.length ? current : next
+    })
+    setSelectedPitchAnchors(current => {
+      const next = current.filter(key => visibleIds.has(key.split(':')[0]))
+      return next.length === current.length ? current : next
+    })
+    setVibratoEditor(current => current && !visibleIds.has(current.noteId) ? null : current)
+    setPhonemeEditor(current => current && !visibleIds.has(current.noteId) ? null : current)
+    setEditing(current => current && !visibleIds.has(current.note.id) ? null : current)
+  }, [scaleFoldActive, scaleRoot, scaleType, props.track])
+
   const xForTick = useCallback((ticks: number) => KEY_WIDTH + ((ticks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat, [props.timeline.scrollTicks, props.timeline.pxPerBeat, ppq])
   const tickForX = useCallback((x: number) => Math.max(0, props.timeline.scrollTicks + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq), [props.timeline.scrollTicks, props.timeline.pxPerBeat, ppq])
-  const yForPitch = useCallback((pitch: number) => RULER_HEIGHT + (view.topPitch - pitch) * view.rowHeight, [view])
-  const pitchForY = useCallback((y: number) => Math.round(view.topPitch - (y - RULER_HEIGHT) / view.rowHeight), [view])
-  const continuousPitchForY = useCallback((y: number) => view.topPitch - (y - RULER_HEIGHT) / view.rowHeight, [view])
+  const yForPitch = useCallback((pitch: number) => {
+    const folded = foldedScalePitches()
+    if (!folded) return RULER_HEIGHT + (view.topPitch - pitch) * view.rowHeight
+    let coordinate = 0
+    if (pitch >= folded[0]) coordinate = 0
+    else if (pitch <= folded[folded.length - 1]) coordinate = folded.length - 1
+    else {
+      for (let index = 0; index < folded.length - 1; index++) {
+        const high = folded[index]
+        const low = folded[index + 1]
+        if (high >= pitch && pitch >= low) {
+          coordinate = index + (high - pitch) / Math.max(1, high - low)
+          break
+        }
+      }
+    }
+    return RULER_HEIGHT + (coordinate - foldedAnchorIndex(folded)) * view.rowHeight
+  }, [view, scaleFoldActive, scaleRoot, scaleType])
+  const pitchForY = useCallback((y: number) => {
+    const folded = foldedScalePitches()
+    if (!folded) return Math.round(view.topPitch - (y - RULER_HEIGHT) / view.rowHeight)
+    const row = Math.floor((y - RULER_HEIGHT) / view.rowHeight)
+    const index = Math.max(0, Math.min(folded.length - 1, foldedAnchorIndex(folded) + row))
+    return folded[index]
+  }, [view, scaleFoldActive, scaleRoot, scaleType])
+  const continuousPitchForY = useCallback((y: number) => {
+    const folded = foldedScalePitches()
+    if (!folded) return view.topPitch - (y - RULER_HEIGHT) / view.rowHeight
+    const coordinate = Math.max(0, Math.min(folded.length - 1, (y - RULER_HEIGHT) / view.rowHeight + foldedAnchorIndex(folded)))
+    const index = Math.min(folded.length - 2, Math.floor(coordinate))
+    const fraction = Math.max(0, Math.min(1, coordinate - index))
+    const high = folded[index]
+    const low = folded[index + 1]
+    return high - (high - low) * fraction
+  }, [view, scaleFoldActive, scaleRoot, scaleType])
 
   const laneTop = useCallback(() => {
     const rect = canvasRef.current?.getBoundingClientRect()
@@ -261,9 +342,9 @@ export default function PianoRoll(props: Props) {
   const noteRect = useCallback((note: Note) => {
     const x = xForTick(note.start_ticks)
     const w = Math.max(5, (note.duration_ticks / ppq) * props.timeline.pxPerBeat)
-    const y = yForPitch(note.pitch)
+    const y = pitchVisibleWhenFolded(note.pitch) ? yForPitch(note.pitch) : Number.NaN
     return { x, y, w, h: view.rowHeight }
-  }, [xForTick, yForPitch, ppq, props.timeline.pxPerBeat, view.rowHeight])
+  }, [xForTick, yForPitch, ppq, props.timeline.pxPerBeat, view.rowHeight, scaleFoldActive, scaleRoot, scaleType])
 
   const hitNote = useCallback((x: number, y: number) => {
     if (!props.track || y >= laneTop()) return null
@@ -279,6 +360,7 @@ export default function PianoRoll(props: Props) {
     if (!props.track || y < laneTop()) return null
     for (let i = props.track.notes.length - 1; i >= 0; i--) {
       const note = props.track.notes[i]
+      if (!pitchVisibleWhenFolded(note.pitch)) continue
       const rect = noteRect(note)
       if (x >= rect.x && x <= rect.x + rect.w) return note
     }
@@ -328,7 +410,9 @@ export default function PianoRoll(props: Props) {
       ctx.fillStyle = '#08090a'
       ctx.fillRect(0, 0, width, height)
 
-      for (let pitch = MIN_PITCH; pitch <= MAX_PITCH; pitch++) {
+      const foldedRows = foldedScalePitches()
+      const rowPitches = foldedRows || Array.from({ length: MAX_PITCH - MIN_PITCH + 1 }, (_, index) => MIN_PITCH + index)
+      for (const pitch of rowPitches) {
         const y = yForPitch(pitch)
         if (y < RULER_HEIGHT - view.rowHeight || y > velocityTop) continue
         ctx.fillStyle = blackKey(pitch) ? '#0e1012' : '#121417'
@@ -441,6 +525,7 @@ export default function PianoRoll(props: Props) {
       if (props.track) {
         let visibleNoteCount = 0
         for (const note of props.track.notes) {
+          if (!pitchVisibleWhenFolded(note.pitch)) continue
           const x = xForTick(note.start_ticks)
           const w = Math.max(5, (note.duration_ticks / ppq) * props.timeline.pxPerBeat)
           const y = yForPitch(note.pitch)
@@ -448,6 +533,7 @@ export default function PianoRoll(props: Props) {
         }
         const drawDenseLabels = visibleNoteCount <= 220
         for (const note of props.track.notes) {
+          if (!pitchVisibleWhenFolded(note.pitch)) continue
           const x = xForTick(note.start_ticks)
           const w = Math.max(5, (note.duration_ticks / ppq) * props.timeline.pxPerBeat)
           const y = yForPitch(note.pitch)
@@ -744,7 +830,7 @@ export default function PianoRoll(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(wrap)
     return () => observer.disconnect()
-  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType])
+  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled])
 
   useEffect(() => {
     const canvas = playheadCanvasRef.current
@@ -866,7 +952,9 @@ export default function PianoRoll(props: Props) {
     const stroke = pitchStrokeRef.current
     if (!stroke || !props.track) return
     const rawTick = tickForX(x)
-    const note = props.track.notes.find(item => rawTick >= item.start_ticks && rawTick < item.start_ticks + item.duration_ticks)
+    const occupyingNote = props.track.notes.find(item => rawTick >= item.start_ticks && rawTick < item.start_ticks + item.duration_ticks)
+    if (occupyingNote && !pitchVisibleWhenFolded(occupyingNote.pitch)) return
+    const note = occupyingNote
     const ticks = Math.max(0, Math.round(rawTick))
     const drawnPitch = Math.max(0, Math.min(127, continuousPitchForY(y)))
     const cents = note ? Math.max(-600, Math.min(600, Math.round((drawnPitch - note.pitch) * 100))) : 0
@@ -978,7 +1066,7 @@ export default function PianoRoll(props: Props) {
     if (!stroke || !props.track) return
     const ticks = Math.max(0, Math.round(tickForX(x)))
     const note = props.track.notes.find(item => ticks >= item.start_ticks && ticks < item.start_ticks + item.duration_ticks)
-    if (!note) return
+    if (!note || !pitchVisibleWhenFolded(note.pitch)) return
     const cents = Math.max(-600, Math.min(600, Math.round(fixedPitchCentsAt(note, ticks))))
     stroke.minTick = Math.min(stroke.minTick, ticks)
     stroke.maxTick = Math.max(stroke.maxTick, ticks)
@@ -1199,7 +1287,7 @@ export default function PianoRoll(props: Props) {
     const rect = noteRect(note)
     const durationMs = Math.max(1, noteDurationMs(note))
     const ratio = Math.max(0, Math.min(1, (x - rect.x - 2) / Math.max(1, rect.w - 4)))
-    const continuousPitch = view.topPitch - (y - RULER_HEIGHT - view.rowHeight / 2) / view.rowHeight
+    const continuousPitch = continuousPitchForY(y - view.rowHeight / 2)
     const cents = Math.max(-600, Math.min(600, (continuousPitch - note.pitch) * 100))
     return { offset_ms: Math.round(ratio * durationMs), cents: Math.round(cents) }
   }
@@ -1208,6 +1296,7 @@ export default function PianoRoll(props: Props) {
     if (!props.track || y >= laneTop()) return null
     let best: { note: Note; pointIndex: number; distance: number } | null = null
     for (const note of props.track.notes) {
+      if (!pitchVisibleWhenFolded(note.pitch)) continue
       note.pitch_curve.forEach((point, pointIndex) => {
         const pos = pitchPointPosition(note, point)
         const distance = Math.hypot(pos.x - x, pos.y - y)
@@ -1228,6 +1317,7 @@ export default function PianoRoll(props: Props) {
     const top = Math.min(y1, y2), bottom = Math.max(y1, y2)
     const keys: string[] = []
     for (const note of props.track.notes) {
+      if (!pitchVisibleWhenFolded(note.pitch)) continue
       for (const point of note.pitch_curve) {
         const pos = pitchPointPosition(note, point)
         if (pos.x >= left && pos.x <= right && pos.y >= top && pos.y <= bottom) keys.push(pitchAnchorKey(note.id, point))
@@ -1491,7 +1581,7 @@ export default function PianoRoll(props: Props) {
       const rawStart = tickForX(x)
       const start = event.ctrlKey || event.metaKey ? Math.max(0, Math.round(rawStart)) : snapMusical(rawStart)
       const pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, pitchForY(y)))
-      const host = props.track.notes.find(note => start > note.start_ticks && start < note.start_ticks + note.duration_ticks - 1 && note.pitch !== pitch)
+      const host = props.track.notes.find(note => pitchVisibleWhenFolded(note.pitch) && start > note.start_ticks && start < note.start_ticks + note.duration_ticks - 1 && note.pitch !== pitch)
       if (host) {
         const duration = Math.min(step, host.start_ticks + host.duration_ticks - start - 1)
         if (duration > 0) {
@@ -1670,7 +1760,7 @@ export default function PianoRoll(props: Props) {
       const rect = noteRect(sourceNote)
       const durationMs = Math.max(1, noteDurationMs(sourceNote))
       const deltaMs = ((x - pitchDrag.startX) / Math.max(1, rect.w - 4)) * durationMs
-      const deltaCents = ((pitchDrag.startY - y) / view.rowHeight) * 100
+      const deltaCents = (continuousPitchForY(y) - continuousPitchForY(pitchDrag.startY)) * 100
       mutateTrack(track => {
         for (const original of pitchDrag.originals) {
           const note = track.notes.find(item => item.id === original.noteId)
@@ -1760,12 +1850,26 @@ export default function PianoRoll(props: Props) {
         const minPitch = Math.min(...ids.map(id => originals[id].pitch))
         const maxPitch = Math.max(...ids.map(id => originals[id].pitch))
         const allowedPitchDelta = Math.max(MIN_PITCH - minPitch, Math.min(MAX_PITCH - maxPitch, deltaPitch))
-        if (drag.noteId && originals[drag.noteId]) audition(originals[drag.noteId].pitch + allowedPitchDelta)
+        const folded = foldedScalePitches()
+        const foldedTargets = new Map<string, number>()
+        if (folded) {
+          const indices = ids.map(id => folded.indexOf(originals[id].pitch))
+          if (indices.every(index => index >= 0)) {
+            const minIndex = Math.min(...indices)
+            const maxIndex = Math.max(...indices)
+            const rowDelta = Math.max(-minIndex, Math.min(folded.length - 1 - maxIndex, -deltaPitch))
+            ids.forEach((id, index) => foldedTargets.set(id, folded[indices[index] + rowDelta]))
+          }
+        }
+        if (drag.noteId && originals[drag.noteId]) {
+          const foldedPitch = foldedTargets.get(drag.noteId)
+          audition(foldedPitch ?? originals[drag.noteId].pitch + allowedPitchDelta)
+        }
         for (const id of ids) {
           const note = track.notes.find(n => n.id === id)
           if (note) {
             note.start_ticks = originals[id].start + allowedTickDelta
-            note.pitch = originals[id].pitch + allowedPitchDelta
+            note.pitch = foldedTargets.get(id) ?? originals[id].pitch + allowedPitchDelta
           }
         }
       }
@@ -2182,7 +2286,17 @@ export default function PianoRoll(props: Props) {
       const factor = event.deltaY > 0 ? 0.9 : 1.1
       setView(v => ({ ...v, rowHeight: Math.max(8, Math.min(28, v.rowHeight * factor)) }))
     } else if (event.shiftKey) {
-      setView(v => ({ ...v, topPitch: Math.max(58, Math.min(MAX_PITCH, v.topPitch + (event.deltaY > 0 ? -2 : 2))) }))
+      const folded = foldedScalePitches()
+      if (folded) {
+        setView(v => {
+          const anchor = folded.find(pitch => pitch <= v.topPitch) || folded[folded.length - 1]
+          const index = folded.indexOf(anchor)
+          const next = Math.max(0, Math.min(folded.length - 1, index + (event.deltaY > 0 ? 2 : -2)))
+          return { ...v, topPitch: folded[next] }
+        })
+      } else {
+        setView(v => ({ ...v, topPitch: Math.max(58, Math.min(MAX_PITCH, v.topPitch + (event.deltaY > 0 ? -2 : 2))) }))
+      }
     } else {
       props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, props.timeline.scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
     }
@@ -2306,9 +2420,23 @@ export default function PianoRoll(props: Props) {
       const minPitch = Math.min(...notes.map(note => note.pitch))
       const maxPitch = Math.max(...notes.map(note => note.pitch))
       const delta = Math.max(MIN_PITCH - minPitch, Math.min(MAX_PITCH - maxPitch, rawDelta))
+      const folded = foldedScalePitches()
+      const foldedTargets = new Map<string, number>()
+      if (folded && !octave) {
+        const indices = notes.map(note => folded.indexOf(note.pitch))
+        if (indices.every(index => index >= 0)) {
+          const stepDirection = direction === 'up' ? -1 : 1
+          const minIndex = Math.min(...indices)
+          const maxIndex = Math.max(...indices)
+          const rowDelta = stepDirection < 0
+            ? Math.max(-minIndex, stepDirection)
+            : Math.min(folded.length - 1 - maxIndex, stepDirection)
+          notes.forEach((note, index) => foldedTargets.set(note.id, folded[indices[index] + rowDelta]))
+        }
+      }
       mutateTrack(track => {
         for (const note of track.notes) {
-          if (selectedSet.has(note.id)) note.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, note.pitch + delta))
+          if (selectedSet.has(note.id)) note.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, foldedTargets.get(note.id) ?? note.pitch + delta))
         }
         track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
       }, true)
@@ -2336,7 +2464,7 @@ export default function PianoRoll(props: Props) {
     }
     if ((event.ctrlKey || event.metaKey) && key === 'a') {
       event.preventDefault()
-      setSelectedNoteIds(props.track?.notes.map(note => note.id) || [])
+      setSelectedNoteIds(props.track?.notes.filter(note => pitchVisibleWhenFolded(note.pitch)).map(note => note.id) || [])
       return
     }
     if ((event.ctrlKey || event.metaKey) && key === 'e') {
@@ -2512,6 +2640,16 @@ export default function PianoRoll(props: Props) {
           onScaleTypeChange={value => {
             setScaleType(value)
             window.localStorage.setItem('openace_scale_type', value)
+          }}
+          foldEnabled={scaleFoldEnabled}
+          onToggleFold={() => {
+            const next = !scaleFoldEnabled
+            setScaleFoldEnabled(next)
+            setScaleMode('scale')
+            setScaleBackgroundEnabled(true)
+            window.localStorage.setItem('openace_scale_fold', next ? 'on' : 'off')
+            window.localStorage.setItem('openace_scale_mode', 'scale')
+            window.localStorage.setItem('openace_scale_background', 'on')
           }}
         />
         <canvas
