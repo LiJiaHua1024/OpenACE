@@ -2008,75 +2008,44 @@ export default function ArrangementView(props: Props) {
     if (!rangeSelection) return
     const selection = rangeSelection
     const span = selection.endTicks - selection.startTicks
-    const remapped: RangeClipItem[] = []
     setClipToolError('')
     props.beginTransaction()
     try {
-      const vocalItems = await copyVocalSelection(selection)
-
-      // Vocal lanes are monophonic. Validate every destination before any
-      // backend/media mutation so a collision cannot duplicate only the easy
-      // audio/MIDI portion of a mixed selection.
-      const vocalDestinations = new Map<string, number>()
-      for (const item of vocalItems) {
-        const targetTrack = props.project.tracks.find(track => track.id === item.sourceTrackId && track.type === 'vocal')
-        if (!targetTrack) throw new Error('vocal duplicate source track is missing; copy the selection again')
-        const overlappingStarts = targetTrack.notes
-          .filter(note => note.start_ticks < selection.endTicks && note.start_ticks + note.duration_ticks > selection.startTicks)
-          .map(note => Math.max(note.start_ticks, selection.startTicks))
-        const firstOverlapStart = overlappingStarts.length ? Math.min(...overlappingStarts) : selection.startTicks
-        const destinationStart = selection.endTicks + firstOverlapStart - selection.startTicks
-        vocalDestinations.set(item.sourceTrackId, destinationStart)
-        const ordered = [...item.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || a.id.localeCompare(b.id))
-        const minimum = Math.min(...ordered.map(note => note.start_ticks))
-        for (const source of ordered) {
-          const start = destinationStart + source.start_ticks - minimum
-          const end = start + source.duration_ticks
-          const overlap = targetTrack.notes.some(note => start < note.start_ticks + note.duration_ticks && end > note.start_ticks)
-          if (overlap) throw new Error('vocal duplicate destination overlaps existing notes; move or delete the conflicting notes first')
-        }
+      // The backend transaction needs the current arrangement truth, including any
+      // not-yet-saved local clip edits. Saving first is content-neutral; the actual
+      // duplicate is still one server-side atomic operation.
+      await api.saveProject(props.project)
+      const mediaTrackIds = mixedRangeMediaTrackIds(selection)
+      const vocalTrackIds = vocalRangeTrackIds(selection).filter(trackId => {
+        const track = props.project.tracks.find(item => item.id === trackId)
+        return Boolean(track?.notes.some(note => note.start_ticks < selection.endTicks && note.start_ticks + note.duration_ticks > selection.startTicks))
+      })
+      if (!mediaTrackIds.length && !vocalTrackIds.length) {
+        setMenu(null)
+        return
       }
 
-      const pasteResponse = vocalItems.length ? await api.pasteVocalNoteRanges(props.project.id, vocalItems.map(item => ({
-        track_id: item.sourceTrackId,
-        notes: item.notes,
-        start_ticks: vocalDestinations.get(item.sourceTrackId) || selection.endTicks,
-      }))) : null
-      const serverProject = pasteResponse?.project || null
-      const mutatedVocalTrackIds = vocalItems.map(item => item.sourceTrackId)
+      const response = await api.duplicateArrangementRange(
+        props.project.id,
+        mediaTrackIds,
+        vocalTrackIds,
+        selection.startTicks,
+        selection.endTicks,
+      )
+      const serverProject = response.project
+      const mutatedTrackIds = [...new Set([...mediaTrackIds, ...vocalTrackIds])]
+      props.updateProject(project => mergeArrangementRangeMutation(project, serverProject, mutatedTrackIds), true)
 
-      props.updateProject(project => {
-        if (serverProject) mergeVocalRangeMutation(project, serverProject, [...new Set(mutatedVocalTrackIds)])
-        for (const item of selection.items) {
-          const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
-          if (!track) continue
-          if (item.kind === 'audio') {
-            const source = track.clips.find(clipItem => clipItem.id === item.clipId)
-            if (!source) continue
-            const overlapStart = Math.max(selection.startTicks, source.start_ticks)
-            const overlapEnd = Math.min(selection.endTicks, source.start_ticks + clipDuration(source))
-            if (overlapEnd <= overlapStart) continue
-            const duplicate = makeAudioClipPiece(source, overlapStart, overlapEnd, true)
-            duplicate.start_ticks = selection.endTicks + (overlapStart - selection.startTicks)
-            track.clips.push(duplicate)
-            track.clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
-            remapped.push({ trackId: track.id, kind: 'audio', clipId: duplicate.id })
-          } else {
-            const source = (track.midi_clips || []).find(clipItem => clipItem.id === item.clipId)
-            if (!source) continue
-            const overlapStart = Math.max(selection.startTicks, source.start_ticks)
-            const overlapEnd = Math.min(selection.endTicks, source.start_ticks + source.duration_ticks)
-            if (overlapEnd <= overlapStart) continue
-            const duplicate = makeMidiClipPiece(source, overlapStart, overlapEnd, true)
-            duplicate.start_ticks = selection.endTicks + (overlapStart - selection.startTicks)
-            track.midi_clips ||= []
-            track.midi_clips.push(duplicate)
-            track.midi_clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
-            remapped.push({ trackId: track.id, kind: 'midi', clipId: duplicate.id })
-          }
+      const remapped: RangeClipItem[] = []
+      for (const trackResult of response.tracks || []) {
+        for (const clip of trackResult.audio_clips || []) {
+          remapped.push({ trackId: trackResult.track_id, kind: 'audio', clipId: clip.id })
         }
-      }, true)
-      if (remapped.length || vocalItems.length) {
+        for (const clip of trackResult.midi_clips || []) {
+          remapped.push({ trackId: trackResult.track_id, kind: 'midi', clipId: clip.id })
+        }
+      }
+      if (remapped.length || Number(response.vocal_notes_duplicated || 0) > 0) {
         setRangeSelection({ startTicks: selection.startTicks + span, endTicks: selection.endTicks + span, items: remapped, scoreTrackIds: selection.scoreTrackIds })
       }
       setMenu(null)

@@ -632,6 +632,127 @@ def move_arrangement_time_range(project: Project, media_track_ids: list[str], vo
         "vocal_tracks": vocal_result.get("tracks", []),
     }
 
+
+def duplicate_arrangement_time_range(project: Project, media_track_ids: list[str], vocal_track_ids: list[str], start_ticks: int, end_ticks: int) -> dict:
+    """Atomically duplicate one half-open arrangement range across media and vocal lanes.
+
+    Duplicated pieces are placed immediately after the selected range while preserving
+    each piece's position relative to the range start. Vocal lanes reuse the truthful
+    copy/paste note splitter and remain monophonic/collision-checked. Durable audio and
+    MIDI pieces keep their slice-local content, fades, disabled state, controller curves,
+    and receive fresh IDs. All work is validated on a deep copy before any real project
+    lane mutates, so a vocal collision cannot leave only media clips duplicated.
+    """
+    start, end = _validate_range(start_ticks, end_ticks)
+    media_ids = [str(item) for item in media_track_ids]
+    vocal_ids = [str(item) for item in vocal_track_ids]
+    if not media_ids and not vocal_ids:
+        raise ValueError("mixed arrangement range duplicate requires at least one selected track")
+    for label, ids in (("media", media_ids), ("vocal", vocal_ids)):
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"{label} track ids must be unique")
+    if set(media_ids) & set(vocal_ids):
+        raise ValueError("media and vocal track ids must be disjoint")
+    for track_id in media_ids:
+        track = project.track(track_id)
+        if track.type == TrackType.VOCAL:
+            raise ValueError("media arrangement range duplicate tracks must be non-vocal")
+    for track_id in vocal_ids:
+        _vocal_track(project, track_id)
+
+    working = project.model_copy(deep=True)
+    track_results: dict[str, dict[str, Any]] = {}
+
+    def lane_result(track_id: str) -> dict[str, Any]:
+        return track_results.setdefault(track_id, {
+            "track_id": track_id,
+            "audio_clips": [],
+            "midi_clips": [],
+            "vocal_notes": [],
+        })
+
+    audio_total = 0
+    midi_total = 0
+    for track_id in media_ids:
+        track = working.track(track_id)
+        audio_additions: list[AudioClip] = []
+        for clip in list(track.clips):
+            clip_start = int(clip.start_ticks)
+            clip_end = clip_start + audio_clip_duration(working, clip)
+            overlap_start = max(clip_start, start)
+            overlap_end = min(clip_end, end)
+            if overlap_end <= overlap_start:
+                continue
+            piece = _audio_piece(working, clip, overlap_start, overlap_end, fresh=True)
+            piece.start_ticks = end + (overlap_start - start)
+            audio_additions.append(piece)
+        if audio_additions:
+            track.clips = sorted(track.clips + audio_additions, key=lambda item: (item.start_ticks, item.id))
+            lane_result(track_id)["audio_clips"] = [clip.model_dump(mode="json") for clip in audio_additions]
+            audio_total += len(audio_additions)
+
+        midi_additions: list[MidiClip] = []
+        for clip in list(track.midi_clips or []):
+            clip_start = int(clip.start_ticks)
+            clip_end = clip_start + int(clip.duration_ticks)
+            overlap_start = max(clip_start, start)
+            overlap_end = min(clip_end, end)
+            if overlap_end <= overlap_start:
+                continue
+            piece = midi_clip_piece(clip, overlap_start, overlap_end, fresh=True)
+            piece.start_ticks = end + (overlap_start - start)
+            midi_additions.append(piece)
+        if midi_additions:
+            track.midi_clips = sorted((track.midi_clips or []) + midi_additions, key=lambda item: (item.start_ticks, item.id))
+            lane_result(track_id)["midi_clips"] = [clip.model_dump(mode="json") for clip in midi_additions]
+            midi_total += len(midi_additions)
+
+    vocal_total = 0
+    vocal_lane_count = 0
+    for track_id in vocal_ids:
+        track = working.track(track_id)
+        copied = copy_vocal_note_range(working, track_id, start, end, zero_based=True)
+        if not copied:
+            continue
+        overlap_starts = [
+            max(int(note.start_ticks), start)
+            for note in track.notes
+            if int(note.start_ticks) < end and int(note.start_ticks) + int(note.duration_ticks) > start
+        ]
+        first_overlap_start = min(overlap_starts, default=start)
+        destination_start = end + first_overlap_start - start
+        try:
+            pasted = paste_vocal_notes(working, track_id, copied, destination_start)
+        except ValueError as exc:
+            if "overlaps existing notes" in str(exc):
+                raise ValueError("vocal duplicate destination overlaps existing notes; move or delete the conflicting notes first") from exc
+            raise
+        lane_result(track_id)["vocal_notes"] = [note.model_dump(mode="json") for note in pasted]
+        vocal_total += len(pasted)
+        vocal_lane_count += 1
+
+    if not audio_total and not midi_total and not vocal_total:
+        raise ValueError("arrangement range duplicate requires overlapping audio, MIDI, or vocal content")
+    working.touch()
+    validate_project(working)
+
+    working_tracks = {track.id: track for track in working.tracks}
+    for track in project.tracks:
+        incoming = working_tracks[track.id]
+        track.notes = incoming.notes
+        track.clips = incoming.clips
+        track.midi_clips = incoming.midi_clips
+    project.updated_at = working.updated_at
+    validate_project(project)
+    return {
+        "audio_clips_duplicated": audio_total,
+        "midi_clips_duplicated": midi_total,
+        "vocal_tracks_duplicated": vocal_lane_count,
+        "vocal_notes_duplicated": vocal_total,
+        "tracks": list(track_results.values()),
+    }
+
+
 def set_clip_time_range_disabled(project: Project, start_ticks: int, end_ticks: int, disabled: bool = True) -> dict[str, int]:
     """Split out intersecting clip portions and activate/deactivate only those pieces."""
     start, end = _validate_range(start_ticks, end_ticks)

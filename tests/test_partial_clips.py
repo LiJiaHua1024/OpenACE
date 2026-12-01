@@ -9,6 +9,7 @@ from openace.core.partial_clips import (
     cut_audio_clip_range,
     cut_midi_clip_range,
     delete_clip_time_range,
+    duplicate_arrangement_time_range,
     midi_clip_piece,
     move_arrangement_time_range,
     move_clip_time_range,
@@ -277,3 +278,103 @@ def test_mixed_arrangement_range_move_api_cli_and_mcp(tmp_path, monkeypatch, cap
 
     mcp_result = mcp.move_arrangement_range_tool(project.id, f"{audio_track.id},{midi_track.id}", vocal_track.id, 240, 1200, 0)
     assert "vocal_notes_moved" in mcp_result
+
+
+def test_mixed_arrangement_range_duplicate_is_atomic_and_preserves_relative_positions():
+    project = Project(title="mixed duplicate", bpm=120, ppq=480)
+    audio_track, audio = audio_fixture(project)
+    midi_track, midi = midi_fixture(project)
+    vocal_track = project.add_track(Track(name="Lead"))
+    vocal_track.notes = [Note(start_ticks=480, duration_ticks=960, pitch=60, lyric="你")]
+
+    result = duplicate_arrangement_time_range(project, [audio_track.id, midi_track.id], [vocal_track.id], 240, 1200)
+
+    assert result["audio_clips_duplicated"] == 1
+    assert result["midi_clips_duplicated"] == 1
+    assert result["vocal_tracks_duplicated"] == 1
+    assert result["vocal_notes_duplicated"] == 1
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in audio_track.clips] == [(960, 1920), (1920, 240)]
+    audio_duplicate = audio_track.clips[1]
+    assert audio_duplicate.id != audio.id
+    assert audio_duplicate.offset_ticks == 120
+    assert audio_duplicate.fade_in_ticks == 120
+    assert audio_duplicate.fade_out_ticks == 0
+    assert sorted((clip.start_ticks, clip.duration_ticks) for clip in midi_track.midi_clips) == [(0, 1920), (1200, 960)]
+    midi_duplicate = next(clip for clip in midi_track.midi_clips if clip.start_ticks == 1200)
+    assert midi_duplicate.id != midi.id
+    assert len({note.id for note in midi_duplicate.notes}) == len(midi_duplicate.notes)
+    assert all(note.id not in {source.id for source in midi.notes} for note in midi_duplicate.notes)
+    assert [(note.start_ticks, note.duration_ticks, note.lyric) for note in vocal_track.notes] == [(480, 960, "你"), (1440, 720, "你")]
+    assert vocal_track.notes[1].id != vocal_track.notes[0].id
+
+    before_audio = [clip.model_copy(deep=True) for clip in audio_track.clips]
+    before_midi = [clip.model_copy(deep=True) for clip in midi_track.midi_clips]
+    before_vocal = [note.model_copy(deep=True) for note in vocal_track.notes]
+    with pytest.raises(ValueError, match="overlaps existing notes"):
+        duplicate_arrangement_time_range(project, [audio_track.id, midi_track.id], [vocal_track.id], 240, 1200)
+    assert audio_track.clips == before_audio
+    assert midi_track.midi_clips == before_midi
+    assert vocal_track.notes == before_vocal
+
+    with pytest.raises(ValueError, match="unique"):
+        duplicate_arrangement_time_range(project, [audio_track.id, audio_track.id], [], 240, 1200)
+    with pytest.raises(ValueError, match="non-vocal"):
+        duplicate_arrangement_time_range(project, [vocal_track.id], [], 240, 1200)
+
+
+def test_mixed_arrangement_range_duplicate_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    monkeypatch.setattr(mcp, "notify_web", lambda project: None)
+    client = TestClient(app_module.app)
+
+    def fresh_project(title: str):
+        item = store.create(title)
+        vocal = item.tracks[0]
+        vocal.notes = [Note(start_ticks=480, duration_ticks=960, pitch=60, lyric="你")]
+        audio_track, _ = audio_fixture(item)
+        midi_track, _ = midi_fixture(item)
+        store.save(item)
+        return item, vocal, audio_track, midi_track
+
+    project, vocal_track, audio_track, midi_track = fresh_project("Mixed duplicate api")
+    bad = client.post(f"/api/projects/{project.id}/arrangement-range/duplicate", json={"media_track_ids": audio_track.id, "vocal_track_ids": [vocal_track.id], "start_ticks": 240, "end_ticks": 1200})
+    assert bad.status_code == 422
+    response = client.post(f"/api/projects/{project.id}/arrangement-range/duplicate", json={"media_track_ids": [audio_track.id, midi_track.id], "vocal_track_ids": [vocal_track.id], "start_ticks": 240, "end_ticks": 1200})
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["audio_clips_duplicated"] == 1
+    assert payload["midi_clips_duplicated"] == 1
+    assert payload["vocal_notes_duplicated"] == 1
+    saved = store.get(project.id)
+    saved_vocal = next(track for track in saved.tracks if track.id == vocal_track.id)
+    assert [(note.start_ticks, note.duration_ticks, note.lyric) for note in saved_vocal.notes] == [(480, 960, "你"), (1440, 720, "你")]
+
+    collision = client.post(f"/api/projects/{project.id}/arrangement-range/duplicate", json={"media_track_ids": [audio_track.id, midi_track.id], "vocal_track_ids": [vocal_track.id], "start_ticks": 240, "end_ticks": 1200})
+    assert collision.status_code == 422
+    saved = store.get(project.id)
+    saved_audio = next(track for track in saved.tracks if track.id == audio_track.id)
+    saved_midi = next(track for track in saved.tracks if track.id == midi_track.id)
+    assert len(saved_audio.clips) == 2
+    assert len(saved_midi.midi_clips) == 2
+
+    cli_project, cli_vocal, cli_audio, cli_midi = fresh_project("Mixed duplicate cli")
+    cli.cmd_duplicate_arrangement_range(SimpleNamespace(project=cli_project.id, media_track_ids=f"{cli_audio.id},{cli_midi.id}", vocal_track_ids=cli_vocal.id, start_ticks=240, end_ticks=1200))
+    cli_payload = json.loads(capsys.readouterr().out)
+    assert cli_payload["vocal_notes_duplicated"] == 1
+    saved = store.get(cli_project.id)
+    assert len(next(track for track in saved.tracks if track.id == cli_audio.id).clips) == 2
+
+    mcp_project, mcp_vocal, mcp_audio, mcp_midi = fresh_project("Mixed duplicate mcp")
+    mcp_payload = json.loads(mcp.duplicate_arrangement_range_tool(mcp_project.id, f"{mcp_audio.id},{mcp_midi.id}", mcp_vocal.id, 240, 1200))
+    assert mcp_payload["midi_clips_duplicated"] == 1
+    saved = store.get(mcp_project.id)
+    assert len(next(track for track in saved.tracks if track.id == mcp_midi.id).midi_clips) == 2
