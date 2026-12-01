@@ -1,12 +1,29 @@
 import type { AudioClip, EffectInstance, FxLibraryState, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile, WarpMarker } from './types'
 
+let localProjectMutationInFlight = 0
+let lastLocalProjectMutationAt = 0
+
+export function recentLocalProjectMutation() {
+  return localProjectMutationInFlight > 0 || Date.now() - lastLocalProjectMutationAt < 1000
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init)
-  if (!response.ok) {
-    const text = await response.text()
-    throw new Error(`${response.status}: ${text}`)
+  const method = (init?.method || 'GET').toUpperCase()
+  const projectMutation = method !== 'GET' && url.includes('/api/projects/')
+  if (projectMutation) localProjectMutationInFlight += 1
+  try {
+    const response = await fetch(url, init)
+    if (!response.ok) {
+      const text = await response.text()
+      throw new Error(`${response.status}: ${text}`)
+    }
+    return response.json() as Promise<T>
+  } finally {
+    if (projectMutation) {
+      localProjectMutationInFlight = Math.max(0, localProjectMutationInFlight - 1)
+      lastLocalProjectMutationAt = Date.now()
+    }
   }
-  return response.json() as Promise<T>
 }
 
 function json(init?: object) {
@@ -14,6 +31,7 @@ function json(init?: object) {
 }
 
 export const api = {
+  recentLocalProjectMutation,
   health: () => request<any>('/api/health'),
   listProjects: () => request<any[]>('/api/projects'),
   createProject: (title: string) => request<Project>('/api/projects', json({ method: 'POST', body: JSON.stringify({ title }) })),
@@ -33,6 +51,7 @@ export const api = {
   moveVocalRanges: (projectId: string, trackIds: string[], startTicks: number, endTicks: number, deltaTicks: number) => request<any>(`/api/projects/${projectId}/vocal-ranges/move`, json({ method: 'POST', body: JSON.stringify({ track_ids: trackIds, start_ticks: startTicks, end_ticks: endTicks, delta_ticks: deltaTicks }) })),
   moveArrangementRange: (projectId: string, mediaTrackIds: string[], vocalTrackIds: string[], startTicks: number, endTicks: number, deltaTicks: number) => request<any>(`/api/projects/${projectId}/arrangement-range/move`, json({ method: 'POST', body: JSON.stringify({ media_track_ids: mediaTrackIds, vocal_track_ids: vocalTrackIds, start_ticks: startTicks, end_ticks: endTicks, delta_ticks: deltaTicks }) })),
   pasteVocalNotes: (projectId: string, trackId: string, notes: Note[], startTicks: number) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-notes/paste`, json({ method: 'POST', body: JSON.stringify({ notes, start_ticks: startTicks }) })),
+  pasteVocalNoteRanges: (projectId: string, operations: { track_id: string; notes: Note[]; start_ticks: number }[]) => request<any>(`/api/projects/${projectId}/vocal-notes/paste-multi`, json({ method: 'POST', body: JSON.stringify({ operations }) })),
   insertMelisma: (projectId: string, trackId: string, noteId: string, payload: { start_ticks: number; duration_ticks: number; pitch: number }) => request<{ melisma: Note; notes: Note[] }>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}/melisma`, json({ method: 'POST', body: JSON.stringify(payload) })),
   mergeNotes: (projectId: string, trackId: string, noteIds: string[]) => request<Note>(`/api/projects/${projectId}/tracks/${trackId}/notes/merge`, json({ method: 'POST', body: JSON.stringify({ note_ids: noteIds }) })),
   rippleDeleteRange: (projectId: string, startTicks: number, endTicks: number) => request<any>(`/api/projects/${projectId}/editing/ripple-delete-range`, json({ method: 'POST', body: JSON.stringify({ start_ticks: Math.round(startTicks), end_ticks: Math.round(endTicks) }) })),

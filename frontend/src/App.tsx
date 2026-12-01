@@ -585,6 +585,12 @@ function scheduleTrackMixAutomation(
   }
 }
 
+function undoTransactionSignature(project: Project): string {
+  const copy = JSON.parse(JSON.stringify(project)) as Project
+  copy.updated_at = 0
+  return canonicalJson(copy)
+}
+
 function undoSemanticSignature(project: Project): string {
   const copy = JSON.parse(JSON.stringify(project)) as Project
   copy.updated_at = 0
@@ -847,7 +853,7 @@ export default function App() {
         }
         if (incoming && projectRef.current && incoming.id === projectRef.current.id && incoming.updated_at > projectRef.current.updated_at) {
           const signature = undoSemanticSignature(incoming)
-          if (!undoAncestry.current.includes(signature)) {
+          if (!undoAncestry.current.includes(signature) && !api.recentLocalProjectMutation()) {
             setPast([])
             setFuture([])
           }
@@ -934,7 +940,7 @@ export default function App() {
     const current = projectRef.current
     transactionBase.current = null
     if (!base || !current) return
-    if (JSON.stringify(base) !== JSON.stringify(current)) {
+    if (undoTransactionSignature(base) !== undoTransactionSignature(current)) {
       setPast(items => [...items.slice(-80), base])
       setFuture([])
       rememberUndoSignature(current)

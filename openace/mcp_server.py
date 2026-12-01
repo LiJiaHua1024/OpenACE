@@ -22,7 +22,7 @@ from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media as rename_media_entry, upsert_smart_collection
 from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
-from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, move_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, split_vocal_note_range
+from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, move_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, split_vocal_note_range
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
@@ -1029,6 +1029,14 @@ def paste_vocal_notes_tool(project_id: str, track_id: str, notes_json: str, star
     return dumps({"notes": [note.model_dump(mode="json") for note in pasted], "count": len(pasted)})
 
 
+def paste_vocal_note_ranges_tool(project_id: str, operations_json: str) -> str:
+    """Atomically paste serialized relative/zero-based vocal notes into multiple vocal tracks, validating every lane before mutating any."""
+    project = store.get(project_id)
+    result = paste_vocal_note_ranges(project, json.loads(operations_json))
+    store.save(project); notify_web(project)
+    return dumps(result)
+
+
 def delete_audio_clip(project_id: str, track_id: str, clip_id: str) -> str:
     project = store.get(project_id)
     deleted = editing.delete_audio_clip(project, track_id, clip_id)
@@ -1328,6 +1336,7 @@ def build_mcp_server():
     mcp.tool()(vocal_range)
     mcp.tool()(move_vocal_ranges_tool)
     mcp.tool()(paste_vocal_notes_tool)
+    mcp.tool()(paste_vocal_note_ranges_tool)
     mcp.tool()(delete_clip_time_range_tool)
     mcp.tool()(set_clip_time_range_disabled_tool)
     mcp.tool()(move_clip_time_range_tool)

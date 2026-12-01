@@ -8,7 +8,7 @@ interior boundaries no artificial fade.
 """
 from __future__ import annotations
 
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 from openace.core.midi_clips import slice_controller_curves
 from openace.core.editing import split_note_object, validate_project
@@ -386,6 +386,58 @@ def paste_vocal_notes(project: Project, track_id: str, notes: list[Note], start_
     validate_project(project)
     project.touch()
     return pasted
+
+
+def paste_vocal_note_ranges(project: Project, operations: list[dict[str, Any]]) -> dict:
+    """Atomically paste relative/zero-based vocal notes into multiple vocal tracks.
+
+    Every lane is pasted on a deep project copy first. Only after all overlap,
+    phoneme, and project validations succeed are lane contents copied back, so a
+    collision in any track cannot leave earlier tracks mutated.
+    """
+    if not operations:
+        raise ValueError("multi-vocal paste requires at least one operation")
+    normalized: list[tuple[str, list[Note], int]] = []
+    seen: set[str] = set()
+    for operation in operations:
+        track_id = str(operation.get("track_id") or "")
+        if not track_id:
+            raise ValueError("multi-vocal paste operations require track_id")
+        if track_id in seen:
+            raise ValueError("multi-vocal paste track ids must be unique")
+        seen.add(track_id)
+        raw_notes = operation.get("notes") or []
+        notes = [item if isinstance(item, Note) else Note.model_validate(item) for item in raw_notes]
+        if not notes:
+            raise ValueError("multi-vocal paste operations require at least one note per track")
+        _vocal_track(project, track_id)
+        normalized.append((track_id, notes, int(operation.get("start_ticks"))))
+
+    working = project.model_copy(deep=True)
+    track_results = []
+    total = 0
+    for track_id, notes, start_ticks in normalized:
+        pasted = paste_vocal_notes(working, track_id, notes, start_ticks)
+        total += len(pasted)
+        track_results.append({
+            "track_id": track_id,
+            "count": len(pasted),
+            "notes": [note.model_dump(mode="json") for note in pasted],
+        })
+    validate_project(working)
+
+    working_tracks = {track.id: track for track in working.tracks}
+    for track in project.tracks:
+        incoming = working_tracks.get(track.id)
+        if incoming is not None:
+            track.notes = incoming.notes
+    project.updated_at = working.updated_at
+    validate_project(project)
+    return {
+        "vocal_tracks_pasted": len(track_results),
+        "vocal_notes_pasted": total,
+        "tracks": track_results,
+    }
 
 def delete_clip_time_range(project: Project, start_ticks: int, end_ticks: int) -> dict[str, int]:
     """Delete a half-open arrangement time range from audio and MIDI clips."""

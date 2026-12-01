@@ -5,6 +5,7 @@ from openace.core.partial_clips import (
     copy_vocal_note_range,
     delete_vocal_note_range,
     move_vocal_note_range,
+    paste_vocal_note_ranges,
     paste_vocal_notes,
     split_vocal_note_range,
 )
@@ -233,3 +234,92 @@ def test_multi_vocal_range_move_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
 
     bad = client.post(f"/api/projects/{project.id}/vocal-ranges/move", json={"track_ids": [lead.id, lead.id], "start_ticks": 0, "end_ticks": 480, "delta_ticks": 480})
     assert bad.status_code == 422
+
+
+def test_multi_vocal_paste_is_atomic_and_preserves_lane_specific_destinations():
+    project, track, _, _ = fixture_project()
+    harmony = Track(name="Harmony")
+    project.tracks.append(harmony)
+    track.notes = []
+    harmony.notes = [Note(start_ticks=2500, duration_ticks=240, pitch=64, lyric="呀")]
+    lead_notes = [Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你")]
+    harmony_notes = [Note(start_ticks=0, duration_ticks=240, pitch=64, lyric="好")]
+
+    before_lead = [note.model_copy(deep=True) for note in track.notes]
+    before_harmony = [note.model_copy(deep=True) for note in harmony.notes]
+    with pytest.raises(ValueError, match="overlaps existing notes"):
+        paste_vocal_note_ranges(project, [
+            {"track_id": track.id, "notes": lead_notes, "start_ticks": 1920},
+            {"track_id": harmony.id, "notes": harmony_notes, "start_ticks": 2400},
+        ])
+    assert track.notes == before_lead
+    assert harmony.notes == before_harmony
+
+    result = paste_vocal_note_ranges(project, [
+        {"track_id": track.id, "notes": lead_notes, "start_ticks": 1920},
+        {"track_id": harmony.id, "notes": harmony_notes, "start_ticks": 2880},
+    ])
+    assert result["vocal_tracks_pasted"] == 2
+    assert result["vocal_notes_pasted"] == 2
+    assert [(note.start_ticks, note.duration_ticks, note.lyric) for note in track.notes] == [(1920, 480, "你")]
+    assert [(note.start_ticks, note.duration_ticks, note.lyric) for note in harmony.notes] == [(2500, 240, "呀"), (2880, 240, "好")]
+
+
+def test_multi_vocal_paste_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
+    import json
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Multi vocal paste")
+    lead = project.tracks[0]
+    harmony = Track(name="Harmony")
+    project.tracks.append(harmony)
+    lead.notes = []
+    harmony.notes = []
+    store.save(project)
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    monkeypatch.setattr(mcp, "notify_web", lambda project: None)
+    client = TestClient(app_module.app)
+    lead_note = Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你").model_dump(mode="json")
+    harmony_note = Note(start_ticks=0, duration_ticks=240, pitch=64, lyric="好").model_dump(mode="json")
+    operations = [
+        {"track_id": lead.id, "notes": [lead_note], "start_ticks": 480},
+        {"track_id": harmony.id, "notes": [harmony_note], "start_ticks": 720},
+    ]
+
+    bad = client.post(f"/api/projects/{project.id}/vocal-notes/paste-multi", json={"operations": operations[0]})
+    assert bad.status_code == 422
+    response = client.post(f"/api/projects/{project.id}/vocal-notes/paste-multi", json={"operations": operations})
+    assert response.status_code == 200, response.text
+    assert response.json()["vocal_notes_pasted"] == 2
+    saved = store.get(project.id)
+    assert [note.start_ticks for note in saved.tracks[0].notes] == [480]
+    assert [note.start_ticks for note in saved.tracks[1].notes] == [720]
+
+    collision = client.post(f"/api/projects/{project.id}/vocal-notes/paste-multi", json={"operations": operations})
+    assert collision.status_code == 422
+    saved = store.get(project.id)
+    assert len(saved.tracks[0].notes) == 1
+    assert len(saved.tracks[1].notes) == 1
+
+    cli.cmd_paste_vocal_ranges(SimpleNamespace(project=project.id, operations_json=json.dumps([
+        {"track_id": lead.id, "notes": [lead_note], "start_ticks": 1440},
+        {"track_id": harmony.id, "notes": [harmony_note], "start_ticks": 1680},
+    ])))
+    assert json.loads(capsys.readouterr().out)["vocal_tracks_pasted"] == 2
+
+    payload = json.loads(mcp.paste_vocal_note_ranges_tool(project.id, json.dumps([
+        {"track_id": lead.id, "notes": [lead_note], "start_ticks": 2400},
+        {"track_id": harmony.id, "notes": [harmony_note], "start_ticks": 2640},
+    ])))
+    assert payload["vocal_notes_pasted"] == 2
+    saved = store.get(project.id)
+    assert [note.start_ticks for note in saved.tracks[0].notes] == [480, 1440, 2400]
+    assert [note.start_ticks for note in saved.tracks[1].notes] == [720, 1680, 2640]

@@ -603,3 +603,111 @@ def test_mixed_arrangement_range_duplicate_browser(tmp_path):
             server.wait(timeout=4)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_multi_vocal_range_paste_atomic_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    project = Project(title="Multi Vocal Paste QA", ppq=PPQ)
+    lead = Track(name="Lead Vocal", type=TrackType.VOCAL)
+    lead.notes = [Note(start_ticks=480, duration_ticks=240, pitch=60, lyric="你")]
+    harmony = Track(name="Harmony", type=TrackType.VOCAL)
+    harmony.notes = [
+        Note(start_ticks=120, duration_ticks=240, pitch=64, lyric="好"),
+        Note(start_ticks=3000, duration_ticks=240, pitch=65, lyric="呀"),
+    ]
+    project.tracks.extend([lead, harmony])
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8836"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8836"
+    artifacts = ROOT / "artifacts/e2e_screenshots/multi_vocal_range_paste_qa"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(f"{base}/?qa=multi-vocal-paste", wait_until="networkidle")
+            page.wait_for_timeout(900)
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
+            artifacts.mkdir(parents=True, exist_ok=True)
+
+            def select_range():
+                page.mouse.move(box["x"] + x_for_tick(0) + 2, box["y"] + 40)
+                page.mouse.down()
+                page.mouse.move(box["x"] + x_for_tick(960), box["y"] + 65, steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(240)
+
+            def paste_at(ticks: int):
+                page.mouse.click(box["x"] + x_for_tick(ticks), box["y"] + 41, button="right")
+                page.get_by_role("button", name="Paste vocal notes at cursor").click()
+                page.wait_for_timeout(350)
+
+            def state(saved):
+                return [
+                    [(n["start_ticks"], n["duration_ticks"], n["lyric"]) for n in track["notes"]]
+                    for track in saved["tracks"][:2]
+                ]
+
+            original = [
+                [(480, 240, "你")],
+                [(120, 240, "好"), (3000, 240, "呀")],
+            ]
+            pasted = [
+                [(480, 240, "你"), (2280, 240, "你")],
+                [(120, 240, "好"), (1920, 240, "好"), (3000, 240, "呀")],
+            ]
+
+            select_range()
+            page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
+            page.get_by_role("button", name="Copy selected part").click()
+            page.wait_for_timeout(280)
+            page.keyboard.press("Escape")
+
+            paste_at(1920)
+            wait_saved(base, project.id, lambda saved: state(saved) == pasted)
+            page.screenshot(path=str(artifacts / "01_multi_vocal_paste_valid.png"), full_page=True)
+
+            # Harmony's destination collides with its pre-existing 呀 blocker,
+            # while Lead would be valid in isolation. The server-side multi-paste
+            # transaction must prevent any partial Lead insertion.
+            paste_at(3000)
+            page.wait_for_selector(".audio-tool-toast", timeout=4000)
+            assert "overlaps existing notes" in page.locator(".audio-tool-toast").inner_text()
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert state(saved) == pasted
+            page.screenshot(path=str(artifacts / "02_multi_vocal_paste_collision_atomic.png"), full_page=True)
+
+            page.keyboard.press("Escape")
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda saved: state(saved) == original)
+            paste_at(1920)
+            wait_saved(base, project.id, lambda saved: state(saved) == pasted)
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert state(saved) == pasted
+            page.screenshot(path=str(artifacts / "03_multi_vocal_paste_reloaded.png"), full_page=True)
+
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            assert not unexpected_errors, unexpected_errors
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            server.kill()

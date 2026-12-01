@@ -172,7 +172,7 @@ export default function ArrangementView(props: Props) {
   const bpmInputRef = useRef<HTMLInputElement | null>(null)
   const mediaDropLeaveTimer = useRef<number | null>(null)
   const clipClipboardRef = useRef<{ trackId: string; clip: AudioClip; relativeStart: number }[]>([])
-  const vocalRangeClipboardRef = useRef<{ sourceTrackId: string; notes: Note[] }[]>([])
+  const vocalRangeClipboardRef = useRef<{ sourceTrackId: string; notes: Note[]; rangeRelativeStart?: number }[]>([])
   const midiClipClipboardRef = useRef<{ sourceTrackType: string; clip: MidiClip; relativeStart: number }[]>([])
   const midiImportInputRef = useRef<HTMLInputElement | null>(null)
   const midiImportTargetRef = useRef<{ trackId: string; ticks: number } | null>(null)
@@ -2037,13 +2037,13 @@ export default function ArrangementView(props: Props) {
         }
       }
 
-      let serverProject: any = null
-      const mutatedVocalTrackIds: string[] = []
-      for (const item of vocalItems) {
-        const response = await api.pasteVocalNotes(props.project.id, item.sourceTrackId, item.notes, vocalDestinations.get(item.sourceTrackId) || selection.endTicks)
-        serverProject = response.project
-        mutatedVocalTrackIds.push(item.sourceTrackId)
-      }
+      const pasteResponse = vocalItems.length ? await api.pasteVocalNoteRanges(props.project.id, vocalItems.map(item => ({
+        track_id: item.sourceTrackId,
+        notes: item.notes,
+        start_ticks: vocalDestinations.get(item.sourceTrackId) || selection.endTicks,
+      }))) : null
+      const serverProject = pasteResponse?.project || null
+      const mutatedVocalTrackIds = vocalItems.map(item => item.sourceTrackId)
 
       props.updateProject(project => {
         if (serverProject) mergeVocalRangeMutation(project, serverProject, [...new Set(mutatedVocalTrackIds)])
@@ -2119,10 +2119,15 @@ export default function ArrangementView(props: Props) {
     const vocalTrackIds = vocalRangeTrackIds(selection)
     if (!vocalTrackIds.length) return []
     await api.saveProject(props.project)
-    const items: { sourceTrackId: string; notes: Note[] }[] = []
+    const items: { sourceTrackId: string; notes: Note[]; rangeRelativeStart?: number }[] = []
     for (const trackId of vocalTrackIds) {
       const result = await api.copyVocalRange(props.project.id, trackId, selection.startTicks, selection.endTicks)
-      if (result.notes.length) items.push({ sourceTrackId: trackId, notes: result.notes })
+      const track = props.project.tracks.find(item => item.id === trackId)
+      const overlapStarts = (track?.notes || [])
+        .filter(note => note.start_ticks < selection.endTicks && note.start_ticks + note.duration_ticks > selection.startTicks)
+        .map(note => Math.max(note.start_ticks, selection.startTicks))
+      const firstOverlapStart = overlapStarts.length ? Math.min(...overlapStarts) : selection.startTicks
+      if (result.notes.length) items.push({ sourceTrackId: trackId, notes: result.notes, rangeRelativeStart: firstOverlapStart - selection.startTicks })
     }
     return items
   }
@@ -2157,7 +2162,8 @@ export default function ArrangementView(props: Props) {
     try {
       await api.saveProject(props.project)
       const groupStart = snapMusicalTicks(menuItem.ticks)
-      const operations: { targetTrackId: string; notes: Note[] }[] = []
+      const clipboardBaseRelative = Math.min(...clipboard.map(item => item.rangeRelativeStart || 0))
+      const operations: { targetTrackId: string; notes: Note[]; rangeRelativeStart?: number }[] = []
       // Prevalidate every target lane before the first backend mutation so a
       // multi-track clipboard cannot half-paste when a later destination overlaps.
       for (const item of clipboard) {
@@ -2170,21 +2176,22 @@ export default function ArrangementView(props: Props) {
         if (!targetTrack || targetTrack.type !== 'vocal') throw new Error('vocal paste target must be a vocal track')
         const ordered = [...item.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || a.id.localeCompare(b.id))
         const minimum = Math.min(...ordered.map(note => note.start_ticks))
+        const laneStart = groupStart + (item.rangeRelativeStart || 0) - clipboardBaseRelative
         for (const source of ordered) {
-          const start = groupStart + source.start_ticks - minimum
+          const start = laneStart + source.start_ticks - minimum
           const end = start + source.duration_ticks
           const overlap = targetTrack.notes.some(note => start < note.start_ticks + note.duration_ticks && end > note.start_ticks)
           if (overlap) throw new Error('vocal paste destination overlaps existing notes; move or delete the conflicting notes first')
         }
-        operations.push({ targetTrackId, notes: item.notes })
+        operations.push({ targetTrackId, notes: item.notes, rangeRelativeStart: item.rangeRelativeStart })
       }
-      let serverProject: any = null
-      const mutatedTrackIds: string[] = []
-      for (const item of operations) {
-        const response = await api.pasteVocalNotes(props.project.id, item.targetTrackId, item.notes, groupStart)
-        serverProject = response.project
-        mutatedTrackIds.push(item.targetTrackId)
-      }
+      const response = await api.pasteVocalNoteRanges(props.project.id, operations.map(item => ({
+        track_id: item.targetTrackId,
+        notes: item.notes,
+        start_ticks: groupStart + (item.rangeRelativeStart || 0) - clipboardBaseRelative,
+      })))
+      const serverProject = response.project
+      const mutatedTrackIds = operations.map(item => item.targetTrackId)
       props.updateProject(project => mergeVocalRangeMutation(project, serverProject, [...new Set(mutatedTrackIds)]), true)
       setMenu(null)
     } catch (error) {

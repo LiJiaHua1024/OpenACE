@@ -27,7 +27,7 @@ from openace.core.unison import add_unison_voice, apply_unison_preset, configure
 from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event, validate_chord_track
 from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, set_clip_color as set_clip_color_operation, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
-from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, move_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, split_vocal_note_range
+from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, move_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, split_vocal_note_range
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
@@ -1606,6 +1606,32 @@ def paste_vocal_notes_endpoint(project_id: str, track_id: str, payload: Dict[str
     store.save(project)
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "notes": [note.model_dump(mode="json") for note in pasted], "count": len(pasted)}
+
+
+@app.post("/api/projects/{project_id}/vocal-notes/paste-multi")
+def paste_vocal_note_ranges_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        raw_operations = payload.get("operations")
+        if not isinstance(raw_operations, list):
+            raise ValueError("operations must be an array")
+        operations = []
+        for item in raw_operations:
+            if not isinstance(item, dict):
+                raise ValueError("each multi-vocal paste operation must be an object")
+            operations.append({
+                "track_id": item.get("track_id"),
+                "notes": [Note.model_validate(note) for note in item.get("notes") or []],
+                "start_ticks": int(item.get("start_ticks")),
+            })
+        result = paste_vocal_note_ranges(project, operations)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
 
 
 @app.post("/api/projects/{project_id}/clips/{clip_id}/color")
