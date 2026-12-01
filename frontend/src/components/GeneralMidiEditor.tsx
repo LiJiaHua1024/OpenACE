@@ -3,6 +3,8 @@ import type { MidiClip, MidiControlPoint, MidiNote, Project, TimelineState, Trac
 import { cloneMidiControllerCurves, gridStepTicks, midiControllerValueAt, sliceMidiControllerCurves, snapTicksToStep } from '../types'
 import { ticksForBar, barForTick, beatUnitTicks, signatureAtTick } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
+import { chordPitchClasses, expandedChordEvents } from '../chords'
+import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
 
 const KEY_WIDTH = 58
 const RULER_HEIGHT = 26
@@ -147,6 +149,10 @@ export default function GeneralMidiEditor(props: Props) {
   const [noteMarquee, setNoteMarquee] = useState<NoteMarqueeState | null>(null)
   const [selectedControlIds, setSelectedControlIds] = useState<string[]>([])
   const [, setControlClipboardVersion] = useState(0)
+  const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('openace_scale_mode') === 'chord' ? 'chord' : 'scale')
+  const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('openace_scale_background') === 'on')
+  const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('openace_scale_root') || 0))))
+  const [scaleType, setScaleType] = useState(() => window.localStorage.getItem('openace_scale_type') === 'minor' ? 'minor' : 'major')
   const [controlLanes, setControlLanes] = useState<ControllerLaneState[]>(loadControllerLanes)
   const [activeControlLaneId, setActiveControlLaneId] = useState('lane_1')
   const ppq = props.project.ppq
@@ -570,6 +576,31 @@ export default function GeneralMidiEditor(props: Props) {
         ctx.font = '9px Inter'
         if (pitch % 12 === 0 || rowHeight >= 12) ctx.fillText(noteName(pitch), 5, y + rowHeight - 3)
       }
+      if (scaleBackgroundEnabled && scaleMode === 'scale') {
+        const pcs = new Set(scalePitchClasses(scaleRoot, scaleType))
+        for (let pitch = MIN_PITCH; pitch <= MAX_PITCH; pitch++) {
+          if (!pcs.has(pitch % 12)) continue
+          const y = yForPitch(pitch, rowHeight)
+          if (y + rowHeight < RULER_HEIGHT || y > noteAreaBottom) continue
+          ctx.fillStyle = '#5aa7ff17'
+          ctx.fillRect(KEY_WIDTH, y, width - KEY_WIDTH, rowHeight)
+        }
+      }
+      if (scaleBackgroundEnabled && scaleMode === 'chord') {
+        for (const event of expandedChordEvents(props.project)) {
+          const x1 = absoluteX(event.startTicks)
+          const x2 = absoluteX(event.startTicks + event.durationTicks)
+          if (x2 < KEY_WIDTH || x1 > width) continue
+          const pcs = new Set(chordPitchClasses(event.chord))
+          for (let pitch = MIN_PITCH; pitch <= MAX_PITCH; pitch++) {
+            if (!pcs.has(pitch % 12)) continue
+            const y = yForPitch(pitch, rowHeight)
+            if (y + rowHeight < RULER_HEIGHT || y > noteAreaBottom) continue
+            ctx.fillStyle = '#3ddbbd1f'
+            ctx.fillRect(Math.max(KEY_WIDTH, x1), y, Math.min(width, x2) - Math.max(KEY_WIDTH, x1), rowHeight)
+          }
+        }
+      }
       const startBar = barForTick(props.project, Math.max(0, props.timeline.scrollTicks))
       const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq
       ctx.font = '9px Inter'
@@ -707,7 +738,7 @@ export default function GeneralMidiEditor(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.timeline, clip, notes, selectedNoteIds, selectedControlIds, controlMarquee, noteMarquee, topPitch, controlLanes, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool])
+  }, [props.project, props.timeline, clip, notes, selectedNoteIds, selectedControlIds, controlMarquee, noteMarquee, topPitch, controlLanes, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool])
 
   function point(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -1209,6 +1240,28 @@ export default function GeneralMidiEditor(props: Props) {
           const value = Math.max(0, Math.min(127, Math.round(Number(event.target.value) || 0)))
           if (value !== 1) updateActiveLaneKey(`cc${value}`)
         }} />}
+        <button type="button" className={scaleBackgroundEnabled ? 'active' : ''} aria-label="Scale background" title="Toggle scale/chord background highlighting" onClick={() => {
+          const next = !scaleBackgroundEnabled
+          setScaleBackgroundEnabled(next)
+          window.localStorage.setItem('openace_scale_background', next ? 'on' : 'off')
+        }}>Scale bg</button>
+        <select aria-label="Scale mode" value={scaleMode} onChange={event => {
+          const value = event.target.value
+          setScaleMode(value)
+          setScaleBackgroundEnabled(true)
+          window.localStorage.setItem('openace_scale_mode', value)
+          window.localStorage.setItem('openace_scale_background', 'on')
+        }}><option value="scale">Scale</option><option value="chord">Chord</option></select>
+        {scaleMode === 'scale' && <select aria-label="Scale root" value={scaleRoot} onChange={event => {
+          const value = Number(event.target.value)
+          setScaleRoot(value)
+          window.localStorage.setItem('openace_scale_root', String(value))
+        }}>{SCALE_ROOT_NAMES.map((name, index) => <option key={name} value={index}>{name}</option>)}</select>}
+        {scaleMode === 'scale' && <select aria-label="Scale type" value={scaleType} onChange={event => {
+          const value = event.target.value
+          setScaleType(value)
+          window.localStorage.setItem('openace_scale_type', value)
+        }}><option value="major">Major</option><option value="minor">Natural minor</option></select>}
         {clip && <button title="Add another simultaneous controller lane (maximum three)" disabled={controlLanes.length >= 3} onClick={() => {
           const preferred = ['pitch_bend', 'cc1', 'cc7', 'cc64'].find(key => !controlLanes.some(lane => lane.key === key)) || `cc${controlLanes.length + 1}`
           const id = `lane_${crypto.randomUUID().slice(0, 8)}`

@@ -134,6 +134,8 @@ class VRAMManager:
         gpu = query_cuda_visible_nvidia_gpu()
         if gpu is not None:
             return min(self.budget_gb, float(gpu["free_gb"]))
+        if os.environ.get("CUDA_VISIBLE_DEVICES") == "":
+            return self.budget_gb
         try:
             import torch  # type: ignore
 
@@ -168,6 +170,10 @@ class VRAMManager:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         handle = None
         try:
+            # Resolve the availability backend before entering the cross-process lock:
+            # importing torch for the first time can take seconds, and doing that while
+            # holding the lock needlessly serializes unrelated cooperating processes.
+            self.available_gb()
             handle = lock_path.open("a+b")
             _acquire_file_lock(handle)
             if estimated_gb > self.available_gb() + 0.25:

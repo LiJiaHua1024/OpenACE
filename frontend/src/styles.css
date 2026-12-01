@@ -675,6 +675,24 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   .edit-actions { gap: 3px; }
 }
 
+@media (max-width: 1150px) {
+  .editor-toolbar { gap: 3px 4px; padding: 3px 5px; font-size: 10px; }
+  .editor-toolbar label { font-size: 0; gap: 2px; }
+  .editor-toolbar select { height: 24px; max-width: 108px; padding: 0 3px; font-size: 10px; }
+  .editor-toolbar button { height: 24px; padding: 0 5px; font-size: 10px; }
+  .editor-toolbar .tool { height: 24px; min-width: 28px; padding: 0 4px; }
+  .editor-toolbar input[type="range"] { width: 36px; }
+}
+
+@media (max-width: 1150px) {
+  .general-midi-toolbar { gap: 2px 3px; padding: 2px 4px; min-height: 0; }
+  .general-midi-toolbar button { height: 20px; padding: 0 4px; font-size: 9px; }
+  .general-midi-toolbar input { width: 74px; min-width: 58px; height: 20px; padding: 0 3px; font-size: 9px; }
+  .general-midi-toolbar select { height: 20px; max-width: 86px; padding: 0 2px; font-size: 9px; }
+  .general-midi-toolbar .midi-editor-title { max-width: 128px; margin-right: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; }
+  .general-midi-toolbar .midi-editor-truth { display: none; }
+}
+
 .clip-lyrics-list { max-height: 210px; overflow: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 2px; }
 .clip-lyric-row { display: grid; grid-template-columns: minmax(52px, 1fr) 52px 52px 24px 24px; gap: 3px; align-items: center; }
 .clip-lyric-row input { min-width: 0; height: 24px; border: 1px solid #303953; border-radius: 4px; background: #101522; color: #edf1ff; padding: 0 5px; font-size: 10px; }

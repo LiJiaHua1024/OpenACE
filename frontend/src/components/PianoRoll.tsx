@@ -6,6 +6,7 @@ import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, s
 import { zoomTimelineAt } from '../timelineZoom'
 import { vocalRenderIsStale } from '../renderFingerprint'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
+import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
 
 const KEY_WIDTH = 64
 const RULER_HEIGHT = 30
@@ -197,6 +198,9 @@ export default function PianoRoll(props: Props) {
   const [tool, setTool] = useState<Tool>('pencil')
   const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('openace_note_audition') !== 'off')
   const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('openace_scale_mode') === 'chord' ? 'chord' : 'scale')
+  const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('openace_scale_background') === 'on')
+  const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('openace_scale_root') || 0))))
+  const [scaleType, setScaleType] = useState(() => window.localStorage.getItem('openace_scale_type') === 'minor' ? 'minor' : 'major')
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
   const newlyCreatedNoteIdRef = useRef<string | null>(null)
   const [view, setView] = useState<ViewState>({ rowHeight: 15, topPitch: 79 })
@@ -361,7 +365,18 @@ export default function PianoRoll(props: Props) {
         ctx.fillRect(32, y, 30, view.rowHeight)
       }
 
-      if (scaleMode === 'chord') {
+      if (scaleBackgroundEnabled && scaleMode === 'scale') {
+        const pcs = new Set(scalePitchClasses(scaleRoot, scaleType))
+        for (let pitch = MIN_PITCH; pitch <= MAX_PITCH; pitch++) {
+          if (!pcs.has(pitch % 12)) continue
+          const y = yForPitch(pitch)
+          if (y < RULER_HEIGHT - view.rowHeight || y > velocityTop) continue
+          ctx.fillStyle = '#5aa7ff17'
+          ctx.fillRect(KEY_WIDTH, y, width - KEY_WIDTH, view.rowHeight)
+        }
+      }
+
+      if (scaleBackgroundEnabled && scaleMode === 'chord') {
         for (const event of expandedChordEvents(props.project)) {
           const x1 = xForTick(event.startTicks)
           const x2 = xForTick(event.startTicks + event.durationTicks)
@@ -749,7 +764,7 @@ export default function PianoRoll(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(wrap)
     return () => observer.disconnect()
-  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, scaleMode])
+  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType])
 
   useEffect(() => {
     const canvas = playheadCanvasRef.current
@@ -2414,16 +2429,35 @@ export default function PianoRoll(props: Props) {
             <option value="">Track language</option><option value="zh">Mandarin</option><option value="en">English</option><option value="yue">Cantonese</option>
           </select>
         </label>
+        <button type="button" className={scaleBackgroundEnabled ? 'active' : ''} aria-label="Scale background" title="Toggle scale/chord background highlighting" onClick={() => {
+          const next = !scaleBackgroundEnabled
+          setScaleBackgroundEnabled(next)
+          window.localStorage.setItem('openace_scale_background', next ? 'on' : 'off')
+        }}>Scale bg</button>
         <label>Scale
           <select aria-label="Scale mode" value={scaleMode} onChange={event => {
             const value = event.target.value
             setScaleMode(value)
+            setScaleBackgroundEnabled(true)
             window.localStorage.setItem('openace_scale_mode', value)
+            window.localStorage.setItem('openace_scale_background', 'on')
           }}>
             <option value="scale">Scale</option>
             <option value="chord">Chord</option>
           </select>
         </label>
+        {scaleMode === 'scale' && <label>Key
+          <select aria-label="Scale root" value={scaleRoot} onChange={event => {
+            const value = Number(event.target.value)
+            setScaleRoot(value)
+            window.localStorage.setItem('openace_scale_root', String(value))
+          }}>{SCALE_ROOT_NAMES.map((name, index) => <option key={name} value={index}>{name}</option>)}</select>
+          <select aria-label="Scale type" value={scaleType} onChange={event => {
+            const value = event.target.value
+            setScaleType(value)
+            window.localStorage.setItem('openace_scale_type', value)
+          }}><option value="major">Major</option><option value="minor">Natural minor</option></select>
+        </label>}
         <label>Grid
           <select value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(gridDivision) : (props.timeline.gridMode ?? 'fixed')} onChange={e => {
             const value = e.target.value
