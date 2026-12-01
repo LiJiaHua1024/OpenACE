@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, renderFileUrl } from '../api'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
-import type { ArrangementScoreSelection, AudioClip, MidiClip, Project, TimelineState, Track, WarpMarker } from '../types'
+import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, TimelineState, Track, WarpMarker } from '../types'
 import { gridStepTicks, snapTicksToStep, sliceMidiControllerCurves, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
@@ -169,6 +169,7 @@ export default function ArrangementView(props: Props) {
   const bpmInputRef = useRef<HTMLInputElement | null>(null)
   const mediaDropLeaveTimer = useRef<number | null>(null)
   const clipClipboardRef = useRef<{ trackId: string; clip: AudioClip; relativeStart: number }[]>([])
+  const vocalRangeClipboardRef = useRef<{ sourceTrackId: string; notes: Note[] }[]>([])
   const midiClipClipboardRef = useRef<{ sourceTrackType: string; clip: MidiClip; relativeStart: number }[]>([])
   const midiImportInputRef = useRef<HTMLInputElement | null>(null)
   const midiImportTargetRef = useRef<{ trackId: string; ticks: number } | null>(null)
@@ -1861,92 +1862,193 @@ export default function ArrangementView(props: Props) {
     setMenu(null)
   }
 
-  function copySelectedRange() {
+  function vocalRangeTrackIds(selection: RangeSelectionState) {
+    return scoreExportTrackIds(selection).filter(trackId => props.project.tracks.find(track => track.id === trackId)?.type === 'vocal')
+  }
+
+  function arrangementErrorDetail(error: unknown) {
+    const raw = error instanceof Error ? error.message : String(error)
+    return raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
+  }
+
+  function mergeVocalRangeMutation(project: Project, serverProject: any, trackIds: string[]) {
+    for (const trackId of trackIds) {
+      const target = project.tracks.find(track => track.id === trackId)
+      const incoming = serverProject?.tracks?.find((track: any) => track.id === trackId)
+      if (target && incoming) target.notes = incoming.notes
+    }
+  }
+
+  async function copyVocalSelection(selection: RangeSelectionState) {
+    const vocalTrackIds = vocalRangeTrackIds(selection)
+    if (!vocalTrackIds.length) return []
+    await api.saveProject(props.project)
+    const items: { sourceTrackId: string; notes: Note[] }[] = []
+    for (const trackId of vocalTrackIds) {
+      const result = await api.copyVocalRange(props.project.id, trackId, selection.startTicks, selection.endTicks)
+      if (result.notes.length) items.push({ sourceTrackId: trackId, notes: result.notes })
+    }
+    return items
+  }
+
+  async function runVocalRangeMutation(selection: RangeSelectionState, operation: 'split' | 'delete' | 'move', deltaTicks = 0) {
+    const vocalTrackIds = vocalRangeTrackIds(selection)
+    if (!vocalTrackIds.length) return null
+    await api.saveProject(props.project)
+    // Copy is a non-mutating validation pass using the same boundary splitter. It
+    // catches sustained-vowel/vibrato transition failures before any track is mutated.
+    for (const trackId of vocalTrackIds) {
+      await api.copyVocalRange(props.project.id, trackId, selection.startTicks, selection.endTicks)
+    }
+    let serverProject: any = null
+    for (const trackId of vocalTrackIds) {
+      const response = await api.vocalRangeOperation(props.project.id, trackId, operation, {
+        start_ticks: selection.startTicks,
+        end_ticks: selection.endTicks,
+        delta_ticks: deltaTicks,
+      })
+      serverProject = response.project
+    }
+    return { serverProject, vocalTrackIds }
+  }
+
+  async function pasteVocalRange(menuItem: { trackId: string; ticks: number }) {
+    const clipboard = vocalRangeClipboardRef.current
+    const menuTrack = props.project.tracks.find(track => track.id === menuItem.trackId)
+    if (!clipboard.length || menuTrack?.type !== 'vocal') return
+    setClipToolError('')
+    props.beginTransaction()
+    try {
+      await api.saveProject(props.project)
+      const groupStart = snapMusicalTicks(menuItem.ticks)
+      const operations: { targetTrackId: string; notes: Note[] }[] = []
+      // Prevalidate every target lane before the first backend mutation so a
+      // multi-track clipboard cannot half-paste when a later destination overlaps.
+      for (const item of clipboard) {
+        const sourceExists = props.project.tracks.some(track => track.id === item.sourceTrackId && track.type === 'vocal')
+        if (clipboard.length > 1 && !sourceExists) {
+          throw new Error('multi-track vocal paste requires the original vocal source tracks; recreate the missing track or copy the selection again')
+        }
+        const targetTrackId = clipboard.length === 1 ? menuItem.trackId : item.sourceTrackId
+        const targetTrack = props.project.tracks.find(track => track.id === targetTrackId)
+        if (!targetTrack || targetTrack.type !== 'vocal') throw new Error('vocal paste target must be a vocal track')
+        const ordered = [...item.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || a.id.localeCompare(b.id))
+        const minimum = Math.min(...ordered.map(note => note.start_ticks))
+        for (const source of ordered) {
+          const start = groupStart + source.start_ticks - minimum
+          const end = start + source.duration_ticks
+          const overlap = targetTrack.notes.some(note => start < note.start_ticks + note.duration_ticks && end > note.start_ticks)
+          if (overlap) throw new Error('vocal paste destination overlaps existing notes; move or delete the conflicting notes first')
+        }
+        operations.push({ targetTrackId, notes: item.notes })
+      }
+      let serverProject: any = null
+      const mutatedTrackIds: string[] = []
+      for (const item of operations) {
+        const response = await api.pasteVocalNotes(props.project.id, item.targetTrackId, item.notes, groupStart)
+        serverProject = response.project
+        mutatedTrackIds.push(item.targetTrackId)
+      }
+      props.updateProject(project => mergeVocalRangeMutation(project, serverProject, [...new Set(mutatedTrackIds)]), true)
+      setMenu(null)
+    } catch (error) {
+      setClipToolError(arrangementErrorDetail(error))
+    } finally {
+      props.endTransaction()
+    }
+  }
+
+  async function copySelectedRange() {
     if (!rangeSelection) return
+    const selection = rangeSelection
     const audioItems: { trackId: string; clip: AudioClip; relativeStart: number }[] = []
     const midiItems: { sourceTrackType: string; clip: MidiClip; relativeStart: number }[] = []
-    for (const item of rangeSelection.items) {
+    for (const item of selection.items) {
       const track = props.project.tracks.find(trackItem => trackItem.id === item.trackId)
       if (!track) continue
       if (item.kind === 'audio') {
         const clip = track.clips.find(clipItem => clipItem.id === item.clipId)
         if (!clip) continue
-        const start = Math.max(rangeSelection.startTicks, clip.start_ticks)
-        const end = Math.min(rangeSelection.endTicks, clip.start_ticks + clipDuration(clip))
-        if (end > start) audioItems.push({ trackId: track.id, clip: makeAudioClipPiece(clip, start, end, true), relativeStart: start - rangeSelection.startTicks })
+        const start = Math.max(selection.startTicks, clip.start_ticks)
+        const end = Math.min(selection.endTicks, clip.start_ticks + clipDuration(clip))
+        if (end > start) audioItems.push({ trackId: track.id, clip: makeAudioClipPiece(clip, start, end, true), relativeStart: start - selection.startTicks })
       } else {
         const clip = (track.midi_clips || []).find(clipItem => clipItem.id === item.clipId)
         if (!clip) continue
-        const start = Math.max(rangeSelection.startTicks, clip.start_ticks)
-        const end = Math.min(rangeSelection.endTicks, clip.start_ticks + clip.duration_ticks)
-        if (end > start) midiItems.push({ sourceTrackType: track.type, clip: makeMidiClipPiece(clip, start, end, true), relativeStart: start - rangeSelection.startTicks })
+        const start = Math.max(selection.startTicks, clip.start_ticks)
+        const end = Math.min(selection.endTicks, clip.start_ticks + clip.duration_ticks)
+        if (end > start) midiItems.push({ sourceTrackType: track.type, clip: makeMidiClipPiece(clip, start, end, true), relativeStart: start - selection.startTicks })
       }
     }
-    if (!audioItems.length && !midiItems.length) return
+    let vocalItems: { sourceTrackId: string; notes: Note[] }[] = []
+    try {
+      vocalItems = await copyVocalSelection(selection)
+    } catch (error) {
+      setClipToolError(arrangementErrorDetail(error))
+      return
+    }
+    if (!audioItems.length && !midiItems.length && !vocalItems.length) return
     clipClipboardRef.current = audioItems
     midiClipClipboardRef.current = midiItems
+    vocalRangeClipboardRef.current = vocalItems
     setClipClipboardVersion(version => version + 1)
     setMenu(null)
   }
 
-  function deleteSelectedRange() {
-    if (!rangeSelection) return
-    const selection = rangeSelection
-    props.updateProject(project => {
-      for (const item of selection.items) {
-        const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
-        if (!track) continue
-        if (item.kind === 'audio') {
-          const index = track.clips.findIndex(clipItem => clipItem.id === item.clipId)
-          if (index >= 0) {
-            const pieces = cutAudioClipRangeLocal(track.clips[index], selection.startTicks, selection.endTicks)
-            track.clips.splice(index, 1, ...pieces)
-            track.clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
-          }
-        } else {
-          const clips = track.midi_clips || []
-          const index = clips.findIndex(clipItem => clipItem.id === item.clipId)
-          if (index >= 0) {
-            const pieces = cutMidiClipRangeLocal(clips[index], selection.startTicks, selection.endTicks)
-            clips.splice(index, 1, ...pieces)
-            track.midi_clips = clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
-          }
+  function mutateAudioMidiRangeLocal(project: Project, selection: RangeSelectionState, operation: 'delete' | 'split') {
+    for (const item of selection.items) {
+      const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
+      if (!track) continue
+      if (item.kind === 'audio') {
+        const index = track.clips.findIndex(clipItem => clipItem.id === item.clipId)
+        if (index >= 0) {
+          const pieces = operation === 'delete'
+            ? cutAudioClipRangeLocal(track.clips[index], selection.startTicks, selection.endTicks)
+            : splitAudioClipRangeLocal(track.clips[index], selection.startTicks, selection.endTicks)
+          track.clips.splice(index, 1, ...pieces)
+          track.clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+        }
+      } else {
+        const clips = track.midi_clips || []
+        const index = clips.findIndex(clipItem => clipItem.id === item.clipId)
+        if (index >= 0) {
+          const pieces = operation === 'delete'
+            ? cutMidiClipRangeLocal(clips[index], selection.startTicks, selection.endTicks)
+            : splitMidiClipRangeLocal(clips[index], selection.startTicks, selection.endTicks)
+          clips.splice(index, 1, ...pieces)
+          track.midi_clips = clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
         }
       }
-    }, false, false, `range-delete-${selection.startTicks}-${selection.endTicks}`)
-    setRangeSelection(null)
-    setSelectedClips([])
-    setMenu(null)
+    }
+  }
+
+  async function mutateSelectedRange(operation: 'delete' | 'split') {
+    if (!rangeSelection) return
+    const selection = rangeSelection
+    setClipToolError('')
+    props.beginTransaction()
+    try {
+      const vocalMutation = await runVocalRangeMutation(selection, operation)
+      props.updateProject(project => {
+        if (vocalMutation) mergeVocalRangeMutation(project, vocalMutation.serverProject, vocalMutation.vocalTrackIds)
+        mutateAudioMidiRangeLocal(project, selection, operation)
+      }, true)
+      setRangeSelection(null)
+      setSelectedClips([])
+      setMenu(null)
+    } catch (error) {
+      setClipToolError(arrangementErrorDetail(error))
+    } finally {
+      props.endTransaction()
+    }
+  }
+
+  function deleteSelectedRange() {
+    void mutateSelectedRange('delete')
   }
 
   function splitSelectedRange() {
-    if (!rangeSelection) return
-    const selection = rangeSelection
-    props.updateProject(project => {
-      for (const item of selection.items) {
-        const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
-        if (!track) continue
-        if (item.kind === 'audio') {
-          const index = track.clips.findIndex(clipItem => clipItem.id === item.clipId)
-          if (index >= 0) {
-            const pieces = splitAudioClipRangeLocal(track.clips[index], selection.startTicks, selection.endTicks)
-            track.clips.splice(index, 1, ...pieces)
-            track.clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
-          }
-        } else {
-          const clips = track.midi_clips || []
-          const index = clips.findIndex(clipItem => clipItem.id === item.clipId)
-          if (index >= 0) {
-            const pieces = splitMidiClipRangeLocal(clips[index], selection.startTicks, selection.endTicks)
-            clips.splice(index, 1, ...pieces)
-            track.midi_clips = clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
-          }
-        }
-      }
-    }, false, false, `range-split-${selection.startTicks}-${selection.endTicks}`)
-    setRangeSelection(null)
-    setSelectedClips([])
-    setMenu(null)
+    void mutateSelectedRange('split')
   }
 
   function operationClips(menuItem: { trackId: string; clipId: string | null }) {
@@ -2923,8 +3025,9 @@ export default function ArrangementView(props: Props) {
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
   const menuTrack = menu ? props.project.tracks.find(item => item.id === menu.trackId) : undefined
   const midiArrangementMenu = Boolean(menuTrack && (menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument'))
+  const vocalArrangementMenu = Boolean(menuTrack && menuTrack.type === 'vocal')
   const menuWidth = rangeSelection ? 232 : 204
-  const baseMenuHeight = midiArrangementMenu ? (menu?.midiClipId ? 292 : 122) : menu?.clipId ? 270 : 74
+  const baseMenuHeight = midiArrangementMenu ? (menu?.midiClipId ? 292 : 122) : menu?.clipId ? 270 : vocalArrangementMenu ? 100 : 74
   const menuHeight = baseMenuHeight + (rangeSelection ? 208 : 0)
   const menuMargin = 4
   const menuLeft = menu ? Math.max(menuMargin, Math.min(menu.x, window.innerWidth - menuWidth - menuMargin)) : 0
@@ -2956,6 +3059,7 @@ export default function ArrangementView(props: Props) {
             {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title="Consolidate selected clips on one audio/accompaniment track into a real PCM clip" onClick={() => void consolidateClips(menu)}>Consolidate <span className="shortcut-hint">Ctrl/⌘+J</span></button>}
             {menu.clipId && <button onClick={() => copyClip(menu)}>Copy</button>}
             <button disabled={!clipClipboardRef.current.length} onClick={() => pasteClip(menu)}>Paste at cursor</button>
+            {menuTrack?.type === 'vocal' && <button disabled={!vocalRangeClipboardRef.current.length} onClick={() => void pasteVocalRange(menu)}>Paste vocal notes at cursor</button>}
             <button className="wide-menu-action" disabled={!(props.repaintRange.end > props.repaintRange.start)} onClick={() => { void rippleDeleteSelectedTimeRange() }}>Ripple delete time range</button>
             {menu.clipId && <button onClick={() => duplicateClip(menu)}>Duplicate</button>}
             {menu.clipId && <button onClick={() => deleteClip(menu)}>Delete</button>}

@@ -24,7 +24,7 @@ from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media, upsert_smart_collection
 from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
-from openace.core.partial_clips import delete_clip_time_range as delete_clip_time_range_operation, move_clip_time_range as move_clip_time_range_operation, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation
+from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, split_vocal_note_range
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
@@ -1103,6 +1103,41 @@ def cmd_split_clip_time_range(args) -> None:
     emit(result)
 
 
+def cmd_vocal_range(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        if args.operation == "copy":
+            notes = copy_vocal_note_range(project, args.track, args.start_ticks, args.end_ticks, zero_based=True)
+            emit({"notes": [note.model_dump(mode="json") for note in notes], "count": len(notes)})
+            return
+        if args.operation == "split":
+            result = split_vocal_note_range(project, args.track, args.start_ticks, args.end_ticks)
+        elif args.operation == "delete":
+            result = delete_vocal_note_range(project, args.track, args.start_ticks, args.end_ticks)
+        elif args.operation == "move":
+            result = move_vocal_note_range(project, args.track, args.start_ticks, args.end_ticks, args.delta_ticks)
+        else:
+            raise SystemExit("vocal-range operation must be copy, split, delete, or move")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_paste_vocal_notes(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        from openace.core.models import Note
+        notes = [Note.model_validate(item) for item in json_payload(args.notes_json)]
+        pasted = paste_vocal_notes(project, args.track, notes, args.start_ticks)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit({"notes": [note.model_dump(mode="json") for note in pasted], "count": len(pasted)})
+
+
 def cmd_delete_clip(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -1577,6 +1612,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("delete-clip")
     p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
     p.set_defaults(func=cmd_delete_clip)
+
+    p = sub.add_parser("vocal-range")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("operation", choices=["copy", "split", "delete", "move"])
+    p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("--delta-ticks", type=int, default=0)
+    p.set_defaults(func=cmd_vocal_range)
+
+    p = sub.add_parser("paste-vocal-notes")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("notes_json"); p.add_argument("start_ticks", type=int)
+    p.set_defaults(func=cmd_paste_vocal_notes)
 
     p = sub.add_parser("delete-clip-range")
     p.add_argument("project"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int)

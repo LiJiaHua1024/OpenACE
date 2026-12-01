@@ -503,10 +503,14 @@ def _split_phonemes_at_vowel(phonemes: List[Phoneme], split_ms: float) -> tuple[
     return first, second
 
 
-def split_note(project: Project, track_id: str, note_id: str, split_ticks: int) -> tuple[Note, Note]:
-    """Split a note while preserving vowel continuity and expressive timing truthfully."""
-    track = project.track(track_id)
-    note = track.note(note_id)
+def split_note_object(project: Project, track: Track, note: Note, split_ticks: int) -> tuple[Note, Note]:
+    """Split one note object while preserving vowel continuity and expressive timing truthfully.
+
+    This pure helper does not mutate the containing track; callers own replacement,
+    validation, and persistence. It is shared by piano-roll splitting and arrangement
+    vocal-range slicing so phonemes, pitch curves, vibrato, and continuation lyrics
+    follow exactly the same rules.
+    """
     split_ticks = int(split_ticks)
     if split_ticks <= note.start_ticks or split_ticks >= note.start_ticks + note.duration_ticks:
         raise ValueError("split position must be inside the selected note")
@@ -582,6 +586,14 @@ def split_note(project: Project, track_id: str, note_id: str, split_ticks: int) 
         first.vibrato = None
         second.vibrato = None
 
+    return first, second
+
+
+def split_note(project: Project, track_id: str, note_id: str, split_ticks: int) -> tuple[Note, Note]:
+    """Split a note in a track while preserving vowel continuity and expressive timing truthfully."""
+    track = project.track(track_id)
+    note = track.note(note_id)
+    first, second = split_note_object(project, track, note, split_ticks)
     track.notes = [item for item in track.notes if item.id != note.id] + [first, second]
     track.notes.sort(key=lambda item: (item.start_ticks, item.pitch))
     validate_project(project)

@@ -11,7 +11,8 @@ from __future__ import annotations
 from typing import Iterable, Optional
 
 from openace.core.midi_clips import slice_controller_curves
-from openace.core.models import AudioClip, MidiClip, MidiNote, Project, new_id
+from openace.core.editing import split_note_object, validate_project
+from openace.core.models import AudioClip, MidiClip, MidiNote, Note, Project, TrackType, new_id
 
 
 def audio_clip_duration(project: Project, clip: AudioClip) -> int:
@@ -171,6 +172,170 @@ def split_midi_clip_range(source: MidiClip, start_ticks: int, end_ticks: int) ->
         ranges.append((overlap_end, clip_end))
     return [_midi_piece_for_span(source, a, b, preserve_id=index == 0) for index, (a, b) in enumerate(ranges)]
 
+
+
+def _vocal_track(project: Project, track_id: str):
+    track = project.track(track_id)
+    if track.type != TrackType.VOCAL:
+        raise ValueError("vocal note range operations require a vocal track")
+    return track
+
+
+def vocal_note_piece(project: Project, track, note: Note, start_ticks: int, end_ticks: int, *, fresh_id: bool = True) -> Note:
+    """Copy one overlapping vocal note clipped to an absolute half-open range.
+
+    Boundary pieces are produced with the same phoneme/pitch/vibrato continuation logic
+    as piano-roll note splitting; failures inside unrepresentable vibrato transitions
+    are surfaced instead of silently fabricating timing.
+    """
+    start, end = _validate_range(start_ticks, end_ticks)
+    note_start = int(note.start_ticks)
+    note_end = note_start + int(note.duration_ticks)
+    overlap_start = max(note_start, start)
+    overlap_end = min(note_end, end)
+    if overlap_end <= overlap_start:
+        raise ValueError("vocal note piece is empty")
+    current = note.model_copy(deep=True)
+    if overlap_start > note_start:
+        _, current = split_note_object(project, track, current, overlap_start)
+    if overlap_end < int(current.start_ticks) + int(current.duration_ticks):
+        current, _ = split_note_object(project, track, current, overlap_end)
+    if fresh_id:
+        current.id = new_id("note")
+    return current
+
+
+def copy_vocal_note_range(project: Project, track_id: str, start_ticks: int, end_ticks: int, *, zero_based: bool = True) -> list[Note]:
+    """Copy selected vocal-note content without mutating the project.
+
+    The result preserves gaps and expressive continuation pieces. With `zero_based` the
+    range start becomes tick zero, matching arrangement clipboard semantics.
+    """
+    start, end = _validate_range(start_ticks, end_ticks)
+    track = _vocal_track(project, track_id)
+    pieces: list[Note] = []
+    for note in sorted(track.notes, key=lambda item: (item.start_ticks, item.pitch, item.id)):
+        note_end = int(note.start_ticks) + int(note.duration_ticks)
+        if note_end <= start or int(note.start_ticks) >= end:
+            continue
+        piece = vocal_note_piece(project, track, note, start, end, fresh_id=True)
+        if zero_based:
+            piece.start_ticks = int(piece.start_ticks) - start
+        pieces.append(piece)
+    return pieces
+
+
+def _split_vocal_notes_at_range(project: Project, track, start: int, end: int) -> list[Note]:
+    result: list[Note] = []
+    for note in sorted(track.notes, key=lambda item: (item.start_ticks, item.pitch, item.id)):
+        note_start = int(note.start_ticks)
+        note_end = note_start + int(note.duration_ticks)
+        if note_end <= start or note_start >= end:
+            result.append(note)
+            continue
+        current = note.model_copy(deep=True)
+        if start > note_start:
+            left, current = split_note_object(project, track, current, start)
+            result.append(left)
+        if end > int(current.start_ticks) and end < int(current.start_ticks) + int(current.duration_ticks):
+            middle, right = split_note_object(project, track, current, end)
+            result.extend([middle, right])
+        else:
+            result.append(current)
+    return sorted(result, key=lambda item: (item.start_ticks, item.pitch, item.id))
+
+
+def split_vocal_note_range(project: Project, track_id: str, start_ticks: int, end_ticks: int) -> dict[str, int]:
+    """Split vocal notes at a half-open arrangement range's boundaries without deleting content."""
+    start, end = _validate_range(start_ticks, end_ticks)
+    track = _vocal_track(project, track_id)
+    before = len(track.notes)
+    next_notes = _split_vocal_notes_at_range(project, track, start, end)
+    if len(next_notes) == before:
+        return {"vocal_notes_split": 0, "vocal_notes": before}
+    track.notes = next_notes
+    validate_project(project)
+    project.touch()
+    return {"vocal_notes_split": len(next_notes) - before, "vocal_notes": len(next_notes)}
+
+
+def delete_vocal_note_range(project: Project, track_id: str, start_ticks: int, end_ticks: int) -> dict[str, int]:
+    """Delete a half-open arrangement range from one vocal track using truthful note-boundary splitting."""
+    start, end = _validate_range(start_ticks, end_ticks)
+    track = _vocal_track(project, track_id)
+    before = len(track.notes)
+    split_notes = _split_vocal_notes_at_range(project, track, start, end)
+    kept = [note for note in split_notes if int(note.start_ticks) + int(note.duration_ticks) <= start or int(note.start_ticks) >= end]
+    removed = len(split_notes) - len(kept)
+    if removed:
+        track.notes = sorted(kept, key=lambda item: (item.start_ticks, item.pitch, item.id))
+        validate_project(project)
+        project.touch()
+    return {"vocal_notes_removed": removed, "vocal_notes_before": before, "vocal_notes": len(track.notes)}
+
+
+def move_vocal_note_range(project: Project, track_id: str, start_ticks: int, end_ticks: int, delta_ticks: int) -> dict[str, int]:
+    """Split and horizontally move the covered vocal-note portion as one collision-checked group.
+
+    The group is clamped at tick zero like arrangement clips. If the destination would
+    overlap unselected notes on the monophonic vocal track, the operation fails loudly
+    instead of trimming or overwriting lyric-bearing notes.
+    """
+    start, end = _validate_range(start_ticks, end_ticks)
+    track = _vocal_track(project, track_id)
+    split_notes = _split_vocal_notes_at_range(project, track, start, end)
+    moving = [note for note in split_notes if int(note.start_ticks) < end and int(note.start_ticks) + int(note.duration_ticks) > start]
+    if not moving:
+        return {"vocal_notes_moved": 0, "delta_ticks": 0}
+    allowed_delta = max(int(delta_ticks), -min(int(note.start_ticks) for note in moving))
+    moving_ids = {note.id for note in moving}
+    candidate: list[Note] = []
+    for note in split_notes:
+        item = note.model_copy(deep=True)
+        if item.id in moving_ids:
+            item.start_ticks = max(0, int(item.start_ticks) + allowed_delta)
+        candidate.append(item)
+    candidate.sort(key=lambda item: (item.start_ticks, item.pitch, item.id))
+    for previous, following in zip(candidate, candidate[1:]):
+        if int(following.start_ticks) < int(previous.start_ticks) + int(previous.duration_ticks):
+            raise ValueError("vocal range move destination overlaps unselected notes; move or delete the conflicting notes first")
+    track.notes = candidate
+    validate_project(project)
+    project.touch()
+    return {"vocal_notes_moved": len(moving), "delta_ticks": allowed_delta}
+
+
+def paste_vocal_notes(project: Project, track_id: str, notes: list[Note], start_ticks: int) -> list[Note]:
+    """Paste zero/relative-based vocal notes into a vocal track with explicit overlap rejection."""
+    track = _vocal_track(project, track_id)
+    if not notes:
+        raise ValueError("vocal paste requires at least one note")
+    target_start = max(0, int(start_ticks))
+    ordered = sorted(notes, key=lambda item: (item.start_ticks, item.pitch, item.id))
+    minimum = min(int(note.start_ticks) for note in ordered)
+    pasted: list[Note] = []
+    for source in ordered:
+        item = source.model_copy(deep=True)
+        item.id = new_id("note")
+        item.start_ticks = target_start + int(source.start_ticks) - minimum
+        if item.start_ticks < 0 or int(item.duration_ticks) <= 0:
+            raise ValueError("vocal paste notes must have nonnegative starts and positive durations")
+        pasted.append(item)
+    existing = sorted(track.notes, key=lambda item: (item.start_ticks, item.pitch, item.id))
+    for item in pasted:
+        item_end = int(item.start_ticks) + int(item.duration_ticks)
+        for other in existing:
+            other_end = int(other.start_ticks) + int(other.duration_ticks)
+            if int(item.start_ticks) < other_end and item_end > int(other.start_ticks):
+                raise ValueError("vocal paste destination overlaps existing notes; move or delete the conflicting notes first")
+    combined = sorted(existing + pasted, key=lambda item: (item.start_ticks, item.pitch, item.id))
+    for previous, following in zip(combined, combined[1:]):
+        if int(following.start_ticks) < int(previous.start_ticks) + int(previous.duration_ticks):
+            raise ValueError("vocal paste destination overlaps existing notes; move or delete the conflicting notes first")
+    track.notes = combined
+    validate_project(project)
+    project.touch()
+    return pasted
 
 def delete_clip_time_range(project: Project, start_ticks: int, end_ticks: int) -> dict[str, int]:
     """Delete a half-open arrangement time range from audio and MIDI clips."""
