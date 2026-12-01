@@ -545,3 +545,98 @@ def test_mixed_arrangement_range_paste_api_cli_and_mcp(tmp_path, monkeypatch):
     assert len(next(track for track in saved_mcp.tracks if track.id == mcp_tracks[0].id).clips) == 2
     assert len(next(track for track in saved_mcp.tracks if track.id == mcp_tracks[1].id).midi_clips) == 2
     assert len(next(track for track in saved_mcp.tracks if track.id == mcp_tracks[2].id).notes) == 2
+
+
+def vertical_mixed_fixture():
+    project = Project(title="vertical mixed move", bpm=120, ppq=480)
+    audio1, _ = audio_fixture(project)
+    audio2 = Track(name="Audio 2", type=TrackType.AUDIO)
+    project.tracks.append(audio2)
+    midi1, _ = midi_fixture(project)
+    midi2 = Track(name="MIDI 2", type=TrackType.MIDI)
+    project.tracks.append(midi2)
+    vocal1 = project.add_track(Track(name="Lead"))
+    vocal1.notes = [Note(start_ticks=480, duration_ticks=960, pitch=60, lyric="你")]
+    vocal2 = project.add_track(Track(name="Harmony"))
+    return project, audio1, audio2, midi1, midi2, vocal1, vocal2
+
+
+def test_vertical_mixed_arrangement_range_move_type_lanes_and_atomicity():
+    project, audio1, audio2, midi1, midi2, vocal1, vocal2 = vertical_mixed_fixture()
+
+    result = move_arrangement_time_range(project, [audio1.id, midi1.id], [vocal1.id], 240, 1200, 120, 1)
+
+    assert result["track_deltas"] == {"audio": 1, "midi": 1, "vocal": 1}
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in audio1.clips] == [(1200, 1680)]
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in audio2.clips] == [(1080, 240)]
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in midi1.midi_clips] == [(0, 240), (1200, 720)]
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in midi2.midi_clips] == [(360, 960)]
+    assert [(note.start_ticks, note.duration_ticks, note.lyric) for note in vocal1.notes] == [(1200, 240, "-")]
+    assert [(note.start_ticks, note.duration_ticks, note.lyric) for note in vocal2.notes] == [(600, 720, "你")]
+    assert result["media_tracks"][0]["target_track_id"] == audio2.id
+    assert result["vocal_tracks"][0]["target_track_id"] == vocal2.id
+
+    project, audio1, audio2, midi1, midi2, vocal1, vocal2 = vertical_mixed_fixture()
+    vocal2.notes = [Note(start_ticks=620, duration_ticks=240, pitch=64, lyric="好")]
+    before = (
+        [clip.model_copy(deep=True) for clip in audio1.clips],
+        [clip.model_copy(deep=True) for clip in midi1.midi_clips],
+        [note.model_copy(deep=True) for note in vocal1.notes],
+        [note.model_copy(deep=True) for note in vocal2.notes],
+    )
+    with pytest.raises(ValueError, match="overlaps existing vocal notes"):
+        move_arrangement_time_range(project, [audio1.id, midi1.id], [vocal1.id], 240, 1200, 120, 1)
+    assert ([clip.model_copy(deep=True) for clip in audio1.clips], [clip.model_copy(deep=True) for clip in midi1.midi_clips], [note.model_copy(deep=True) for note in vocal1.notes], [note.model_copy(deep=True) for note in vocal2.notes]) == before
+    assert audio2.clips == [] and midi2.midi_clips == []
+
+
+def test_vertical_mixed_arrangement_rejects_same_lane_audio_and_midi():
+    project, audio1, _audio2, midi1, _midi2, vocal1, _vocal2 = vertical_mixed_fixture()
+    hybrid = Track(name="Hybrid", type=TrackType.AUDIO)
+    project.tracks.append(hybrid)
+    hybrid.clips = [AudioClip(path="missing.wav", start_ticks=240, duration_ticks=480)]
+    hybrid.midi_clips = [MidiClip(start_ticks=240, duration_ticks=480, name="hybrid midi")]
+    with pytest.raises(ValueError, match="same source lane"):
+        move_arrangement_time_range(project, [hybrid.id], [], 240, 720, 0, 1)
+
+
+def test_vertical_mixed_arrangement_move_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Vertical mixed move atoms")
+    audio1 = Track(name="Audio 1", type=TrackType.AUDIO)
+    audio1.clips = [AudioClip(path="missing.wav", start_ticks=960, duration_ticks=960)]
+    audio2 = Track(name="Audio 2", type=TrackType.AUDIO)
+    project.tracks.extend([audio1, audio2])
+    vocal1 = project.add_track(Track(name="Lead"))
+    vocal1.notes = [Note(start_ticks=960, duration_ticks=480, pitch=60, lyric="你")]
+    vocal2 = project.add_track(Track(name="Harmony"))
+    store.save(project)
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    monkeypatch.setattr(mcp, "notify_web", lambda project: None)
+    client = TestClient(app_module.app)
+
+    response = client.post(f"/api/projects/{project.id}/arrangement-range/move", json={"media_track_ids": [audio1.id], "vocal_track_ids": [vocal1.id], "start_ticks": 720, "end_ticks": 1440, "delta_ticks": 0, "track_delta": 1})
+    assert response.status_code == 200, response.text
+    assert response.json()["track_deltas"] == {"audio": 1, "midi": 0, "vocal": 1}
+    saved = store.get(project.id)
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in next(track for track in saved.tracks if track.id == audio1.id).clips] == [(1440, 480)]
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in next(track for track in saved.tracks if track.id == audio2.id).clips] == [(960, 480)]
+    assert next(track for track in saved.tracks if track.id == vocal1.id).notes == []
+    assert len(next(track for track in saved.tracks if track.id == vocal2.id).notes) == 1
+
+    cli.cmd_move_arrangement_range(SimpleNamespace(project=project.id, media_track_ids=audio2.id, vocal_track_ids=vocal2.id, start_ticks=720, end_ticks=1440, delta_ticks=240, track_delta=-5))
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["track_deltas"] == {"audio": -1, "midi": 0, "vocal": -2}
+
+    payload = json.loads(mcp.move_arrangement_range_tool(project.id, audio1.id, vocal1.id, 720, 1920, 0, 1))
+    assert payload["track_deltas"]["audio"] == 1
+    assert payload["track_deltas"]["vocal"] == 1

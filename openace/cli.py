@@ -1098,7 +1098,7 @@ def cmd_move_arrangement_range(args) -> None:
     try:
         media_ids = [item.strip() for item in str(args.media_track_ids or "").split(",") if item.strip()]
         vocal_ids = [item.strip() for item in str(args.vocal_track_ids or "").split(",") if item.strip()]
-        result = move_arrangement_time_range(project, media_ids, vocal_ids, args.start_ticks, args.end_ticks, args.delta_ticks)
+        result = move_arrangement_time_range(project, media_ids, vocal_ids, args.start_ticks, args.end_ticks, args.delta_ticks, getattr(args, "track_delta", 0))
     except (KeyError, TypeError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
     save_and_notify(store, project)
@@ -1713,7 +1713,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_move_clip_time_range)
 
     p = sub.add_parser("move-arrangement-range")
-    p.add_argument("project"); p.add_argument("media_track_ids"); p.add_argument("vocal_track_ids"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("delta_ticks", type=int)
+    p.add_argument("project"); p.add_argument("media_track_ids"); p.add_argument("vocal_track_ids"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("delta_ticks", type=int); p.add_argument("--track-delta", type=int, default=0)
     p.set_defaults(func=cmd_move_arrangement_range)
 
 

@@ -993,6 +993,33 @@ export default function ArrangementView(props: Props) {
     return { trackDelta, targetIds }
   }
 
+  function verticalArrangementRangeTargets(mediaTrackIds: string[], vocalTrackIds: string[], items: RangeClipItem[], requestedTrackDelta: number) {
+    const typedTargets = (trackIds: string[], types: string[]) => {
+      const lanes = props.project.tracks.filter(track => types.includes(track.type))
+      const positions = trackIds.map(trackId => lanes.findIndex(track => track.id === trackId))
+      if (!trackIds.length || !lanes.length || positions.some(position => position < 0)) {
+        return { targetIds: trackIds, trackDelta: 0 }
+      }
+      const minimum = Math.min(...positions)
+      const maximum = Math.max(...positions)
+      const trackDelta = Math.max(-minimum, Math.min(lanes.length - 1 - maximum, requestedTrackDelta))
+      return { targetIds: trackIds.map((trackId, index) => lanes[positions[index] + trackDelta]?.id || trackId), trackDelta }
+    }
+    const audioSourceIds = mediaTrackIds.filter(trackId => items.some(item => item.trackId === trackId && item.kind === 'audio'))
+    const midiSourceIds = mediaTrackIds.filter(trackId => items.some(item => item.trackId === trackId && item.kind === 'midi'))
+    const audio = typedTargets(audioSourceIds, ['audio', 'accompaniment'])
+    const midi = typedTargets(midiSourceIds, ['midi', 'ai_instrument'])
+    const vocal = verticalVocalRangeTargets(vocalTrackIds, requestedTrackDelta)
+    const targetBySource = new Map<string, string>()
+    audioSourceIds.forEach((trackId, index) => targetBySource.set(trackId, audio.targetIds[index] || trackId))
+    midiSourceIds.forEach((trackId, index) => targetBySource.set(trackId, midi.targetIds[index] || trackId))
+    vocalTrackIds.forEach((trackId, index) => targetBySource.set(trackId, vocal.targetIds[index] || trackId))
+    const sourceIds = [...mediaTrackIds, ...vocalTrackIds]
+    const targetIds = sourceIds.map(trackId => targetBySource.get(trackId) || trackId)
+    const changed = targetIds.some((trackId, index) => trackId !== sourceIds[index])
+    return { trackDelta: changed ? requestedTrackDelta : 0, targetIds }
+  }
+
   function clipRangeMoveFloor(track: Track, startTicks: number, endTicks: number) {
     const starts = [
       ...track.clips
@@ -1055,11 +1082,12 @@ export default function ArrangementView(props: Props) {
       }
       const mediaTrackIds = drag.mediaTrackIds || []
       const response = mediaTrackIds.length
-        ? await api.moveArrangementRange(props.project.id, mediaTrackIds, trackIds, startTicks, endTicks, deltaTicks)
+        ? await api.moveArrangementRange(props.project.id, mediaTrackIds, trackIds, startTicks, endTicks, deltaTicks, trackDelta)
         : await api.moveVocalRanges(props.project.id, trackIds, startTicks, endTicks, deltaTicks, trackDelta)
       const appliedDelta = Number(response.delta_ticks ?? deltaTicks)
-      const targetTrackIds = trackIds.map(trackId => response.tracks?.find((item: any) => item.track_id === trackId)?.target_track_id || trackId)
-      const mutationTrackIds = [...new Set([...mediaTrackIds, ...trackIds, ...targetTrackIds])]
+      const targetTrackIds = trackIds.map(trackId => response.vocal_tracks?.find((item: any) => item.track_id === trackId)?.target_track_id || response.tracks?.find((item: any) => item.track_id === trackId)?.target_track_id || trackId)
+      const targetMediaTrackIds = mediaTrackIds.map(trackId => response.media_tracks?.find((item: any) => item.track_id === trackId)?.target_track_id || trackId)
+      const mutationTrackIds = [...new Set([...mediaTrackIds, ...targetMediaTrackIds, ...trackIds, ...targetTrackIds])]
       props.updateProject(project => mediaTrackIds.length
         ? mergeArrangementRangeMutation(project, response.project, mutationTrackIds)
         : mergeVocalRangeMutation(project, response.project, mutationTrackIds), true)
@@ -1067,7 +1095,7 @@ export default function ArrangementView(props: Props) {
       const movedEnd = movedStart + (endTicks - startTicks)
       const movedItems: RangeClipItem[] = []
       if (mediaTrackIds.length) {
-        for (const trackId of mediaTrackIds) {
+        for (const trackId of targetMediaTrackIds) {
           const serverTrack = response.project?.tracks?.find((track: any) => track.id === trackId)
           for (const clip of serverTrack?.clips || []) {
             if (clip.start_ticks < movedEnd && clip.start_ticks + (clip.duration_ticks || props.project.ppq * 8) > movedStart) {
@@ -1382,10 +1410,10 @@ export default function ArrangementView(props: Props) {
       const rawTrackDelta = (pos.y - drag.startY) / ROW_HEIGHT
       const requestedTrackDelta = rawTrackDelta >= 0 ? Math.floor(rawTrackDelta + 0.5) : Math.ceil(rawTrackDelta - 0.5)
       const vocalOnly = !(drag.mediaTrackIds || []).length
-      const vertical = vocalOnly ? verticalVocalRangeTargets(drag.vocalTrackIds || [], requestedTrackDelta) : { trackDelta: 0, targetIds: drag.vocalTrackIds || [] }
-      const previewTrackIds = vocalOnly
-        ? orderedRangeTrackIds(vertical.targetIds)
-        : orderedRangeTrackIds([...(drag.mediaTrackIds || []), ...(drag.vocalTrackIds || [])])
+      const vertical = vocalOnly
+        ? verticalVocalRangeTargets(drag.vocalTrackIds || [], requestedTrackDelta)
+        : verticalArrangementRangeTargets(drag.mediaTrackIds || [], drag.vocalTrackIds || [], drag.rangeItems || [], requestedTrackDelta)
+      const previewTrackIds = orderedRangeTrackIds(vertical.targetIds)
       if (drag.rangeDeltaTicks !== allowedDelta || drag.rangeTrackDelta !== vertical.trackDelta) {
         drag.rangeDeltaTicks = allowedDelta
         drag.rangeTrackDelta = vertical.trackDelta

@@ -692,7 +692,7 @@ def move_clip_time_range(project: Project, start_ticks: int, end_ticks: int, del
     return {"audio_clips_moved": len(moved_audio), "midi_clips_moved": len(moved_midi), "delta_ticks": allowed_delta}
 
 
-def move_arrangement_time_range(project: Project, media_track_ids: list[str], vocal_track_ids: list[str], start_ticks: int, end_ticks: int, delta_ticks: int) -> dict:
+def move_arrangement_time_range(project: Project, media_track_ids: list[str], vocal_track_ids: list[str], start_ticks: int, end_ticks: int, delta_ticks: int, track_delta: int = 0) -> dict:
     """Atomically move one half-open arrangement range across durable clips and vocal notes.
 
     The whole edit is performed on a deep project copy and copied back only after
@@ -700,6 +700,8 @@ def move_arrangement_time_range(project: Project, media_track_ids: list[str], vo
     OpenACE uses one group-wide zero clamp across every selected lane because ACE
     does not document proprietary mixed-selection clamp internals.
     """
+    if int(track_delta):
+        return move_arrangement_time_range_vertical(project, media_track_ids, vocal_track_ids, start_ticks, end_ticks, delta_ticks, int(track_delta))
     start, end = _validate_range(start_ticks, end_ticks)
     media_ids = [str(item) for item in media_track_ids]
     vocal_ids = [str(item) for item in vocal_track_ids]
@@ -749,6 +751,225 @@ def move_arrangement_time_range(project: Project, media_track_ids: list[str], vo
         "vocal_notes_moved": int(vocal_result.get("vocal_notes_moved", 0)),
         "delta_ticks": allowed_delta,
         "vocal_tracks": vocal_result.get("tracks", []),
+    }
+
+
+def _typed_lane_targets(project: Project, track_ids: list[str], types: set[TrackType], track_delta: int, label: str) -> tuple[dict[str, str], int]:
+    lanes = [index for index, track in enumerate(project.tracks) if track.type in types]
+    positions: list[int] = []
+    lane_by_track: dict[str, int] = {}
+    for track_id in track_ids:
+        track_index = next((index for index, track in enumerate(project.tracks) if track.id == track_id), None)
+        if track_index is None or track_index not in lanes:
+            raise ValueError(f"{label} vertical range movement requires compatible destination lanes")
+        lane_position = lanes.index(track_index)
+        positions.append(lane_position)
+        lane_by_track[track_id] = lane_position
+    if not lanes or not positions:
+        return {}, 0
+    clamped = max(-min(positions), min(len(lanes) - 1 - max(positions), int(track_delta)))
+    return {track_id: project.tracks[lanes[lane_by_track[track_id] + clamped]].id for track_id in track_ids}, clamped
+
+
+def _media_range_kinds(project: Project, track, start: int, end: int) -> set[str]:
+    kinds: set[str] = set()
+    for clip in track.clips:
+        if int(clip.start_ticks) < end and int(clip.start_ticks) + audio_clip_duration(project, clip) > start:
+            kinds.add("audio")
+    for clip in track.midi_clips or []:
+        if int(clip.start_ticks) < end and int(clip.start_ticks) + int(clip.duration_ticks) > start:
+            kinds.add("midi")
+    return kinds
+
+
+def _extract_media_range_pieces(project: Project, track, start: int, end: int) -> tuple[list[tuple[AudioClip, int]], list[tuple[MidiClip, int]]]:
+    """Split one media lane and remove the selected pieces for later target insertion."""
+    moved_audio: list[tuple[AudioClip, int]] = []
+    moved_midi: list[tuple[MidiClip, int]] = []
+    next_audio: list[AudioClip] = []
+    for clip in track.clips:
+        pieces = split_audio_clip_range(project, clip, start, end)
+        overlap_start = max(int(clip.start_ticks), start)
+        overlap_end = min(int(clip.start_ticks) + audio_clip_duration(project, clip), end)
+        selected = None
+        if overlap_end > overlap_start:
+            selected = next((piece for piece in pieces if int(piece.start_ticks) == overlap_start and audio_clip_duration(project, piece) == overlap_end - overlap_start), None)
+        for piece in pieces:
+            if selected is not None and piece is selected:
+                moved_audio.append((piece, overlap_start))
+            else:
+                next_audio.append(piece)
+    track.clips = next_audio
+
+    next_midi: list[MidiClip] = []
+    for clip in track.midi_clips or []:
+        pieces = split_midi_clip_range(clip, start, end)
+        overlap_start = max(int(clip.start_ticks), start)
+        overlap_end = min(int(clip.start_ticks) + int(clip.duration_ticks), end)
+        selected = None
+        if overlap_end > overlap_start:
+            selected = next((piece for piece in pieces if int(piece.start_ticks) == overlap_start and int(piece.duration_ticks) == overlap_end - overlap_start), None)
+        for piece in pieces:
+            if selected is not None and piece is selected:
+                moved_midi.append((piece, overlap_start))
+            else:
+                next_midi.append(piece)
+    track.midi_clips = next_midi
+    return moved_audio, moved_midi
+
+
+def move_arrangement_time_range_vertical(project: Project, media_track_ids: list[str], vocal_track_ids: list[str], start_ticks: int, end_ticks: int, delta_ticks: int, track_delta: int) -> dict:
+    """Atomically move a mixed arrangement range horizontally and across compatible lanes.
+
+    Vertical movement is deliberately type-aware rather than undocumented ACE parity:
+    audio pieces move among audio/accompaniment lanes, MIDI pieces among MIDI/AI-instrument
+    lanes, and vocal notes among vocal lanes. Each category clamps independently at lane
+    boundaries. All source lanes are split/extracted before target insertion so chains of
+    lane-to-lane moves cannot falsely collide. Media overlap remains allowed for real
+    crossfades; vocal targets remain monophonic and reject collisions loudly.
+    """
+    start, end = _validate_range(start_ticks, end_ticks)
+    media_ids = [str(item) for item in media_track_ids]
+    vocal_ids = [str(item) for item in vocal_track_ids]
+    if not media_ids and not vocal_ids:
+        raise ValueError("vertical arrangement range move requires at least one selected track")
+    for label, ids in (("media", media_ids), ("vocal", vocal_ids)):
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"{label} track ids must be unique")
+    if set(media_ids) & set(vocal_ids):
+        raise ValueError("media and vocal track ids must be disjoint")
+    for track_id in media_ids:
+        track = project.track(track_id)
+        if track.type == TrackType.VOCAL:
+            raise ValueError("media arrangement range move tracks must be non-vocal")
+    for track_id in vocal_ids:
+        _vocal_track(project, track_id)
+
+    floors = []
+    if media_ids:
+        floors.append(_clip_move_floor(project, start, end, media_ids))
+    if vocal_ids:
+        floors.append(min(_vocal_move_floor(project, track_id, start, end) for track_id in vocal_ids))
+    allowed_delta = max(int(delta_ticks), -min(floors))
+
+    audio_sources: list[str] = []
+    midi_sources: list[str] = []
+    for track_id in media_ids:
+        kinds = _media_range_kinds(project, project.track(track_id), start, end)
+        if kinds == {"audio", "midi"}:
+            raise ValueError("vertical arrangement range movement does not support audio and MIDI pieces from the same source lane; move them in separate lanes")
+        if kinds == {"audio"}:
+            audio_sources.append(track_id)
+        elif kinds == {"midi"}:
+            midi_sources.append(track_id)
+
+    audio_targets, applied_audio_delta = _typed_lane_targets(project, audio_sources, {TrackType.AUDIO, TrackType.ACCOMPANIMENT}, int(track_delta), "audio") if audio_sources else ({}, 0)
+    midi_targets, applied_midi_delta = _typed_lane_targets(project, midi_sources, {TrackType.MIDI, TrackType.AI_INSTRUMENT}, int(track_delta), "MIDI") if midi_sources else ({}, 0)
+    vocal_targets, applied_vocal_delta = _vertical_vocal_targets(project, vocal_ids, int(track_delta)) if vocal_ids else ({}, 0)
+
+    working = project.model_copy(deep=True)
+    moved_audio_entries: list[tuple[str, str, AudioClip, int]] = []
+    moved_midi_entries: list[tuple[str, str, MidiClip, int]] = []
+    for track_id in media_ids:
+        source = working.track(track_id)
+        moved_audio, moved_midi = _extract_media_range_pieces(working, source, start, end)
+        for piece, original_start in moved_audio:
+            piece.start_ticks = max(0, original_start + allowed_delta)
+            moved_audio_entries.append((track_id, audio_targets.get(track_id, track_id), piece, original_start))
+        for piece, original_start in moved_midi:
+            piece.start_ticks = max(0, original_start + allowed_delta)
+            moved_midi_entries.append((track_id, midi_targets.get(track_id, track_id), piece, original_start))
+
+    vocal_remainders: dict[str, list[Note]] = {}
+    extracted_vocal: list[tuple[str, str, list[Note], int]] = []
+    for track_id in vocal_ids:
+        source = _vocal_track(working, track_id)
+        split_notes = _split_vocal_notes_at_range(working, source, start, end)
+        moving = [note for note in split_notes if int(note.start_ticks) < end and int(note.start_ticks) + int(note.duration_ticks) > start]
+        moving_ids = {note.id for note in moving}
+        vocal_remainders[track_id] = [note for note in split_notes if note.id not in moving_ids]
+        moved = []
+        for note in moving:
+            item = note.model_copy(deep=True)
+            item.start_ticks = max(0, int(item.start_ticks) + allowed_delta)
+            moved.append(item)
+        extracted_vocal.append((track_id, vocal_targets[track_id], moved, len(moved)))
+
+    # Insert media only after every source lane has been split/extracted. Media overlaps
+    # are intentional arrangement crossfade material, so no overlap rejection is invented.
+    for _source_id, target_id, piece, _original in moved_audio_entries:
+        target = working.track(target_id)
+        target.clips.append(piece)
+    for _source_id, target_id, piece, _original in moved_midi_entries:
+        target = working.track(target_id)
+        target.midi_clips = list(target.midi_clips or [])
+        target.midi_clips.append(piece)
+
+    target_notes: dict[str, list[Note]] = {}
+    for _source_id, target_id, moved, _count in extracted_vocal:
+        if not moved:
+            continue
+        if target_id not in target_notes:
+            if target_id in vocal_remainders:
+                target_notes[target_id] = list(vocal_remainders[target_id])
+            else:
+                target_notes[target_id] = list(_vocal_track(working, target_id).notes)
+        target_notes[target_id].extend(moved)
+    for target_id, notes in target_notes.items():
+        notes.sort(key=lambda item: (item.start_ticks, item.pitch, item.id))
+        for previous, following in zip(notes, notes[1:]):
+            if int(following.start_ticks) < int(previous.start_ticks) + int(previous.duration_ticks):
+                raise ValueError("vertical arrangement range move destination overlaps existing vocal notes; move or delete the conflicting notes first")
+
+    for source_id, remainder in vocal_remainders.items():
+        if source_id not in target_notes:
+            _vocal_track(working, source_id).notes = sorted(remainder, key=lambda item: (item.start_ticks, item.pitch, item.id))
+    for target_id, notes in target_notes.items():
+        _vocal_track(working, target_id).notes = notes
+
+    for track in working.tracks:
+        track.clips = sorted(track.clips, key=lambda item: (item.start_ticks, item.id))
+        track.midi_clips = sorted(track.midi_clips or [], key=lambda item: (item.start_ticks, item.id))
+    working.touch()
+    validate_project(working)
+
+    working_tracks = {track.id: track for track in working.tracks}
+    for track in project.tracks:
+        incoming = working_tracks[track.id]
+        track.notes = incoming.notes
+        track.clips = incoming.clips
+        track.midi_clips = incoming.midi_clips
+    project.updated_at = working.updated_at
+    validate_project(project)
+
+    media_results: dict[str, dict[str, Any]] = {}
+    for source_id, target_id, _piece, _original in moved_audio_entries:
+        item = media_results.setdefault(source_id, {"track_id": source_id, "target_track_id": target_id, "audio_clips_moved": 0, "midi_clips_moved": 0})
+        item["target_track_id"] = target_id
+        item["audio_clips_moved"] += 1
+    for source_id, target_id, _piece, _original in moved_midi_entries:
+        item = media_results.setdefault(source_id, {"track_id": source_id, "target_track_id": target_id, "audio_clips_moved": 0, "midi_clips_moved": 0})
+        item["target_track_id"] = target_id
+        item["midi_clips_moved"] += 1
+    vocal_results = [
+        {
+            "track_id": source_id,
+            "target_track_id": target_id,
+            "vocal_notes_moved": count,
+            "delta_ticks": allowed_delta if count else 0,
+        }
+        for source_id, target_id, _moved, count in extracted_vocal
+    ]
+    return {
+        "audio_clips_moved": len(moved_audio_entries),
+        "midi_clips_moved": len(moved_midi_entries),
+        "vocal_tracks_moved": sum(1 for item in vocal_results if int(item.get("vocal_notes_moved", 0)) > 0),
+        "vocal_notes_moved": sum(int(item.get("vocal_notes_moved", 0)) for item in vocal_results),
+        "delta_ticks": allowed_delta,
+        "track_delta": int(track_delta),
+        "track_deltas": {"audio": applied_audio_delta, "midi": applied_midi_delta, "vocal": applied_vocal_delta},
+        "media_tracks": list(media_results.values()),
+        "vocal_tracks": vocal_results,
     }
 
 

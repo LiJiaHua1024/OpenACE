@@ -1502,6 +1502,7 @@ def move_arrangement_range_endpoint(project_id: str, payload: Dict[str, Any]):
             int(payload.get("start_ticks")),
             int(payload.get("end_ticks")),
             int(payload.get("delta_ticks")),
+            int(payload.get("track_delta") or 0),
         )
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc

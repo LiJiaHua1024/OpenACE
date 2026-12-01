@@ -918,3 +918,122 @@ def test_vertical_vocal_arrangement_range_drag_move_browser(tmp_path):
             server.wait(timeout=4)
         except subprocess.TimeoutExpired:
             server.kill()
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_vertical_mixed_arrangement_range_drag_move_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    project = Project(title="Vertical Mixed Range Move QA", ppq=PPQ)
+    vocal1 = Track(name="Lead Vocal", type=TrackType.VOCAL)
+    vocal1.notes = [Note(start_ticks=480, duration_ticks=480, pitch=60, lyric="你")]
+    midi1 = Track(name="Keys 1", type=TrackType.MIDI)
+    midi_clip = MidiClip(start_ticks=240, duration_ticks=720, name="Keys")
+    midi_clip.notes = [MidiNote(start_ticks=0, duration_ticks=480, pitch=60, velocity=96)]
+    midi1.midi_clips = [midi_clip]
+    audio1 = Track(name="Audio 1", type=TrackType.AUDIO)
+    audio1.clips = [AudioClip(path="missing.wav", start_ticks=480, duration_ticks=480, label="ref")]
+    vocal2 = Track(name="Harmony Vocal", type=TrackType.VOCAL)
+    midi2 = Track(name="Keys 2", type=TrackType.MIDI)
+    audio2 = Track(name="Audio 2", type=TrackType.AUDIO)
+    project.tracks.extend([vocal1, midi1, audio1, vocal2, midi2, audio2])
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8839"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8839"
+    artifacts = ROOT / "artifacts/e2e_screenshots/vertical_mixed_range_move_qa"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(f"{base}/?qa=vertical-mixed-range-move", wait_until="networkidle")
+            page.wait_for_timeout(900)
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
+            artifacts.mkdir(parents=True, exist_ok=True)
+
+            def state(saved):
+                return {
+                    "vocal1": [(n["start_ticks"], n["duration_ticks"], n["lyric"]) for n in saved["tracks"][0]["notes"]],
+                    "midi1": [(c["start_ticks"], c["duration_ticks"]) for c in saved["tracks"][1]["midi_clips"]],
+                    "audio1": [(c["start_ticks"], c["duration_ticks"]) for c in saved["tracks"][2]["clips"]],
+                    "vocal2": [(n["start_ticks"], n["duration_ticks"], n["lyric"]) for n in saved["tracks"][3]["notes"]],
+                    "midi2": [(c["start_ticks"], c["duration_ticks"]) for c in saved["tracks"][4]["midi_clips"]],
+                    "audio2": [(c["start_ticks"], c["duration_ticks"]) for c in saved["tracks"][5]["clips"]],
+                }
+
+            original = {
+                "vocal1": [(480, 480, "你")],
+                "midi1": [(240, 720)],
+                "audio1": [(480, 480)],
+                "vocal2": [],
+                "midi2": [],
+                "audio2": [],
+            }
+            moved = {
+                "vocal1": [],
+                "midi1": [],
+                "audio1": [],
+                "vocal2": [(480, 480, "你")],
+                "midi2": [(240, 720)],
+                "audio2": [(480, 480)],
+            }
+
+            page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 30)
+            page.mouse.down()
+            page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 98, steps=8)
+            page.mouse.up()
+            page.wait_for_timeout(300)
+            start_x = box["x"] + x_for_tick(720)
+            start_y = box["y"] + 31
+            end_y = start_y + 102
+            page.mouse.move(start_x, start_y)
+            page.mouse.down()
+            page.mouse.move(start_x, end_y, steps=10)
+            page.wait_for_timeout(180)
+            page.screenshot(path=str(artifacts / "01_vertical_mixed_ghost.png"), full_page=True)
+            page.mouse.up()
+            wait_saved(base, project.id, lambda saved: state(saved) == moved)
+            page.wait_for_timeout(250)
+            page.screenshot(path=str(artifacts / "02_vertical_mixed_committed.png"), full_page=True)
+
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda saved: state(saved) == original)
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert state(saved) == original
+
+            page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 30)
+            page.mouse.down()
+            page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 98, steps=8)
+            page.mouse.up()
+            page.wait_for_timeout(300)
+            page.mouse.move(start_x, start_y)
+            page.mouse.down()
+            page.mouse.move(start_x, end_y, steps=10)
+            page.mouse.up()
+            wait_saved(base, project.id, lambda saved: state(saved) == moved)
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert state(saved) == moved
+            page.screenshot(path=str(artifacts / "03_vertical_mixed_reloaded.png"), full_page=True)
+            assert errors == []
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            server.kill()

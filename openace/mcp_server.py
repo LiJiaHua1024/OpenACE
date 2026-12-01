@@ -973,12 +973,12 @@ def move_clip_time_range_tool(project_id: str, start_ticks: int, end_ticks: int,
     return dumps(result)
 
 
-def move_arrangement_range_tool(project_id: str, media_track_ids: str, vocal_track_ids: str, start_ticks: int, end_ticks: int, delta_ticks: int) -> str:
-    """Atomically move one half-open arrangement range across selected non-vocal clip lanes and vocal note lanes, validating on a copy before mutating the project."""
+def move_arrangement_range_tool(project_id: str, media_track_ids: str, vocal_track_ids: str, start_ticks: int, end_ticks: int, delta_ticks: int, track_delta: int = 0) -> str:
+    """Atomically move one half-open arrangement range horizontally and across compatible audio/MIDI/vocal lanes, validating on a copy before mutating the project."""
     project = store.get(project_id)
     media_ids = [item.strip() for item in media_track_ids.split(",") if item.strip()]
     vocal_ids = [item.strip() for item in vocal_track_ids.split(",") if item.strip()]
-    result = move_arrangement_time_range(project, media_ids, vocal_ids, start_ticks, end_ticks, delta_ticks)
+    result = move_arrangement_time_range(project, media_ids, vocal_ids, start_ticks, end_ticks, delta_ticks, track_delta)
     store.save(project); notify_web(project)
     return dumps(result)
 
