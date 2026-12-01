@@ -633,6 +633,156 @@ def move_arrangement_time_range(project: Project, media_track_ids: list[str], vo
     }
 
 
+def _fresh_midi_clip_copy(source: MidiClip, start_ticks: int) -> MidiClip:
+    clip = source.model_copy(deep=True)
+    clip.id = new_id("midiclip")
+    clip.start_ticks = max(0, int(start_ticks))
+    clip.notes = [note.model_copy(update={"id": new_id("midinote")}) for note in clip.notes]
+    clip.controller_curves = {
+        key: [point.model_copy(update={"id": new_id("midicc")}) for point in points]
+        for key, points in (clip.controller_curves or {}).items()
+    }
+    return clip
+
+
+def paste_arrangement_time_range(
+    project: Project,
+    audio_items: list[dict[str, Any]],
+    midi_items: list[dict[str, Any]],
+    vocal_items: list[dict[str, Any]],
+    cursor_ticks: int,
+) -> dict:
+    """Atomically paste one copied arrangement part across media and vocal lanes.
+
+    Item positions are relative to the copied range/clipboard origin. The earliest copied
+    item lands at the cursor and later items preserve their relative offsets. Media overlap is allowed because OpenACE supports
+    real crossfades; vocal overlap remains invalid and is rejected. All lanes mutate on
+    a deep project copy first, so a vocal collision or invalid payload cannot leave
+    only audio/MIDI clips pasted.
+    """
+    cursor = max(0, int(cursor_ticks))
+    if not audio_items and not midi_items and not vocal_items:
+        raise ValueError("mixed arrangement paste requires audio, MIDI, or vocal clipboard content")
+
+    normalized_audio: list[tuple[str, AudioClip, int]] = []
+    normalized_midi: list[tuple[str, MidiClip, int]] = []
+    normalized_vocal: list[tuple[str, list[Note], int]] = []
+    vocal_targets: set[str] = set()
+
+    for item in audio_items:
+        track_id = str(item.get("track_id") or "")
+        if not track_id:
+            raise ValueError("arrangement paste audio items require track_id")
+        track = project.track(track_id)
+        if track.type not in (TrackType.AUDIO, TrackType.ACCOMPANIMENT):
+            raise ValueError("arrangement paste audio target must be an audio or accompaniment track")
+        clip = item.get("clip")
+        if not isinstance(clip, AudioClip):
+            clip = AudioClip.model_validate(clip)
+        relative_start = int(item.get("relative_start", 0))
+        if relative_start < 0:
+            raise ValueError("arrangement paste relative starts must be nonnegative")
+        normalized_audio.append((track_id, clip, relative_start))
+
+    for item in midi_items:
+        track_id = str(item.get("track_id") or "")
+        if not track_id:
+            raise ValueError("arrangement paste MIDI items require track_id")
+        track = project.track(track_id)
+        if track.type not in (TrackType.MIDI, TrackType.AI_INSTRUMENT):
+            raise ValueError("arrangement paste MIDI target must be a MIDI or AI-instrument track")
+        clip = item.get("clip")
+        if not isinstance(clip, MidiClip):
+            clip = MidiClip.model_validate(clip)
+        relative_start = int(item.get("relative_start", 0))
+        if relative_start < 0:
+            raise ValueError("arrangement paste relative starts must be nonnegative")
+        normalized_midi.append((track_id, clip, relative_start))
+
+    for item in vocal_items:
+        track_id = str(item.get("track_id") or "")
+        if not track_id:
+            raise ValueError("arrangement paste vocal items require track_id")
+        if track_id in vocal_targets:
+            raise ValueError("arrangement paste vocal target track ids must be unique")
+        vocal_targets.add(track_id)
+        _vocal_track(project, track_id)
+        raw_notes = item.get("notes") or []
+        notes = [note if isinstance(note, Note) else Note.model_validate(note) for note in raw_notes]
+        if not notes:
+            raise ValueError("arrangement paste vocal items require at least one note")
+        relative_start = int(item.get("relative_start", 0))
+        if relative_start < 0:
+            raise ValueError("arrangement paste relative starts must be nonnegative")
+        normalized_vocal.append((track_id, notes, relative_start))
+
+    relative_floor = min(
+        [relative_start for _, _, relative_start in normalized_audio]
+        + [relative_start for _, _, relative_start in normalized_midi]
+        + [relative_start for _, _, relative_start in normalized_vocal]
+    )
+    working = project.model_copy(deep=True)
+    track_results: dict[str, dict[str, Any]] = {}
+
+    def lane_result(track_id: str) -> dict[str, Any]:
+        return track_results.setdefault(track_id, {
+            "track_id": track_id,
+            "audio_clips": [],
+            "midi_clips": [],
+            "vocal_notes": [],
+        })
+
+    audio_total = 0
+    for track_id, source, relative_start in normalized_audio:
+        track = working.track(track_id)
+        clip = source.model_copy(deep=True)
+        clip.id = new_id("clip")
+        clip.start_ticks = cursor + relative_start - relative_floor
+        track.clips.append(clip)
+        track.clips.sort(key=lambda entry: (entry.start_ticks, entry.id))
+        lane_result(track_id)["audio_clips"].append(clip.model_dump(mode="json"))
+        audio_total += 1
+
+    midi_total = 0
+    for track_id, source, relative_start in normalized_midi:
+        track = working.track(track_id)
+        clip = _fresh_midi_clip_copy(source, cursor + relative_start - relative_floor)
+        track.midi_clips = track.midi_clips or []
+        track.midi_clips.append(clip)
+        track.midi_clips.sort(key=lambda entry: (entry.start_ticks, entry.id))
+        lane_result(track_id)["midi_clips"].append(clip.model_dump(mode="json"))
+        midi_total += 1
+
+    vocal_total = 0
+    for track_id, notes, relative_start in normalized_vocal:
+        try:
+            pasted = paste_vocal_notes(working, track_id, notes, cursor + relative_start - relative_floor)
+        except ValueError as exc:
+            if "overlaps existing notes" in str(exc):
+                raise ValueError("vocal paste destination overlaps existing notes; move or delete the conflicting notes first") from exc
+            raise
+        lane_result(track_id)["vocal_notes"] = [note.model_dump(mode="json") for note in pasted]
+        vocal_total += len(pasted)
+
+    working.touch()
+    validate_project(working)
+    working_tracks = {track.id: track for track in working.tracks}
+    for track in project.tracks:
+        incoming = working_tracks[track.id]
+        track.notes = incoming.notes
+        track.clips = incoming.clips
+        track.midi_clips = incoming.midi_clips
+    project.updated_at = working.updated_at
+    validate_project(project)
+    return {
+        "audio_clips_pasted": audio_total,
+        "midi_clips_pasted": midi_total,
+        "vocal_tracks_pasted": len(normalized_vocal),
+        "vocal_notes_pasted": vocal_total,
+        "tracks": list(track_results.values()),
+    }
+
+
 def duplicate_arrangement_time_range(project: Project, media_track_ids: list[str], vocal_track_ids: list[str], start_ticks: int, end_ticks: int) -> dict:
     """Atomically duplicate one half-open arrangement range across media and vocal lanes.
 

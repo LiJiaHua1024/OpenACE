@@ -13,6 +13,7 @@ from openace.core.partial_clips import (
     midi_clip_piece,
     move_arrangement_time_range,
     move_clip_time_range,
+    paste_arrangement_time_range,
     split_audio_clip_range,
     split_clip_time_range,
     split_midi_clip_range,
@@ -378,3 +379,169 @@ def test_mixed_arrangement_range_duplicate_api_cli_and_mcp(tmp_path, monkeypatch
     assert mcp_payload["midi_clips_duplicated"] == 1
     saved = store.get(mcp_project.id)
     assert len(next(track for track in saved.tracks if track.id == mcp_midi.id).midi_clips) == 2
+
+def _mixed_clipboard_payload(project: Project, audio_track: Track, audio: AudioClip, midi_track: Track, midi: MidiClip, vocal_track: Track):
+    vocal_piece_notes = []
+    for note in sorted(vocal_track.notes, key=lambda item: item.start_ticks):
+        copied = note.model_copy(deep=True)
+        copied.start_ticks = int(copied.start_ticks) - 480
+        vocal_piece_notes.append(copied)
+    return {
+        "audio_items": [{
+            "track_id": audio_track.id,
+            "clip": audio.model_copy(update={"start_ticks": 960, "duration_ticks": 480, "offset_ticks": audio.offset_ticks}).model_dump(mode="json"),
+            "relative_start": 240,
+        }],
+        "midi_items": [{
+            "track_id": midi_track.id,
+            "clip": midi_clip_piece(midi, 480, 960).model_dump(mode="json"),
+            "relative_start": 0,
+        }],
+        "vocal_items": [{
+            "track_id": vocal_track.id,
+            "notes": [note.model_dump(mode="json") for note in vocal_piece_notes],
+            "relative_start": 120,
+        }],
+    }
+
+
+def test_mixed_arrangement_range_paste_is_atomic_and_preserves_relative_positions():
+    project = Project(title="mixed paste")
+    audio_track, audio = audio_fixture(project)
+    midi_track, midi = midi_fixture(project)
+    vocal_track = Track(name="Lead", type=TrackType.VOCAL)
+    project.tracks.append(vocal_track)
+    vocal_track.notes.append(Note(start_ticks=480, duration_ticks=720, pitch=60, lyric="你"))
+
+    payload = _mixed_clipboard_payload(project, audio_track, audio, midi_track, midi, vocal_track)
+    before_counts = (len(audio_track.clips), len(midi_track.midi_clips or []), len(vocal_track.notes))
+    result = paste_arrangement_time_range(
+        project,
+        payload["audio_items"],
+        payload["midi_items"],
+        payload["vocal_items"],
+        2400,
+    )
+    assert result["audio_clips_pasted"] == 1
+    assert result["midi_clips_pasted"] == 1
+    assert result["vocal_notes_pasted"] == 1
+
+    pasted_audio = next(item for item in audio_track.clips if item.id != audio.id)
+    assert (pasted_audio.start_ticks, pasted_audio.duration_ticks, pasted_audio.offset_ticks) == (2640, 480, audio.offset_ticks)
+    assert pasted_audio.fade_in_ticks == audio.fade_in_ticks
+    assert pasted_audio.disabled == audio.disabled
+
+    pasted_midi = next(item for item in midi_track.midi_clips if item.id != midi.id)
+    assert (pasted_midi.start_ticks, pasted_midi.duration_ticks) == (2400, 480)
+    assert pasted_midi.id != midi.id
+    assert len({note.id for note in pasted_midi.notes} & {note.id for note in midi.notes}) == 0
+    assert sorted((note.start_ticks, note.duration_ticks, note.pitch) for note in pasted_midi.notes) == [(0, 480, 60), (0, 480, 64)]
+
+    pasted_note = next(item for item in vocal_track.notes if item.start_ticks >= 2400)
+    assert (pasted_note.start_ticks, pasted_note.duration_ticks, pasted_note.lyric) == (2520, 720, "你")
+    assert pasted_note.id != vocal_track.notes[0].id
+
+    colliding = Project(title="collision")
+    collision_audio_track, collision_audio = audio_fixture(colliding)
+    collision_midi_track, collision_midi = midi_fixture(colliding)
+    collision_vocal = Track(name="Lead", type=TrackType.VOCAL)
+    colliding.tracks.append(collision_vocal)
+    collision_vocal.notes.append(Note(start_ticks=2520, duration_ticks=240, pitch=60, lyric="碰"))
+    collision_payload = _mixed_clipboard_payload(colliding, collision_audio_track, collision_audio, collision_midi_track, collision_midi, collision_vocal)
+    collision_before = (
+        [(item.id, item.start_ticks, item.duration_ticks) for item in collision_audio_track.clips],
+        [(item.id, item.start_ticks, item.duration_ticks) for item in collision_midi_track.midi_clips or []],
+        [(item.id, item.start_ticks, item.duration_ticks) for item in collision_vocal.notes],
+    )
+    with pytest.raises(ValueError, match="vocal paste destination overlaps existing notes"):
+        paste_arrangement_time_range(
+            colliding,
+            collision_payload["audio_items"],
+            collision_payload["midi_items"],
+            collision_payload["vocal_items"],
+            2400,
+        )
+    collision_after = (
+        [(item.id, item.start_ticks, item.duration_ticks) for item in collision_audio_track.clips],
+        [(item.id, item.start_ticks, item.duration_ticks) for item in collision_midi_track.midi_clips or []],
+        [(item.id, item.start_ticks, item.duration_ticks) for item in collision_vocal.notes],
+    )
+    assert collision_after == collision_before
+    assert before_counts == (1, 1, 1)
+
+    vocal_only = Project(title="vocal-only paste normalization")
+    vocal_only_track = Track(name="Lead", type=TrackType.VOCAL)
+    vocal_only.tracks.append(vocal_only_track)
+    vocal_note = Note(start_ticks=0, duration_ticks=240, pitch=60, lyric="你")
+    paste_arrangement_time_range(
+        vocal_only,
+        [],
+        [],
+        [{"track_id": vocal_only_track.id, "notes": [vocal_note.model_dump(mode="json")], "relative_start": 240}],
+        1920,
+    )
+    assert vocal_only_track.notes[0].start_ticks == 1920
+
+
+def test_mixed_arrangement_range_paste_api_cli_and_mcp(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    client = TestClient(app_module.app)
+
+    def fresh_project(title: str):
+        project = store.create(title)
+        audio_track, audio = audio_fixture(project)
+        midi_track, midi = midi_fixture(project)
+        vocal_track = Track(name="Lead", type=TrackType.VOCAL)
+        project.tracks.append(vocal_track)
+        vocal_track.notes.append(Note(start_ticks=480, duration_ticks=720, pitch=60, lyric="你"))
+        store.save(project)
+        return project, _mixed_clipboard_payload(project, audio_track, audio, midi_track, midi, vocal_track), (audio_track, midi_track, vocal_track)
+
+    project, payload, tracks = fresh_project("api paste")
+    response = client.post(f"/api/projects/{project.id}/arrangement-range/paste", json={**payload, "cursor_ticks": 2400})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["audio_clips_pasted"] == 1 and body["midi_clips_pasted"] == 1 and body["vocal_notes_pasted"] == 1
+    saved = store.get(project.id)
+    assert len(next(track for track in saved.tracks if track.id == tracks[0].id).clips) == 2
+    assert len(next(track for track in saved.tracks if track.id == tracks[1].id).midi_clips) == 2
+    assert len(next(track for track in saved.tracks if track.id == tracks[2].id).notes) == 2
+
+    malformed = client.post(f"/api/projects/{project.id}/arrangement-range/paste", json={"audio_items": {}, "cursor_ticks": 2400})
+    assert malformed.status_code == 422
+
+    collision_project, collision_payload, collision_tracks = fresh_project("collision paste")
+    vocal = next(track for track in collision_project.tracks if track.id == collision_tracks[2].id)
+    vocal.notes.append(Note(start_ticks=2520, duration_ticks=240, pitch=61, lyric="碰"))
+    store.save(collision_project)
+    response = client.post(f"/api/projects/{collision_project.id}/arrangement-range/paste", json={**collision_payload, "cursor_ticks": 2400})
+    assert response.status_code == 422
+    assert "vocal paste destination overlaps existing notes" in response.text
+    saved_collision = store.get(collision_project.id)
+    assert len(next(track for track in saved_collision.tracks if track.id == collision_tracks[0].id).clips) == 1
+    assert len(next(track for track in saved_collision.tracks if track.id == collision_tracks[1].id).midi_clips) == 1
+    assert len(next(track for track in saved_collision.tracks if track.id == collision_tracks[2].id).notes) == 2
+
+    cli_project, cli_payload, cli_tracks = fresh_project("cli paste")
+    cli.cmd_paste_arrangement_range(SimpleNamespace(project=cli_project.id, clipboard_json=json.dumps(cli_payload), cursor_ticks=2400))
+    saved_cli = store.get(cli_project.id)
+    assert len(next(track for track in saved_cli.tracks if track.id == cli_tracks[0].id).clips) == 2
+    assert len(next(track for track in saved_cli.tracks if track.id == cli_tracks[1].id).midi_clips) == 2
+    assert len(next(track for track in saved_cli.tracks if track.id == cli_tracks[2].id).notes) == 2
+
+    mcp_project, mcp_payload, mcp_tracks = fresh_project("mcp paste")
+    result = json.loads(mcp.paste_arrangement_range_tool(mcp_project.id, json.dumps(mcp_payload), 2400))
+    assert result["audio_clips_pasted"] == 1 and result["midi_clips_pasted"] == 1 and result["vocal_notes_pasted"] == 1
+    saved_mcp = store.get(mcp_project.id)
+    assert len(next(track for track in saved_mcp.tracks if track.id == mcp_tracks[0].id).clips) == 2
+    assert len(next(track for track in saved_mcp.tracks if track.id == mcp_tracks[1].id).midi_clips) == 2
+    assert len(next(track for track in saved_mcp.tracks if track.id == mcp_tracks[2].id).notes) == 2

@@ -22,7 +22,7 @@ from openace.core.pitch import transpose_notes_preserve_intervals
 from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media as rename_media_entry, upsert_smart_collection
 from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
-from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, split_vocal_note_range
+from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, paste_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, split_vocal_note_range
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
@@ -994,6 +994,23 @@ def duplicate_arrangement_range_tool(project_id: str, media_track_ids: str, voca
     return dumps(result)
 
 
+def paste_arrangement_range_tool(project_id: str, clipboard_json: str, cursor_ticks: int) -> str:
+    """Atomically paste serialized copied audio/MIDI/vocal arrangement content at one cursor, preserving range-relative positions and validating on a copy before mutating the project."""
+    project = store.get(project_id)
+    payload = json.loads(clipboard_json)
+    if not isinstance(payload, dict):
+        raise ValueError("arrangement paste clipboard JSON must be an object")
+    result = paste_arrangement_time_range(
+        project,
+        payload.get("audio_items") or [],
+        payload.get("midi_items") or [],
+        payload.get("vocal_items") or [],
+        cursor_ticks,
+    )
+    store.save(project); notify_web(project)
+    return dumps(result)
+
+
 def split_clip_time_range_tool(project_id: str, start_ticks: int, end_ticks: int) -> str:
     """Split out the covered part of intersecting audio and MIDI clips into contiguous pieces."""
     project = store.get(project_id)
@@ -1353,6 +1370,7 @@ def build_mcp_server():
     mcp.tool()(move_clip_time_range_tool)
     mcp.tool()(move_arrangement_range_tool)
     mcp.tool()(duplicate_arrangement_range_tool)
+    mcp.tool()(paste_arrangement_range_tool)
     mcp.tool()(split_clip_time_range_tool)
     mcp.tool()(delete_audio_clip)
     mcp.tool()(set_tempo_map)

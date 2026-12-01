@@ -1,4 +1,4 @@
-import type { AudioClip, EffectInstance, FxLibraryState, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -53,6 +53,7 @@ export const api = {
   duplicateArrangementRange: (projectId: string, mediaTrackIds: string[], vocalTrackIds: string[], startTicks: number, endTicks: number) => request<any>(`/api/projects/${projectId}/arrangement-range/duplicate`, json({ method: 'POST', body: JSON.stringify({ media_track_ids: mediaTrackIds, vocal_track_ids: vocalTrackIds, start_ticks: startTicks, end_ticks: endTicks }) })),
   pasteVocalNotes: (projectId: string, trackId: string, notes: Note[], startTicks: number) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-notes/paste`, json({ method: 'POST', body: JSON.stringify({ notes, start_ticks: startTicks }) })),
   pasteVocalNoteRanges: (projectId: string, operations: { track_id: string; notes: Note[]; start_ticks: number }[]) => request<any>(`/api/projects/${projectId}/vocal-notes/paste-multi`, json({ method: 'POST', body: JSON.stringify({ operations }) })),
+  pasteArrangementRange: (projectId: string, payload: { audio_items: { track_id: string; clip: AudioClip; relative_start: number }[]; midi_items: { track_id: string; clip: MidiClip; relative_start: number }[]; vocal_items: { track_id: string; notes: Note[]; relative_start: number }[] }, cursorTicks: number) => request<any>(`/api/projects/${projectId}/arrangement-range/paste`, json({ method: 'POST', body: JSON.stringify({ ...payload, cursor_ticks: cursorTicks }) })),
   insertMelisma: (projectId: string, trackId: string, noteId: string, payload: { start_ticks: number; duration_ticks: number; pitch: number }) => request<{ melisma: Note; notes: Note[] }>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}/melisma`, json({ method: 'POST', body: JSON.stringify(payload) })),
   mergeNotes: (projectId: string, trackId: string, noteIds: string[]) => request<Note>(`/api/projects/${projectId}/tracks/${trackId}/notes/merge`, json({ method: 'POST', body: JSON.stringify({ note_ids: noteIds }) })),
   rippleDeleteRange: (projectId: string, startTicks: number, endTicks: number) => request<any>(`/api/projects/${projectId}/editing/ripple-delete-range`, json({ method: 'POST', body: JSON.stringify({ start_ticks: Math.round(startTicks), end_ticks: Math.round(endTicks) }) })),

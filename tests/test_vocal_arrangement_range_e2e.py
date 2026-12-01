@@ -98,7 +98,7 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
             page.get_by_role("button", name="Copy selected part").click()
             page.wait_for_timeout(350)
             page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
-            paste_button = page.get_by_role("button", name="Paste vocal notes at cursor")
+            paste_button = page.get_by_role("button", name="Paste copied part at cursor")
             assert paste_button.is_enabled()
             paste_button.click()
             page.wait_for_selector(".audio-tool-toast", timeout=3000)
@@ -110,7 +110,7 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
             # on the note boundary; interior cuts become `-` continuations instead of
             # fabricating independent lyrics.
             page.mouse.click(box["x"] + x_for_tick(1920), box["y"] + 41, button="right")
-            page.get_by_role("button", name="Paste vocal notes at cursor").click()
+            page.get_by_role("button", name="Paste copied part at cursor").click()
             wait_saved(base, project.id, lambda saved: any(n["start_ticks"] == 1920 and n["duration_ticks"] == 720 and n["lyric"] == "你" for n in saved["tracks"][0]["notes"]))
             page.screenshot(path=str(ARTIFACTS / "02_vocal_range_pasted.png"), full_page=True)
 
@@ -653,7 +653,7 @@ def test_multi_vocal_range_paste_atomic_browser(tmp_path):
 
             def paste_at(ticks: int):
                 page.mouse.click(box["x"] + x_for_tick(ticks), box["y"] + 41, button="right")
-                page.get_by_role("button", name="Paste vocal notes at cursor").click()
+                page.get_by_role("button", name="Paste copied part at cursor").click()
                 page.wait_for_timeout(350)
 
             def state(saved):
@@ -701,6 +701,124 @@ def test_multi_vocal_range_paste_atomic_browser(tmp_path):
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert state(saved) == pasted
             page.screenshot(path=str(artifacts / "03_multi_vocal_paste_reloaded.png"), full_page=True)
+
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            assert not unexpected_errors, unexpected_errors
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            server.kill()
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_mixed_arrangement_range_paste_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    project = Project(title="Mixed Range Paste QA", ppq=PPQ)
+    vocal = Track(name="Lead Vocal", type=TrackType.VOCAL)
+    vocal.notes = [Note(start_ticks=480, duration_ticks=720, pitch=60, lyric="你")]
+    midi = Track(name="Keys", type=TrackType.MIDI)
+    midi_clip = MidiClip(start_ticks=240, duration_ticks=960, name="Keys part")
+    midi_clip.notes = [MidiNote(start_ticks=0, duration_ticks=480, pitch=60, velocity=96)]
+    midi.midi_clips = [midi_clip]
+    audio = Track(name="Reference", type=TrackType.AUDIO)
+    audio.clips = [AudioClip(path="missing.wav", start_ticks=960, duration_ticks=240, label="ref")]
+    project.tracks.extend([vocal, midi, audio])
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8837"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8837"
+    artifacts = ROOT / "artifacts/e2e_screenshots/mixed_arrangement_range_paste_qa"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(f"{base}/?qa=mixed-range-paste", wait_until="networkidle")
+            page.wait_for_timeout(900)
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
+            artifacts.mkdir(parents=True, exist_ok=True)
+
+            def select_range():
+                page.mouse.move(box["x"] + x_for_tick(240) + 2, box["y"] + 40)
+                page.mouse.down()
+                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 110, steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(240)
+
+            def paste_at(ticks: int):
+                page.mouse.click(box["x"] + x_for_tick(ticks), box["y"] + 41, button="right")
+                page.get_by_role("button", name="Paste copied part at cursor").click()
+                page.wait_for_timeout(350)
+
+            def track_by_name(saved, name):
+                return next(track for track in saved["tracks"] if track["name"] == name)
+
+            def state(saved):
+                lead = track_by_name(saved, "Lead Vocal")
+                keys = track_by_name(saved, "Keys")
+                ref = track_by_name(saved, "Reference")
+                return {
+                    "vocal": [(n["start_ticks"], n["duration_ticks"], n["lyric"]) for n in lead["notes"]],
+                    "midi": sorted((c["start_ticks"], c["duration_ticks"]) for c in keys.get("midi_clips", [])),
+                    "audio": sorted((c["start_ticks"], c["duration_ticks"]) for c in ref.get("clips", [])),
+                }
+
+            original = {
+                "vocal": [(480, 720, "你")],
+                "midi": [(240, 960)],
+                "audio": [(960, 240)],
+            }
+            pasted = {
+                "vocal": [(480, 720, "你"), (2160, 720, "你")],
+                "midi": [(240, 960), (1920, 960)],
+                "audio": [(960, 240), (2640, 240)],
+            }
+
+            select_range()
+            page.mouse.click(box["x"] + x_for_tick(720), box["y"] + 41, button="right")
+            page.get_by_role("button", name="Copy selected part").click()
+            page.wait_for_timeout(300)
+            page.keyboard.press("Escape")
+
+            paste_at(1920)
+            wait_saved(base, project.id, lambda saved: state(saved) == pasted)
+            page.screenshot(path=str(artifacts / "01_mixed_paste_committed.png"), full_page=True)
+
+            # One undo removes the whole cross-type paste; redo restores it.
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda saved: state(saved) == original)
+            page.keyboard.press("Control+y")
+            wait_saved(base, project.id, lambda saved: state(saved) == pasted)
+
+            # Repeating the paste at the same cursor collides on the vocal lane.
+            # The atomic backend transaction must reject before adding any media clips.
+            paste_at(1920)
+            page.wait_for_selector(".audio-tool-toast", timeout=4000)
+            assert "vocal paste destination overlaps existing notes" in page.locator(".audio-tool-toast").inner_text()
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert state(saved) == pasted
+            page.screenshot(path=str(artifacts / "02_mixed_paste_collision_atomic.png"), full_page=True)
+
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert state(saved) == pasted
+            page.screenshot(path=str(artifacts / "03_mixed_paste_reloaded.png"), full_page=True)
 
             unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
             assert not unexpected_errors, unexpected_errors

@@ -281,7 +281,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.click(box["x"] + 300, box["y"] + 75, button="right")
             page.locator(".arrangement-context-menu button", has_text="Copy").click()
             page.mouse.click(box["x"] + 620, box["y"] + 75, button="right")
-            page.locator(".arrangement-context-menu button", has_text="Paste at cursor").click()
+            page.locator(".arrangement-context-menu button", has_text="Paste copied part at cursor").click()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             clips = saved["tracks"][1]["clips"]

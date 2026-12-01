@@ -96,7 +96,7 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             page.get_by_role("button", name="Copy MIDI clip").click()
             page.wait_for_timeout(120)
             page.mouse.click(box["x"] + 344, box["y"] + 41, button="right")
-            page.get_by_role("button", name="Paste MIDI clip at cursor").click()
+            page.get_by_role("button", name="Paste copied part at cursor").click()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             midi_saved = next(item for item in saved["tracks"] if item["type"] == "midi")

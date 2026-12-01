@@ -173,7 +173,7 @@ export default function ArrangementView(props: Props) {
   const mediaDropLeaveTimer = useRef<number | null>(null)
   const clipClipboardRef = useRef<{ trackId: string; clip: AudioClip; relativeStart: number }[]>([])
   const vocalRangeClipboardRef = useRef<{ sourceTrackId: string; notes: Note[]; rangeRelativeStart?: number }[]>([])
-  const midiClipClipboardRef = useRef<{ sourceTrackType: string; clip: MidiClip; relativeStart: number }[]>([])
+  const midiClipClipboardRef = useRef<{ sourceTrackId: string; sourceTrackType: string; clip: MidiClip; relativeStart: number }[]>([])
   const midiImportInputRef = useRef<HTMLInputElement | null>(null)
   const midiImportTargetRef = useRef<{ trackId: string; ticks: number } | null>(null)
   const [, setClipClipboardVersion] = useState(0)
@@ -1724,28 +1724,10 @@ export default function ArrangementView(props: Props) {
     if (rangeIncludes(menuItem)) { copySelectedRange(); return }
     const item = midiMenuClip(menuItem)
     if (!item) return
-    midiClipClipboardRef.current = [{ sourceTrackType: item.track.type, clip: cloneMidiClip(item.clip), relativeStart: 0 }]
+    midiClipClipboardRef.current = [{ sourceTrackId: item.track.id, sourceTrackType: item.track.type, clip: cloneMidiClip(item.clip), relativeStart: 0 }]
+    clipClipboardRef.current = []
+    vocalRangeClipboardRef.current = []
     setClipClipboardVersion(version => version + 1)
-    setMenu(null)
-  }
-
-  function pasteMidiClip(menuItem: { trackId: string; ticks: number }) {
-    const clipboard = midiClipClipboardRef.current
-    if (!clipboard.length) return
-    const groupStart = snapMusicalTicks(menuItem.ticks)
-    let pastedId = ''
-    props.updateProject(project => {
-      const track = project.tracks.find(item => item.id === menuItem.trackId)
-      if (!track || (track.type !== 'midi' && track.type !== 'ai_instrument')) return
-      track.midi_clips ||= []
-      for (const item of clipboard) {
-        const clip = freshMidiClip(item.clip, groupStart + item.relativeStart)
-        track.midi_clips.push(clip)
-        pastedId = clip.id
-      }
-      track.midi_clips.sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
-    }, false)
-    if (pastedId) props.onSelectMidiClip?.(menuItem.trackId, pastedId)
     setMenu(null)
   }
 
@@ -2122,46 +2104,96 @@ export default function ArrangementView(props: Props) {
     return { serverProject, vocalTrackIds }
   }
 
-  async function pasteVocalRange(menuItem: { trackId: string; ticks: number }) {
-    const clipboard = vocalRangeClipboardRef.current
+  function copiedPartPasteError(menuTrack: Track): string | null {
+    const audioClipboard = clipClipboardRef.current
+    const midiClipboard = midiClipClipboardRef.current
+    const vocalClipboard = vocalRangeClipboardRef.current
+    if (!audioClipboard.length && !midiClipboard.length && !vocalClipboard.length) return 'copy an arrangement clip or selected part first'
+    const populatedTypes = [audioClipboard.length, midiClipboard.length, vocalClipboard.length].filter(Boolean).length
+    for (const item of audioClipboard) {
+      const sourceTrack = props.project.tracks.find(track => track.id === item.trackId)
+      const targetTrack = sourceTrack || menuTrack
+      if (!targetTrack || (targetTrack.type !== 'audio' && targetTrack.type !== 'accompaniment')) return 'audio paste target must be an audio or accompaniment track'
+    }
+    for (const item of midiClipboard) {
+      const sourceTrack = props.project.tracks.find(track => track.id === item.sourceTrackId)
+      const singleMidiClipboard = populatedTypes === 1 && midiClipboard.length === 1
+      const targetTrack = singleMidiClipboard ? menuTrack : (sourceTrack || menuTrack)
+      if (!targetTrack || (targetTrack.type !== 'midi' && targetTrack.type !== 'ai_instrument')) return 'MIDI paste target must be a MIDI or AI-instrument track'
+    }
+    for (const item of vocalClipboard) {
+      const sourceTrack = props.project.tracks.find(track => track.id === item.sourceTrackId)
+      const singleVocalClipboard = populatedTypes === 1 && vocalClipboard.length === 1
+      if (!singleVocalClipboard && !sourceTrack) return 'mixed or multi-track vocal paste requires the original vocal source tracks'
+      const targetTrack = singleVocalClipboard ? menuTrack : sourceTrack
+      if (!targetTrack || targetTrack.type !== 'vocal') return 'vocal paste target must be a vocal track'
+    }
+    return null
+  }
+
+  async function pasteCopiedPart(menuItem: { trackId: string; ticks: number }) {
+    const audioClipboard = clipClipboardRef.current
+    const midiClipboard = midiClipClipboardRef.current
+    const vocalClipboard = vocalRangeClipboardRef.current
+    if (!audioClipboard.length && !midiClipboard.length && !vocalClipboard.length) return
     const menuTrack = props.project.tracks.find(track => track.id === menuItem.trackId)
-    if (!clipboard.length || menuTrack?.type !== 'vocal') return
+    if (!menuTrack) return
+    const targetError = copiedPartPasteError(menuTrack)
+    if (targetError) {
+      setClipToolError(targetError)
+      return
+    }
     setClipToolError('')
     props.beginTransaction()
     try {
       await api.saveProject(props.project)
       const groupStart = snapMusicalTicks(menuItem.ticks)
-      const clipboardBaseRelative = Math.min(...clipboard.map(item => item.rangeRelativeStart || 0))
-      const operations: { targetTrackId: string; notes: Note[]; rangeRelativeStart?: number }[] = []
-      // Prevalidate every target lane before the first backend mutation so a
-      // multi-track clipboard cannot half-paste when a later destination overlaps.
-      for (const item of clipboard) {
-        const sourceExists = props.project.tracks.some(track => track.id === item.sourceTrackId && track.type === 'vocal')
-        if (clipboard.length > 1 && !sourceExists) {
-          throw new Error('multi-track vocal paste requires the original vocal source tracks; recreate the missing track or copy the selection again')
+      const populatedTypes = [audioClipboard.length, midiClipboard.length, vocalClipboard.length].filter(Boolean).length
+
+      const audioItems = audioClipboard.map(item => {
+        const sourceTrack = props.project.tracks.find(track => track.id === item.trackId)
+        const targetTrack = sourceTrack || menuTrack
+        if (!targetTrack || (targetTrack.type !== 'audio' && targetTrack.type !== 'accompaniment')) {
+          throw new Error('audio paste target must be an audio or accompaniment track')
         }
-        const targetTrackId = clipboard.length === 1 ? menuItem.trackId : item.sourceTrackId
-        const targetTrack = props.project.tracks.find(track => track.id === targetTrackId)
+        return { track_id: targetTrack.id, clip: item.clip, relative_start: item.relativeStart }
+      })
+
+      const midiItems = midiClipboard.map(item => {
+        const sourceTrack = props.project.tracks.find(track => track.id === item.sourceTrackId)
+        const singleMidiClipboard = populatedTypes === 1 && midiClipboard.length === 1
+        const targetTrack = singleMidiClipboard ? menuTrack : (sourceTrack || menuTrack)
+        if (!targetTrack || (targetTrack.type !== 'midi' && targetTrack.type !== 'ai_instrument')) {
+          throw new Error('MIDI paste target must be a MIDI or AI-instrument track')
+        }
+        return { track_id: targetTrack.id, clip: item.clip, relative_start: item.relativeStart }
+      })
+
+      const vocalItems = vocalClipboard.map(item => {
+        const sourceTrack = props.project.tracks.find(track => track.id === item.sourceTrackId)
+        const singleVocalClipboard = populatedTypes === 1 && vocalClipboard.length === 1
+        if (!singleVocalClipboard && !sourceTrack) {
+          throw new Error('mixed or multi-track vocal paste requires the original vocal source tracks; recreate the missing track or copy the selection again')
+        }
+        const targetTrack = singleVocalClipboard ? menuTrack : sourceTrack
         if (!targetTrack || targetTrack.type !== 'vocal') throw new Error('vocal paste target must be a vocal track')
-        const ordered = [...item.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || a.id.localeCompare(b.id))
-        const minimum = Math.min(...ordered.map(note => note.start_ticks))
-        const laneStart = groupStart + (item.rangeRelativeStart || 0) - clipboardBaseRelative
-        for (const source of ordered) {
-          const start = laneStart + source.start_ticks - minimum
-          const end = start + source.duration_ticks
-          const overlap = targetTrack.notes.some(note => start < note.start_ticks + note.duration_ticks && end > note.start_ticks)
-          if (overlap) throw new Error('vocal paste destination overlaps existing notes; move or delete the conflicting notes first')
-        }
-        operations.push({ targetTrackId, notes: item.notes, rangeRelativeStart: item.rangeRelativeStart })
-      }
-      const response = await api.pasteVocalNoteRanges(props.project.id, operations.map(item => ({
-        track_id: item.targetTrackId,
-        notes: item.notes,
-        start_ticks: groupStart + (item.rangeRelativeStart || 0) - clipboardBaseRelative,
-      })))
+        return { track_id: targetTrack.id, notes: item.notes, relative_start: item.rangeRelativeStart || 0 }
+      })
+
+      const response = await api.pasteArrangementRange(props.project.id, {
+        audio_items: audioItems,
+        midi_items: midiItems,
+        vocal_items: vocalItems,
+      }, groupStart)
       const serverProject = response.project
-      const mutatedTrackIds = operations.map(item => item.targetTrackId)
-      props.updateProject(project => mergeVocalRangeMutation(project, serverProject, [...new Set(mutatedTrackIds)]), true)
+      const mutatedTrackIds = [...new Set<string>((response.tracks || []).map((item: any) => String(item.track_id)))]
+      props.updateProject(project => mergeArrangementRangeMutation(project, serverProject, mutatedTrackIds), true)
+
+      const nextSelection: { trackId: string; clipId: string }[] = []
+      for (const trackResult of response.tracks || []) {
+        for (const clip of trackResult.audio_clips || []) nextSelection.push({ trackId: trackResult.track_id, clipId: clip.id })
+      }
+      if (nextSelection.length) setSelectedClips(nextSelection)
       setMenu(null)
     } catch (error) {
       setClipToolError(arrangementErrorDetail(error))
@@ -2174,7 +2206,7 @@ export default function ArrangementView(props: Props) {
     if (!rangeSelection) return
     const selection = rangeSelection
     const audioItems: { trackId: string; clip: AudioClip; relativeStart: number }[] = []
-    const midiItems: { sourceTrackType: string; clip: MidiClip; relativeStart: number }[] = []
+    const midiItems: { sourceTrackId: string; sourceTrackType: string; clip: MidiClip; relativeStart: number }[] = []
     for (const item of selection.items) {
       const track = props.project.tracks.find(trackItem => trackItem.id === item.trackId)
       if (!track) continue
@@ -2189,7 +2221,7 @@ export default function ArrangementView(props: Props) {
         if (!clip) continue
         const start = Math.max(selection.startTicks, clip.start_ticks)
         const end = Math.min(selection.endTicks, clip.start_ticks + clip.duration_ticks)
-        if (end > start) midiItems.push({ sourceTrackType: track.type, clip: makeMidiClipPiece(clip, start, end, true), relativeStart: start - selection.startTicks })
+        if (end > start) midiItems.push({ sourceTrackId: track.id, sourceTrackType: track.type, clip: makeMidiClipPiece(clip, start, end, true), relativeStart: start - selection.startTicks })
       }
     }
     let vocalItems: { sourceTrackId: string; notes: Note[] }[] = []
@@ -2298,31 +2330,9 @@ export default function ArrangementView(props: Props) {
       clip: cloneClip(item.clip),
       relativeStart: item.clip.start_ticks - minStart,
     }))
+    midiClipClipboardRef.current = []
+    vocalRangeClipboardRef.current = []
     setClipClipboardVersion(version => version + 1)
-    setMenu(null)
-  }
-
-  function pasteClip(menuItem: { trackId: string; ticks: number }) {
-    const clipboard = clipClipboardRef.current
-    if (!clipboard.length) return
-    const groupStart = snapMusicalTicks(menuItem.ticks)
-    const nextSelection: { trackId: string; clipId: string }[] = []
-    props.updateProject(project => {
-      const fallbackTrack = project.tracks.find(item => item.id === menuItem.trackId)
-      if (!fallbackTrack) return
-      for (const item of clipboard) {
-        const track = project.tracks.find(trackItem => trackItem.id === item.trackId) || fallbackTrack
-        const id = `clip_${crypto.randomUUID().slice(0, 12)}`
-        track.clips.push({
-          ...cloneClip(item.clip),
-          id,
-          start_ticks: groupStart + item.relativeStart,
-        })
-        track.clips.sort((a, b) => a.start_ticks - b.start_ticks)
-        nextSelection.push({ trackId: track.id, clipId: id })
-      }
-    }, false)
-    setSelectedClips(nextSelection)
     setMenu(null)
   }
 
@@ -3236,6 +3246,7 @@ export default function ArrangementView(props: Props) {
   const arrangementContentHeight = Math.max(132, RULER_HEIGHT + props.project.tracks.length * ROW_HEIGHT + 6)
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
   const menuTrack = menu ? props.project.tracks.find(item => item.id === menu.trackId) : undefined
+  const copiedPartPasteProblem = menuTrack ? copiedPartPasteError(menuTrack) : 'copy an arrangement clip or selected part first'
   const midiArrangementMenu = Boolean(menuTrack && (menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument'))
   const vocalArrangementMenu = Boolean(menuTrack && menuTrack.type === 'vocal')
   const menuWidth = rangeSelection ? 232 : 204
@@ -3270,8 +3281,7 @@ export default function ArrangementView(props: Props) {
             {menu.clipId && <button onClick={() => splitClip(menu)}>Split at cursor</button>}
             {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title="Consolidate selected clips on one audio/accompaniment track into a real PCM clip" onClick={() => void consolidateClips(menu)}>Consolidate <span className="shortcut-hint">Ctrl/⌘+J</span></button>}
             {menu.clipId && <button onClick={() => copyClip(menu)}>Copy</button>}
-            <button disabled={!clipClipboardRef.current.length} onClick={() => pasteClip(menu)}>Paste at cursor</button>
-            {menuTrack?.type === 'vocal' && <button disabled={!vocalRangeClipboardRef.current.length} onClick={() => void pasteVocalRange(menu)}>Paste vocal notes at cursor</button>}
+            <button disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || 'Paste the copied arrangement part as one atomic cross-type operation'} onClick={() => void pasteCopiedPart(menu)}>Paste copied part at cursor</button>
             <button className="wide-menu-action" disabled={!(props.repaintRange.end > props.repaintRange.start)} onClick={() => { void rippleDeleteSelectedTimeRange() }}>Ripple delete time range</button>
             {menu.clipId && <button onClick={() => duplicateClip(menu)}>Duplicate</button>}
             {menu.clipId && <button onClick={() => deleteClip(menu)}>Delete</button>}
@@ -3282,7 +3292,7 @@ export default function ArrangementView(props: Props) {
           {midiArrangementMenu && <>
             {menu.midiClipId && <button onClick={() => toggleMidiClipDisabled(menu)}>{midiMenuClip(menu)?.clip.disabled ? 'Enable MIDI clip' : 'Disable MIDI clip'}</button>}
             {menu.midiClipId && <button onClick={() => copyMidiClip(menu)}>Copy MIDI clip</button>}
-            <button disabled={!midiClipClipboardRef.current.length} onClick={() => pasteMidiClip(menu)}>Paste MIDI clip at cursor</button>
+            <button disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || 'Paste the copied arrangement part as one atomic cross-type operation'} onClick={() => void pasteCopiedPart(menu)}>Paste copied part at cursor</button>
             {menu.midiClipId && <button onClick={() => duplicateMidiClip(menu)}>Duplicate MIDI clip</button>}
             {menu.midiClipId && <button onClick={() => deleteMidiClip(menu)}>Delete MIDI clip</button>}
             <button className="wide-menu-action" disabled={clipProcessing === 'midi-import'} title="Import a MIDI file as clip content at this arrangement position; destination project tempo remains authoritative" onClick={() => openMidiClipImport(menu)}>{clipProcessing === 'midi-import' ? 'Importing MIDI…' : 'Import MIDI as clip here'}</button>
