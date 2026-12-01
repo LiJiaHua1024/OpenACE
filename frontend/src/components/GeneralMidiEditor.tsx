@@ -515,11 +515,6 @@ export default function GeneralMidiEditor(props: Props) {
         ctx.strokeRect(left + .5, top + .5, right - left, bottom - top)
         ctx.setLineDash([])
       }
-      const playheadX = absoluteX(props.playheadTicks)
-      if (playheadX >= KEY_WIDTH && playheadX < width) {
-        ctx.strokeStyle = '#ff4f78'
-        ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, height); ctx.stroke()
-      }
       if (clip.disabled) {
         ctx.fillStyle = '#05070b90'
         ctx.fillRect(KEY_WIDTH, RULER_HEIGHT, width - KEY_WIDTH, noteAreaBottom - RULER_HEIGHT)
@@ -532,7 +527,7 @@ export default function GeneralMidiEditor(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.timeline, props.playheadTicks, clip, notes, selectedNoteId, selectedControlIds, controlMarquee, topPitch, controlLanes, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool])
+  }, [props.project, props.timeline, clip, notes, selectedNoteId, selectedControlIds, controlMarquee, topPitch, controlLanes, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool])
 
   function point(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -935,6 +930,7 @@ export default function GeneralMidiEditor(props: Props) {
       </div>
       <div className="general-midi-canvas-wrap">
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} />
+        <div className="general-midi-playhead-overlay" style={{ transform: `translateX(${absoluteX(props.playheadTicks)}px)` }} />
       </div>
     </div>
   )

@@ -520,6 +520,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   height: 100%;
   touch-action: none;
 }
+.arrangement-playhead-overlay { position: absolute; top: 0; bottom: 0; left: 0; width: 0; border-left: 1.4px solid #ff4f78; pointer-events: none; z-index: 3; }
 .project-select {
   width: 156px;
   background: #171b2a;
@@ -1685,6 +1686,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .midi-editor-truth { margin-left: auto; color: #7482a3; font-size: 10px; white-space: nowrap; }
 .general-midi-canvas-wrap { flex: 1 1 auto; min-height: 0; position: relative; }
 .general-midi-canvas-wrap canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.general-midi-playhead-overlay { position: absolute; top: 0; bottom: 0; left: 0; width: 0; border-left: 1px solid #ff4f78; pointer-events: none; z-index: 2; }
 .general-midi-toolbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
 .general-midi-toolbar input { width: 108px; min-width: 74px; flex: 0 1 auto; }
 .general-midi-toolbar button { flex: 0 0 auto; white-space: nowrap; }

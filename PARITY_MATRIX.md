@@ -2,7 +2,7 @@
 
 Status legend: **Done** (implemented and exercised end-to-end in this repository), **Partial** (real implementation exists but production depth or validation is incomplete), **Gap** (missing). This is an adversarial living audit, not marketing copy.
 
-Last audit iteration: 2026-12-01, after contextual bottom Clip Editor behavior for audio tracks.
+Last audit iteration: 2026-12-01, after playback playhead rendering isolation.
 
 ## P0 — synthesis cores and acoustic invariants
 
@@ -524,3 +524,8 @@ The center workspace no longer renders an empty vocal piano roll and automation 
 Validation: TypeScript and production build passed. Production-browser `tests/test_clip_editor_structure_e2e.py` passed vocal hide/persist/reopen, MIDI reopen, audio contextual collapse, disabled explanatory toggle, arrangement height expansion, vocal restoration, and clean console behavior. Independent visible-browser QC passed initial vocal/MIDI switching, audio collapse with 482px height gain, waveform-overlay regression, overlay close, vocal restoration, manual hide/show persistence, MIDI double-click reopen, reload persistence, zero console errors, and zero overflow at 1400/1100px. Evidence: `artifacts/e2e_screenshots/task285_contextual_editor_qc/` with recording `/home/ubuntu/screencasts/task285-contextual-editor-qc/task285-contextual-editor-qc-edited.mp4` on the validation VM.
 
 Truth boundaries: this is an explicit OpenACE contextual-editor workflow, not proof of undocumented ACE audio-editor structure. Audio editing remains arrangement-embedded rather than one unified bottom Clip Editor; durable vocal clip objects, playhead-positioned editor switching, and ACE Studio 2.0 floating toolbar structure remain absent.
+
+
+## Task286 — Playback rendering performance isolation
+
+Arrangement and General MIDI playheads are now cheap overlay elements rather than dense-canvas repaint dependencies. Dense arrangement/MIDI content no longer repaints every playback frame. Focused 3000-note DPR2 benchmark passed 60.002fps/p95 16.8ms and independent browser QC verified exact movement/seek/interactions.
