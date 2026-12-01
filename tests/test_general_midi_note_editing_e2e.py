@@ -196,6 +196,38 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             page.keyboard.press("Control+y")
             page.wait_for_timeout(550)
             assert len(state_clip()["notes"]) == len(before_create) + 1
+
+            # Normal small drags remain grid-quantized; Ctrl/⌘ bypasses snapping for
+            # exact off-grid movement and right-edge resizing.
+            def created_note():
+                return next(note for note in state_clip()["notes"] if note["start_ticks"] >= 1440 and note["pitch"] == 70)
+            assert created_note()["start_ticks"] == 1440
+            page.mouse.move(editor_x(1500), note_y(70))
+            page.mouse.down()
+            page.mouse.move(editor_x(1500) + 10, note_y(70), steps=3)
+            page.mouse.up()
+            page.wait_for_timeout(500)
+            assert created_note()["start_ticks"] == 1440
+            page.keyboard.down("Control")
+            page.mouse.move(editor_x(1500), note_y(70))
+            page.mouse.down()
+            page.mouse.move(editor_x(1500) + 10, note_y(70), steps=3)
+            page.mouse.up()
+            page.keyboard.up("Control")
+            page.wait_for_timeout(500)
+            assert created_note()["start_ticks"] == 1483
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(500)
+            assert created_note()["start_ticks"] == 1440
+            page.keyboard.down("Control")
+            page.mouse.move(editor_x(1800), note_y(70))
+            page.mouse.down()
+            page.mouse.move(editor_x(1800) + 10, note_y(70), steps=3)
+            page.mouse.up()
+            page.keyboard.up("Control")
+            page.wait_for_timeout(500)
+            assert created_note()["duration_ticks"] == 403
+            page.screenshot(path=str(ARTIFACTS / "05_ctrl_exact_move_resize.png"), full_page=True)
             browser.close()
     finally:
         server.terminate()

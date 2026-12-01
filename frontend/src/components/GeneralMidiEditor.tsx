@@ -139,6 +139,7 @@ export default function GeneralMidiEditor(props: Props) {
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([])
   const [topPitch, setTopPitch] = useState(84)
   const dragRef = useRef<DragState | null>(null)
+  const pendingAdditiveNoteRef = useRef<{ noteId: string; wasSelected: boolean; startX: number; startY: number } | null>(null)
   const controlDragRef = useRef<ControlDragState | null>(null)
   const controlMarqueeRef = useRef<ControlMarqueeState | null>(null)
   const noteMarqueeRef = useRef<NoteMarqueeState | null>(null)
@@ -844,12 +845,15 @@ export default function GeneralMidiEditor(props: Props) {
           return
         }
       }
+      let dragIds = selectedNoteIds.includes(hit.note.id) ? selectedNoteIds : [hit.note.id]
       if (additive) {
-        setSelectedNoteIds(ids => ids.includes(hit.note.id) ? ids.filter(id => id !== hit.note.id) : [...ids, hit.note.id])
-        return
+        const wasSelected = selectedNoteIds.includes(hit.note.id)
+        dragIds = wasSelected ? selectedNoteIds : [...selectedNoteIds, hit.note.id]
+        pendingAdditiveNoteRef.current = { noteId: hit.note.id, wasSelected, startX: pos.x, startY: pos.y }
+        if (!wasSelected) setSelectedNoteIds(dragIds)
+      } else if (!selectedNoteIds.includes(hit.note.id)) {
+        setSelectedNoteIds([hit.note.id])
       }
-      const dragIds = selectedNoteIds.includes(hit.note.id) ? selectedNoteIds : [hit.note.id]
-      if (!selectedNoteIds.includes(hit.note.id)) setSelectedNoteIds([hit.note.id])
       const originalNotes = visibleNotes()
         .filter(note => dragIds.includes(note.id))
         .map(note => ({ id: note.id, start: note.start_ticks, duration: note.duration_ticks, pitch: note.pitch, velocity: note.velocity }))
@@ -949,7 +953,8 @@ export default function GeneralMidiEditor(props: Props) {
     const drag = dragRef.current
     if (!drag || !clip) return
     const pos = point(event)
-    const deltaTicks = musicalStep === null ? Math.round(((pos.x - drag.startX) / props.timeline.pxPerBeat) * ppq) : Math.round((((pos.x - drag.startX) / props.timeline.pxPerBeat) * ppq) / musicalStep) * musicalStep
+    const dragStep = event.ctrlKey || event.metaKey ? null : musicalStep
+    const deltaTicks = dragStep === null ? Math.round(((pos.x - drag.startX) / props.timeline.pxPerBeat) * ppq) : Math.round((((pos.x - drag.startX) / props.timeline.pxPerBeat) * ppq) / dragStep) * dragStep
     mutateClip(mutable => {
       const originals = drag.originalNotes || []
       if (drag.mode === 'move' && originals.length) {
@@ -1029,6 +1034,13 @@ export default function GeneralMidiEditor(props: Props) {
       props.endTransaction()
     }
     if (dragRef.current) {
+      const pendingAdditive = pendingAdditiveNoteRef.current
+      if (pendingAdditive && pendingAdditive.wasSelected) {
+        const pos = point(event)
+        const moved = Math.hypot(pos.x - pendingAdditive.startX, pos.y - pendingAdditive.startY) > 3
+        if (!moved) setSelectedNoteIds(ids => ids.filter(id => id !== pendingAdditive.noteId))
+      }
+      pendingAdditiveNoteRef.current = null
       dragRef.current = null
       props.endTransaction()
     }
