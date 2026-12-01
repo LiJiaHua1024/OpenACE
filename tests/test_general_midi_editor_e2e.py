@@ -344,3 +344,123 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
     finally:
         server.kill()
         server.wait(timeout=5)
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
+    env["OPENACE_PORT"] = "8812"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8812"
+    try:
+        wait_health(base)
+        project = httpx.post(f"{base}/api/projects", json={"title": "MIDI multi lane QA"}).json()
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(base, wait_until="networkidle")
+            page.get_by_text("+ MIDI", exact=True).click()
+            page.wait_for_timeout(350)
+            arrangement = page.locator(".arrangement-content canvas")
+            box = arrangement.bounding_box()
+            assert box
+            page.mouse.dblclick(box["x"] + 190, box["y"] + 24 + 34 + 17)
+            page.wait_for_selector(".general-midi-editor")
+            page.get_by_role("button", name="select", exact=True).click()
+            editor = page.locator(".general-midi-canvas-wrap canvas")
+            ebox = editor.bounding_box()
+            assert ebox
+
+            page.get_by_role("button", name="Add lane").click()
+            page.wait_for_timeout(250)
+            editor = page.locator(".general-midi-canvas-wrap canvas")
+            ebox = editor.bounding_box()
+            assert ebox
+            bottom_y = ebox["y"] + ebox["height"] - 39
+            top_y = ebox["y"] + ebox["height"] - 117
+            assert page.locator('select[aria-label="MIDI controller lane"]').input_value() == "pitch_bend"
+            page.mouse.dblclick(ebox["x"] + 240, bottom_y)
+            page.wait_for_timeout(550)
+
+            page.mouse.click(ebox["x"] + 340, top_y)
+            page.wait_for_timeout(180)
+            assert page.locator('select[aria-label="MIDI controller lane"]').input_value() == "velocity"
+            page.locator('select[aria-label="MIDI controller lane"]').select_option("other")
+            assert page.locator('input[aria-label="Other MIDI CC"]').input_value() == "64"
+            page.mouse.dblclick(ebox["x"] + 300, top_y)
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            assert len((clip.get("controller_curves") or {}).get("pitch_bend", [])) == 1
+            assert len((clip.get("controller_curves") or {}).get("cc64", [])) == 1
+            bend_before = clip["controller_curves"]["pitch_bend"][0]
+            cc_before = clip["controller_curves"]["cc64"][0]
+
+            # Dragging in the bottom pitch-bend lane edits only that lane even though CC64 remains visible.
+            page.mouse.click(ebox["x"] + 340, bottom_y)
+            page.wait_for_timeout(120)
+            assert page.locator('select[aria-label="MIDI controller lane"]').input_value() == "pitch_bend"
+            page.mouse.move(ebox["x"] + 240, bottom_y)
+            page.mouse.down()
+            page.mouse.move(ebox["x"] + 275, bottom_y - 8, steps=4)
+            page.mouse.up()
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            bend_after = clip["controller_curves"]["pitch_bend"][0]
+            cc_after = clip["controller_curves"]["cc64"][0]
+            assert bend_after["tick"] > bend_before["tick"]
+            assert (cc_after["tick"], cc_after["value"]) == (cc_before["tick"], cc_before["value"])
+
+            # Dragging in the top CC64 lane activates that lane and edits only CC64.
+            page.mouse.click(ebox["x"] + 340, top_y)
+            page.wait_for_timeout(120)
+            assert page.locator('select[aria-label="MIDI controller lane"]').input_value() == "other"
+            page.mouse.move(ebox["x"] + 300, top_y)
+            page.mouse.down()
+            page.mouse.move(ebox["x"] + 278, top_y + 7, steps=4)
+            page.mouse.up()
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            bend_after2 = clip["controller_curves"]["pitch_bend"][0]
+            cc_after2 = clip["controller_curves"]["cc64"][0]
+            assert cc_after2["tick"] < cc_before["tick"]
+            assert (bend_after2["tick"], bend_after2["value"]) == (bend_after["tick"], bend_after["value"])
+
+            page.get_by_role("button", name="Add lane").click()
+            page.wait_for_timeout(180)
+            assert not page.get_by_role("button", name="Add lane").is_enabled()
+            page.get_by_role("button", name="Remove lane").click()
+            page.wait_for_timeout(250)
+            assert page.get_by_role("button", name="Add lane").is_enabled()
+            ARTIFACTS.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(ARTIFACTS / "04_simultaneous_controller_lanes.png"), full_page=True)
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            persisted_lanes = page.evaluate("() => JSON.parse(window.localStorage.getItem('openace_midi_controller_lanes') || '[]')")
+            assert len(persisted_lanes) == 2
+            arrangement = page.locator(".arrangement-content canvas")
+            box = arrangement.bounding_box()
+            assert box
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            arrangement_x = box["x"] + 64 + (clip["start_ticks"] / state.get("ppq", 480)) * 112 + 20
+            page.mouse.dblclick(arrangement_x, box["y"] + 24 + 34 + 17)
+            page.wait_for_selector(".general-midi-editor")
+            page.screenshot(path=str(ARTIFACTS / "05_simultaneous_controller_lanes_reloaded.png"), full_page=True)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            assert len(clip["controller_curves"]["pitch_bend"]) == 1
+            assert len(clip["controller_curves"]["cc64"]) == 1
+            assert errors == []
+            browser.close()
+    finally:
+        server.kill()
+        server.wait(timeout=5)
