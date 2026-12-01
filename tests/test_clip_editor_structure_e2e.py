@@ -63,6 +63,13 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             initial_height = page.locator(".arrangement-view").evaluate("el => el.getBoundingClientRect().height")
             assert initial_height < 180
 
+            # ACE documents Shift+Tab as the clip-viewer open/collapse shortcut.
+            page.keyboard.press("Shift+Tab")
+            page.wait_for_timeout(350)
+            assert page.locator(".piano-roll-shell").count() == 0
+            page.keyboard.press("Shift+Tab")
+            page.wait_for_selector(".piano-roll-shell", timeout=5000)
+
             page.locator(".editor-visibility-toggle").click()
             page.wait_for_timeout(350)
             assert page.locator(".piano-roll-shell").count() == 0
@@ -144,6 +151,12 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             assert "ref-b" in (page.locator(".audio-clip-editor-header").text_content() or "")
             page.mouse.click(box["x"] + 100, box["y"] + 10)
             page.wait_for_timeout(350)
+            assert "ref-a" in (page.locator(".audio-clip-editor-header").text_content() or "")
+            page.keyboard.press("Shift+Tab")
+            page.wait_for_timeout(300)
+            assert page.locator(".audio-clip-editor").count() == 0
+            page.keyboard.press("Shift+Tab")
+            page.wait_for_selector(".audio-clip-editor", timeout=5000)
             assert "ref-a" in (page.locator(".audio-clip-editor-header").text_content() or "")
             page.locator(".audio-clip-editor-header button", has_text="Close").click()
             page.wait_for_timeout(200)

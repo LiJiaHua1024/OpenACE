@@ -669,6 +669,7 @@ export default function App() {
   const [clipEditorAnchorTicks, setClipEditorAnchorTicks] = useState(0)
   const [selectedMidiClipAnchorTicks, setSelectedMidiClipAnchorTicks] = useState(0)
   const [audioEditorRequest, setAudioEditorRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
+  const [audioEditorToggleRequest, setAudioEditorToggleRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
   const [playing, setPlaying] = useState(false)
   const [videoMonitorOpen, setVideoMonitorOpen] = useState(false)
   const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4), gridMode: (window.localStorage.getItem('openace_grid_mode') || 'fixed') as TimelineState['gridMode'] })
@@ -2757,6 +2758,12 @@ export default function App() {
         }
         return
       }
+      if (event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault()
+        if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
+        else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+        return
+      }
       if (event.code === 'Space') { event.preventDefault(); event.shiftKey ? continuePlayToggle() : playToggle() }
       if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === 'Enter' && !target.closest('button, [role="dialog"]')) { event.preventDefault(); backToStart() }
       if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'l') { event.preventDefault(); toggleLoop() }
@@ -2767,7 +2774,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [playToggle, continuePlayToggle, backToStart, toggleLoop, undo, redo, selectedTrack, soloTrackAce])
+  }, [playToggle, continuePlayToggle, backToStart, toggleLoop, undo, redo, selectedTrack, soloTrackAce, scoreEditorKind, clipEditorVisible, markerAudioClip, setClipEditorVisibility])
 
   function effectsUndoKey(effects: EffectInstance[] | undefined, prefix: string): string | undefined {
     return Array.isArray(effects) ? `${prefix}:${effects.map(effect => `${effect.id}:${effect.type}`).join('|')}` : undefined
@@ -3080,6 +3087,7 @@ export default function App() {
             playheadTicks={playheadTicks}
             editorAnchorTicks={clipEditorAnchorTicks}
             audioEditorRequest={audioEditorRequest}
+            audioEditorToggleRequest={audioEditorToggleRequest}
             onSelect={setSelectedTrackId}
             onSeek={seekTransport}
             beginTransaction={beginTransaction}
@@ -3102,7 +3110,7 @@ export default function App() {
           <button
             type="button"
             className="editor-visibility-toggle"
-            title={scoreEditorKind ? (clipEditorVisible ? 'Hide Clip Editor; double-click a vocal or MIDI clip to reopen' : 'Show Clip Editor') : markerAudioClip ? 'Open Audio Editor for the audio clip at the marker line' : 'Clip Editor is available for vocal and MIDI score tracks; place the marker line on an audio clip or double-click it to edit audio'}
+            title={scoreEditorKind ? (clipEditorVisible ? 'Hide Clip Editor (Shift+Tab); double-click a vocal or MIDI clip to reopen' : 'Show Clip Editor (Shift+Tab)') : markerAudioClip ? 'Open/close Audio Editor for the audio clip at the marker line (Shift+Tab)' : 'Clip Editor is available for vocal and MIDI score tracks; place the marker line on an audio clip or double-click it to edit audio'}
             disabled={!scoreEditorKind && !markerAudioClip}
             onClick={() => {
               if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)

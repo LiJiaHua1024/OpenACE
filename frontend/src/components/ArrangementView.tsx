@@ -67,6 +67,7 @@ interface Props {
   playheadTicks: number
   editorAnchorTicks?: number
   audioEditorRequest?: { trackId: string; clipId: string; nonce: number } | null
+  audioEditorToggleRequest?: { trackId: string; clipId: string; nonce: number } | null
   onSelect(trackId: string): void
   onSeek(ticks: number): void
   beginTransaction(): void
@@ -156,7 +157,17 @@ export default function ArrangementView(props: Props) {
       clipEditorOpenedAnchorRef.current = props.editorAnchorTicks ?? props.playheadTicks
       setClipEditorTarget({ trackId: track.id, clipId: clip.id })
     }
-  }, [props.audioEditorRequest, props.project])
+  }, [props.audioEditorRequest])
+
+  useEffect(() => {
+    const request = props.audioEditorToggleRequest
+    if (!request) return
+    const track = props.project.tracks.find(item => item.id === request.trackId)
+    const clip = track?.clips.find(item => item.id === request.clipId)
+    if (!track || !clip || (track.type !== 'audio' && track.type !== 'accompaniment')) return
+    clipEditorOpenedAnchorRef.current = props.editorAnchorTicks ?? props.playheadTicks
+    setClipEditorTarget(current => current?.trackId === track.id && current.clipId === clip.id ? null : { trackId: track.id, clipId: clip.id })
+  }, [props.audioEditorToggleRequest])
 
   useEffect(() => {
     if (!clipEditorTarget) return
