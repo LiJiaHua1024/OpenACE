@@ -146,3 +146,106 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
             server.wait(timeout=4)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_vocal_arrangement_range_drag_move_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    project = Project(title="Vocal Range Move QA", ppq=PPQ)
+    vocal = Track(name="Lead Vocal", type=TrackType.VOCAL)
+    vocal.notes = [
+        Note(start_ticks=480, duration_ticks=960, pitch=60, lyric="你"),
+        Note(start_ticks=1440, duration_ticks=480, pitch=62, lyric="好"),
+    ]
+    project.tracks.append(vocal)
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8832"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8832"
+    artifacts = ROOT / "artifacts/e2e_screenshots/vocal_arrangement_range_move_qa"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(f"{base}/?qa=vocal-range-move", wait_until="networkidle")
+            page.wait_for_timeout(900)
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
+            artifacts.mkdir(parents=True, exist_ok=True)
+
+            def select_range():
+                page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 54)
+                page.mouse.down()
+                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 30, steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(220)
+
+            def drag_selection(delta_ticks: int, screenshot: str | None = None):
+                start_x = box["x"] + x_for_tick(720)
+                start_y = box["y"] + 31
+                end_x = start_x + (delta_ticks / PPQ) * PX_PER_BEAT
+                page.mouse.move(start_x, start_y)
+                page.mouse.down()
+                page.mouse.move(end_x, start_y, steps=10)
+                page.wait_for_timeout(180)
+                if screenshot:
+                    page.screenshot(path=str(artifacts / screenshot), full_page=True)
+                page.mouse.up()
+
+            def notes_state(saved):
+                return [(n["start_ticks"], n["duration_ticks"], n["lyric"]) for n in saved["tracks"][0]["notes"]]
+
+            select_range()
+            # First attempt moves the selected 480–1200 fragment directly into
+            # the unselected second syllable at 1440. The backend must reject it
+            # without partially splitting/moving lyric-bearing notes.
+            drag_selection(960, "01_move_collision_preview.png")
+            page.wait_for_selector(".audio-tool-toast", timeout=4000)
+            assert "overlaps unselected notes" in page.locator(".audio-tool-toast").inner_text()
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert notes_state(saved) == [(480, 960, "你"), (1440, 480, "好")]
+
+            # A valid leftward drag commits through the truth-preserving backend
+            # splitter: selected 480–1200 becomes 0–720, while the unselected
+            # right-hand fragment is a truthful `-` continuation at 1200–1440.
+            drag_selection(-480, "02_move_valid_preview.png")
+            wait_saved(base, project.id, lambda saved: notes_state(saved) == [(0, 720, "你"), (1200, 240, "-"), (1440, 480, "好")])
+            page.wait_for_timeout(250)
+            page.screenshot(path=str(artifacts / "03_move_committed.png"), full_page=True)
+
+            # The complete backend move is one undoable arrangement transaction.
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda saved: notes_state(saved) == [(480, 960, "你"), (1440, 480, "好")])
+
+            # Redo the move from a fresh original-range selection and verify
+            # reload persistence of the moved/split notes.
+            select_range()
+            drag_selection(-480)
+            wait_saved(base, project.id, lambda saved: len(saved["tracks"][0]["notes"]) == 3)
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert notes_state(saved) == [(0, 720, "你"), (1200, 240, "-"), (1440, 480, "好")]
+            page.screenshot(path=str(artifacts / "04_move_reloaded.png"), full_page=True)
+
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            assert not unexpected_errors, unexpected_errors
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            server.kill()
