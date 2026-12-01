@@ -2969,6 +2969,7 @@ export default function App() {
           onChordTrackToggle={() => updateProject(next => { chordTrack(next).visible = !chordTrack(next).visible }, false)}
           videoTrackVisible={project.video_track?.visible === true}
           onVideoTrackToggle={() => updateProject(next => { videoTrack(next).visible = !videoTrack(next).visible }, false)}
+          onOpenMixer={() => setMixerOpen(true)}
         />
         {mixerOpen && (
           <MixerPanel

@@ -24,6 +24,7 @@ interface Props {
   onChordTrackToggle?(): void
   videoTrackVisible?: boolean
   onVideoTrackToggle?(): void
+  onOpenMixer?(): void
 }
 
 interface MenuState {
@@ -70,8 +71,47 @@ export default function TrackList(props: Props) {
   const nameInputs = useRef<Record<string, HTMLInputElement | null>>({})
   const trackClipboardRef = useRef<Track[]>([])
   const selectionAnchorRef = useRef<string | undefined>(undefined)
+  const asideRef = useRef<HTMLElement | null>(null)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const laneInnerRef = useRef<HTMLDivElement | null>(null)
+  const [laneTopPadding, setLaneTopPadding] = useState(0)
 
   const orderedSelection = (ids: string[] = selectedTrackIds) => props.project.tracks.filter(track => ids.includes(track.id)).map(track => track.id)
+
+  useEffect(() => {
+    const updateLaneOffset = () => {
+      const aside = asideRef.current
+      const header = aside?.querySelector('.panel-title-row')
+      const arrangement = document.querySelector('.arrangement-view')
+      if (!aside || !header || !arrangement) return
+      const desired = arrangement.getBoundingClientRect().top + 24 - aside.getBoundingClientRect().top - header.getBoundingClientRect().height
+      setLaneTopPadding(Math.max(0, Math.round(desired)))
+    }
+    updateLaneOffset()
+    window.addEventListener('resize', updateLaneOffset)
+    return () => window.removeEventListener('resize', updateLaneOffset)
+  })
+
+  useEffect(() => {
+    const scroll = scrollRef.current
+    const inner = laneInnerRef.current
+    const arrangement = document.querySelector('.arrangement-view') as HTMLElement | null
+    if (!scroll || !inner || !arrangement) return
+    const syncLaneTransform = () => {
+      inner.style.transform = `translateY(${-arrangement.scrollTop}px)`
+    }
+    const forwardWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      arrangement.scrollTop += event.deltaY
+    }
+    syncLaneTransform()
+    arrangement.addEventListener('scroll', syncLaneTransform, { passive: true })
+    scroll.addEventListener('wheel', forwardWheel, { passive: false })
+    return () => {
+      arrangement.removeEventListener('scroll', syncLaneTransform)
+      scroll.removeEventListener('wheel', forwardWheel)
+    }
+  })
 
   useEffect(() => {
     const validIds = new Set(props.project.tracks.map(track => track.id))
@@ -131,10 +171,9 @@ export default function TrackList(props: Props) {
     return () => window.removeEventListener('keydown', key)
   })
 
-  function selectTrack(event: React.MouseEvent, trackId: string) {
-    if (event.shiftKey) event.preventDefault()
+  function applyTrackSelection(trackId: string, shiftKey = false) {
     const anchorId = selectionAnchorRef.current || props.selectedTrackId
-    if (event.shiftKey && anchorId && anchorId !== trackId) {
+    if (shiftKey && anchorId && anchorId !== trackId) {
       const anchorIndex = props.project.tracks.findIndex(track => track.id === anchorId)
       const targetIndex = props.project.tracks.findIndex(track => track.id === trackId)
       if (anchorIndex >= 0 && targetIndex >= 0) {
@@ -146,6 +185,11 @@ export default function TrackList(props: Props) {
       setSelectedTrackIds([trackId])
     }
     props.onSelect(trackId)
+  }
+
+  function selectTrack(event: React.MouseEvent, trackId: string) {
+    if (event.shiftKey) event.preventDefault()
+    applyTrackSelection(trackId, event.shiftKey)
   }
 
   function openMenu(event: React.MouseEvent, trackId: string) {
@@ -274,13 +318,13 @@ export default function TrackList(props: Props) {
   const menuTrack = menu ? props.project.tracks.find(track => track.id === menu.trackId) : undefined
   const menuIndex = menuTrack ? props.project.tracks.findIndex(track => track.id === menuTrack.id) : -1
   const menuSelection = menuTrack ? selectionForMenu(menuTrack.id) : []
-  const menuWidth = 196
-  const menuHeight = 344
+  const menuWidth = 220
+  const menuHeight = 470
   const menuLeft = menu ? Math.max(6, Math.min(menu.x, window.innerWidth - menuWidth - 6)) : 0
   const menuTop = menu ? Math.max(6, Math.min(menu.y, window.innerHeight - menuHeight - 6)) : 0
 
   return (
-    <aside className="track-list">
+    <aside ref={asideRef} className="track-list">
       <div className="panel-title-row">
         <div className="panel-title">Tracks</div>
         <button className={`tiny-button ${props.globalTracksVisible === false ? '' : 'active'}`} title="Show/hide Tempo and Signature tracks" onClick={props.onGlobalTracksToggle}>BPM/SIG</button>
@@ -291,8 +335,9 @@ export default function TrackList(props: Props) {
         <button className="tiny-button" title="Create a non-source General MIDI track" onClick={() => props.onAddTrack('midi')}>+ MIDI</button>
         <button className="tiny-button" title="Create an open MIDI-DDSP AI instrument track (not ACE proprietary parity)" onClick={() => props.onAddTrack('ai_instrument')}>+ AI</button>
       </div>
-      <div className="tracks-scroll">
-        {props.project.tracks.map(track => (
+      <div ref={scrollRef} className="tracks-scroll" style={{ paddingTop: laneTopPadding }}>
+        <div ref={laneInnerRef} className="tracks-lane-inner">
+        {props.project.tracks.map((track, trackIndex) => (
           <div
             key={track.id}
             data-track-id={track.id}
@@ -303,38 +348,21 @@ export default function TrackList(props: Props) {
             <div className="track-color" style={{ background: track.color }} />
             <div className="track-main">
               <div className="track-title-row">
+                <span className="track-index" title={`Track ${trackIndex + 1}`}>{trackIndex + 1}</span>
+                <span className={`track-type-icon type-${track.type}`} title={`${track.type} track`}>{track.type === 'vocal' ? 'V' : track.type === 'midi' ? 'M' : track.type === 'ai_instrument' ? 'AI' : 'A'}</span>
                 {track.id === (selectionAnchorRef.current || props.selectedTrackId) && <span className="record-arm-dot" title="First selected track is armed for recording" />}
-                <input ref={element => { nameInputs.current[track.id] = element }} className="track-name" value={track.name} onClick={e => e.stopPropagation()} onChange={e => props.onPatchTrack(track.id, { name: e.target.value })} />
+                <input ref={element => { nameInputs.current[track.id] = element }} className="track-name" value={track.name} onMouseDown={e => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); applyTrackSelection(track.id, e.shiftKey) }} onClick={e => e.stopPropagation()} onChange={e => props.onPatchTrack(track.id, { name: e.target.value })} />
+                <button className={track.mute ? 'track-mute active' : 'track-mute'} title={track.mute ? 'Unmute track' : 'Mute track'} onClick={event => { event.stopPropagation(); props.onPatchTrack(track.id, { mute: !track.mute }) }}>▶</button>
+                <button className={track.solo ? 'track-solo active' : 'track-solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => { event.stopPropagation(); props.onSoloTrack ? props.onSoloTrack(track.id, event.ctrlKey || event.metaKey) : props.onPatchTrack(track.id, { solo: !track.solo }) }}>S</button>
+                <button className="track-fx" title="Open mixer for track effects and level control" onClick={event => { event.stopPropagation(); props.onOpenMixer?.() }}>fx</button>
                 <button className="track-menu-button" title="Track operations" onClick={event => openMenu(event, track.id)}>⋯</button>
               </div>
               <div className="track-meta">{track.type === 'midi' || track.type === 'ai_instrument' ? `${track.type} · ${(track.midi_clips || []).length} clips · ${(track.midi_clips || []).reduce((count, clip) => count + (clip.notes || []).length, 0)} notes` : (track.type === 'vocal' ? `${track.type} · ${track.language} · ${track.notes.length} notes` : `${track.type} · ${(track.clips || []).length} clips`)} {vocalRenderIsStale(props.project, track) && <span className="stale-render-badge" title="Notes/expression/tempo/voice changed after this render">stale render</span>}</div>
               {props.getTrackLevel && <LevelMeter compact getLevel={() => props.getTrackLevel!(track.id)} />}
-              <div className="track-controls" onClick={e => e.stopPropagation()}>
-                <button className={track.mute ? 'toggle active' : 'toggle'} onClick={() => props.onPatchTrack(track.id, { mute: !track.mute })}>M</button>
-                <button className={track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => props.onSoloTrack ? props.onSoloTrack(track.id, event.ctrlKey || event.metaKey) : props.onPatchTrack(track.id, { solo: !track.solo })}>S</button>
-                <input title="Volume" type="range" min="0" max="1" step="0.01" value={track.volume} onChange={e => props.onPatchTrack(track.id, { volume: Number(e.target.value) })} />
-                <input title="Pan" type="range" min="-1" max="1" step="0.01" value={track.pan} onChange={e => props.onPatchTrack(track.id, { pan: Number(e.target.value) })} />
-              </div>
-              {track.type === 'vocal' && (
-                <details className="host-interop" onClick={e => e.stopPropagation()}>
-                  <summary>OpenUtau host</summary>
-                  <input
-                    aria-label="OpenUtau singer id"
-                    placeholder="singer id (optional)"
-                    value={track.openutau_singer || ''}
-                    onChange={e => props.onPatchTrack(track.id, { openutau_singer: e.target.value })}
-                  />
-                  <input
-                    aria-label="OpenUtau phonemizer id"
-                    placeholder="phonemizer id (optional)"
-                    value={track.openutau_phonemizer || ''}
-                    onChange={e => props.onPatchTrack(track.id, { openutau_phonemizer: e.target.value })}
-                  />
-                </details>
-              )}
             </div>
           </div>
         ))}
+        </div>
       </div>
       {props.getMasterLevel && (
         <div className="master-meter-row">
@@ -359,6 +387,17 @@ export default function TrackList(props: Props) {
           <button disabled={menuSelection.length !== 1 || menuTrack.type !== 'vocal' || !menuTrack.notes.length || !props.onCreateVocalDoubles} title={menuTrack.type !== 'vocal' ? 'Vocal doubles require a vocal track' : !menuTrack.notes.length ? 'Vocal doubles require notes' : 'Create editable humanized vocal-double tracks'} onClick={() => openDoublesPanel(menuTrack.id)}>Create vocal doubles</button>
           <button disabled={menuSelection.length !== 1 || menuIndex <= 0} title={menuSelection.length !== 1 ? 'Move one track at a time' : undefined} onClick={() => moveTrack(menuTrack.id, -1)}>Move up</button>
           <button disabled={menuSelection.length !== 1 || menuIndex < 0 || menuIndex >= props.project.tracks.length - 1} title={menuSelection.length !== 1 ? 'Move one track at a time' : undefined} onClick={() => moveTrack(menuTrack.id, 1)}>Move down</button>
+          <div className="track-menu-mixing" onClick={event => event.stopPropagation()}>
+            <label>Volume <input aria-label="Track volume" type="range" min="0" max="1" step="0.01" value={menuTrack.volume} onChange={event => props.onPatchTrack(menuTrack.id, { volume: Number(event.target.value) })} /></label>
+            <label>Pan <input aria-label="Track pan" type="range" min="-1" max="1" step="0.01" value={menuTrack.pan} onChange={event => props.onPatchTrack(menuTrack.id, { pan: Number(event.target.value) })} /></label>
+          </div>
+          {menuTrack.type === 'vocal' && (
+            <div className="track-menu-host" onClick={event => event.stopPropagation()}>
+              <span>OpenUtau host</span>
+              <input aria-label="OpenUtau singer id" placeholder="singer id (optional)" value={menuTrack.openutau_singer || ''} onChange={event => props.onPatchTrack(menuTrack.id, { openutau_singer: event.target.value })} />
+              <input aria-label="OpenUtau phonemizer id" placeholder="phonemizer id (optional)" value={menuTrack.openutau_phonemizer || ''} onChange={event => props.onPatchTrack(menuTrack.id, { openutau_phonemizer: event.target.value })} />
+            </div>
+          )}
           <div className="track-color-row">
             {TRACK_COLORS.map(color => (
               <button

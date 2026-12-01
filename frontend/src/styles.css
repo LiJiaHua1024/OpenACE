@@ -1914,3 +1914,85 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   .record-toggle { max-width: none; min-width: 48px; padding: 0 5px; font-size: 9px; }
   .record-prefs-toggle { width: auto; min-width: 38px; padding: 0 5px; font-size: 9px; }
 }
+
+/* Lane-aligned ACE-style track headers */
+.tracks-scroll { padding: 0 4px 8px; gap: 0; }
+.track-card {
+  position: relative;
+  height: 34px;
+  min-height: 34px;
+  border: 0;
+  border-bottom: 1px solid #22262b;
+  border-radius: 0;
+  background: #111316;
+}
+.track-card:hover { transform: none; border-color: #22262b; background: #171a1e; }
+.track-card.selected { box-shadow: inset 0 0 0 1px #d6dde566; }
+.track-color { width: 4px; }
+.track-main { position: relative; padding: 0 4px 0 5px; display: flex; align-items: center; }
+.track-title-row { width: 100%; height: 100%; gap: 3px; }
+.track-index { flex: none; width: 16px; color: #626c78; font-size: 8.5px; text-align: right; font-variant-numeric: tabular-nums; }
+.track-type-icon {
+  flex: none; min-width: 15px; height: 15px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid #3a4046; border-radius: 3px; color: #aeb8c4; font-size: 7px; font-weight: 800;
+}
+.track-name { height: 22px; font-size: 11px; }
+.track-meta { display: none; }
+.track-mute, .track-solo, .track-fx {
+  flex: none; width: 17px; height: 17px; padding: 0; border: 1px solid transparent; border-radius: 3px;
+  background: transparent; color: #7d8792; font-size: 8px; line-height: 1; cursor: pointer;
+}
+.track-mute.active { color: #ff8d7a; border-color: #714139; background: #2a1816; }
+.track-solo, .track-fx { opacity: 0; }
+.track-card:hover .track-solo, .track-card:hover .track-fx,
+.track-solo.active, .track-solo:focus-visible, .track-fx:focus-visible { opacity: 1; }
+.track-solo.active { color: #f0c86a; border-color: #6d582c; background: #292112; }
+.track-fx:hover, .track-solo:hover, .track-mute:hover { background: #24282d; color: #e2e7ed; }
+.track-menu-button { width: 18px; height: 18px; flex: none; }
+.track-card .level-meter.compact { position: absolute; left: 9px; right: 7px; bottom: 1px; height: 2px; margin: 0; border: 0; background: #070808; opacity: .85; }
+.track-menu-mixing { display: grid; gap: 5px; padding: 6px 4px; border-top: 1px solid #2b3036; border-bottom: 1px solid #2b3036; margin: 4px 0; }
+.track-menu-mixing label { display: grid; grid-template-columns: 46px 1fr; align-items: center; gap: 5px; color: #9aa5b1; font-size: 9.5px; }
+.track-menu-mixing input { width: 100%; height: 14px; accent-color: #d8a94f; }
+.track-menu-host { display: grid; gap: 4px; padding: 5px 4px; color: #8e99a7; font-size: 9.5px; }
+.track-menu-host input { height: 23px; border: 1px solid #333940; border-radius: 4px; background: #0c0e10; color: #e0e5eb; padding: 0 6px; font-size: 10px; }
+.track-title-row { position: relative; }
+.track-solo, .track-fx { position: absolute; top: 7px; z-index: 2; }
+.track-solo { right: 41px; }
+.track-fx { right: 22px; }
+
+.tracks-scroll { overflow-y: hidden; }
+.tracks-lane-inner { will-change: transform; }
+.track-solo, .track-fx {
+  position: static;
+  width: 0; min-width: 0; border-color: transparent; overflow: hidden; pointer-events: none;
+}
+.track-card:hover .track-solo, .track-card:hover .track-fx,
+.track-solo.active, .track-solo:focus-visible, .track-fx:focus-visible {
+  width: 17px; pointer-events: auto;
+}
+.track-menu-button {
+  width: 0; min-width: 0; border-color: transparent; overflow: hidden; opacity: 0; pointer-events: none;
+}
+.track-card:hover .track-menu-button, .track-menu-button:focus-visible {
+  width: 18px; opacity: 1; pointer-events: auto;
+}
+.track-card { gap: 3px; }
+.track-mute { width: 20px; min-width: 20px; }
+.track-card:hover .track-solo, .track-card:hover .track-fx,
+.track-solo.active, .track-solo:focus-visible, .track-fx:focus-visible { width: 16px; }
+.track-menu-button {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%); z-index: 2;
+  width: 18px; min-width: 18px; opacity: 0; pointer-events: none;
+}
+.track-card:hover .track-menu-button, .track-menu-button:focus-visible { opacity: 1; pointer-events: auto; }
+.track-menu-button {
+  position: static; transform: none; width: 14px; min-width: 14px; opacity: 1; pointer-events: auto;
+}
+.workspace-grid { grid-template-columns: 206px minmax(480px, 1fr) 292px; }
+@media (max-width: 1050px) {
+  .workspace-grid { grid-template-columns: 176px minmax(340px, 1fr) 268px; }
+}
+@media (max-width: 1200px) {
+  .automation-header { gap: 3px 5px; padding-left: 6px; padding-right: 6px; }
+  .param-tab { padding: 0 7px; font-size: 10px; }
+}
