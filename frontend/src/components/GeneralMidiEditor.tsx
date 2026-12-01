@@ -44,6 +44,20 @@ interface ControlDragState {
   lastTick?: number
 }
 
+interface ControlMarqueeState {
+  startX: number
+  startY: number
+  currentX: number
+  currentY: number
+  additive: boolean
+  baseIds: string[]
+}
+
+interface ControlClipboardItem {
+  tick: number
+  value: number
+}
+
 type LaneKey = 'velocity' | 'pitch_bend' | 'cc1' | 'other'
 
 function blackKey(pitch: number) {
@@ -75,6 +89,11 @@ export default function GeneralMidiEditor(props: Props) {
   const [topPitch, setTopPitch] = useState(84)
   const dragRef = useRef<DragState | null>(null)
   const controlDragRef = useRef<ControlDragState | null>(null)
+  const controlMarqueeRef = useRef<ControlMarqueeState | null>(null)
+  const controlClipboardRef = useRef<{ key: string; points: ControlClipboardItem[]; spanTicks: number } | null>(null)
+  const [controlMarquee, setControlMarquee] = useState<ControlMarqueeState | null>(null)
+  const [selectedControlIds, setSelectedControlIds] = useState<string[]>([])
+  const [, setControlClipboardVersion] = useState(0)
   const [laneKey, setLaneKey] = useState<LaneKey>('velocity')
   const [otherController, setOtherController] = useState(64)
   const ppq = props.project.ppq
@@ -105,6 +124,12 @@ export default function GeneralMidiEditor(props: Props) {
   }, [clip?.id])
 
   const activeControlKey = laneKey === 'other' ? `cc${otherController}` : laneKey
+
+  useEffect(() => {
+    setSelectedControlIds([])
+    setControlMarquee(null)
+    controlMarqueeRef.current = null
+  }, [activeControlKey, clip?.id])
 
   const absoluteX = (absoluteTicks: number) => KEY_WIDTH + ((absoluteTicks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat
   const xForLocal = (ticks: number) => clip ? absoluteX(clip.start_ticks + ticks) : 0
@@ -172,6 +197,82 @@ export default function GeneralMidiEditor(props: Props) {
       if (existing) existing.value = value
       else points.push({ id: `midicc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`, tick: clampedTick, value })
     }, transient)
+  }
+
+  function controlIdsInMarquee(marquee: ControlMarqueeState, height: number, key = activeControlKey) {
+    if (!clip) return [] as string[]
+    const left = Math.min(marquee.startX, marquee.currentX)
+    const right = Math.max(marquee.startX, marquee.currentX)
+    const top = Math.min(marquee.startY, marquee.currentY)
+    const bottom = Math.max(marquee.startY, marquee.currentY)
+    return controlPoints(key).filter(point => {
+      const px = xForLocal(point.tick)
+      const py = yForControlValue(point.value, height, key)
+      return px >= left && px <= right && py >= top && py <= bottom
+    }).map(point => point.id)
+  }
+
+  function displayedControlSelection(height: number) {
+    if (!controlMarquee) return selectedControlIds
+    const marqueeIds = controlIdsInMarquee(controlMarquee, height)
+    return [...new Set([...controlMarquee.baseIds, ...marqueeIds])]
+  }
+
+  function copySelectedControlPoints() {
+    if (!clip || laneKey === 'velocity') return false
+    const selected = controlPoints().filter(point => selectedControlIds.includes(point.id))
+    if (!selected.length) return false
+    const minimum = Math.min(...selected.map(point => point.tick))
+    const maximum = Math.max(...selected.map(point => point.tick))
+    controlClipboardRef.current = {
+      key: activeControlKey,
+      points: selected.map(point => ({ tick: point.tick - minimum, value: point.value })),
+      spanTicks: maximum - minimum,
+    }
+    setControlClipboardVersion(version => version + 1)
+    return true
+  }
+
+  function controllerPasteProblem() {
+    const clipboard = controlClipboardRef.current
+    if (!clipboard) return 'copy controller anchors first'
+    if (!clip) return 'open a MIDI clip first'
+    if (laneKey === 'velocity') return 'switch to a controller lane'
+    if (clipboard.key !== activeControlKey) return 'switch to the copied controller lane before pasting'
+    const localPlayhead = Math.round(props.playheadTicks - clip.start_ticks)
+    if (localPlayhead < 0 || localPlayhead > clip.duration_ticks) return 'move the playhead inside this clip before pasting controller anchors'
+    if (localPlayhead + clipboard.spanTicks > clip.duration_ticks) return 'copied controller range does not fit inside this clip at the playhead'
+    return null
+  }
+
+  function pasteCopiedControlPoints() {
+    const problem = controllerPasteProblem()
+    const clipboard = controlClipboardRef.current
+    if (problem || !clipboard || !clip) return false
+    const start = Math.round(props.playheadTicks - clip.start_ticks)
+    const end = start + clipboard.spanTicks
+    const pasted = clipboard.points.map(point => ({
+      id: `midicc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      tick: start + point.tick,
+      value: point.value,
+    }))
+    mutateControlCurve(clipboard.key, points => {
+      const kept = points.filter(point => point.tick < start || point.tick > end)
+      points.splice(0, points.length, ...kept, ...pasted)
+    }, false)
+    setSelectedControlIds(pasted.map(point => point.id))
+    return true
+  }
+
+  function deleteSelectedControlPoints() {
+    if (!clip || laneKey === 'velocity' || !selectedControlIds.length) return false
+    const ids = new Set(selectedControlIds)
+    mutateControlCurve(activeControlKey, points => {
+      const kept = points.filter(point => !ids.has(point.id))
+      points.splice(0, points.length, ...kept)
+    }, false)
+    setSelectedControlIds([])
+    return true
   }
 
   function hitControlPoint(x: number, y: number, height: number) {
@@ -307,13 +408,15 @@ export default function GeneralMidiEditor(props: Props) {
           ctx.stroke()
           ctx.lineWidth = 1
           if (tool !== 'pencil') {
+            const selectedIds = new Set(displayedControlSelection(height))
             for (const point of points) {
               const px = xForLocal(point.tick)
               const py = yForControlValue(point.value, height, key)
               if (px < KEY_WIDTH - 5 || px > width + 5) continue
-              ctx.fillStyle = '#d8fff2'
-              ctx.beginPath(); ctx.arc(px, py, 3.2, 0, Math.PI * 2); ctx.fill()
-              ctx.strokeStyle = '#134d3d'; ctx.stroke()
+              const selected = selectedIds.has(point.id)
+              ctx.fillStyle = selected ? '#ffd166' : '#d8fff2'
+              ctx.beginPath(); ctx.arc(px, py, selected ? 4.2 : 3.2, 0, Math.PI * 2); ctx.fill()
+              ctx.strokeStyle = selected ? '#fff3c2' : '#134d3d'; ctx.stroke()
             }
           }
         }
@@ -322,6 +425,18 @@ export default function GeneralMidiEditor(props: Props) {
       ctx.font = '9px Inter'
       const laneLabel = laneKey === 'velocity' ? 'Velocity' : laneKey === 'pitch_bend' ? 'Pitch Bend' : laneKey === 'cc1' ? 'Modulation' : `CC ${otherController}`
       ctx.fillText(laneLabel, 7, height - VELOCITY_HEIGHT + 13)
+      if (controlMarquee) {
+        const left = Math.min(controlMarquee.startX, controlMarquee.currentX)
+        const right = Math.max(controlMarquee.startX, controlMarquee.currentX)
+        const top = Math.min(controlMarquee.startY, controlMarquee.currentY)
+        const bottom = Math.max(controlMarquee.startY, controlMarquee.currentY)
+        ctx.fillStyle = '#5aa7ff22'
+        ctx.fillRect(left, top, right - left, bottom - top)
+        ctx.strokeStyle = '#8fc4ff'
+        ctx.setLineDash([4, 3])
+        ctx.strokeRect(left + .5, top + .5, right - left, bottom - top)
+        ctx.setLineDash([])
+      }
       const playheadX = absoluteX(props.playheadTicks)
       if (playheadX >= KEY_WIDTH && playheadX < width) {
         ctx.strokeStyle = '#ff4f78'
@@ -339,7 +454,7 @@ export default function GeneralMidiEditor(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.timeline, props.playheadTicks, clip, notes, selectedNoteId, topPitch, laneKey, otherController, tool])
+  }, [props.project, props.timeline, props.playheadTicks, clip, notes, selectedNoteId, selectedControlIds, controlMarquee, topPitch, laneKey, otherController, tool])
 
   function point(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -401,8 +516,14 @@ export default function GeneralMidiEditor(props: Props) {
         return
       }
       if (hitPoint) {
+        if (!selectedControlIds.includes(hitPoint.id)) setSelectedControlIds([hitPoint.id])
         props.beginTransaction()
         controlDragRef.current = { mode: 'point', key, pointId: hitPoint.id }
+      } else if (tool === 'select') {
+        const additive = event.ctrlKey || event.metaKey
+        const marquee = { startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive, baseIds: additive ? selectedControlIds : [] }
+        controlMarqueeRef.current = marquee
+        setControlMarquee(marquee)
       }
       return
     }
@@ -438,6 +559,14 @@ export default function GeneralMidiEditor(props: Props) {
   }
 
   function onPointerMove(event: React.PointerEvent) {
+    const marquee = controlMarqueeRef.current
+    if (marquee) {
+      const pos = point(event)
+      const next = { ...marquee, currentX: pos.x, currentY: pos.y }
+      controlMarqueeRef.current = next
+      setControlMarquee(next)
+      return
+    }
     const controlDrag = controlDragRef.current
     if (controlDrag && clip) {
       const pos = point(event)
@@ -481,6 +610,22 @@ export default function GeneralMidiEditor(props: Props) {
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    const marquee = controlMarqueeRef.current
+    if (marquee) {
+      const pos = point(event)
+      const finalMarquee = { ...marquee, currentX: pos.x, currentY: pos.y }
+      const moved = Math.hypot(finalMarquee.currentX - finalMarquee.startX, finalMarquee.currentY - finalMarquee.startY) > 3
+      if (moved) {
+        const marqueeIds = controlIdsInMarquee(finalMarquee, pos.height)
+        setSelectedControlIds([...new Set([...finalMarquee.baseIds, ...marqueeIds])])
+      } else if (!finalMarquee.additive) {
+        setSelectedControlIds([])
+      }
+      controlMarqueeRef.current = null
+      setControlMarquee(null)
+      canvasRef.current?.releasePointerCapture(event.pointerId)
+      return
+    }
     if (controlDragRef.current) {
       controlDragRef.current = null
       props.endTransaction()
@@ -516,6 +661,21 @@ export default function GeneralMidiEditor(props: Props) {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c' && laneKey !== 'velocity' && selectedControlIds.length) {
+        event.preventDefault()
+        copySelectedControlPoints()
+        return
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v' && laneKey !== 'velocity' && controlClipboardRef.current) {
+        event.preventDefault()
+        pasteCopiedControlPoints()
+        return
+      }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && laneKey !== 'velocity' && selectedControlIds.length) {
+        event.preventDefault()
+        deleteSelectedControlPoints()
+        return
+      }
       if ((event.key === 'Delete' || event.key === 'Backspace') && selectedNoteId) {
         event.preventDefault()
         mutateClip(mutable => { mutable.notes = mutable.notes.filter(note => note.id !== selectedNoteId) }, false)
@@ -524,7 +684,7 @@ export default function GeneralMidiEditor(props: Props) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selectedNoteId, clip?.id])
+  }, [selectedNoteId, selectedControlIds, laneKey, activeControlKey, clip?.id, props.playheadTicks])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -635,6 +795,9 @@ export default function GeneralMidiEditor(props: Props) {
           const value = Math.max(0, Math.min(127, Math.round(Number(event.target.value) || 0)))
           if (value !== 1) setOtherController(value)
         }} />}
+        {clip && laneKey !== 'velocity' && <button title="Copy selected controller anchors (Ctrl/⌘+C)" disabled={!selectedControlIds.length} onClick={() => copySelectedControlPoints()}>Copy anchors</button>}
+        {clip && laneKey !== 'velocity' && <button title={controllerPasteProblem() || 'Paste copied anchors at the playhead, replacing existing anchors in the pasted span (Ctrl/⌘+V)'} disabled={Boolean(controllerPasteProblem())} onClick={() => pasteCopiedControlPoints()}>Paste anchors</button>}
+        {clip && laneKey !== 'velocity' && <button title="Delete selected controller anchors" disabled={!selectedControlIds.length} onClick={() => deleteSelectedControlPoints()}>Delete anchors</button>}
         {!clip && <button className="primary" onClick={() => props.onCreateClip(props.track.id, props.playheadTicks)}>Create clip at playhead</button>}
         {clip && <input aria-label="MIDI clip name" value={clip.name} onChange={event => mutateClip(mutable => { mutable.name = event.target.value }, false)} />}
         {clip && <button onClick={() => mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)}>{clip.disabled ? 'Enable' : 'Disable'}</button>}

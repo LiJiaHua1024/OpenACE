@@ -86,6 +86,10 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             # real clip-local curve data; pencil drawing creates continuous sustain-CC anchors.
             page.locator('select[aria-label="MIDI controller lane"]').select_option("pitch_bend")
             page.get_by_role("button", name="select", exact=True).click()
+            page.wait_for_timeout(150)
+            editor = page.locator(".general-midi-canvas-wrap canvas")
+            ebox = editor.bounding_box()
+            assert ebox
             lane_y = ebox["y"] + ebox["height"] - 32
             page.mouse.dblclick(ebox["x"] + 220, lane_y)
             page.wait_for_timeout(550)
@@ -106,6 +110,11 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
 
             page.locator('select[aria-label="MIDI controller lane"]').select_option("other")
             assert page.locator('input[aria-label="Other MIDI CC"]').input_value() == "64"
+            page.wait_for_timeout(150)
+            editor = page.locator(".general-midi-canvas-wrap canvas")
+            ebox = editor.bounding_box()
+            assert ebox
+            lane_y = ebox["y"] + ebox["height"] - 32
             page.get_by_role("button", name="pencil", exact=True).click()
             page.mouse.move(ebox["x"] + 180, lane_y)
             page.mouse.down()
@@ -116,6 +125,118 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
             assert len(clip["controller_curves"]["cc64"]) >= 2
             assert max(point["value"] for point in clip["controller_curves"]["cc64"]) > min(point["value"] for point in clip["controller_curves"]["cc64"])
+
+            # Normalize the continuously drawn line to three sparse, known anchors through
+            # the existing backend controller atom. This keeps the clipboard assertions
+            # independent of pencil sampling density while still exercising real persistence.
+            response = httpx.put(
+                f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/controllers/cc64",
+                json={"points": [
+                    {"tick": 120, "value": 20},
+                    {"tick": 240, "value": 90},
+                    {"tick": 360, "value": 40},
+                ]},
+            )
+            assert response.status_code == 200, response.text
+            page.wait_for_timeout(350)
+
+            # Select-tool marquee copies controller anchors as a clipboard range. Paste is
+            # playhead-based, preserves relative spacing, uses fresh IDs, and replacing the
+            # same target span does not accumulate duplicate anchors.
+            page.get_by_role("button", name="select", exact=True).click()
+            clip_start = clip["start_ticks"]
+            ppq = state.get("ppq", 480)
+            px_per_beat = 112
+            key_width = 58
+            def editor_x(local_tick):
+                return ebox["x"] + key_width + ((clip_start + local_tick) / ppq) * px_per_beat
+            page.mouse.move(editor_x(120) - 12, ebox["y"] + ebox["height"] - 75)
+            page.mouse.down()
+            page.mouse.move(editor_x(360) + 12, ebox["y"] + ebox["height"] - 4, steps=6)
+            page.mouse.up()
+            page.wait_for_timeout(250)
+            copy_button = page.get_by_role("button", name="Copy anchors")
+            assert copy_button.is_enabled()
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            initial_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+            initial_count = len(initial_cc)
+            assert initial_count >= 2
+            copy_button.click()
+            page.wait_for_timeout(180)
+
+            # Put the playhead later inside the same clip through the editor ruler.
+            page.mouse.click(editor_x(720), ebox["y"] + 9)
+            page.wait_for_timeout(220)
+            paste_button = page.get_by_role("button", name="Paste anchors")
+            assert paste_button.is_enabled(), paste_button.get_attribute("title")
+            paste_button.click()
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            pasted_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
+            assert len(pasted_cc) == initial_count + 3
+            assert len({point["id"] for point in pasted_cc}) == len(pasted_cc)
+            source_ids = {point["id"] for point in initial_cc}
+            new_points = [point for point in pasted_cc if point["id"] not in source_ids]
+            copied_source = initial_cc[:len(new_points)]
+            assert len(new_points) == 3
+            source_offsets = [point["tick"] - copied_source[0]["tick"] for point in copied_source]
+            pasted_offsets = [point["tick"] - new_points[0]["tick"] for point in new_points]
+            assert pasted_offsets == source_offsets
+            assert [point["value"] for point in new_points] == [point["value"] for point in copied_source]
+            assert new_points[0]["tick"] == 720
+            ARTIFACTS.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(ARTIFACTS / "02_controller_anchor_paste.png"), full_page=True)
+
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            assert len(clip["controller_curves"]["cc64"]) == initial_count
+            page.keyboard.press("Control+y")
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            assert len(clip["controller_curves"]["cc64"]) == initial_count + 3
+
+            page.get_by_role("button", name="Paste anchors").click()
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            assert len(clip["controller_curves"]["cc64"]) == initial_count + 3
+
+            # The pasted anchors remain selected; Delete removes them as one undoable edit.
+            page.keyboard.press("Delete")
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            assert len(clip["controller_curves"]["cc64"]) == initial_count
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(650)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            assert len(clip["controller_curves"]["cc64"]) == initial_count + 3
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(900)
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            assert len(clip["controller_curves"]["cc64"]) == initial_count + 3
+
+            # Re-open the clip editor after reload for the remaining workflow checks.
+            arrangement = page.locator(".arrangement-content canvas")
+            box = arrangement.bounding_box()
+            assert box
+            arrangement_x = box["x"] + 64 + (clip["start_ticks"] / state.get("ppq", 480)) * 112 + 20
+            page.mouse.dblclick(arrangement_x, box["y"] + 24 + 34 + 17)
+            page.wait_for_selector(".general-midi-editor")
+            editor = page.locator(".general-midi-canvas-wrap canvas")
+            ebox = editor.bounding_box()
+            assert ebox
+            lane_y = ebox["y"] + ebox["height"] - 32
+            page.locator('select[aria-label="MIDI controller lane"]').select_option("other")
+            page.wait_for_timeout(250)
+            page.screenshot(path=str(ARTIFACTS / "03_controller_anchor_paste_reloaded.png"), full_page=True)
 
             # Rename/disable controls are real project edits rather than dead UI.
             page.locator('input[aria-label="MIDI clip name"]').fill("QA Riff")
