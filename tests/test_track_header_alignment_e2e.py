@@ -61,6 +61,11 @@ def test_lane_aligned_track_headers_and_preserved_controls(tmp_path):
             assert max(abs(delta) for delta in alignment["deltas"]) <= 1
             assert alignment["overflow"] == 0
 
+            # The newest audio/BGM lane is selected after creation, which intentionally
+            # collapses the score editor and expands the arrangement. Return to the
+            # vocal lane before checking the scroll-synced compact arrangement state.
+            page.locator('.track-card').first.click()
+            page.wait_for_timeout(220)
             page.evaluate("document.querySelector('.arrangement-view').scrollTop = 35")
             page.wait_for_timeout(160)
             sync = page.evaluate(

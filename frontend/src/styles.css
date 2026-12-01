@@ -1871,7 +1871,8 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   text-align: center;
   padding: 0;
 }
-.editor-visibility-toggle:hover { background: #181b1e; color: #c6d0db; }
+.editor-visibility-toggle:hover:not(:disabled) { background: #181b1e; color: #c6d0db; }
+.editor-visibility-toggle:disabled { color: #464f59; cursor: default; }
 .center-workspace.editor-collapsed .arrangement-view {
   flex: 1 1 auto;
   height: auto;

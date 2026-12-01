@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.core.models import MidiClip, MidiNote, Note, Project, Track, TrackType
+from openace.core.models import AudioClip, MidiClip, MidiNote, Note, Project, Track, TrackType
 from openace.core.project_store import ProjectStore
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,6 +38,9 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
     midi = Track(name="Keys", type=TrackType.MIDI)
     midi.midi_clips.append(MidiClip(name="Keys clip", start_ticks=0, duration_ticks=960, notes=[MidiNote(start_ticks=0, duration_ticks=480, pitch=60)]))
     project.add_track(midi)
+    audio = Track(name="Reference Audio", type=TrackType.AUDIO)
+    audio.clips.append(AudioClip(path="missing.wav", start_ticks=0, duration_ticks=960, label="ref"))
+    project.add_track(audio)
     store = ProjectStore(tmp_path / "data" / "projects")
     store.save(project)
 
@@ -87,6 +90,26 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 34 + 17)
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             assert page.locator(".automation-panel").count() == 0
+
+            # Audio tracks do not have a score editor. The bottom pane collapses
+            # contextually instead of showing an empty vocal piano roll, while the
+            # toggle explains why it is unavailable rather than acting as a dead button.
+            box = arrangement.bounding_box()
+            assert box
+            page.mouse.click(box["x"] + 20, box["y"] + 24 + 68 + 17)
+            page.wait_for_timeout(450)
+            assert page.locator(".general-midi-editor").count() == 0
+            assert page.locator(".piano-roll-shell").count() == 0
+            assert page.locator(".automation-panel").count() == 0
+            assert page.locator(".editor-visibility-toggle").is_disabled()
+            assert "vocal and MIDI score tracks" in (page.locator(".editor-visibility-toggle").get_attribute("title") or "")
+            audio_height = page.locator(".arrangement-view").evaluate("el => el.getBoundingClientRect().height")
+            assert audio_height > initial_height + 250
+
+            # Returning to the vocal lane restores the user's still-visible editor state.
+            page.mouse.click(box["x"] + 20, box["y"] + 24 + 17)
+            page.wait_for_selector(".piano-roll-shell", timeout=5000)
+            assert not page.locator(".editor-visibility-toggle").is_disabled()
             assert not errors, errors[:3]
             browser.close()
     finally:

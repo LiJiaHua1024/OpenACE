@@ -1328,6 +1328,8 @@ export default function App() {
   const activeMidiClip = (selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument')
     ? ((selectedTrack.midi_clips || []).find(clip => clip.id === selectedMidiClipId) || (selectedTrack.midi_clips || [])[0])
     : undefined
+  const scoreEditorKind = selectedTrack?.type === 'vocal' ? 'vocal' : (selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? 'midi' : null
+  const contextualClipEditorVisible = clipEditorVisible && Boolean(scoreEditorKind)
   const recordingArmTrack = project?.tracks.find(t => t.id === firstSelectedTrackId) || selectedTrack
 
   function midiMonitorTargetTrack(): Track | undefined {
@@ -3006,7 +3008,7 @@ export default function App() {
             onInputMonitorToggle={toggleInputMonitor}
           />
         )}
-        <main className={`center-workspace ${clipEditorVisible ? '' : 'editor-collapsed'}`}>
+        <main className={`center-workspace ${contextualClipEditorVisible ? '' : 'editor-collapsed'}`}>
           {globalTracksVisible && (
             <>
               <TempoLane
@@ -3079,12 +3081,13 @@ export default function App() {
           <button
             type="button"
             className="editor-visibility-toggle"
-            title={clipEditorVisible ? 'Hide Clip Editor; double-click a vocal or MIDI clip to reopen' : 'Show Clip Editor'}
+            title={scoreEditorKind ? (clipEditorVisible ? 'Hide Clip Editor; double-click a vocal or MIDI clip to reopen' : 'Show Clip Editor') : 'Clip Editor is available for vocal and MIDI score tracks; edit audio clips in the arrangement waveform editor'}
+            disabled={!scoreEditorKind}
             onClick={() => setClipEditorVisibility(!clipEditorVisible)}
           >
-            {clipEditorVisible ? '▾ Clip Editor' : '▴ Clip Editor'}
+            {scoreEditorKind ? (clipEditorVisible ? '▾ Clip Editor' : '▴ Clip Editor') : '— Clip Editor'}
           </button>
-          {clipEditorVisible && ((selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? (
+          {contextualClipEditorVisible && ((selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? (
             <GeneralMidiEditor
               project={project}
               track={selectedTrack}
