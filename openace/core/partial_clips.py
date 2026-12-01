@@ -305,6 +305,56 @@ def move_vocal_note_range(project: Project, track_id: str, start_ticks: int, end
     return {"vocal_notes_moved": len(moving), "delta_ticks": allowed_delta}
 
 
+def _vocal_move_floor(project: Project, track_id: str, start_ticks: int, end_ticks: int) -> int:
+    """Return the earliest selected-piece start used for whole-group zero clamping."""
+    track = _vocal_track(project, track_id)
+    split_notes = _split_vocal_notes_at_range(project, track, start_ticks, end_ticks)
+    moving = [note for note in split_notes if int(note.start_ticks) < end_ticks and int(note.start_ticks) + int(note.duration_ticks) > start_ticks]
+    return min((int(note.start_ticks) for note in moving), default=int(start_ticks))
+
+
+def move_vocal_note_ranges(project: Project, track_ids: list[str], start_ticks: int, end_ticks: int, delta_ticks: int) -> dict:
+    """Atomically move one half-open vocal range across multiple vocal tracks.
+
+    All tracks are validated on a deep project copy before any real track mutates.
+    The requested delta is clamped once against the earliest selected piece across
+    the whole multi-track group, matching arrangement group movement semantics.
+    """
+    start, end = _validate_range(start_ticks, end_ticks)
+    if not track_ids:
+        raise ValueError("multi-vocal range move requires at least one vocal track")
+    if len(set(track_ids)) != len(track_ids):
+        raise ValueError("multi-vocal range move track ids must be unique")
+    for track_id in track_ids:
+        _vocal_track(project, track_id)
+    floor = min(_vocal_move_floor(project, track_id, start, end) for track_id in track_ids)
+    allowed_delta = max(int(delta_ticks), -floor)
+
+    validation_copy = project.model_copy(deep=True)
+    track_results = []
+    for track_id in track_ids:
+        result = move_vocal_note_range(validation_copy, track_id, start, end, allowed_delta)
+        track_results.append({"track_id": track_id, **result})
+
+    snapshots = {track_id: [note.model_copy(deep=True) for note in project.track(track_id).notes] for track_id in track_ids}
+    try:
+        for track_id in track_ids:
+            move_vocal_note_range(project, track_id, start, end, allowed_delta)
+    except Exception:
+        for track_id, notes in snapshots.items():
+            project.track(track_id).notes = notes
+        validate_project(project)
+        raise
+    validate_project(project)
+    project.touch()
+    return {
+        "vocal_tracks_moved": sum(1 for item in track_results if int(item.get("vocal_notes_moved", 0)) > 0),
+        "vocal_notes_moved": sum(int(item.get("vocal_notes_moved", 0)) for item in track_results),
+        "delta_ticks": allowed_delta,
+        "tracks": track_results,
+    }
+
+
 def paste_vocal_notes(project: Project, track_id: str, notes: list[Note], start_ticks: int) -> list[Note]:
     """Paste zero/relative-based vocal notes into a vocal track with explicit overlap rejection."""
     track = _vocal_track(project, track_id)

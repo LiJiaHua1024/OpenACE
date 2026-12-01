@@ -144,7 +144,7 @@ export default function ArrangementView(props: Props) {
   const [selectedClips, setSelectedClips] = useState<{ trackId: string; clipId: string }[]>([])
   const [marquee, setMarquee] = useState<{ startX: number; startY: number; currentX: number; currentY: number; additive: boolean } | null>(null)
   const [rangeSelection, setRangeSelection] = useState<RangeSelectionState | null>(null)
-  const [vocalRangeDragPreview, setVocalRangeDragPreview] = useState<{ startTicks: number; endTicks: number; deltaTicks: number; trackId: string } | null>(null)
+  const [vocalRangeDragPreview, setVocalRangeDragPreview] = useState<{ startTicks: number; endTicks: number; deltaTicks: number; trackIds: string[] } | null>(null)
 
   const scoreSelectionKey = rangeSelection ? `${rangeSelection.startTicks}:${rangeSelection.endTicks}:${scoreExportTrackIds(rangeSelection).join(',')}` : ''
   useEffect(() => {
@@ -661,8 +661,9 @@ export default function ArrangementView(props: Props) {
         }
       }
       if (vocalRangeDragPreview) {
-        const trackIndex = props.project.tracks.findIndex(track => track.id === vocalRangeDragPreview.trackId)
-        if (trackIndex >= 0) {
+        for (const [previewIndex, previewTrackId] of vocalRangeDragPreview.trackIds.entries()) {
+          const trackIndex = props.project.tracks.findIndex(track => track.id === previewTrackId)
+          if (trackIndex < 0) continue
           const sx = xForTick(Math.max(0, vocalRangeDragPreview.startTicks + vocalRangeDragPreview.deltaTicks))
           const ex = xForTick(Math.max(0, vocalRangeDragPreview.endTicks + vocalRangeDragPreview.deltaTicks))
           const y = RULER_HEIGHT + trackIndex * ROW_HEIGHT
@@ -676,7 +677,7 @@ export default function ArrangementView(props: Props) {
           ctx.lineWidth = 1
           ctx.fillStyle = '#f2efff'
           ctx.font = '9px Inter'
-          if (ex - sx > 58) ctx.fillText('move vocal range', sx + 5, y + 21)
+          if (previewIndex === 0 && ex - sx > 58) ctx.fillText('move vocal range', sx + 5, y + 21)
         }
       }
       if (marquee) {
@@ -957,10 +958,9 @@ export default function ArrangementView(props: Props) {
   }
 
 
-  function draggableVocalRange(selection: RangeSelectionState | null) {
-    if (!selection || selection.items.length) return null
-    const vocalIds = vocalRangeTrackIds(selection)
-    return vocalIds.length === 1 ? vocalIds[0] : null
+  function draggableVocalRangeIds(selection: RangeSelectionState | null) {
+    if (!selection || selection.items.length) return []
+    return vocalRangeTrackIds(selection)
   }
 
   function vocalRangeMoveFloor(track: Track, startTicks: number, endTicks: number) {
@@ -971,8 +971,8 @@ export default function ArrangementView(props: Props) {
   }
 
   function beginVocalRangeMove(track: Track, pos: { x: number; y: number }) {
-    const vocalTrackId = draggableVocalRange(rangeSelection)
-    if (!rangeSelection || vocalTrackId !== track.id) return false
+    const vocalTrackIds = draggableVocalRangeIds(rangeSelection)
+    if (!rangeSelection || !vocalTrackIds.includes(track.id)) return false
     dragRef.current = {
       kind: 'vocal-range-move',
       trackId: track.id,
@@ -982,20 +982,20 @@ export default function ArrangementView(props: Props) {
       rangeStartTicks: rangeSelection.startTicks,
       rangeEndTicks: rangeSelection.endTicks,
       rangeDeltaTicks: 0,
-      vocalTrackIds: [track.id],
+      vocalTrackIds,
     }
-    setVocalRangeDragPreview({ startTicks: rangeSelection.startTicks, endTicks: rangeSelection.endTicks, deltaTicks: 0, trackId: track.id })
+    setVocalRangeDragPreview({ startTicks: rangeSelection.startTicks, endTicks: rangeSelection.endTicks, deltaTicks: 0, trackIds: vocalTrackIds })
     setClipToolError('')
     setMenu(null)
     return true
   }
 
   async function finishVocalRangeMove(drag: DragState) {
-    const trackId = drag.vocalTrackIds?.[0]
+    const trackIds = drag.vocalTrackIds || []
     const startTicks = drag.rangeStartTicks || 0
     const endTicks = drag.rangeEndTicks || startTicks
     const deltaTicks = drag.rangeDeltaTicks || 0
-    if (!trackId) return
+    if (!trackIds.length) return
     if (!deltaTicks) return
     setClipToolError('')
     props.beginTransaction()
@@ -1003,19 +1003,17 @@ export default function ArrangementView(props: Props) {
       await api.saveProject(props.project)
       // The copy atom shares the same boundary splitter and performs the
       // non-mutating sustained-vowel/vibrato validation before move commits.
-      await api.copyVocalRange(props.project.id, trackId, startTicks, endTicks)
-      const response = await api.vocalRangeOperation(props.project.id, trackId, 'move', {
-        start_ticks: startTicks,
-        end_ticks: endTicks,
-        delta_ticks: deltaTicks,
-      })
+      for (const trackId of trackIds) {
+        await api.copyVocalRange(props.project.id, trackId, startTicks, endTicks)
+      }
+      const response = await api.moveVocalRanges(props.project.id, trackIds, startTicks, endTicks, deltaTicks)
       const appliedDelta = Number(response.delta_ticks ?? deltaTicks)
-      props.updateProject(project => mergeVocalRangeMutation(project, response.project, [trackId]), true)
+      props.updateProject(project => mergeVocalRangeMutation(project, response.project, trackIds), true)
       const movedStart = Math.max(0, startTicks + appliedDelta)
-      setRangeSelection({ startTicks: movedStart, endTicks: movedStart + (endTicks - startTicks), items: [], scoreTrackIds: [trackId] })
+      setRangeSelection({ startTicks: movedStart, endTicks: movedStart + (endTicks - startTicks), items: [], scoreTrackIds: trackIds })
     } catch (error) {
       setClipToolError(arrangementErrorDetail(error))
-      setRangeSelection({ startTicks, endTicks, items: [], scoreTrackIds: [trackId] })
+      setRangeSelection({ startTicks, endTicks, items: [], scoreTrackIds: trackIds })
     } finally {
       props.endTransaction()
     }
@@ -1201,13 +1199,13 @@ export default function ArrangementView(props: Props) {
     const group = noteGroupAt(track, pos.x)
     const vocalRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === track.id) * ROW_HEIGHT
     const ticksAtPointer = tickForX(pos.x)
-    const selectedVocalTrackId = rangeSelection && ticksAtPointer >= rangeSelection.startTicks && ticksAtPointer < rangeSelection.endTicks
-      ? draggableVocalRange(rangeSelection)
-      : null
+    const selectedVocalTrackIds = rangeSelection && ticksAtPointer >= rangeSelection.startTicks && ticksAtPointer < rangeSelection.endTicks
+      ? draggableVocalRangeIds(rangeSelection)
+      : []
     const selectionTouchesThisVocalTrack = Boolean(rangeSelection && ticksAtPointer >= rangeSelection.startTicks && ticksAtPointer < rangeSelection.endTicks && scoreExportTrackIds(rangeSelection).includes(track.id))
     if (group && selectionTouchesThisVocalTrack && pos.y <= vocalRowY + 16) {
-      if (selectedVocalTrackId !== track.id) {
-        setClipToolError('vocal range drag currently supports one vocal-only range; mixed or multi-vocal range movement is not yet implemented')
+      if (!selectedVocalTrackIds.includes(track.id)) {
+        setClipToolError('vocal range drag does not yet support mixed audio/MIDI and vocal ranges')
         return
       }
       if (beginVocalRangeMove(track, pos)) {
@@ -1292,7 +1290,7 @@ export default function ArrangementView(props: Props) {
       if (!edge && !midiEdge && hoverTrack?.type === 'vocal' && rangeSelection) {
         const hoverRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === hoverTrack.id) * ROW_HEIGHT
         const hoverTicks = tickForX(pos.x)
-        if (draggableVocalRange(rangeSelection) === hoverTrack.id && hoverTicks >= rangeSelection.startTicks && hoverTicks < rangeSelection.endTicks && pos.y <= hoverRowY + 16) cursor = 'grab'
+        if (draggableVocalRangeIds(rangeSelection).includes(hoverTrack.id) && hoverTicks >= rangeSelection.startTicks && hoverTicks < rangeSelection.endTicks && pos.y <= hoverRowY + 16) cursor = 'grab'
       }
       if (!edge && pos.y >= arrangementScrollTop && pos.y < arrangementScrollTop + RULER_HEIGHT && props.loopRange) {
         const sx = xForTick(props.loopRange.start)
@@ -1305,13 +1303,15 @@ export default function ArrangementView(props: Props) {
     }
     const deltaTicks = snapMusicalDelta(((pos.x - drag.startX) / pxPerBeat) * ppq)
     if (drag.kind === 'vocal-range-move') {
-      const track = props.project.tracks.find(item => item.id === drag.trackId)
-      if (!track) return
-      const floorStart = vocalRangeMoveFloor(track, drag.rangeStartTicks || 0, drag.rangeEndTicks || 0)
+      const floorStart = Math.min(...(drag.vocalTrackIds || []).map(trackId => {
+        const track = props.project.tracks.find(item => item.id === trackId)
+        return track ? vocalRangeMoveFloor(track, drag.rangeStartTicks || 0, drag.rangeEndTicks || 0) : (drag.rangeStartTicks || 0)
+      }))
+      if (!Number.isFinite(floorStart)) return
       const allowedDelta = Math.max(deltaTicks, -floorStart)
       if (drag.rangeDeltaTicks !== allowedDelta) {
         drag.rangeDeltaTicks = allowedDelta
-        setVocalRangeDragPreview({ startTicks: drag.rangeStartTicks || 0, endTicks: drag.rangeEndTicks || 0, deltaTicks: allowedDelta, trackId: drag.trackId })
+        setVocalRangeDragPreview({ startTicks: drag.rangeStartTicks || 0, endTicks: drag.rangeEndTicks || 0, deltaTicks: allowedDelta, trackIds: drag.vocalTrackIds || [] })
       }
       return
     }

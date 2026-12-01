@@ -249,3 +249,117 @@ def test_vocal_arrangement_range_drag_move_browser(tmp_path):
             server.wait(timeout=4)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_multi_vocal_arrangement_range_drag_move_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    project = Project(title="Multi Vocal Range Move QA", ppq=PPQ)
+    lead = Track(name="Lead Vocal", type=TrackType.VOCAL)
+    lead.notes = [Note(start_ticks=480, duration_ticks=960, pitch=60, lyric="你")]
+    harmony = Track(name="Harmony", type=TrackType.VOCAL)
+    harmony.notes = [
+        Note(start_ticks=240, duration_ticks=480, pitch=64, lyric="好"),
+        Note(start_ticks=1500, duration_ticks=480, pitch=65, lyric="呀"),
+    ]
+    project.tracks.extend([lead, harmony])
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8833"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8833"
+    artifacts = ROOT / "artifacts/e2e_screenshots/multi_vocal_range_move_qa"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(f"{base}/?qa=multi-vocal-range-move", wait_until="networkidle")
+            page.wait_for_timeout(900)
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
+            artifacts.mkdir(parents=True, exist_ok=True)
+
+            def select_range():
+                page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 40)
+                page.mouse.down()
+                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 65, steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(240)
+
+            def drag_selection(delta_ticks: int, screenshot: str | None = None):
+                start_x = box["x"] + x_for_tick(720)
+                start_y = box["y"] + 31
+                end_x = start_x + (delta_ticks / PPQ) * PX_PER_BEAT
+                page.mouse.move(start_x, start_y)
+                page.mouse.down()
+                page.mouse.move(end_x, start_y, steps=10)
+                page.wait_for_timeout(180)
+                if screenshot:
+                    page.screenshot(path=str(artifacts / screenshot), full_page=True)
+                page.mouse.up()
+
+            def notes_state(saved):
+                return [
+                    [(n["start_ticks"], n["duration_ticks"], n["lyric"]) for n in track["notes"]]
+                    for track in saved["tracks"][:2]
+                ]
+
+            original = [
+                [(480, 960, "你")],
+                [(240, 480, "好"), (1500, 480, "呀")],
+            ]
+            moved = [
+                [(240, 720, "你"), (1200, 240, "-")],
+                [(0, 480, "好"), (1500, 480, "呀")],
+            ]
+
+            select_range()
+            # Harmony would collide with its unselected 呀 note. Although Lead's
+            # move is valid in isolation, the atomic multi-track endpoint must
+            # leave every vocal track untouched.
+            drag_selection(960, "01_multi_collision_ghost.png")
+            page.wait_for_selector(".audio-tool-toast", timeout=4000)
+            assert "overlaps unselected notes" in page.locator(".audio-tool-toast").inner_text()
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert notes_state(saved) == original
+
+            # Drag far left. Harmony is the first track to reach tick zero, so the
+            # whole multi-track group clamps together at -240 rather than each lane
+            # clamping independently.
+            drag_selection(-960, "02_multi_move_ghost.png")
+            wait_saved(base, project.id, lambda saved: notes_state(saved) == moved)
+            page.wait_for_timeout(250)
+            page.screenshot(path=str(artifacts / "03_multi_move_committed.png"), full_page=True)
+
+            page.keyboard.press("Control+z")
+            wait_saved(base, project.id, lambda saved: notes_state(saved) == original)
+
+            select_range()
+            drag_selection(-960)
+            wait_saved(base, project.id, lambda saved: notes_state(saved) == moved)
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert notes_state(saved) == moved
+            page.screenshot(path=str(artifacts / "04_multi_move_reloaded.png"), full_page=True)
+
+            unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
+            assert not unexpected_errors, unexpected_errors
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            server.kill()
