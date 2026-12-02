@@ -107,7 +107,7 @@ interface Props {
 }
 
 interface DragState {
-  kind: 'clip' | 'notes' | 'trim-left' | 'trim-right' | 'stretch-right' | 'fade-in' | 'fade-out' | 'slip' | 'midi-clip' | 'midi-resize' | 'midi-fade-in' | 'midi-fade-out' | 'range-move' | 'vocal-range-move'
+  kind: 'clip' | 'notes' | 'trim-left' | 'trim-right' | 'stretch-right' | 'fade-in' | 'fade-out' | 'slip' | 'midi-clip' | 'midi-resize' | 'midi-fade-in' | 'midi-fade-out' | 'range-move' | 'vocal-range-move' | 'vocal-clip'
   trackId: string
   startX: number
   startY: number
@@ -162,7 +162,7 @@ export default function ArrangementView(props: Props) {
   const repaintDragRef = useRef<{ anchorTicks: number; currentTicks: number } | null>(null)
   const loopDragRef = useRef<{ mode: 'create' | 'move' | 'resize-start' | 'resize-end'; anchorTicks: number; startX: number; moved: boolean; originalStart?: number; originalEnd?: number } | null>(null)
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({})
-  const [menu, setMenu] = useState<{ x: number; y: number; trackId: string; clipId: string | null; midiClipId?: string | null; ticks: number } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; trackId: string; clipId: string | null; midiClipId?: string | null; vocalClipId?: string | null; ticks: number } | null>(null)
   const [clipEditorTarget, setClipEditorTarget] = useState<{ trackId: string; clipId: string } | null>(null)
   const clipEditorOpenedAnchorRef = useRef(0)
 
@@ -887,6 +887,33 @@ export default function ArrangementView(props: Props) {
     })
   }
 
+  function vocalClipAt(track: Track, x: number) {
+    return [...(track.vocal_clips || [])].reverse().find(clip => {
+      const x1 = xForTick(clip.start_ticks)
+      const x2 = x1 + Math.max(10, (clip.duration_ticks / ppq) * pxPerBeat)
+      return x >= x1 && x <= x2
+    })
+  }
+
+  function vocalClipMoveValid(track: Track, memberNotes: Note[], deltaTicks: number, movingIds: Set<string>, originalStarts: Record<string, number>, movingClipId: string | undefined, clipStart: number, clipDuration: number) {
+    const clipEnd = clipStart + clipDuration
+    const boundaryClear = (track.vocal_clips || []).every(other => {
+      if (other.id === movingClipId) return true
+      const otherEnd = other.start_ticks + other.duration_ticks
+      return clipEnd <= other.start_ticks || clipStart >= otherEnd
+    })
+    if (!boundaryClear) return false
+    return memberNotes.every(note => {
+      const start = (originalStarts[note.id] ?? note.start_ticks) + deltaTicks
+      const end = start + note.duration_ticks
+      return track.notes.every(other => {
+        if (movingIds.has(other.id)) return true
+        const otherEnd = other.start_ticks + other.duration_ticks
+        return end <= other.start_ticks || start >= otherEnd
+      })
+    })
+  }
+
   function midiClipRightEdgeAt(track: Track, x: number): MidiClip | undefined {
     return [...(track.midi_clips || [])].reverse().find(clip => {
       const x1 = xForTick(clip.start_ticks)
@@ -1274,6 +1301,43 @@ export default function ArrangementView(props: Props) {
         return
       }
     }
+    if (track.type === 'vocal') {
+      const vocalClip = vocalClipAt(track, pos.x)
+      const vocalRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === track.id) * ROW_HEIGHT
+      const ticksAtPointer = tickForX(pos.x)
+      const selectionTouchesThisVocalTrack = Boolean(rangeSelection && ticksAtPointer >= rangeSelection.startTicks && ticksAtPointer < rangeSelection.endTicks && scoreExportTrackIds(rangeSelection).includes(track.id))
+      if (vocalClip && selectionTouchesThisVocalTrack && pos.y <= vocalRowY + 16 && beginVocalRangeMove(track, pos)) {
+        canvasRef.current?.setPointerCapture(event.pointerId)
+        return
+      }
+      if (vocalClip && event.button === 0 && pos.y > vocalRowY + 16) {
+        const additive = event.ctrlKey || event.metaKey
+        if (!additive) setSelectedClips([])
+        setMarquee({ startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive })
+        canvasRef.current?.setPointerCapture(event.pointerId)
+        return
+      }
+      if (vocalClip) {
+        props.onSelectVocalClip?.(track.id, vocalClip.id)
+        setRangeSelection(null)
+        props.beginTransaction()
+        const noteOriginals: Record<string, number> = {}
+        for (const note of track.notes) if (note.clip_id === vocalClip.id) noteOriginals[note.id] = note.start_ticks
+        dragRef.current = {
+          kind: 'vocal-clip',
+          trackId: track.id,
+          startX: pos.x,
+          startY: pos.y,
+          clipId: vocalClip.id,
+          originalStart: vocalClip.start_ticks,
+          originalDuration: vocalClip.duration_ticks,
+          noteOriginals,
+          clipAssignments: { [vocalClip.id]: track.id },
+        }
+        canvasRef.current?.setPointerCapture(event.pointerId)
+        return
+      }
+    }
     const fadeHit = clipFadeAt(track, pos.x, pos.y)
     if (fadeHit) {
       props.beginTransaction()
@@ -1439,8 +1503,9 @@ export default function ArrangementView(props: Props) {
       const hoverClip = hoverTrack && pos.x >= LABEL_WIDTH ? clipAt(hoverTrack, pos.x) : null
       const midiEdge = (hoverTrack?.type === 'midi' || hoverTrack?.type === 'ai_instrument') && pos.x >= LABEL_WIDTH ? midiClipRightEdgeAt(hoverTrack, pos.x) : null
       const midiHover = (hoverTrack?.type === 'midi' || hoverTrack?.type === 'ai_instrument') && pos.x >= LABEL_WIDTH ? midiClipAt(hoverTrack, pos.x) : null
+      const vocalHover = hoverTrack?.type === 'vocal' && pos.x >= LABEL_WIDTH ? vocalClipAt(hoverTrack, pos.x) : null
       let cursor = (edge || midiEdge) ? 'ew-resize' : 'default'
-      if (!edge && !midiEdge && (hoverClip || midiHover) && hoverTrack) {
+      if (!edge && !midiEdge && (hoverClip || midiHover || vocalHover) && hoverTrack) {
         const hoverRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === hoverTrack.id) * ROW_HEIGHT
         cursor = pos.y <= hoverRowY + 16 ? 'grab' : 'crosshair'
       }
@@ -1576,6 +1641,57 @@ export default function ArrangementView(props: Props) {
           targetTrack.clips.sort((a, b) => a.start_ticks - b.start_ticks)
           if (drag.clipAssignments) drag.clipAssignments[clip.id] = targetTrack.id
         }
+        return
+      }
+      if (drag.kind === 'vocal-clip') {
+        let sourceTrack = project.tracks.find(item => item.id === (drag.clipAssignments?.[drag.clipId || ''] || drag.trackId))
+        let clip = (sourceTrack?.vocal_clips || []).find(item => item.id === drag.clipId)
+        if (!clip) {
+          for (const candidate of project.tracks) {
+            const found = (candidate.vocal_clips || []).find(item => item.id === drag.clipId)
+            if (found) {
+              sourceTrack = candidate
+              clip = found
+              break
+            }
+          }
+        }
+        if (!sourceTrack || !clip) return
+        const memberIds = new Set(Object.keys(drag.noteOriginals || {}))
+        const memberNotes = sourceTrack.notes.filter(note => memberIds.has(note.id))
+        const allowedDelta = Math.max(deltaTicks, -drag.originalStart)
+        const originalTrackIndex = project.tracks.findIndex(item => item.id === drag.trackId)
+        const vocalLaneIndexes = project.tracks
+          .map((trackItem, index) => ({ trackItem, index }))
+          .filter(item => item.trackItem.type === 'vocal')
+          .map(item => item.index)
+        const originalLanePosition = vocalLaneIndexes.indexOf(originalTrackIndex)
+        const rawTrackDelta = (pos.y - drag.startY) / ROW_HEIGHT
+        const requestedTrackDelta = rawTrackDelta >= 0 ? Math.floor(rawTrackDelta + 0.5) : Math.ceil(rawTrackDelta - 0.5)
+        const targetLanePosition = originalLanePosition >= 0 && vocalLaneIndexes.length
+          ? Math.max(0, Math.min(vocalLaneIndexes.length - 1, originalLanePosition + requestedTrackDelta))
+          : vocalLaneIndexes.indexOf(project.tracks.indexOf(sourceTrack))
+        const requestedTarget = targetLanePosition >= 0 ? project.tracks[vocalLaneIndexes[targetLanePosition]] : sourceTrack
+        const candidates = [requestedTarget, sourceTrack].filter((item, index, items): item is Track => Boolean(item) && items.indexOf(item) === index)
+        const destination = candidates.find(candidate => vocalClipMoveValid(candidate, memberNotes, allowedDelta, memberIds, drag.noteOriginals || {}, drag.clipId, Math.max(0, drag.originalStart + allowedDelta), drag.originalDuration || clip.duration_ticks))
+        if (!destination) return
+        if (destination.id !== sourceTrack.id) {
+          const clipIndex = (sourceTrack.vocal_clips || []).findIndex(item => item.id === clip.id)
+          if (clipIndex < 0) return
+          sourceTrack.vocal_clips.splice(clipIndex, 1)
+          const movingNotes = sourceTrack.notes.filter(note => memberIds.has(note.id))
+          sourceTrack.notes = sourceTrack.notes.filter(note => !memberIds.has(note.id))
+          destination.vocal_clips = [...(destination.vocal_clips || []), clip]
+          destination.notes.push(...movingNotes)
+          if (drag.clipAssignments) drag.clipAssignments[clip.id] = destination.id
+        }
+        clip.start_ticks = Math.max(0, drag.originalStart + allowedDelta)
+        for (const note of destination.notes) {
+          if (memberIds.has(note.id)) note.start_ticks = Math.max(0, (drag.noteOriginals?.[note.id] ?? note.start_ticks) + allowedDelta)
+        }
+        destination.vocal_clips = [...(destination.vocal_clips || [])].sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+        destination.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+        sourceTrack.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
         return
       }
       const track = project.tracks.find(t => t.id === drag.trackId)
@@ -1805,6 +1921,9 @@ export default function ArrangementView(props: Props) {
         if (drag.kind === 'midi-clip' && drag.clipId && assignments[drag.clipId]) {
           props.onSelectMidiClip?.(assignments[drag.clipId], drag.clipId)
         }
+        if (drag.kind === 'vocal-clip' && drag.clipId && assignments[drag.clipId]) {
+          props.onSelectVocalClip?.(assignments[drag.clipId], drag.clipId)
+        }
       }
       dragRef.current = null
       props.endTransaction()
@@ -1830,6 +1949,23 @@ export default function ArrangementView(props: Props) {
     const track = props.project.tracks.find(item => item.id === menuItem.trackId)
     const clip = track?.midi_clips?.find(item => item.id === menuItem.midiClipId)
     return track && clip ? { track, clip } : null
+  }
+
+  function vocalMenuClip(menuItem: { trackId: string; vocalClipId?: string | null }) {
+    const track = props.project.tracks.find(item => item.id === menuItem.trackId)
+    const clip = track?.vocal_clips?.find(item => item.id === menuItem.vocalClipId)
+    return track && clip ? { track, clip } : null
+  }
+
+  function setVocalClipColor(menuItem: { trackId: string; vocalClipId?: string | null }, color: string | null) {
+    const item = vocalMenuClip(menuItem)
+    if (!item) return
+    props.updateProject(project => {
+      const track = project.tracks.find(trackItem => trackItem.id === item.track.id)
+      const clip = track?.vocal_clips?.find(clipItem => clipItem.id === item.clip.id)
+      if (clip) clip.color = color
+    }, false, false, `vocal-clip-color-${item.clip.id}-${color || 'track'}`)
+    setMenu(null)
   }
 
   function copyMidiClip(menuItem: { trackId: string; midiClipId?: string | null }) {
@@ -3275,6 +3411,16 @@ export default function ArrangementView(props: Props) {
         return
       }
       const ticks = snapMusicalTicks(tick)
+      const durationTicks = musicalBarTicks(props.project, ticks)
+      const wouldOverlap = (track.vocal_clips || []).some(clip => {
+        const clipEnd = clip.start_ticks + clip.duration_ticks
+        return ticks < clipEnd && ticks + durationTicks > clip.start_ticks
+      })
+      if (wouldOverlap) {
+        setClipToolError('Vocal clip cannot overlap an existing vocal clip')
+        return
+      }
+      setClipToolError('')
       const id = `vocalclip_${crypto.randomUUID().slice(0, 12)}`
       props.updateProject(project => {
         const mutableTrack = project.tracks.find(item => item.id === track.id)
@@ -3283,7 +3429,7 @@ export default function ArrangementView(props: Props) {
           id,
           name: 'Vocal Clip',
           start_ticks: ticks,
-          duration_ticks: musicalBarTicks(project, ticks),
+          duration_ticks: durationTicks,
           disabled: false,
         }].sort((a, b) => a.start_ticks - b.start_ticks)
       }, false)
@@ -3321,10 +3467,12 @@ export default function ArrangementView(props: Props) {
     const track = trackAt(pos.y)
     if (!track || pos.x < LABEL_WIDTH) return
     const midiClip = track.type === 'midi' || track.type === 'ai_instrument' ? midiClipAt(track, pos.x) : undefined
-    const clip = midiClip ? undefined : clipAt(track, pos.x)
+    const vocalClip = track.type === 'vocal' ? vocalClipAt(track, pos.x) : undefined
+    const clip = midiClip || vocalClip ? undefined : clipAt(track, pos.x)
     if (midiClip) props.onSelectMidiClip?.(track.id, midiClip.id)
+    if (vocalClip) props.onSelectVocalClip?.(track.id, vocalClip.id)
     if (clip && !selectionHas(track.id, clip.id)) setSelectedClips([{ trackId: track.id, clipId: clip.id }])
-    setMenu({ x: event.clientX, y: event.clientY, trackId: track.id, clipId: clip?.id || null, midiClipId: midiClip?.id || null, ticks: tickForX(pos.x) })
+    setMenu({ x: event.clientX, y: event.clientY, trackId: track.id, clipId: clip?.id || null, midiClipId: midiClip?.id || null, vocalClipId: vocalClip?.id || null, ticks: tickForX(pos.x) })
   }
 
   function mediaDropPosition(event: React.DragEvent) {
@@ -3381,8 +3529,9 @@ export default function ArrangementView(props: Props) {
   const copiedPartPasteProblem = menuTrack ? copiedPartPasteError(menuTrack) : 'copy an arrangement clip or selected part first'
   const midiArrangementMenu = Boolean(menuTrack && (menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument'))
   const vocalArrangementMenu = Boolean(menuTrack && menuTrack.type === 'vocal')
+  const vocalClipMenu = Boolean(menu?.vocalClipId)
   const menuWidth = rangeSelection ? 232 : 204
-  const baseMenuHeight = midiArrangementMenu ? (menu?.midiClipId ? 292 : 122) : menu?.clipId ? 270 : vocalArrangementMenu ? 100 : 74
+  const baseMenuHeight = midiArrangementMenu ? (menu?.midiClipId ? 292 : 122) : vocalClipMenu ? 230 : menu?.clipId ? 270 : vocalArrangementMenu ? 100 : 74
   const menuHeight = baseMenuHeight + (rangeSelection ? 208 : 0)
   const menuMargin = 4
   const menuLeft = menu ? Math.max(menuMargin, Math.min(menu.x, window.innerWidth - menuWidth - menuMargin)) : 0
@@ -3422,6 +3571,13 @@ export default function ArrangementView(props: Props) {
             {menu.clipId && <button className="wide-menu-action" onClick={() => rippleDeleteAcrossTracks(menu)}>Ripple delete across tracks</button>}
             {menu.clipId && <button className="wide-menu-action" onClick={() => openClipEditor({ trackId: menu.trackId, clipId: menu.clipId! })}>Open audio editor</button>}
           </>}
+          {vocalClipMenu && <>
+            <button onClick={() => {
+              if (menu.vocalClipId) props.onSelectVocalClip?.(menu.trackId, menu.vocalClipId)
+              props.onOpenEditor?.()
+              setMenu(null)
+            }}>Open vocal editor</button>
+          </>}
           {midiArrangementMenu && <>
             {menu.midiClipId && <button onClick={() => toggleMidiClipDisabled(menu)}>{midiMenuClip(menu)?.clip.disabled ? 'Enable MIDI clip' : 'Disable MIDI clip'}</button>}
             {menu.midiClipId && <button onClick={() => copyMidiClip(menu)}>Copy MIDI clip</button>}
@@ -3435,6 +3591,13 @@ export default function ArrangementView(props: Props) {
             <div className="clip-color-swatches">
               {CLIP_COLORS.map(color => <button key={color} className={`track-color-swatch ${operationClips(menu)[0]?.clip.color === color ? 'active' : ''}`} style={{ background: color }} title={`Clip color ${color}`} onClick={() => setAudioClipColor(menu, color)} />)}
               <button className="clip-color-reset" title="Follow the current track color" onClick={() => setAudioClipColor(menu, null)}>Track</button>
+            </div>
+          </div>}
+          {vocalClipMenu && <div className="clip-color-menu" onClick={event => event.stopPropagation()}>
+            <span>Clip color</span>
+            <div className="clip-color-swatches">
+              {CLIP_COLORS.map(color => <button key={color} className={`track-color-swatch ${vocalMenuClip(menu)?.clip.color === color ? 'active' : ''}`} style={{ background: color }} title={`Clip color ${color}`} onClick={() => setVocalClipColor(menu, color)} />)}
+              <button className="clip-color-reset" title="Follow the current track color" onClick={() => setVocalClipColor(menu, null)}>Track</button>
             </div>
           </div>}
           {midiArrangementMenu && menu.midiClipId && <div className="clip-color-menu" onClick={event => event.stopPropagation()}>

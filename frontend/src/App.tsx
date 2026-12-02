@@ -967,6 +967,16 @@ export default function App() {
     }
   }, [selectedMidiClipId, selectedTrackId])
 
+  const reconcileVocalSelection = useCallback((target: Project) => {
+    if (!selectedVocalClipId) return
+    const owner = target.tracks.find(track => (track.vocal_clips || []).some(clip => clip.id === selectedVocalClipId))
+    if (owner) {
+      if (owner.id !== selectedTrackId) setSelectedTrackId(owner.id)
+    } else {
+      setSelectedVocalClipId(undefined)
+    }
+  }, [selectedVocalClipId, selectedTrackId])
+
   const undo = useCallback(() => {
     const current = projectRef.current
     if (!current || !past.length) return
@@ -979,8 +989,9 @@ export default function App() {
     setProjectRef(versioned)
     applyLoopFromProject(versioned)
     reconcileMidiSelection(versioned)
+    reconcileVocalSelection(versioned)
     void saveProjectNow(versioned)
-  }, [past, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature, reconcileMidiSelection])
+  }, [past, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature, reconcileMidiSelection, reconcileVocalSelection])
 
   const redo = useCallback(() => {
     const current = projectRef.current
@@ -994,8 +1005,9 @@ export default function App() {
     setProjectRef(versioned)
     applyLoopFromProject(versioned)
     reconcileMidiSelection(versioned)
+    reconcileVocalSelection(versioned)
     void saveProjectNow(versioned)
-  }, [future, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature, reconcileMidiSelection])
+  }, [future, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature, reconcileMidiSelection, reconcileVocalSelection])
 
 
   const changeSourceAudio = useCallback((path: string, clipId?: string) => {
@@ -1342,6 +1354,7 @@ export default function App() {
   const markerVocalClip = selectedVocalClips.find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + clip.duration_ticks)
   const explicitVocalClip = selectedVocalClips.find(clip => clip.id === selectedVocalClipId)
   const activeVocalClip = explicitVocalClip || markerVocalClip || selectedVocalClips[0]
+
   const markerAudioClip = (selectedTrack?.type === 'audio' || selectedTrack?.type === 'accompaniment')
     ? (selectedTrack.clips || []).find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + (clip.duration_ticks || 0))
     : undefined
@@ -3113,8 +3126,8 @@ export default function App() {
             onLoopRange={setArrangementLoop}
             onLoopToggle={toggleLoop}
             onSelectClip={clip => changeSourceAudio(clip.path, clip.id)}
-            onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId); setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks) }}
-            onSelectVocalClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedVocalClipId(clipId); setSelectedVocalClipAnchorTicks(clipEditorAnchorTicks) }}
+            onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId); setSelectedVocalClipId(undefined); setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks) }}
+            onSelectVocalClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedVocalClipId(clipId); setSelectedMidiClipId(undefined); setSelectedVocalClipAnchorTicks(clipEditorAnchorTicks) }}
             selectedMidiClipId={selectedMidiClipId}
             selectedVocalClipId={activeVocalClip?.id}
             onOpenEditor={() => setClipEditorVisibility(true)}

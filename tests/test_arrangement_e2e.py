@@ -421,3 +421,138 @@ def test_vocal_clip_creation_and_editor_membership_browser_slice(tmp_path):
             server.wait(timeout=5)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_vocal_clip_move_and_color_browser_slice(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
+    env["OPENACE_PORT"] = "8857"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8857"
+    try:
+        wait_health(base)
+        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal clip ops QA"}).json()
+        first_track = project["tracks"][0]
+        second_track = httpx.post(f"{base}/api/projects/{project['id']}/tracks", json={"name": "Harmony", "type": "vocal", "language": "zh", "color": "#2fb996"}).json()
+
+        def state():
+            return httpx.get(f"{base}/api/projects/{project['id']}").json()
+
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(base, wait_until="networkidle")
+            page.locator(f'[data-track-id="{first_track["id"]}"]').click()
+            page.wait_for_selector(".arrangement-view canvas", timeout=5000)
+            page.wait_for_timeout(400)
+            arrangement = page.locator(".arrangement-view canvas").first.bounding_box()
+            assert arrangement
+
+            page.mouse.dblclick(arrangement["x"] + 300, arrangement["y"] + 41)
+            page.wait_for_timeout(650)
+            clips = state()["tracks"][0].get("vocal_clips") or []
+            assert len(clips) == 1
+            clip = clips[0]
+
+            page.wait_for_selector(".piano-roll-canvas", timeout=5000)
+            piano = page.locator(".piano-roll-canvas").bounding_box()
+            assert piano
+            x = piano["x"] + 330
+            y = piano["y"] + 128
+            page.mouse.move(x, y)
+            page.mouse.down(); page.mouse.up()
+            page.mouse.down(); page.mouse.up()
+            page.wait_for_timeout(600)
+            page.keyboard.press("Escape")
+            before = state()["tracks"][0]
+            note = before["notes"][0]
+            assert note["clip_id"] == clip["id"]
+
+            # Horizontal body drag moves the durable boundary and member notes by the
+            # same committed delta in one operation.
+            page.mouse.move(arrangement["x"] + 330, arrangement["y"] + 38)
+            page.mouse.down()
+            page.mouse.move(arrangement["x"] + 430, arrangement["y"] + 38, steps=6)
+            page.mouse.up()
+            page.wait_for_timeout(700)
+            moved_state = state()["tracks"][0]
+            moved_clip = moved_state["vocal_clips"][0]
+            moved_note = moved_state["notes"][0]
+            clip_delta = moved_clip["start_ticks"] - clip["start_ticks"]
+            assert clip_delta > 0
+            assert moved_note["start_ticks"] - note["start_ticks"] == clip_delta
+            assert moved_note["clip_id"] == clip["id"]
+
+            # Vertical drag transfers the same durable clip and its member notes to
+            # the next vocal lane rather than copying or orphaning them.
+            page.mouse.move(arrangement["x"] + 430, arrangement["y"] + 38)
+            page.mouse.down()
+            page.mouse.move(arrangement["x"] + 430, arrangement["y"] + 72, steps=6)
+            page.mouse.up()
+            page.wait_for_timeout(800)
+            lanes = state()["tracks"]
+            assert not lanes[0].get("vocal_clips")
+            assert not lanes[0]["notes"]
+            assert len(lanes[1].get("vocal_clips") or []) == 1
+            assert lanes[1]["vocal_clips"][0]["id"] == clip["id"]
+            assert len(lanes[1]["notes"]) == 1
+            assert lanes[1]["notes"][0]["clip_id"] == clip["id"]
+            assert lanes[1]["notes"][0]["start_ticks"] == moved_note["start_ticks"]
+
+            # The clip context menu exposes real clip color state, not a dead swatch.
+            page.mouse.click(arrangement["x"] + 430, arrangement["y"] + 75, button="right")
+            page.wait_for_selector(".arrangement-context-menu", timeout=3000)
+            assert page.locator(".arrangement-context-menu button", has_text="Open vocal editor").count() == 1
+            page.locator(".clip-color-menu .track-color-swatch").first.click()
+            page.wait_for_timeout(500)
+            assert state()["tracks"][1]["vocal_clips"][0]["color"] == "#7c5cff"
+
+            # Empty durable boundaries may not overlap either. This is OpenACE's
+            # explicit bounded interpretation because ACE does not document an
+            # overlap playback winner for vocal clips.
+            page.mouse.dblclick(arrangement["x"] + 140, arrangement["y"] + 41)
+            page.wait_for_timeout(450)
+            assert len(state()["tracks"][0].get("vocal_clips") or []) == 1
+            # A candidate starting just before that clip but extending into it is
+            # rejected rather than selecting a nonexistent clip.
+            page.mouse.dblclick(arrangement["x"] + 70, arrangement["y"] + 41)
+            page.wait_for_timeout(450)
+            assert len(state()["tracks"][0].get("vocal_clips") or []) == 1
+            assert page.locator(".audio-tool-toast", has_text="cannot overlap").count() == 1
+            page.mouse.dblclick(arrangement["x"] + 900, arrangement["y"] + 41)
+            page.wait_for_timeout(550)
+            empty_clips = sorted(state()["tracks"][0].get("vocal_clips") or [], key=lambda item: item["start_ticks"])
+            assert len(empty_clips) == 2
+            first_end = empty_clips[0]["start_ticks"] + empty_clips[0]["duration_ticks"]
+            assert first_end <= empty_clips[1]["start_ticks"]
+            page.mouse.move(arrangement["x"] + 900, arrangement["y"] + 38)
+            page.mouse.down()
+            page.mouse.move(arrangement["x"] + 480, arrangement["y"] + 38, steps=8)
+            page.mouse.up()
+            page.wait_for_timeout(700)
+            after_collision = sorted(state()["tracks"][0].get("vocal_clips") or [], key=lambda item: item["start_ticks"])
+            assert len(after_collision) == 2
+            first_end = after_collision[0]["start_ticks"] + after_collision[0]["duration_ticks"]
+            assert first_end <= after_collision[1]["start_ticks"]
+
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(650)
+            reloaded = state()["tracks"][1]
+            assert reloaded["vocal_clips"][0]["id"] == clip["id"]
+            assert reloaded["vocal_clips"][0]["color"] == "#7c5cff"
+            assert reloaded["notes"][0]["clip_id"] == clip["id"]
+            assert not errors, errors[:3]
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
