@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from openace.core.models import RenderJobStatus
+from openace.core.models import Note, RenderJobStatus
 from openace.core.project_store import ProjectStore
 from openace.engines.processes import CancellationToken, JobCancelled, run_cancellable
 from openace.server.render_service import RenderService
@@ -55,6 +55,7 @@ def test_render_service_cancels_running_engine_subprocess(tmp_path):
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     project = service.store.create("cancel running")
     track = project.tracks[0]
+    track.notes.append(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
     service.store.save(project)
 
     class SlowEngine:

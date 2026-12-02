@@ -33,10 +33,11 @@ from .events import event_bus
 
 
 def first_vocal_notes(project: Project):
-    """Return notes from the first vocal track that actually contains notes."""
+    """Return sounding notes from the first vocal track with active clip content."""
     for track in project.vocal_tracks():
-        if track.notes:
-            return track.sorted_notes()
+        notes = track.active_vocal_notes()
+        if notes:
+            return notes
     return []
 
 
@@ -692,6 +693,11 @@ class RenderService:
             if not job.track_id:
                 raise ValueError("vocal render requires track_id")
             track = project.track(job.track_id)
+            render_track = track.model_copy(deep=True)
+            render_track.notes = [note.model_copy(deep=True) for note in track.active_vocal_notes()]
+            render_track.breaths = [breath.model_copy(deep=True) for breath in track.active_breaths()]
+            if not render_track.notes:
+                raise ValueError("vocal render requires at least one note in an active vocal clip")
             outdir = self.output_dir(project.id, job.id)
             wav = outdir / "vocal.wav"
             diagnostic = outdir / "diagnostic.png"
@@ -725,7 +731,7 @@ class RenderService:
                             acoustic_metrics = await asyncio.to_thread(
                                 rendered_vocal_acoustic_metrics,
                                 latest_project,
-                                latest_track.sorted_notes(),
+                                latest_track.active_vocal_notes(),
                                 actual_f0[0],
                                 actual_f0[1],
                                 latest_track.automation.pitch_cents,
@@ -733,7 +739,7 @@ class RenderService:
                             await asyncio.to_thread(write_acoustic_metrics, acoustic_metrics_path, acoustic_metrics)
                         if not diagnostic.exists():
                             provenance = "OPENACE_CI_SYNTH_FIXTURE=1 — ORCHESTRATION TEST AUDIO, NOT MODEL OUTPUT" if self.fixture_mode else self.vocal_engine_name
-                            await asyncio.to_thread(write_diagnostic, diagnostic, latest_project, latest_track.sorted_notes(), audio, sr, actual_f0, provenance, latest_track.automation.pitch_cents)
+                            await asyncio.to_thread(write_diagnostic, diagnostic, latest_project, latest_track.active_vocal_notes(), audio, sr, actual_f0, provenance, latest_track.automation.pitch_cents)
                     self._report_job_progress(job_id, 0.92, "adopting existing recovered vocal render")
                     job.output_path = str(wav)
                     job.diagnostic_path = str(diagnostic)
@@ -746,26 +752,26 @@ class RenderService:
                     self._publish_job(job)
                     event_bus.publish("project_updated", {"project_id": job.project_id})
                     return job
-            await self._render_vocal_source(job_id, project, track, wav)
+            await self._render_vocal_source(job_id, project, render_track, wav)
             self.raise_if_cancelled(job_id)
             audio, sr = await asyncio.to_thread(read_audio, wav)
             self._report_job_progress(job_id, 0.84, "applying expression and breath post-processing")
-            reference_audio, reference_sr = await asyncio.to_thread(load_reference_audio, track.reference_voice_path)
+            reference_audio, reference_sr = await asyncio.to_thread(load_reference_audio, render_track.reference_voice_path)
             audio, breath_result = await asyncio.to_thread(
                 apply_breath_events,
                 audio,
                 sr,
                 project,
-                track,
+                render_track,
                 reference_audio,
                 reference_sr,
             )
-            audio, velocity_applied = apply_note_velocity(audio, sr, project, track)
-            audio, dynamic_applied = apply_dynamic_envelope(audio, sr, project, track)
-            audio, air_applied = apply_air_envelope(audio, sr, project, track)
-            audio, energy_applied = apply_energy_envelope(audio, sr, project, track)
-            audio, tension_applied = apply_tension_envelope(audio, sr, project, track)
-            audio, falsetto_applied = apply_falsetto_envelope(audio, sr, project, track)
+            audio, velocity_applied = apply_note_velocity(audio, sr, project, render_track)
+            audio, dynamic_applied = apply_dynamic_envelope(audio, sr, project, render_track)
+            audio, air_applied = apply_air_envelope(audio, sr, project, render_track)
+            audio, energy_applied = apply_energy_envelope(audio, sr, project, render_track)
+            audio, tension_applied = apply_tension_envelope(audio, sr, project, render_track)
+            audio, falsetto_applied = apply_falsetto_envelope(audio, sr, project, render_track)
             applied_lanes = [
                 name
                 for name, applied in (
@@ -793,7 +799,7 @@ class RenderService:
                 acoustic_metrics = await asyncio.to_thread(
                     rendered_vocal_acoustic_metrics,
                     project,
-                    track.sorted_notes(),
+                    render_track.sorted_notes(),
                     actual_f0[0],
                     actual_f0[1],
                     track.automation.pitch_cents,
@@ -808,7 +814,7 @@ class RenderService:
                 provenance += f" + vocal Unison: {len(track.unison_voices)} independently rendered voice layer(s), OpenACE bounded offset/spread mixing approximation (ACE internals undocumented)"
             if breath_result.applied:
                 provenance += " + Breath events real donor-noise overlays (post-render DSP, not neural conditioning)"
-            elif track.breaths:
+            elif render_track.breaths:
                 provenance += " + Breath events requested but no real donor noise was available; no synthetic noise inserted"
             if velocity_applied:
                 provenance += " + Note velocity post-render gain (not neural articulation conditioning)"
@@ -823,8 +829,8 @@ class RenderService:
             if falsetto_applied:
                 provenance += " + Falsetto lane spectral-tilt DSP (not neural conditioning)"
             self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
-            await asyncio.to_thread(write_diagnostic, diagnostic, project, track.sorted_notes(), audio, sr, actual_f0, provenance, track.automation.pitch_cents)
-            completed_fingerprint = vocal_render_input_hash(project, track)
+            await asyncio.to_thread(write_diagnostic, diagnostic, project, render_track.sorted_notes(), audio, sr, actual_f0, provenance, track.automation.pitch_cents)
+            completed_fingerprint = vocal_render_input_hash(project, render_track)
             self.raise_if_cancelled(job_id)
             latest_project = self.store.get(project.id)
             try:

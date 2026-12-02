@@ -388,6 +388,12 @@ function playbackAudioSnapshot(project: Project): string {
       effects: track.effects || [],
       mix_automation: { volume: track.automation?.volume || [], pan: track.automation?.pan || [] },
       render_path: track.render_path,
+      vocal_clips: (track.vocal_clips || []).map(clip => ({
+        id: clip.id,
+        start_ticks: clip.start_ticks,
+        duration_ticks: clip.duration_ticks,
+        disabled: clip.disabled,
+      })),
       clips: (track.clips || []).map(clip => ({
         id: clip.id,
         path: clip.path,
@@ -2196,16 +2202,28 @@ export default function App() {
         ? tickDurationSeconds(targetProject, clipEndTicks - (item.fadeOutTicks || 0), item.fadeOutTicks || 0)
         : tickDurationSeconds(targetProject, item.sourceStartTicks, item.fadeOutTicks || 0)
       const positionNow = Math.max(0, localOffset)
+      const vocalDisabledSpans = !item.clip && item.track.type === 'vocal'
+        ? ((item.track.vocal_clips || []) as any[]).filter(clip => clip.disabled).map(clip => ({ start: Number(clip.start_ticks), end: Number(clip.start_ticks) + Number(clip.duration_ticks) }))
+        : []
       const fadeGainAt = (position: number) => {
         const manual = Math.min(
           fadeInSeconds ? Math.max(0, Math.min(1, position / fadeInSeconds)) : 1,
           fadeOutSeconds ? Math.max(0, Math.min(1, (clipDurationSeconds - position) / fadeOutSeconds)) : 1,
         )
-        if (!item.clip) return manual
         const timelinePosition = secondsToTicks(targetProject, sourceStartSeconds + position)
-        return manual * crossfadeGainAt(item.track, item.clip, timelinePosition)
+        const vocalMute = vocalDisabledSpans.some(span => timelinePosition >= span.start && timelinePosition < span.end) ? 0 : 1
+        if (!item.clip) return manual * vocalMute
+        return manual * vocalMute * crossfadeGainAt(item.track, item.clip, timelinePosition)
       }
       const automationPositions = new Set<number>([positionNow, clipDurationSeconds])
+      for (const span of vocalDisabledSpans) {
+        for (const boundaryTicks of [span.start, span.end]) {
+          const boundaryPosition = secondsBetweenTicks(targetProject, item.sourceStartTicks, boundaryTicks)
+          automationPositions.add(boundaryPosition - 0.008)
+          automationPositions.add(boundaryPosition)
+          automationPositions.add(boundaryPosition + 0.008)
+        }
+      }
       if (fadeInSeconds > 0.001) automationPositions.add(fadeInSeconds)
       if (fadeOutSeconds > 0.001) automationPositions.add(clipDurationSeconds - fadeOutSeconds)
       if (item.clip) {

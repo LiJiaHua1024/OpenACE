@@ -445,6 +445,35 @@ def _midi_track_buffer(project: Project, track, sample_rate: int, apply_track_mi
     processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
     return processed.astype(np.float32), sample_rate
 
+
+def _apply_disabled_vocal_clip_mutes(data: np.ndarray, project: Project, track, sample_rate: int) -> np.ndarray:
+    """Mute deactivated vocal-clip spans in a whole-track rendered vocal source.
+
+    This guard keeps playback/export truthful even when the referenced whole-track
+    render is stale. Fresh renders already omit those notes, so applying the same
+    span gate is idempotent. The short edge ramps avoid playback clicks.
+    """
+    disabled = [clip for clip in getattr(track, "vocal_clips", []) or [] if clip.disabled]
+    if not disabled or not len(data):
+        return data
+    gain = np.ones((len(data), 1), dtype=np.float32)
+    ramp = max(1, int(round(0.008 * sample_rate)))
+    for clip in disabled:
+        start_seconds = project.ticks_to_seconds(int(clip.start_ticks))
+        end_seconds = project.ticks_to_seconds(int(clip.start_ticks) + int(clip.duration_ticks))
+        start = max(0, min(len(data), int(round(start_seconds * sample_rate))))
+        end = max(0, min(len(data), int(round(end_seconds * sample_rate))))
+        if end <= start:
+            continue
+        down_start = max(0, start - ramp)
+        up_end = min(len(data), end + ramp)
+        if start > down_start:
+            gain[down_start:start] *= np.linspace(1.0, 0.0, start - down_start, dtype=np.float32)[:, None]
+        gain[start:end] = 0.0
+        if up_end > end:
+            gain[end:up_end] *= np.linspace(0.0, 1.0, up_end - end, dtype=np.float32)[:, None]
+    return (data * gain).astype(data.dtype, copy=False)
+
 def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_mixdown: bool = True, clip_ids: Optional[set[str]] = None) -> List[Tuple[np.ndarray, int]]:
     """Decode one track's render/clips into timeline-positioned export buffers."""
     buffers: List[Tuple[np.ndarray, int]] = []
@@ -482,6 +511,8 @@ def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_
         if clip is not None:
             data = _apply_clip_fades(data, project, clip, sample_rate)
             data = apply_automatic_crossfades(data, project, track, clip, sample_rate)
+        elif track.type == "vocal":
+            data = _apply_disabled_vocal_clip_mutes(data, project, track, sample_rate)
         timeline_offset = int(round(project.ticks_to_seconds(start_ticks) * sample_rate))
         if timeline_offset:
             padding = np.zeros((timeline_offset, data.shape[1]), dtype=data.dtype)

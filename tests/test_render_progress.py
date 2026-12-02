@@ -1,6 +1,6 @@
 import asyncio
 
-from openace.core.models import RenderMode, RenderJobStatus
+from openace.core.models import Note, RenderMode, RenderJobStatus
 from openace.core.project_store import ProjectStore
 from openace.server.render_service import RenderService
 
@@ -10,6 +10,7 @@ def test_fixture_vocal_render_publishes_truthful_stage_progress(tmp_path, monkey
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     project = service.store.create("progress")
     track = project.tracks[0]
+    track.notes.append(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
     service.store.save(project)
     events = []
     original_publish = service._publish_job

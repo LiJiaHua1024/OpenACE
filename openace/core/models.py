@@ -565,6 +565,16 @@ class Track(BaseModel):
     def sorted_notes(self) -> List[Note]:
         return sorted(self.notes, key=lambda n: (n.start_ticks, n.pitch))
 
+    def active_vocal_notes(self) -> List[Note]:
+        """Notes in non-deactivated durable vocal clips; legacy orphan notes stay active."""
+        disabled = {clip.id for clip in self.vocal_clips or [] if clip.disabled}
+        return sorted((note for note in self.notes if note.clip_id not in disabled), key=lambda n: (n.start_ticks, n.pitch))
+
+    def active_breaths(self):
+        """Breaths whose start is outside deactivated vocal-clip spans (explicit OpenACE interpretation)."""
+        disabled_spans = [(int(clip.start_ticks), int(clip.start_ticks) + int(clip.duration_ticks)) for clip in self.vocal_clips or [] if clip.disabled]
+        return [breath for breath in self.breaths if not any(start <= int(breath.start_ticks) < end for start, end in disabled_spans)]
+
     def add_note(self, note: Note) -> Note:
         self.notes.append(note)
         self.notes.sort(key=lambda n: (n.start_ticks, n.pitch))

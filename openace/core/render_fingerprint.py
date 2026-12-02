@@ -50,14 +50,14 @@ def fnv1a64(text: str) -> str:
 
 def vocal_render_input_hash(project: Project, track: Track) -> str:
     notes = []
-    for note in track.sorted_notes():
+    for note in track.active_vocal_notes():
         payload = note.model_dump(mode="json")
         payload.pop("id", None)
         # Clip membership is durable editing structure, not current acoustic render input.
         payload.pop("clip_id", None)
         notes.append(payload)
     breaths = []
-    for breath in sorted(track.breaths, key=lambda item: (item.start_ticks, item.duration_ticks, item.id)):
+    for breath in sorted(track.active_breaths(), key=lambda item: (item.start_ticks, item.duration_ticks, item.id)):
         payload = breath.model_dump(mode="json")
         payload.pop("id", None)
         breaths.append(payload)

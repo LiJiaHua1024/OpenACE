@@ -686,6 +686,18 @@ def move_vocal_note_ranges_vertical(project: Project, track_ids: list[str], star
     }
 
 
+def set_vocal_clip_disabled(project: Project, track_id: str, clip_id: str, disabled: bool) -> dict:
+    """Activate/deactivate one durable vocal clip without deleting its notes."""
+    track = _vocal_track(project, track_id)
+    clip = next((item for item in track.vocal_clips or [] if item.id == clip_id), None)
+    if clip is None:
+        raise KeyError(clip_id)
+    clip.disabled = bool(disabled)
+    validate_project(project)
+    project.touch()
+    return {"vocal_clip_disabled": bool(disabled), "clip_id": clip_id}
+
+
 def resize_vocal_clip(project: Project, track_id: str, clip_id: str, start_ticks: int, end_ticks: int) -> dict:
     """Resize one durable vocal clip with explicit destructive edge trimming.
 

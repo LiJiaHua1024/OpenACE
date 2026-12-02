@@ -514,6 +514,18 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             page.wait_for_timeout(500)
             assert state()["tracks"][1]["vocal_clips"][0]["color"] == "#7c5cff"
 
+            # Deactivation is a real durable clip state, not only a gray paint job.
+            page.mouse.click(arrangement["x"] + 430, arrangement["y"] + 75, button="right")
+            page.wait_for_selector(".arrangement-context-menu", timeout=3000)
+            page.locator(".arrangement-context-menu button", has_text="Deactivate clip").click()
+            page.wait_for_timeout(600)
+            assert state()["tracks"][1]["vocal_clips"][0]["disabled"] is True
+            page.mouse.click(arrangement["x"] + 430, arrangement["y"] + 75, button="right")
+            page.wait_for_selector(".arrangement-context-menu", timeout=3000)
+            page.locator(".arrangement-context-menu button", has_text="Activate clip").click()
+            page.wait_for_timeout(600)
+            assert state()["tracks"][1]["vocal_clips"][0]["disabled"] is False
+
             # Empty durable boundaries may not overlap either. This is OpenACE's
             # explicit bounded interpretation because ACE does not document an
             # overlap playback winner for vocal clips.

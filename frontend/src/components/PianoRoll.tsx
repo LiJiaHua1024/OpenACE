@@ -4,7 +4,7 @@ import type { Note, Project, TimelineState, Track } from '../types'
 import { effectiveGridDivision, snapTicksToStep, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, secondsToTicks, tickDurationSeconds, ticksForBar, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
-import { vocalRenderIsStale } from '../renderFingerprint'
+import { vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
 import { auditionNotePitch } from '../noteAudition'
@@ -377,10 +377,11 @@ export default function PianoRoll(props: Props) {
   const trackRenderPath = props.track?.render_path
   const trackRenderRevision = props.track?.render_revision
   const trackRenderFingerprint = props.track?.render_fingerprint
+  const trackInputFingerprint = useMemo(() => props.track && props.track.type === 'vocal' ? vocalRenderInputHash(props.project, props.track) : '', [props.project, props.track])
 
   useEffect(() => {
     let cancelled = false
-    if (!props.track || props.track.type !== 'vocal' || !props.track.render_path) {
+    if (!props.track || props.track.type !== 'vocal' || !props.track.render_path || !trackRenderFingerprint || trackRenderFingerprint !== trackInputFingerprint) {
       setRenderedF0(null)
       return
     }
@@ -388,7 +389,7 @@ export default function PianoRoll(props: Props) {
       .then(curve => { if (!cancelled) setRenderedF0(curve) })
       .catch(() => { if (!cancelled) setRenderedF0(null) })
     return () => { cancelled = true }
-  }, [props.project.id, trackId, trackRenderPath, trackRenderRevision, trackRenderFingerprint])
+  }, [props.project.id, trackId, trackRenderPath, trackRenderRevision, trackRenderFingerprint, trackInputFingerprint])
 
   const freshRenderedF0 = renderedF0 && props.track && props.track.type === 'vocal' && !vocalRenderIsStale(props.project, props.track) ? renderedF0 : null
 

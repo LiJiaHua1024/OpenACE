@@ -612,3 +612,43 @@ def test_vocal_clip_resize_split_api_cli_and_mcp_atoms(tmp_path, monkeypatch, ca
     saved = store.get(project.id)
     first = next(item for item in saved.tracks[0].vocal_clips if item.id == clip.id)
     assert (first.start_ticks, first.duration_ticks) == (480, 240)
+
+
+def test_vocal_clip_disabled_api_cli_mcp_and_render_input(tmp_path, monkeypatch, capsys):
+    import json
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+    from openace.core.render_fingerprint import vocal_render_input_hash
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Vocal clip disable")
+    track = project.tracks[0]
+    track.notes = [Note(start_ticks=240, duration_ticks=480, pitch=60, lyric="你")]
+    store.save(project)
+    track = store.get(project.id).tracks[0]
+    clip = track.vocal_clips[0]
+    active_hash = vocal_render_input_hash(project, track)
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    monkeypatch.setattr(mcp, "notify_web", lambda project: None)
+    client = TestClient(app_module.app)
+
+    response = client.post(f"/api/projects/{project.id}/tracks/{track.id}/vocal-clips/{clip.id}/disabled", json={"disabled": True})
+    assert response.status_code == 200, response.text
+    saved = store.get(project.id)
+    assert saved.tracks[0].vocal_clips[0].disabled is True
+    assert saved.tracks[0].active_vocal_notes() == []
+    assert vocal_render_input_hash(saved, saved.tracks[0]) != active_hash
+
+    cli.cmd_set_vocal_clip_disabled(SimpleNamespace(project=project.id, track=track.id, clip=clip.id, disabled=False))
+    assert json.loads(capsys.readouterr().out)["vocal_clip_disabled"] is False
+    assert len(store.get(project.id).tracks[0].active_vocal_notes()) == 1
+
+    payload = json.loads(mcp.set_vocal_clip_disabled_tool(project.id, track.id, clip.id, True))
+    assert payload["vocal_clip_disabled"] is True
+    assert store.get(project.id).tracks[0].active_vocal_notes() == []

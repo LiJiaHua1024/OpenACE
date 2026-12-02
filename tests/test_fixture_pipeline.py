@@ -1098,3 +1098,40 @@ def test_acestep_text2music_uses_instrumental_text2music_task_and_cancellation_c
     assert '"bpm": round(bpm)' in fn
     assert "cancellation,\n            progress," in fn
 
+
+
+def test_vocal_render_excludes_notes_in_deactivated_clips(monkeypatch, tmp_path):
+    from openace.core.models import VocalClip
+
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("fixture-disabled-clips")
+    track = project.add_track(Track(name="Lead"))
+    first = track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
+    second = track.add_note(Note(start_ticks=960, duration_ticks=480, pitch=64, lyric="好"))
+    clip1 = VocalClip(start_ticks=0, duration_ticks=480, name="Active")
+    clip2 = VocalClip(start_ticks=960, duration_ticks=480, name="Muted", disabled=True)
+    first.clip_id = clip1.id
+    second.clip_id = clip2.id
+    track.vocal_clips = [clip1, clip2]
+    store.save(project)
+
+    service = RenderService(store, tmp_path / "renders")
+    captured = []
+    original_render = service.vocal_engine.render_score
+    def capturing_render(project, rendered_track, output_path, **kwargs):
+        captured.append([(note.start_ticks, note.pitch, note.lyric) for note in rendered_track.notes])
+        return original_render(project, rendered_track, output_path, **kwargs)
+    service.vocal_engine.render_score = capturing_render
+
+    job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    result = asyncio.run(service.run_vocal_render(job.id))
+    assert result.status == RenderJobStatus.COMPLETED
+    assert captured == [[(0, 60, "你")]]
+
+    clip1.disabled = True
+    store.save(project)
+    empty_job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    empty_result = asyncio.run(service.run_vocal_render(empty_job.id))
+    assert empty_result.status == RenderJobStatus.FAILED
+    assert "active vocal clip" in empty_result.message

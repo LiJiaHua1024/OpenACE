@@ -27,13 +27,19 @@ export function fnv1a64(text: string): string {
 }
 
 export function vocalRenderInputHash(project: Project, track: Track): string {
+  const disabledClipIds = new Set((((track as any).vocal_clips || []) as any[]).filter(clip => clip.disabled).map(clip => clip.id))
+  const disabledSpans = (((track as any).vocal_clips || []) as any[])
+    .filter(clip => clip.disabled)
+    .map(clip => [Number(clip.start_ticks), Number(clip.start_ticks) + Number(clip.duration_ticks)])
   const notes = [...track.notes]
+    .filter(note => !(note as any).clip_id || !disabledClipIds.has((note as any).clip_id))
     .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
     .map(note => {
-      const { id: _id, ...payload } = note as any
+      const { id: _id, clip_id: _clipId, ...payload } = note as any
       return payload
     })
   const breaths = [...((track as any).breaths || [])]
+    .filter((breath: any) => !disabledSpans.some(([start, end]) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end))
     .sort((a: any, b: any) => a.start_ticks - b.start_ticks || a.duration_ticks - b.duration_ticks || String(a.id).localeCompare(String(b.id)))
     .map((breath: any) => {
       const { id: _id, ...payload } = breath

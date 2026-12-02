@@ -229,3 +229,32 @@ def test_master_volume_http_and_cli_atoms(tmp_path, monkeypatch):
     cli_project = cli("create-project", "--title", "Master CLI")
     payload = cli("set-master-volume", cli_project["id"], "1.25")
     assert payload["master_volume"] == 1.25
+
+
+def test_master_export_mutes_deactivated_vocal_clip_spans_in_stale_render(tmp_path, monkeypatch):
+    from openace.core.models import VocalClip
+
+    sr = 24000
+    render = tmp_path / "vocal-render.wav"
+    sf.write(render, np.ones((sr * 2, 2), dtype=np.float32) * 0.2, sr)
+    project = Project(title="Disabled vocal export", bpm=120)
+    track = project.add_track(Track(name="Lead", type=TrackType.VOCAL))
+    track.render_path = str(render)
+    track.vocal_clips = [VocalClip(start_ticks=960, duration_ticks=480, disabled=True)]
+
+    output = tmp_path / "master.wav"
+    captured = {}
+    def capture(samples, output_path, sample_rate):
+        captured["samples"] = samples.copy()
+        return output_path
+    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    export_master_wav(project, output, sample_rate=sr)
+    data = captured["samples"]
+    if data.ndim == 1:
+        data = data[:, None]
+    active_rms = float(np.sqrt(np.mean(data[int(0.2 * sr):int(0.7 * sr)] ** 2)))
+    muted_rms = float(np.sqrt(np.mean(data[int(1.05 * sr):int(1.45 * sr)] ** 2)))
+    restored_rms = float(np.sqrt(np.mean(data[int(1.6 * sr):int(1.9 * sr)] ** 2)))
+    assert active_rms > 0.01
+    assert muted_rms == 0.0
+    assert restored_rms > 0.01
