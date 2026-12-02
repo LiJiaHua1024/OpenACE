@@ -78,6 +78,7 @@ export default function TrackList(props: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const laneInnerRef = useRef<HTMLDivElement | null>(null)
   const [laneTopPadding, setLaneTopPadding] = useState(0)
+  const [laneViewportHeight, setLaneViewportHeight] = useState(0)
   const [voiceLibraryOpen, setVoiceLibraryOpen] = useState(false)
   const [voices, setVoices] = useState<VoiceProfile[]>([])
   const [voiceLibraryError, setVoiceLibraryError] = useState('')
@@ -85,17 +86,27 @@ export default function TrackList(props: Props) {
   const orderedSelection = (ids: string[] = selectedTrackIds) => props.project.tracks.filter(track => ids.includes(track.id)).map(track => track.id)
 
   useEffect(() => {
-    const updateLaneOffset = () => {
-      const aside = asideRef.current
-      const header = aside?.querySelector('.panel-title-row')
+    const updateLaneGeometry = () => {
+      const scroll = scrollRef.current
       const arrangement = document.querySelector('.arrangement-view')
-      if (!aside || !header || !arrangement) return
-      const desired = arrangement.getBoundingClientRect().top + 24 - aside.getBoundingClientRect().top - header.getBoundingClientRect().height
-      setLaneTopPadding(Math.max(0, Math.round(desired)))
+      if (!scroll || !arrangement) return
+      const arrangementRect = arrangement.getBoundingClientRect()
+      const scrollRect = scroll.getBoundingClientRect()
+      const desiredPadding = arrangementRect.top + 24 - scrollRect.top
+      const padding = Math.max(0, Math.round(desiredPadding))
+      setLaneTopPadding(padding)
+      setLaneViewportHeight(Math.max(120, Math.round(padding + arrangementRect.height - 24 + 8)))
     }
-    updateLaneOffset()
-    window.addEventListener('resize', updateLaneOffset)
-    return () => window.removeEventListener('resize', updateLaneOffset)
+    updateLaneGeometry()
+    window.addEventListener('resize', updateLaneGeometry)
+    const arrangement = document.querySelector('.arrangement-view')
+    const observer = arrangement ? new ResizeObserver(updateLaneGeometry) : null
+    if (arrangement && observer) observer.observe(arrangement)
+    if (scrollRef.current && observer) observer.observe(scrollRef.current)
+    return () => {
+      window.removeEventListener('resize', updateLaneGeometry)
+      observer?.disconnect()
+    }
   })
 
   useEffect(() => {
@@ -377,24 +388,7 @@ export default function TrackList(props: Props) {
         <button className="tiny-button" title="Create an open MIDI-DDSP AI instrument track (not ACE proprietary parity)" onClick={() => props.onAddTrack('ai_instrument')}>+ AI</button>
         <button className={`tiny-button voice-library-toggle ${voiceLibraryOpen ? 'active' : ''}`} title="Open the local zero-shot Voice Library; drag voices onto vocal tracks or the canvas" onClick={() => setVoiceLibraryOpen(open => !open)}>Voices</button>
       </div>
-      {voiceLibraryOpen && (
-        <div className="voice-library-popover" onClick={event => event.stopPropagation()}>
-          <div className="voice-library-head"><strong>Voice Library</strong><span>local zero-shot references</span><button onClick={() => { setVoiceLibraryOpen(false); props.onVoicePlacementChange?.(null) }}>×</button></div>
-          {voiceLibraryError && <div className="error-text">{voiceLibraryError}</div>}
-          {!voiceLibraryError && !voices.length && <div className="voice-library-empty">No local reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.</div>}
-          {voices.map(voice => (
-            <div key={voice.id} className={`voice-library-card${props.voicePlacementVoiceId === voice.id ? ' armed' : ''}`} draggable title={`${voice.duration_seconds.toFixed(1)}s · ${voice.sample_rate}Hz${voice.quality_warnings.length ? ` · ${voice.quality_warnings.join('; ')}` : ''}`} onDragStart={event => {
-              event.dataTransfer.setData('application/x-openace-voice', JSON.stringify(voice))
-              event.dataTransfer.effectAllowed = 'copy'
-            }} onClick={() => props.onVoicePlacementChange?.(props.voicePlacementVoiceId === voice.id ? null : { id: voice.id, name: voice.name, path: voice.path })}>
-              <b>{voice.name}</b>
-              <span>{voice.duration_seconds.toFixed(1)}s · {voice.channels}ch{voice.quality_warnings.length ? ` · ${voice.quality_warnings.length} warning${voice.quality_warnings.length === 1 ? '' : 's'}` : ''}</span>
-            </div>
-          ))}
-          <div className="voice-library-note">Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas/lane for the same result, or onto a vocal track header to replace its voice. OpenACE exposes local zero-shot references only; premade/cloud ACE voices are not faked.</div>
-        </div>
-      )}
-      <div ref={scrollRef} className="tracks-scroll" style={{ paddingTop: laneTopPadding }}>
+      <div ref={scrollRef} className="tracks-scroll" style={{ paddingTop: laneTopPadding, height: laneViewportHeight || undefined }}>
         <div ref={laneInnerRef} className="tracks-lane-inner">
         {props.project.tracks.map((track, trackIndex) => (
           <div
@@ -425,6 +419,23 @@ export default function TrackList(props: Props) {
         ))}
         </div>
       </div>
+      {voiceLibraryOpen && (
+        <div className="voice-library-popover" onClick={event => event.stopPropagation()}>
+          <div className="voice-library-head"><strong>Voice Library</strong><span>local zero-shot references</span><button onClick={() => { setVoiceLibraryOpen(false); props.onVoicePlacementChange?.(null) }}>×</button></div>
+          {voiceLibraryError && <div className="error-text">{voiceLibraryError}</div>}
+          {!voiceLibraryError && !voices.length && <div className="voice-library-empty">No local reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.</div>}
+          {voices.map(voice => (
+            <div key={voice.id} className={`voice-library-card${props.voicePlacementVoiceId === voice.id ? ' armed' : ''}`} draggable title={`${voice.duration_seconds.toFixed(1)}s · ${voice.sample_rate}Hz${voice.quality_warnings.length ? ` · ${voice.quality_warnings.join('; ')}` : ''}`} onDragStart={event => {
+              event.dataTransfer.setData('application/x-openace-voice', JSON.stringify(voice))
+              event.dataTransfer.effectAllowed = 'copy'
+            }} onClick={() => props.onVoicePlacementChange?.(props.voicePlacementVoiceId === voice.id ? null : { id: voice.id, name: voice.name, path: voice.path })}>
+              <b>{voice.name}</b>
+              <span>{voice.duration_seconds.toFixed(1)}s · {voice.channels}ch{voice.quality_warnings.length ? ` · ${voice.quality_warnings.length} warning${voice.quality_warnings.length === 1 ? '' : 's'}` : ''}</span>
+            </div>
+          ))}
+          <div className="voice-library-note">Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas/lane for the same result, or onto a vocal track header to replace its voice. OpenACE exposes local zero-shot references only; premade/cloud ACE voices are not faked.</div>
+        </div>
+      )}
       {props.getMasterLevel && (
         <div className="master-meter-row">
           <span>Master</span>

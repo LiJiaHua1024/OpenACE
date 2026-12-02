@@ -41,6 +41,8 @@ def test_lane_aligned_track_headers_and_preserved_controls(tmp_path):
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
             page.wait_for_timeout(500)
+            page.locator(".voice-library-toggle").click()
+            page.wait_for_selector(".voice-library-popover", timeout=3000)
             for label in ["+ MIDI", "+ BGM", "+ Vocal", "+ MIDI", "+ BGM"]:
                 page.get_by_text(label, exact=True).click()
                 page.wait_for_timeout(90)
@@ -60,6 +62,18 @@ def test_lane_aligned_track_headers_and_preserved_controls(tmp_path):
             assert all(height == 34 for height in alignment["heights"])
             assert max(abs(delta) for delta in alignment["deltas"]) <= 1
             assert alignment["overflow"] == 0
+            geometry = page.evaluate(
+                """() => ({
+                  popoverTop: document.querySelector('.voice-library-popover').getBoundingClientRect().top,
+                  scrollTop: document.querySelector('.tracks-scroll').getBoundingClientRect().top,
+                  scrollHeight: document.querySelector('.tracks-scroll').getBoundingClientRect().height,
+                  firstCardTop: document.querySelector('.track-card').getBoundingClientRect().top,
+                  arrangementTop: document.querySelector('.arrangement-view').getBoundingClientRect().top,
+                })"""
+            )
+            assert geometry["popoverTop"] > geometry["scrollTop"]
+            assert geometry["scrollHeight"] >= 120
+            assert abs(geometry["firstCardTop"] - (geometry["arrangementTop"] + 24)) <= 1.5
 
             # The newest audio/BGM lane is selected after creation, which intentionally
             # collapses the score editor and expands the arrangement. Return to the
