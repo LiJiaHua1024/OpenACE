@@ -1,7 +1,12 @@
 import pytest
 
-from openace.core.models import Note, Project, Track
+from openace.core.models import Breath, EnvelopePoint, Note, Project, Track, ensure_track_vocal_clip_integrity
+from openace.core.editing import validate_project
 from openace.core.partial_clips import (
+    copy_vocal_clip,
+    paste_vocal_clip,
+    duplicate_vocal_clip,
+    delete_vocal_clip,
     copy_vocal_note_range,
     delete_vocal_note_range,
     move_vocal_note_range,
@@ -658,3 +663,96 @@ def test_vocal_clip_disabled_api_cli_mcp_and_render_input(tmp_path, monkeypatch,
     payload = json.loads(mcp.set_vocal_clip_disabled_tool(project.id, track.id, clip.id, True))
     assert payload["vocal_clip_disabled"] is True
     assert store.get(project.id).tracks[0].active_vocal_notes() == []
+
+
+def test_whole_vocal_clip_clipboard_preserves_content_and_rejects_overlap():
+    project, track, first, second = fixture_project()
+    validate_project(project)
+    ensure_track_vocal_clip_integrity(track, project.ppq)
+    clip = track.vocal_clips[0]
+    clip.automation.dynamic.append(EnvelopePoint(ticks=120, value=0.5))
+    # Deterministic conflict rule: explicit clip-local ownership wins over a
+    # legacy/orphan track point at the same tick rather than creating duplicates.
+    track.automation.dynamic.append(EnvelopePoint(ticks=120, value=0.2))
+    track.breaths.append(Breath(start_ticks=240, duration_ticks=120, intensity=1.2))
+    ensure_track_vocal_clip_integrity(track, project.ppq)
+    assert [(point.ticks, point.value) for point in clip.automation.dynamic] == [(120, 0.5)]
+    assert track.automation.dynamic == []
+
+    payload = copy_vocal_clip(project, track.id, clip.id)
+
+    assert payload["clip"]["duration_ticks"] == clip.duration_ticks
+    assert [(point["ticks"], point["value"]) for point in payload["clip"]["automation"]["dynamic"]] == [(120, 0.5)]
+    assert [note["start_ticks"] for note in payload["notes"]] == [0, 960]
+    assert [breath["start_ticks"] for breath in payload["breaths"]] == [240]
+
+    result = paste_vocal_clip(project, track.id, payload, 2400)
+
+    pasted_clip = next(item for item in track.vocal_clips if item.id == result["clip_id"])
+    assert pasted_clip.id != clip.id
+    assert (pasted_clip.start_ticks, pasted_clip.duration_ticks) == (2400, clip.duration_ticks)
+    assert [point.ticks for point in pasted_clip.automation.dynamic] == [2520]
+    pasted_notes = [note for note in track.notes if note.clip_id == pasted_clip.id]
+    assert [(note.start_ticks, note.lyric) for note in pasted_notes] == [(2400, "你"), (3360, "好")]
+    assert all(note.id not in {first.id, second.id} for note in pasted_notes)
+    assert any(breath.start_ticks == 2640 and breath.intensity == 1.2 for breath in track.breaths)
+
+    with pytest.raises(ValueError, match="overlaps an existing vocal clip"):
+        paste_vocal_clip(project, track.id, payload, 500)
+    with pytest.raises(ValueError, match="overlaps an existing vocal clip"):
+        duplicate_vocal_clip(project, track.id, clip.id, 1000)
+
+    duplicate = duplicate_vocal_clip(project, track.id, clip.id, 4800)
+    duplicate_id = duplicate["clip_id"]
+    assert duplicate_id in {item.id for item in track.vocal_clips}
+    removed = delete_vocal_clip(project, track.id, duplicate_id)
+    assert removed["vocal_clip_deleted"] == 1
+    assert duplicate_id not in {item.id for item in track.vocal_clips}
+    assert not any(note.clip_id == duplicate_id for note in track.notes)
+
+
+def test_whole_vocal_clip_clipboard_api_cli_mcp_atoms(tmp_path, monkeypatch, capsys):
+    import json
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Vocal clip clipboard atoms")
+    track = project.tracks[0]
+    track.notes = [Note(start_ticks=240, duration_ticks=480, pitch=60, lyric="你")]
+    store.save(project)
+    track = store.get(project.id).tracks[0]
+    clip = track.vocal_clips[0]
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    monkeypatch.setattr(mcp, "notify_web", lambda project: None)
+    client = TestClient(app_module.app)
+
+    copied = client.post(f"/api/projects/{project.id}/tracks/{track.id}/vocal-clips/{clip.id}/copy", json={})
+    assert copied.status_code == 200, copied.text
+    clipboard = copied.json()
+    pasted = client.post(f"/api/projects/{project.id}/tracks/{track.id}/vocal-clips/paste", json={"clipboard": clipboard, "start_ticks": 2400})
+    assert pasted.status_code == 200, pasted.text
+    pasted_id = pasted.json()["clip_id"]
+    saved = store.get(project.id)
+    assert pasted_id in {item.id for item in saved.tracks[0].vocal_clips}
+    assert any(note.clip_id == pasted_id and note.start_ticks == 2400 for note in saved.tracks[0].notes)
+
+    cli.cmd_copy_vocal_clip(SimpleNamespace(project=project.id, track=track.id, clip=clip.id))
+    cli_clipboard = json.loads(capsys.readouterr().out)
+    assert cli_clipboard["clip"]["duration_ticks"] == clip.duration_ticks
+    cli.cmd_paste_vocal_clip(SimpleNamespace(project=project.id, track=track.id, clipboard_json=json.dumps(cli_clipboard), start_ticks=3600))
+    assert json.loads(capsys.readouterr().out)["vocal_clip_pasted"] == 1
+
+    duplicated = json.loads(mcp.duplicate_vocal_clip_tool(project.id, track.id, clip.id, 4800))
+    duplicate_id = duplicated["clip_id"]
+    assert duplicated["vocal_clip_duplicated"] == 1
+    deleted = json.loads(mcp.delete_vocal_clip_tool(project.id, track.id, duplicate_id))
+    assert deleted["vocal_clip_deleted"] == 1
+    saved = store.get(project.id)
+    assert duplicate_id not in {item.id for item in saved.tracks[0].vocal_clips}

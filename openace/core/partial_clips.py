@@ -12,7 +12,7 @@ from typing import Any, Iterable, Optional
 
 from openace.core.midi_clips import slice_controller_curves
 from openace.core.editing import split_note_object, validate_project
-from openace.core.models import AudioClip, MidiClip, MidiNote, Note, Project, TrackType, VocalAutomation, VocalClip, new_id
+from openace.core.models import AudioClip, Breath, CLIP_VOCAL_CONTROL_LANES, MidiClip, MidiNote, Note, EnvelopePoint, Project, TrackType, VocalAutomation, VocalClip, new_id
 
 
 def audio_clip_duration(project: Project, clip: AudioClip) -> int:
@@ -696,6 +696,209 @@ def set_vocal_clip_disabled(project: Project, track_id: str, clip_id: str, disab
     validate_project(project)
     project.touch()
     return {"vocal_clip_disabled": bool(disabled), "clip_id": clip_id}
+
+
+def copy_vocal_clip(project: Project, track_id: str, clip_id: str) -> dict:
+    """Copy one durable vocal clip as a zero-based clipboard payload without mutating the project.
+
+    The payload intentionally includes audible Vocal Control from both clip-owned
+    storage and legacy/orphan track storage inside the shell; paste re-homes those
+    performance points into the new clip. Volume/Pan are track mix automation and
+    are not copied. Breath events are still track-level in OpenACE, so starts inside
+    the shell are copied explicitly as zero-based payload items.
+    """
+    track = _vocal_track(project, track_id)
+    clip = next((item for item in track.vocal_clips or [] if item.id == clip_id), None)
+    if clip is None:
+        raise KeyError(clip_id)
+    clip_start = int(clip.start_ticks)
+    clip_end = clip_start + int(clip.duration_ticks)
+
+    automation = VocalAutomation()
+    for lane in CLIP_VOCAL_CONTROL_LANES:
+        copied_points = []
+        seen = set()
+        for source in (clip.automation, track.automation):
+            for point in getattr(source, lane):
+                if not (clip_start <= int(point.ticks) < clip_end):
+                    continue
+                key = int(point.ticks)
+                if key in seen:
+                    continue
+                seen.add(key)
+                item = point.model_copy(deep=True)
+                item.ticks = int(item.ticks) - clip_start
+                copied_points.append(item)
+        setattr(automation, lane, sorted(copied_points, key=lambda point: point.ticks))
+
+    notes = []
+    for note in sorted(track.notes, key=lambda item: (item.start_ticks, item.pitch, item.id)):
+        if note.clip_id != clip_id:
+            continue
+        item = note.model_copy(deep=True)
+        item.start_ticks = int(item.start_ticks) - clip_start
+        item.clip_id = None
+        notes.append(item.model_dump(mode="json"))
+
+    breaths = []
+    for breath in sorted(track.breaths, key=lambda item: (item.start_ticks, item.id)):
+        if clip_start <= int(breath.start_ticks) < clip_end:
+            item = breath.model_copy(deep=True)
+            item.start_ticks = int(item.start_ticks) - clip_start
+            breaths.append(item.model_dump(mode="json"))
+
+    return {
+        "version": 1,
+        "source_clip_id": clip_id,
+        "clip": {
+            "name": clip.name,
+            "duration_ticks": int(clip.duration_ticks),
+            "disabled": bool(clip.disabled),
+            "color": clip.color,
+            "automation": automation.model_dump(mode="json"),
+        },
+        "notes": notes,
+        "breaths": breaths,
+    }
+
+
+def paste_vocal_clip(project: Project, track_id: str, payload: dict, start_ticks: int) -> dict:
+    """Paste a zero-based whole-vocal-clip clipboard payload atomically.
+
+    The pasted shell receives a fresh ID, notes/breaths receive fresh IDs, and
+    performance automation becomes clip-owned at absolute arrangement ticks. Any
+    overlap with an existing durable shell or note on the target vocal track is
+    rejected before mutation because OpenACE does not define hidden overlap winners.
+    """
+    _vocal_track(project, track_id)
+    working = project.model_copy(deep=True)
+    track = working.track(track_id)
+    if not isinstance(payload, dict) or not isinstance(payload.get("clip"), dict):
+        raise ValueError("vocal clip paste requires a copied clip payload")
+    target_start = int(start_ticks)
+    if target_start < 0:
+        raise ValueError("vocal clip paste position must be non-negative")
+    clip_data = dict(payload["clip"])
+    clip_data.pop("id", None)
+    clip_data["start_ticks"] = target_start
+    clip_data["duration_ticks"] = int(clip_data.get("duration_ticks"))
+    if clip_data["duration_ticks"] <= 0:
+        raise ValueError("vocal clip paste requires a positive clip duration")
+    automation_data = dict(clip_data.get("automation") or {})
+    shifted_automation = VocalAutomation()
+    for lane in CLIP_VOCAL_CONTROL_LANES:
+        points = []
+        for raw in automation_data.get(lane) or []:
+            item = dict(raw)
+            item["ticks"] = int(item.get("ticks")) + target_start
+            if item["ticks"] < 0:
+                raise ValueError("vocal clip paste automation must be non-negative")
+            points.append(EnvelopePoint.model_validate(item))
+        setattr(shifted_automation, lane, sorted(points, key=lambda point: point.ticks))
+    clip_data["automation"] = shifted_automation.model_dump(mode="json")
+    clip = VocalClip.model_validate(clip_data)
+    clip.id = new_id("vocalclip")
+    clip_end = target_start + int(clip.duration_ticks)
+
+    for other in track.vocal_clips or []:
+        other_end = int(other.start_ticks) + int(other.duration_ticks)
+        if target_start < other_end and clip_end > int(other.start_ticks):
+            raise ValueError("vocal clip paste destination overlaps an existing vocal clip")
+    for other in track.notes:
+        other_end = int(other.start_ticks) + int(other.duration_ticks)
+        if target_start < other_end and clip_end > int(other.start_ticks):
+            raise ValueError("vocal clip paste destination overlaps existing vocal notes")
+
+    pasted_notes: list[Note] = []
+    for raw in payload.get("notes") or []:
+        data = dict(raw)
+        data.pop("id", None)
+        data["start_ticks"] = int(data.get("start_ticks")) + target_start
+        data["clip_id"] = clip.id
+        note = Note.model_validate(data)
+        note.id = new_id("note")
+        if note.start_ticks < target_start or int(note.start_ticks) + int(note.duration_ticks) > clip_end:
+            raise ValueError("vocal clip paste notes must remain inside the copied clip shell")
+        pasted_notes.append(note)
+    pasted_notes.sort(key=lambda item: (item.start_ticks, item.pitch, item.id))
+    for previous, following in zip(pasted_notes, pasted_notes[1:]):
+        if int(following.start_ticks) < int(previous.start_ticks) + int(previous.duration_ticks):
+            raise ValueError("vocal clip clipboard contains overlapping notes")
+
+    pasted_breaths: list[Breath] = []
+    for raw in payload.get("breaths") or []:
+        data = dict(raw)
+        data.pop("id", None)
+        data["start_ticks"] = int(data.get("start_ticks")) + target_start
+        breath = Breath.model_validate(data)
+        breath.id = new_id("br")
+        if breath.start_ticks < target_start or breath.start_ticks >= clip_end:
+            raise ValueError("vocal clip paste breaths must remain inside the copied clip shell")
+        pasted_breaths.append(breath)
+
+    track.vocal_clips = sorted([*(item.model_copy(deep=True) for item in track.vocal_clips or []), clip], key=lambda item: (item.start_ticks, item.id))
+    track.notes = sorted([*(item.model_copy(deep=True) for item in track.notes), *pasted_notes], key=lambda item: (item.start_ticks, item.pitch, item.id))
+    _assign_vocal_clip_membership(track.notes, track.vocal_clips)
+    track.breaths = sorted([*(item.model_copy(deep=True) for item in track.breaths), *pasted_breaths], key=lambda item: (item.start_ticks, item.id))
+    validate_project(working)
+    working.touch()
+    target = project.track(track_id)
+    target.notes = track.notes
+    target.vocal_clips = track.vocal_clips
+    target.breaths = track.breaths
+    project.updated_at = working.updated_at
+    validate_project(project)
+    return {
+        "vocal_clip_pasted": 1,
+        "clip_id": clip.id,
+        "start_ticks": target_start,
+        "duration_ticks": int(clip.duration_ticks),
+        "vocal_notes_pasted": len(pasted_notes),
+        "breaths_pasted": len(pasted_breaths),
+    }
+
+
+def duplicate_vocal_clip(project: Project, track_id: str, clip_id: str, start_ticks: Optional[int] = None) -> dict:
+    """Duplicate one durable vocal clip at an explicit position or immediately after its shell."""
+    track = _vocal_track(project, track_id)
+    clip = next((item for item in track.vocal_clips or [] if item.id == clip_id), None)
+    if clip is None:
+        raise KeyError(clip_id)
+    target = int(clip.start_ticks) + int(clip.duration_ticks) if start_ticks is None else int(start_ticks)
+    result = paste_vocal_clip(project, track_id, copy_vocal_clip(project, track_id, clip_id), target)
+    result["vocal_clip_duplicated"] = 1
+    return result
+
+
+def delete_vocal_clip(project: Project, track_id: str, clip_id: str) -> dict:
+    """Delete one durable vocal clip and the musical/performance content inside its shell."""
+    track = _vocal_track(project, track_id)
+    clip = next((item for item in track.vocal_clips or [] if item.id == clip_id), None)
+    if clip is None:
+        raise KeyError(clip_id)
+    clip_start = int(clip.start_ticks)
+    clip_end = clip_start + int(clip.duration_ticks)
+    notes_before = len(track.notes)
+    breaths_before = len(track.breaths)
+    track.notes = [note for note in track.notes if note.clip_id != clip_id]
+    track.vocal_clips = [item for item in track.vocal_clips or [] if item.id != clip_id]
+    # Breaths are still track-level in OpenACE. Because deactivate uses shell-start
+    # gating, deletion uses the same explicit boundary rather than leaving audible
+    # disembodied breath events behind.
+    track.breaths = [breath for breath in track.breaths if not (clip_start <= int(breath.start_ticks) < clip_end)]
+    # In valid migrated projects in-shell performance points are already clip-owned.
+    # Remove legacy/orphan in-shell points too so deleting the clip cannot leave a
+    # hidden performance curve that affects later unrelated content at the same time.
+    for lane in CLIP_VOCAL_CONTROL_LANES:
+        setattr(track.automation, lane, [point for point in getattr(track.automation, lane) if not (clip_start <= int(point.ticks) < clip_end)])
+    validate_project(project)
+    project.touch()
+    return {
+        "vocal_clip_deleted": 1,
+        "clip_id": clip_id,
+        "vocal_notes_removed": notes_before - len(track.notes),
+        "breaths_removed": breaths_before - len(track.breaths),
+    }
 
 
 def _filter_vocal_clip_automation_to_shell(clip: VocalClip) -> None:

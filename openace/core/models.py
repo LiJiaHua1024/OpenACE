@@ -682,7 +682,11 @@ def ensure_track_vocal_clip_integrity(track: Track, ppq: int = PPQ) -> None:
             containing = [clip for clip in track.vocal_clips if int(clip.start_ticks) <= int(point.ticks) < int(clip.start_ticks) + int(clip.duration_ticks)]
             if containing:
                 target = containing[-1]
-                if not any(existing.ticks == point.ticks and existing.value == point.value and existing.curve == point.curve for existing in getattr(target.automation, lane)):
+                # Clip-local ownership is the newer explicit ownership layer. If a
+                # legacy/orphan point lands at the same tick during migration or a
+                # later paste, keep the clip-owned point authoritative rather than
+                # creating ambiguous duplicate automation at one tick.
+                if not any(existing.ticks == point.ticks for existing in getattr(target.automation, lane)):
                     getattr(target.automation, lane).append(point.model_copy(deep=True))
             else:
                 remaining.append(point)

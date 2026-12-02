@@ -592,3 +592,89 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             server.wait(timeout=5)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_whole_vocal_clip_clipboard_browser_slice(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
+    env["OPENACE_PORT"] = "8858"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8858"
+    try:
+        wait_health(base)
+        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal clip clipboard QA"}).json()
+        track_id = project["tracks"][0]["id"]
+        for start in (0, 480):
+            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track_id}/notes", json={"start_ticks": start, "duration_ticks": 480, "pitch": 60, "lyric": "你"})
+            assert response.status_code == 200, response.text
+
+        def state():
+            return httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"][0]
+
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(base, wait_until="networkidle")
+            page.locator(f'[data-track-id="{track_id}"]').click()
+            page.wait_for_selector(".arrangement-view canvas", timeout=5000)
+            page.wait_for_timeout(500)
+            arrangement = page.locator(".arrangement-view canvas").first.bounding_box()
+            assert arrangement
+
+            def menu_action(x, name):
+                page.mouse.click(arrangement["x"] + x, arrangement["y"] + 41, button="right")
+                page.wait_for_timeout(150)
+                page.locator(".arrangement-context-menu button", has_text=name).click()
+                page.wait_for_timeout(700)
+
+            menu_action(100, "Copy vocal clip")
+            menu_action(650, "Paste copied part at cursor")
+            saved = state()
+            assert len(saved.get("vocal_clips") or []) == 3
+            assert len(saved["notes"]) == 3
+            pasted = next(clip for clip in saved["vocal_clips"] if clip["start_ticks"] == 2520)
+            assert pasted["id"].startswith("vocalclip_")
+            assert any(note["clip_id"] == pasted["id"] and note["start_ticks"] == 2520 for note in saved["notes"])
+
+            menu_action(665, "Duplicate vocal clip")
+            saved = state()
+            assert len(saved.get("vocal_clips") or []) == 4
+            assert any(clip["start_ticks"] == 3000 for clip in saved["vocal_clips"])
+
+            menu_action(770, "Delete vocal clip")
+            saved = state()
+            assert len(saved.get("vocal_clips") or []) == 3
+            assert len(saved["notes"]) == 3
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(700)
+            saved = state()
+            assert len(saved.get("vocal_clips") or []) == 4
+            assert len(saved["notes"]) == 4
+
+            menu_action(100, "Paste copied part at cursor")
+            page.wait_for_timeout(250)
+            assert "overlap" in (page.locator(".audio-tool-toast").text_content() or "").lower()
+            assert len(state().get("vocal_clips") or []) == 4
+
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            reloaded = state()
+            assert len(reloaded.get("vocal_clips") or []) == 4
+            assert len(reloaded["notes"]) == 4
+            unexpected_errors = [error for error in errors if "status of 422" not in error]
+            assert not unexpected_errors, unexpected_errors[:3]
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
