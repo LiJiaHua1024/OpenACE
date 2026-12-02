@@ -2928,6 +2928,7 @@ export default function App() {
         onBackToStart={backToStart}
         onSeek={seekTransport}
         loopEnabled={loopEnabled}
+        loopRange={loopRange}
         onLoopToggle={toggleLoop}
         followPlayback={followPlayback && !followSuspended}
         onFollowToggle={() => {

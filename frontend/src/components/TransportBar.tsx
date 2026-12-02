@@ -10,6 +10,7 @@ interface Props {
   playing: boolean
   playheadTicks: number
   loopEnabled?: boolean
+  loopRange?: { start: number; end: number } | null
   followPlayback?: boolean
   metronomeEnabled?: boolean
   canUndo: boolean
@@ -122,6 +123,18 @@ function trimAudioBuffer(decoder: BaseAudioContext, buffer: AudioBuffer, trimSec
   return output
 }
 
+function cropAudioBuffer(decoder: BaseAudioContext, buffer: AudioBuffer, startSeconds: number, endSeconds: number): AudioBuffer {
+  const minimumFrames = Math.max(1, Math.floor(buffer.sampleRate * 0.05))
+  const startFrame = Math.max(0, Math.min(buffer.length, Math.round(startSeconds * buffer.sampleRate)))
+  const endFrame = Math.max(startFrame, Math.min(buffer.length, Math.round(endSeconds * buffer.sampleRate)))
+  if (endFrame - startFrame < minimumFrames) throw new Error('recording stopped before capturing a usable punch range')
+  const output = decoder.createBuffer(buffer.numberOfChannels, endFrame - startFrame, buffer.sampleRate)
+  for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+    output.copyToChannel(buffer.getChannelData(channel).subarray(startFrame, endFrame), channel)
+  }
+  return output
+}
+
 function startCountIn(project: Project, playheadTicks: number, bars: number, onBeat: (beat: number, total: number) => void): { promise: Promise<boolean>; cancel(): void } {
   const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
   const ctx = new AudioContextClass() as AudioContext
@@ -201,9 +214,12 @@ export default function TransportBar(props: Props) {
     const value = Number(window.localStorage.getItem('openace_record_latency_comp_ms') || 0)
     return Number.isFinite(value) ? Math.max(0, Math.min(500, value)) : 0
   })
+  const [autoPunchEnabled, setAutoPunchEnabled] = useState(() => window.localStorage.getItem('openace_record_auto_punch') === 'on')
   const recorderRef = useRef<MediaRecorder | null>(null)
   const recordStreamRef = useRef<MediaStream | null>(null)
   const recordStartedAtRef = useRef(0)
+  const punchSessionRef = useRef<{ outTicks: number } | null>(null)
+  const punchStopTimerRef = useRef<number | null>(null)
   const countInCancelRef = useRef<(() => void) | null>(null)
   const midiImportInputRef = useRef<HTMLInputElement | null>(null)
   const ustxImportInputRef = useRef<HTMLInputElement | null>(null)
@@ -238,7 +254,7 @@ export default function TransportBar(props: Props) {
   }
 
   const allFolders = Array.from(new Set(props.projects.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
-  async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string, inputChannel = 0) {
+  async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string, inputChannel = 0, punch?: { offsetSeconds: number; durationSeconds: number }) {
     setRecordBusy(true)
     setRecordError('')
     try {
@@ -258,7 +274,12 @@ export default function TransportBar(props: Props) {
         }
         const compensated = trimAudioBuffer(decoder, captured, latencyCompMs / 1000)
         if (compensated.duration < 0.05) throw new Error('recording is too short after latency compensation')
-        const wav = encodeWav(compensated)
+        let output = compensated
+        if (punch) {
+          if (compensated.duration <= punch.offsetSeconds) throw new Error('recording stopped before the punch-in range')
+          output = cropAudioBuffer(decoder, compensated, punch.offsetSeconds, Math.min(compensated.duration, punch.offsetSeconds + punch.durationSeconds))
+        }
+        const wav = encodeWav(output)
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const file = new File([wav], `recording-${stamp}.wav`, { type: 'audio/wav' })
         await withTimeout(importAudioClip(props.project.id, file, startTicks, targetTrackId), 10000, 'Recording import')
@@ -274,6 +295,15 @@ export default function TransportBar(props: Props) {
 
   async function startRecording(targetTrackIdOverride?: string) {
     setRecordError('')
+    const activePunchRange = autoPunchEnabled ? propsRef.current.loopRange : null
+    if (autoPunchEnabled && (!activePunchRange || activePunchRange.end <= activePunchRange.start)) {
+      setRecordError('Automatic punch recording requires a valid loop range')
+      return
+    }
+    if (activePunchRange && Math.max(0, Math.round(propsRef.current.playheadTicks)) >= Math.round(activePunchRange.end)) {
+      setRecordError('Move the playhead before the punch-out locator to use automatic punch recording')
+      return
+    }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setRecordError('This browser does not expose microphone recording.')
       return
@@ -300,18 +330,37 @@ export default function TransportBar(props: Props) {
       // stale position from the click that merely requested microphone access.
       const startTicks = Math.max(0, Math.round(propsRef.current.playheadTicks))
       const targetTrackId = targetTrackIdOverride || props.recordingTrackId
+      const punchInTicks = activePunchRange ? Math.max(0, Math.round(activePunchRange.start)) : startTicks
+      const punchOutTicks = activePunchRange ? Math.max(punchInTicks + 1, Math.round(activePunchRange.end)) : 0
+      const timingProject = propsRef.current.project
+      const punch = activePunchRange
+        ? {
+            offsetSeconds: Math.max(0, ticksToSeconds(timingProject, punchInTicks) - ticksToSeconds(timingProject, startTicks)),
+            durationSeconds: Math.max(0.05, ticksToSeconds(timingProject, punchOutTicks) - ticksToSeconds(timingProject, punchInTicks)),
+          }
+        : undefined
+      if (activePunchRange && startTicks >= punchOutTicks) throw new Error('Move the playhead before the punch-out locator to use automatic punch recording')
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
       recorder.onstop = () => {
         stream.getTracks().forEach(track => track.stop())
         recordStreamRef.current = null
         recorderRef.current = null
-        void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), startTicks, targetTrackId, requestedChannel)
+        punchSessionRef.current = null
+        void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), punch ? punchInTicks : startTicks, targetTrackId, requestedChannel, punch)
       }
       recorderRef.current = recorder
+      if (activePunchRange) punchSessionRef.current = { outTicks: punchOutTicks }
       const beginCapture = () => {
         recordStartedAtRef.current = performance.now()
         setRecordElapsed(0)
         recorder.start(250)
+        if (punch) {
+          if (punchStopTimerRef.current !== null) window.clearTimeout(punchStopTimerRef.current)
+          punchStopTimerRef.current = window.setTimeout(() => {
+            punchStopTimerRef.current = null
+            if (recorderRef.current === recorder && recorder.state !== 'inactive') stopRecording()
+          }, Math.max(50, (punch.offsetSeconds + punch.durationSeconds) * 1000))
+        }
         setPreCounting(false)
         setCountInBeat('')
         setRecording(true)
@@ -352,6 +401,11 @@ export default function TransportBar(props: Props) {
   function stopRecording() {
     const recorder = recorderRef.current
     if (!recorder || recorder.state === 'inactive') return
+    if (punchStopTimerRef.current !== null) {
+      window.clearTimeout(punchStopTimerRef.current)
+      punchStopTimerRef.current = null
+    }
+    punchSessionRef.current = null
     setRecording(false)
     setRecordBusy(true)
     recorder.stop()
@@ -440,6 +494,15 @@ export default function TransportBar(props: Props) {
   const anyRecording = recording || preCounting || Boolean(props.midiRecording)
 
   useEffect(() => {
+    const punch = punchSessionRef.current
+    if (!recording || !punch) return
+    if (props.playheadTicks >= punch.outTicks) {
+      punchSessionRef.current = null
+      stopRecording()
+    }
+  }, [recording, props.playheadTicks])
+
+  useEffect(() => {
     if (!recording) return
     const timer = window.setInterval(() => setRecordElapsed((performance.now() - recordStartedAtRef.current) / 1000), 200)
     return () => window.clearInterval(timer)
@@ -466,6 +529,7 @@ export default function TransportBar(props: Props) {
 
   useEffect(() => () => {
     countInCancelRef.current?.()
+    if (punchStopTimerRef.current !== null) window.clearTimeout(punchStopTimerRef.current)
     recorderRef.current?.state !== 'inactive' && recorderRef.current?.stop()
     recordStreamRef.current?.getTracks().forEach(track => track.stop())
   }, [])
@@ -646,6 +710,19 @@ export default function TransportBar(props: Props) {
                 </select>
               </label>
               <label>
+                <span>Auto punch</span>
+                <input
+                  aria-label="Automatic punch recording"
+                  type="checkbox"
+                  checked={autoPunchEnabled}
+                  onChange={event => {
+                    const next = event.target.checked
+                    setAutoPunchEnabled(next)
+                    window.localStorage.setItem('openace_record_auto_punch', next ? 'on' : 'off')
+                  }}
+                />
+              </label>
+              <label>
                 <span>Latency comp</span>
                 <input
                   aria-label="Recording latency compensation milliseconds"
@@ -664,6 +741,7 @@ export default function TransportBar(props: Props) {
               </label>
               <p>Positive compensation trims that many milliseconds from the start of captured audio, moving recorded transients earlier.</p>
               <p>Pre-count plays forced clicks first, then recording and playback begin at the marker; ACE’s documentation does not specify pre-roll playback during count-in.</p>
+              <p>Automatic punch uses the current loop range as punch locators, crops the real captured PCM to that range, and stops capture at punch-out while playback continues. This locator reuse is an explicit OpenACE interpretation because ACE does not document independent punch-marker internals.</p>
             </div>
           </>
         )}
