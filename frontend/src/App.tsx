@@ -679,6 +679,7 @@ export default function App() {
   const [audioEditorRequest, setAudioEditorRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
   const [audioEditorToggleRequest, setAudioEditorToggleRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
   const [audioEditorDockNode, setAudioEditorDockNode] = useState<HTMLDivElement | null>(null)
+  const [voicePlacement, setVoicePlacement] = useState<{ id: string; name: string; path: string } | null>(null)
   const [playing, setPlaying] = useState(false)
   const [videoMonitorOpen, setVideoMonitorOpen] = useState(false)
   const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4), gridMode: (window.localStorage.getItem('openace_grid_mode') || 'fixed') as TimelineState['gridMode'] })
@@ -692,6 +693,13 @@ export default function App() {
   const [globalTracksVisible, setGlobalTracksVisible] = useState(() => window.localStorage.getItem('openace_global_tracks') !== 'off')
   const [clipEditorVisible, setClipEditorVisible] = useState(() => window.localStorage.getItem('openace_clip_editor') !== 'hidden')
   const [arrangementScoreSelection, setArrangementScoreSelection] = useState<ArrangementScoreSelection | null>(null)
+  useEffect(() => {
+    if (!voicePlacement) return
+    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setVoicePlacement(null) }
+    window.addEventListener('keydown', cancel)
+    return () => window.removeEventListener('keydown', cancel)
+  }, [voicePlacement])
+
   const setClipEditorVisibility = useCallback((visible: boolean) => {
     window.localStorage.setItem('openace_clip_editor', visible ? 'visible' : 'hidden')
     setClipEditorVisible(visible)
@@ -726,7 +734,7 @@ export default function App() {
   const firstSelectedTrackIdRef = useRef(firstSelectedTrackId)
   selectedTrackIdRef.current = selectedTrackId
   firstSelectedTrackIdRef.current = firstSelectedTrackId
-  const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; punchInTicks: number | null; punchOutTicks: number | null; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number }[] } | null>(null)
+  const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; punchInTicks: number | null; punchOutTicks: number | null; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number; endTicksOverride?: number }[] } | null>(null)
   const virtualKeysDownRef = useRef<Map<string, number>>(new Map())
   const projectRef = useRef<Project | null>(null)
   const transactionBase = useRef<Project | null>(null)
@@ -1536,12 +1544,12 @@ export default function App() {
     }))
   }
 
-  function finishMidiRecording() {
+  function finishMidiRecording(punchedOut = false) {
     const session = midiSessionRef.current
     if (!session) return
     const endMs = performance.now()
     for (const [pitch, active] of Array.from(session.active.entries())) {
-      session.completed.push({ pitch, velocity: active.velocity, startMs: active.startMs, endMs })
+      session.completed.push({ pitch, velocity: active.velocity, startMs: active.startMs, endMs, endTicksOverride: punchedOut ? session.punchOutTicks ?? undefined : undefined })
     }
     session.active.clear()
     midiSessionRef.current = null
@@ -1557,7 +1565,7 @@ export default function App() {
       const rawStartTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, startSeconds)
       const rawEndTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, endSeconds)
       const startTicks = session.punchInTicks === null ? rawStartTicks : Math.max(rawStartTicks, session.punchInTicks)
-      const endTicks = session.punchOutTicks === null ? rawEndTicks : Math.min(rawEndTicks, session.punchOutTicks)
+      const endTicks = event.endTicksOverride ?? (session.punchOutTicks === null ? rawEndTicks : Math.min(rawEndTicks, session.punchOutTicks))
       return endTicks - startTicks >= 1 ? [{ pitch: event.pitch, velocity: event.velocity, startTicks, endTicks }] : []
     })
     const notes = monophonicRecordedNotes(events)
@@ -2608,7 +2616,7 @@ export default function App() {
         }
         if (ctx && pendingLoopRestart.current && ctx.currentTime >= pendingLoopRestart.current.boundaryClock) {
           const midiPunchAtBoundary = midiSessionRef.current
-          if (midiPunchAtBoundary && midiPunchAtBoundary.punchOutTicks === pendingLoopRestart.current.endTicks) finishMidiRecording()
+          if (midiPunchAtBoundary && midiPunchAtBoundary.punchOutTicks === pendingLoopRestart.current.endTicks) finishMidiRecording(true)
           if (!commitPendingLoopGraph()) pendingLoopRestart.current = null
         }
         const elapsed = ctx ? ctx.currentTime - playback.current.startContextTime : (performance.now() - playback.current.startMs) / 1000
@@ -2616,7 +2624,7 @@ export default function App() {
         let ticks = secondsToTicks(timingProject, ticksToSeconds(timingProject, playback.current.startTicks) + elapsed)
         const midiPunch = midiSessionRef.current
         if (midiPunch && midiPunch.punchOutTicks !== null && ticks >= midiPunch.punchOutTicks) {
-          finishMidiRecording()
+          finishMidiRecording(true)
         }
         if (activeLoop && ctx && !pendingLoopRestart.current) {
           const epochStartSeconds = ticksToSeconds(current, playback.current.startTicks)
@@ -3059,6 +3067,8 @@ export default function App() {
           videoTrackVisible={project.video_track?.visible === true}
           onVideoTrackToggle={() => updateProject(next => { videoTrack(next).visible = !videoTrack(next).visible }, false)}
           onOpenMixer={() => setMixerOpen(true)}
+          voicePlacementVoiceId={voicePlacement?.id}
+          onVoicePlacementChange={setVoicePlacement}
         />
         {mixerOpen && (
           <MixerPanel
@@ -3163,6 +3173,8 @@ export default function App() {
             selectedVocalClipId={activeVocalClip?.id}
             onOpenEditor={() => setClipEditorVisibility(true)}
             onScoreSelectionChange={setArrangementScoreSelection}
+            voicePlacement={voicePlacement}
+            onVoicePlacementChange={setVoicePlacement}
           />
           <button
             type="button"

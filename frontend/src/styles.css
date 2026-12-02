@@ -2082,3 +2082,8 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .scale-settings-popover label { display: flex; align-items: center; justify-content: space-between; gap: 7px; margin: 0 0 7px; }
 .scale-settings-popover label:last-child { margin-bottom: 0; }
 .scale-settings-popover select { max-width: 108px; background: #0f1319; color: #e5ecfa; border: 1px solid #394359; border-radius: 4px; font-size: 11px; }
+
+.voice-library-card.armed { border-color: #72dcff; box-shadow: 0 0 0 1px #72dcff66, 0 0 12px #2ca7d955; }
+.voice-placement-armed canvas { cursor: copy; }
+.voice-placement-hint { position: sticky; top: 28px; left: 70px; z-index: 8; display: inline-block; margin-left: 70px; padding: 4px 8px; border: 1px solid #3f89ad; border-radius: 5px; background: #10253acc; color: #ccefff; font-size: 10px; pointer-events: none; }
+button.track-voice-entry { border: 0; padding: 0; cursor: pointer; font: inherit; }

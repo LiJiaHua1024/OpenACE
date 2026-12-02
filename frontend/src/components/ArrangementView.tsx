@@ -106,6 +106,8 @@ interface Props {
   selectedMidiClipId?: string
   selectedVocalClipId?: string
   onScoreSelectionChange?(selection: ArrangementScoreSelection | null): void
+  voicePlacement?: { id: string; name: string; path: string } | null
+  onVoicePlacementChange?(voice: { id: string; name: string; path: string } | null): void
 }
 
 interface DragState {
@@ -1258,6 +1260,16 @@ export default function ArrangementView(props: Props) {
       }
       loopDragRef.current = { mode: 'create', anchorTicks: tickForX(pos.x), startX: pos.x, moved: false }
       canvasRef.current?.setPointerCapture(event.pointerId)
+      return
+    }
+    if (props.voicePlacement && pos.y >= arrangementScrollTop + RULER_HEIGHT) {
+      if (pos.x < LABEL_WIDTH) {
+        setClipToolError('Click inside the musical canvas to place the armed voice')
+        return
+      }
+      const rawTicks = tickForX(pos.x)
+      const ticks = event.altKey ? rawTicks : snapMusicalTicks(rawTicks)
+      if (placeVoiceAt(props.voicePlacement, trackAt(pos.y), ticks)) props.onVoicePlacementChange?.(null)
       return
     }
     const track = trackAt(pos.y)
@@ -3735,24 +3747,19 @@ export default function ArrangementView(props: Props) {
     }
   }
 
-  function handleVoiceDrop(event: React.DragEvent): boolean {
-    const voice = voiceDropPayload(event)
-    if (!voice) return false
-    event.preventDefault()
-    const pos = mediaDropPosition(event)
-    const target = pos.track
+  function placeVoiceAt(voice: { id: string; name: string; path: string }, target: Track | undefined, startTicks: number): boolean {
     if (target && target.type !== 'vocal') {
-      setClipToolError('Drop voices on a vocal lane or empty canvas; typed audio/MIDI lanes cannot host a vocal voice')
-      return true
+      setClipToolError('Drop/click voices on a vocal lane or empty canvas; typed audio/MIDI lanes cannot host a vocal voice')
+      return false
     }
-    const startTicks = Math.max(0, Math.round(pos.ticks))
+    startTicks = Math.max(0, Math.round(startTicks))
     const durationTicks = musicalBarTicks(props.project, startTicks)
     if (target) {
       const endTicks = startTicks + durationTicks
       const overlap = (target.vocal_clips || []).some(clip => startTicks < clip.start_ticks + clip.duration_ticks && endTicks > clip.start_ticks)
       if (overlap) {
-        setClipToolError('Voice drop would overlap an existing vocal clip')
-        return true
+        setClipToolError('Voice placement would overlap an existing vocal clip')
+        return false
       }
     }
     setClipToolError('')
@@ -3797,6 +3804,15 @@ export default function ArrangementView(props: Props) {
     }, false)
     props.onSelect(trackId)
     props.onSelectVocalClip?.(trackId, clipId)
+    return true
+  }
+
+  function handleVoiceDrop(event: React.DragEvent): boolean {
+    const voice = voiceDropPayload(event)
+    if (!voice) return false
+    event.preventDefault()
+    const pos = mediaDropPosition(event)
+    placeVoiceAt(voice, pos.track, pos.ticks)
     return true
   }
 
@@ -3862,11 +3878,12 @@ export default function ArrangementView(props: Props) {
   const menuTop = menu ? Math.max(menuMargin, Math.min(menu.y, window.innerHeight - menuHeight - menuMargin)) : 0
 
   return (
-    <div ref={arrangementRef} className="arrangement-view" style={{ height: arrangementViewportHeight }} onPointerEnter={() => { arrangementHoverRef.current = true }} onPointerLeave={() => { arrangementHoverRef.current = false }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
+    <div ref={arrangementRef} className={`arrangement-view${props.voicePlacement ? ' voice-placement-armed' : ''}`} style={{ height: arrangementViewportHeight }} onPointerEnter={() => { arrangementHoverRef.current = true }} onPointerLeave={() => { arrangementHoverRef.current = false }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
       <div className="arrangement-content" style={{ height: arrangementContentHeight }} onDragOver={onMediaDragOver} onDrop={event => { void onMediaDrop(event) }} onDragLeave={onMediaDragLeave}>
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
         <div className="arrangement-playhead-overlay" style={{ transform: `translateX(${xForTick(props.playheadTicks)}px)` }} />
         {mediaDropTarget && <div className="media-drop-indicator" style={{ left: mediaDropTarget.x, top: mediaDropTarget.y, height: mediaDropTarget.height }} />}
+        {props.voicePlacement && <div className="voice-placement-hint">Click a vocal lane or empty canvas to place <b>{props.voicePlacement.name}</b>; Esc cancels</div>}
         <input ref={midiImportInputRef} className="midi-clip-import-input" type="file" accept=".mid,.midi,audio/midi" style={{ display: 'none' }} onChange={event => { void onMidiClipImportFile(event) }} />
       {menu && (
         <div className={`piano-context-menu arrangement-context-menu${midiArrangementMenu ? ' midi-arrangement-menu' : ''}${rangeSelection ? ' has-range-selection' : ''}`} style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>

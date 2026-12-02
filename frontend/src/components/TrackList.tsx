@@ -26,6 +26,8 @@ interface Props {
   videoTrackVisible?: boolean
   onVideoTrackToggle?(): void
   onOpenMixer?(): void
+  voicePlacementVoiceId?: string
+  onVoicePlacementChange?(voice: { id: string; name: string; path: string } | null): void
 }
 
 interface MenuState {
@@ -377,19 +379,19 @@ export default function TrackList(props: Props) {
       </div>
       {voiceLibraryOpen && (
         <div className="voice-library-popover" onClick={event => event.stopPropagation()}>
-          <div className="voice-library-head"><strong>Voice Library</strong><span>local zero-shot references</span><button onClick={() => setVoiceLibraryOpen(false)}>×</button></div>
+          <div className="voice-library-head"><strong>Voice Library</strong><span>local zero-shot references</span><button onClick={() => { setVoiceLibraryOpen(false); props.onVoicePlacementChange?.(null) }}>×</button></div>
           {voiceLibraryError && <div className="error-text">{voiceLibraryError}</div>}
           {!voiceLibraryError && !voices.length && <div className="voice-library-empty">No local reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.</div>}
           {voices.map(voice => (
-            <div key={voice.id} className="voice-library-card" draggable title={`${voice.duration_seconds.toFixed(1)}s · ${voice.sample_rate}Hz${voice.quality_warnings.length ? ` · ${voice.quality_warnings.join('; ')}` : ''}`} onDragStart={event => {
+            <div key={voice.id} className={`voice-library-card${props.voicePlacementVoiceId === voice.id ? ' armed' : ''}`} draggable title={`${voice.duration_seconds.toFixed(1)}s · ${voice.sample_rate}Hz${voice.quality_warnings.length ? ` · ${voice.quality_warnings.join('; ')}` : ''}`} onDragStart={event => {
               event.dataTransfer.setData('application/x-openace-voice', JSON.stringify(voice))
               event.dataTransfer.effectAllowed = 'copy'
-            }}>
+            }} onClick={() => props.onVoicePlacementChange?.(props.voicePlacementVoiceId === voice.id ? null : { id: voice.id, name: voice.name, path: voice.path })}>
               <b>{voice.name}</b>
               <span>{voice.duration_seconds.toFixed(1)}s · {voice.channels}ch{voice.quality_warnings.length ? ` · ${voice.quality_warnings.length} warning${voice.quality_warnings.length === 1 ? '' : 's'}` : ''}</span>
             </div>
           ))}
-          <div className="voice-library-note">Drag onto empty canvas to create a vocal clip, onto a vocal lane to load it there, or onto a vocal track header to replace its voice. OpenACE exposes local zero-shot references only; premade/cloud ACE voices are not faked.</div>
+          <div className="voice-library-note">Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas/lane for the same result, or onto a vocal track header to replace its voice. OpenACE exposes local zero-shot references only; premade/cloud ACE voices are not faked.</div>
         </div>
       )}
       <div ref={scrollRef} className="tracks-scroll" style={{ paddingTop: laneTopPadding }}>
@@ -408,7 +410,7 @@ export default function TrackList(props: Props) {
             <div className="track-main">
               <div className="track-title-row">
                 <span className="track-index" title={`Track ${trackIndex + 1}`}>{trackIndex + 1}</span>
-                <span className={`track-type-icon type-${track.type}`} title={`${track.type} track`}>{track.type === 'vocal' ? 'V' : track.type === 'midi' ? 'M' : track.type === 'ai_instrument' ? 'AI' : 'A'}</span>
+                {track.type === 'vocal' ? <button className={`track-type-icon type-${track.type} track-voice-entry`} title="Open Voice Library for this vocal track" onClick={event => { event.stopPropagation(); setVoiceLibraryOpen(true) }}>V</button> : <span className={`track-type-icon type-${track.type}`} title={`${track.type} track`}>{track.type === 'midi' ? 'M' : track.type === 'ai_instrument' ? 'AI' : 'A'}</span>}
                 {track.id === (selectionAnchorRef.current || props.selectedTrackId) && <span className="record-arm-dot" title="First selected track is armed for recording" />}
                 <input ref={element => { nameInputs.current[track.id] = element }} className="track-name" value={track.name} onMouseDown={e => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); applyTrackSelection(track.id, e.shiftKey) }} onClick={e => e.stopPropagation()} onChange={e => props.onPatchTrack(track.id, { name: e.target.value })} />
                 <button className={track.mute ? 'track-mute active' : 'track-mute'} title={track.mute ? 'Unmute track' : 'Mute track'} onClick={event => { event.stopPropagation(); props.onPatchTrack(track.id, { mute: !track.mute }) }}>▶</button>
