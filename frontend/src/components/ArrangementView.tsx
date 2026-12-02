@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { api, renderFileUrl } from '../api'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
 import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, TimelineState, Track, WarpMarker } from '../types'
@@ -84,6 +85,7 @@ interface Props {
   editorAnchorTicks?: number
   audioEditorRequest?: { trackId: string; clipId: string; nonce: number } | null
   audioEditorToggleRequest?: { trackId: string; clipId: string; nonce: number } | null
+  audioEditorDock?: HTMLDivElement | null
   onSelect(trackId: string): void
   onSeek(ticks: number): void
   beginTransaction(): void
@@ -3612,6 +3614,7 @@ export default function ArrangementView(props: Props) {
     if (track.type === 'midi' || track.type === 'ai_instrument') {
       const existing = midiClipAt(track, pos.x)
       if (existing) {
+        setClipEditorTarget(null)
         props.onSelectMidiClip?.(track.id, existing.id)
         props.onOpenEditor?.()
         return
@@ -3630,6 +3633,7 @@ export default function ArrangementView(props: Props) {
           disabled: false,
         }].sort((a, b) => a.start_ticks - b.start_ticks)
       }, false)
+      setClipEditorTarget(null)
       props.onSelectMidiClip?.(track.id, id)
       props.onOpenEditor?.()
       return
@@ -3638,6 +3642,7 @@ export default function ArrangementView(props: Props) {
       const tick = tickForX(pos.x)
       const existing = vocalClipViews(track, ppq).find(group => group.id && tick >= group.start && tick < group.end)
       if (existing?.id) {
+        setClipEditorTarget(null)
         props.onSelectVocalClip?.(track.id, existing.id)
         props.onSelect(track.id)
         props.onOpenEditor?.()
@@ -3666,6 +3671,7 @@ export default function ArrangementView(props: Props) {
           disabled: false,
         }].sort((a, b) => a.start_ticks - b.start_ticks)
       }, false)
+      setClipEditorTarget(null)
       props.onSelectVocalClip?.(track.id, id)
       props.onSelect(track.id)
       props.onOpenEditor?.()
@@ -3806,7 +3812,10 @@ export default function ArrangementView(props: Props) {
           </>}
           {vocalClipMenu && <>
             <button onClick={() => {
-              if (menu.vocalClipId) props.onSelectVocalClip?.(menu.trackId, menu.vocalClipId)
+              if (menu.vocalClipId) {
+                setClipEditorTarget(null)
+                props.onSelectVocalClip?.(menu.trackId, menu.vocalClipId)
+              }
               props.onOpenEditor?.()
               setMenu(null)
             }}>Open vocal editor</button>
@@ -3866,7 +3875,7 @@ export default function ArrangementView(props: Props) {
         </div>
       )}
       {clipToolError && !clipEditorTarget && <div className="audio-tool-toast">{clipToolError}</div>}
-      {clipEditorTarget && (() => {
+      {clipEditorTarget && props.audioEditorDock ? createPortal((() => {
         const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
         const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
         if (!track || !clip) return null
@@ -4014,7 +4023,7 @@ export default function ArrangementView(props: Props) {
             {clipToolNotice && <div className="clip-tool-notice">{clipToolNotice}</div>}
           </div>
         )
-      })()}
+      })(), props.audioEditorDock) : null}
       </div>
     </div>
   )

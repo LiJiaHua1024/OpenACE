@@ -138,6 +138,25 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             page.wait_for_selector(".audio-clip-editor", timeout=5000)
             assert "ref-b" in (page.locator(".audio-clip-editor-header").text_content() or "")
 
+            # The audio editor is docked into the bottom Clip Editor layout rather
+            # than floating over the arrangement: opening it reserves real flex
+            # space, shrinks the arrangement, spans the center workspace, and
+            # restores the arrangement when closed.
+            docked_arrangement_height = page.locator(".arrangement-view").evaluate("el => el.getBoundingClientRect().height")
+            assert audio_height - docked_arrangement_height > 180
+            editor_box = page.locator(".audio-clip-editor").bounding_box()
+            dock_box = page.locator(".audio-editor-dock").bounding_box()
+            workspace_box = page.locator(".center-workspace").bounding_box()
+            arrangement_box = page.locator(".arrangement-view").bounding_box()
+            assert editor_box and dock_box and workspace_box and arrangement_box
+            assert abs(editor_box["x"] - workspace_box["x"]) < 2
+            assert abs(editor_box["width"] - workspace_box["width"]) < 2
+            assert dock_box["height"] >= 220
+            assert editor_box["y"] >= arrangement_box["y"] + arrangement_box["height"]
+            artifact_dir = ROOT / "artifacts" / "e2e_screenshots" / "audio_editor_dock_qa"
+            artifact_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(artifact_dir / "01_audio_editor_docked.png"), full_page=True)
+
             # While the audio editor is open, seeking the static marker onto
             # another clip on the selected lane switches the edited clip.
             page.mouse.click(box["x"] + 70, box["y"] + 10)
@@ -159,7 +178,21 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             page.wait_for_selector(".audio-clip-editor", timeout=5000)
             assert "ref-a" in (page.locator(".audio-clip-editor-header").text_content() or "")
             page.locator(".audio-clip-editor-header button", has_text="Close").click()
-            page.wait_for_timeout(200)
+            page.wait_for_timeout(300)
+            assert page.locator(".audio-clip-editor").count() == 0
+            restored_height = page.locator(".arrangement-view").evaluate("el => el.getBoundingClientRect().height")
+            assert abs(restored_height - audio_height) < 4
+
+            # ACE has one Clip Editor surface: explicitly opening a vocal clip
+            # replaces the docked audio editor rather than stacking two editors.
+            page.keyboard.press("Shift+Tab")
+            page.wait_for_selector(".audio-clip-editor", timeout=5000)
+            box = arrangement.bounding_box()
+            assert box
+            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 17)
+            page.wait_for_selector(".piano-roll-shell", timeout=5000)
+            assert page.locator(".audio-clip-editor").count() == 0
+            assert page.locator(".audio-editor-dock").evaluate("el => el.childElementCount") == 0
 
             # Returning to the vocal lane restores the user's still-visible editor state.
             page.mouse.click(box["x"] + 20, box["y"] + 24 + 17)

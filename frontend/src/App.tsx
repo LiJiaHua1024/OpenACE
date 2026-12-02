@@ -678,6 +678,7 @@ export default function App() {
   const [selectedVocalClipAnchorTicks, setSelectedVocalClipAnchorTicks] = useState(0)
   const [audioEditorRequest, setAudioEditorRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
   const [audioEditorToggleRequest, setAudioEditorToggleRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
+  const [audioEditorDockNode, setAudioEditorDockNode] = useState<HTMLDivElement | null>(null)
   const [playing, setPlaying] = useState(false)
   const [videoMonitorOpen, setVideoMonitorOpen] = useState(false)
   const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4), gridMode: (window.localStorage.getItem('openace_grid_mode') || 'fixed') as TimelineState['gridMode'] })
@@ -3141,6 +3142,7 @@ export default function App() {
             editorAnchorTicks={clipEditorAnchorTicks}
             audioEditorRequest={audioEditorRequest}
             audioEditorToggleRequest={audioEditorToggleRequest}
+            audioEditorDock={audioEditorDockNode}
             onSelect={setSelectedTrackId}
             onSeek={seekTransport}
             beginTransaction={beginTransaction}
@@ -3169,7 +3171,7 @@ export default function App() {
             disabled={!scoreEditorKind && !markerAudioClip}
             onClick={() => {
               if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
-              else if (markerAudioClip && selectedTrack) setAudioEditorRequest({ trackId: selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+              else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
             }}
           >
             {scoreEditorKind ? (clipEditorVisible ? '▾ Clip Editor' : '▴ Clip Editor') : markerAudioClip ? '▴ Audio Editor' : '— Clip Editor'}
@@ -3226,6 +3228,7 @@ export default function App() {
               />
             </>
           ))}
+          <div ref={setAudioEditorDockNode} className="audio-editor-dock" />
         </main>
         <RenderPanel
           project={project}
