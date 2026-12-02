@@ -40,7 +40,7 @@ interface Props {
   recordingInputChannel?: number
   onAudioInputRefresh?(): void
   midiRecording?: boolean
-  onMidiRecordToggle?(trackIdOverride?: string): void
+  onMidiRecordToggle?(trackIdOverride?: string, punchRange?: { startTicks: number; endTicks: number }): void
   virtualKeyboardActive?: boolean
   virtualKeyboardOctave?: number
   virtualKeyboardVelocity?: number
@@ -403,6 +403,7 @@ export default function TransportBar(props: Props) {
     if (!recorder || recorder.state === 'inactive') return
     if (punchStopTimerRef.current !== null) {
       window.clearTimeout(punchStopTimerRef.current)
+      window.clearInterval(punchStopTimerRef.current)
       punchStopTimerRef.current = null
     }
     punchSessionRef.current = null
@@ -411,7 +412,16 @@ export default function TransportBar(props: Props) {
     recorder.stop()
   }
 
+  function clearPunchStopTimer() {
+    if (punchStopTimerRef.current !== null) {
+      window.clearTimeout(punchStopTimerRef.current)
+      window.clearInterval(punchStopTimerRef.current)
+      punchStopTimerRef.current = null
+    }
+  }
+
   function stopRecordingAndPlayback() {
+    clearPunchStopTimer()
     const midiActive = Boolean(props.midiRecording)
     const countInActive = Boolean(countInCancelRef.current)
     if (!recording && !midiActive && !countInActive) return
@@ -422,10 +432,36 @@ export default function TransportBar(props: Props) {
   }
 
   async function startMidiRecording(trackIdOverride?: string) {
+    setRecordError('')
+    const activePunchRange = autoPunchEnabled ? propsRef.current.loopRange : null
+    if (autoPunchEnabled && (!activePunchRange || activePunchRange.end <= activePunchRange.start)) {
+      setRecordError('Automatic punch recording requires a valid loop range')
+      return
+    }
+    if (activePunchRange && Math.max(0, Math.round(propsRef.current.playheadTicks)) >= Math.round(activePunchRange.end)) {
+      setRecordError('Move the playhead before the punch-out locator to use automatic punch recording')
+      return
+    }
     const beginCapture = () => {
+      const startTicks = Math.max(0, Math.round(propsRef.current.playheadTicks))
+      const punchInTicks = activePunchRange ? Math.max(0, Math.round(activePunchRange.start)) : startTicks
+      const punchOutTicks = activePunchRange ? Math.max(punchInTicks + 1, Math.round(activePunchRange.end)) : 0
+      const timingProject = propsRef.current.project
+      const punch = activePunchRange
+        ? {
+            startTicks: punchInTicks,
+            endTicks: punchOutTicks,
+            offsetSeconds: Math.max(0, ticksToSeconds(timingProject, punchInTicks) - ticksToSeconds(timingProject, startTicks)),
+            durationSeconds: Math.max(0.05, ticksToSeconds(timingProject, punchOutTicks) - ticksToSeconds(timingProject, punchInTicks)),
+          }
+        : undefined
+      if (activePunchRange && startTicks >= punchOutTicks) {
+        setRecordError('Move the playhead before the punch-out locator to use automatic punch recording')
+        return
+      }
       setPreCounting(false)
       setCountInBeat('')
-      propsRef.current.onMidiRecordToggle?.(trackIdOverride)
+      propsRef.current.onMidiRecordToggle?.(trackIdOverride, punch ? { startTicks: punch.startTicks, endTicks: punch.endTicks } : undefined)
       if (!propsRef.current.playing) propsRef.current.onPlayToggle()
     }
     if (preCountBars <= 0) {
@@ -481,6 +517,7 @@ export default function TransportBar(props: Props) {
       }
       const wasRecording = Boolean(props.midiRecording)
       if (wasRecording) {
+        clearPunchStopTimer()
         props.onMidiRecordToggle?.()
         if (props.playing) props.onPlayToggle()
       } else {

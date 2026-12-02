@@ -725,7 +725,7 @@ export default function App() {
   const firstSelectedTrackIdRef = useRef(firstSelectedTrackId)
   selectedTrackIdRef.current = selectedTrackId
   firstSelectedTrackIdRef.current = firstSelectedTrackId
-  const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number }[] } | null>(null)
+  const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; punchInTicks: number | null; punchOutTicks: number | null; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number }[] } | null>(null)
   const virtualKeysDownRef = useRef<Map<string, number>>(new Map())
   const projectRef = useRef<Project | null>(null)
   const transactionBase = useRef<Project | null>(null)
@@ -1553,8 +1553,10 @@ export default function App() {
     const events = session.completed.flatMap(event => {
       const startSeconds = Math.max(0, (event.startMs - playbackZero) / 1000)
       const endSeconds = Math.max(startSeconds, (event.endMs - playbackZero) / 1000)
-      const startTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, startSeconds)
-      const endTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, endSeconds)
+      const rawStartTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, startSeconds)
+      const rawEndTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, endSeconds)
+      const startTicks = session.punchInTicks === null ? rawStartTicks : Math.max(rawStartTicks, session.punchInTicks)
+      const endTicks = session.punchOutTicks === null ? rawEndTicks : Math.min(rawEndTicks, session.punchOutTicks)
       return endTicks - startTicks >= 1 ? [{ pitch: event.pitch, velocity: event.velocity, startTicks, endTicks }] : []
     })
     const notes = monophonicRecordedNotes(events)
@@ -1602,7 +1604,7 @@ export default function App() {
     else setError('')
   }
 
-  function toggleMidiRecording(trackIdOverride?: string) {
+  function toggleMidiRecording(trackIdOverride?: string, punchRange?: { startTicks: number; endTicks: number }) {
     if (midiSessionRef.current) {
       finishMidiRecording()
       return
@@ -1619,6 +1621,8 @@ export default function App() {
       startTicks: Math.max(0, Math.round(playheadTicks)),
       startMs: performance.now(),
       playbackWasRunning: playing,
+      punchInTicks: punchRange?.startTicks ?? null,
+      punchOutTicks: punchRange?.endTicks ?? null,
       active: new Map(),
       completed: [],
     }
@@ -2602,11 +2606,17 @@ export default function App() {
           if (ctx && metronomeEnabledRef.current) scheduleMetronome(current)
         }
         if (ctx && pendingLoopRestart.current && ctx.currentTime >= pendingLoopRestart.current.boundaryClock) {
+          const midiPunchAtBoundary = midiSessionRef.current
+          if (midiPunchAtBoundary && midiPunchAtBoundary.punchOutTicks === pendingLoopRestart.current.endTicks) finishMidiRecording()
           if (!commitPendingLoopGraph()) pendingLoopRestart.current = null
         }
         const elapsed = ctx ? ctx.currentTime - playback.current.startContextTime : (performance.now() - playback.current.startMs) / 1000
         const timingProject = playback.current.timingProject || current
         let ticks = secondsToTicks(timingProject, ticksToSeconds(timingProject, playback.current.startTicks) + elapsed)
+        const midiPunch = midiSessionRef.current
+        if (midiPunch && midiPunch.punchOutTicks !== null && ticks >= midiPunch.punchOutTicks) {
+          finishMidiRecording()
+        }
         if (activeLoop && ctx && !pendingLoopRestart.current) {
           const epochStartSeconds = ticksToSeconds(current, playback.current.startTicks)
           const boundaryClock = playback.current.startContextTime + ticksToSeconds(current, activeLoop.end) - epochStartSeconds
