@@ -112,6 +112,11 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
             page.mouse.click(box["x"] + x_for_tick(1920), box["y"] + 41, button="right")
             page.get_by_role("button", name="Paste copied part at cursor").click()
             wait_saved(base, project.id, lambda saved: any(n["start_ticks"] == 1920 and n["duration_ticks"] == 720 and n["lyric"] == "你" for n in saved["tracks"][0]["notes"]))
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            pasted_clip = next((clip for clip in saved["tracks"][0].get("vocal_clips", []) if clip["start_ticks"] == 1920), None)
+            assert pasted_clip and pasted_clip["duration_ticks"] == 720
+            pasted_notes = [note for note in saved["tracks"][0]["notes"] if note["start_ticks"] >= 1920]
+            assert pasted_notes and {note.get("clip_id") for note in pasted_notes} == {pasted_clip["id"]}
             page.screenshot(path=str(ARTIFACTS / "02_vocal_range_pasted.png"), full_page=True)
 
             # Undo restores the two original notes as one arrangement transaction.
@@ -126,6 +131,7 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
             wait_saved(base, project.id, lambda saved: len(saved["tracks"][0]["notes"]) == 3)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert notes_state(saved) == [(240, 720, "你"), (960, 240, "-"), (1200, 480, "好")]
+            assert [(clip["start_ticks"], clip["duration_ticks"]) for clip in saved["tracks"][0].get("vocal_clips", [])] == [(240, 720), (960, 720)]
             page.keyboard.press("Control+z")
             wait_saved(base, project.id, lambda saved: len(saved["tracks"][0]["notes"]) == 2)
 
@@ -135,6 +141,8 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
             page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
             page.get_by_role("button", name="Delete selected part").click()
             wait_saved(base, project.id, lambda saved: notes_state(saved) == [(960, 240, "-"), (1200, 480, "好")])
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert [(clip["start_ticks"], clip["duration_ticks"]) for clip in saved["tracks"][0].get("vocal_clips", [])] == [(960, 720)]
             page.screenshot(path=str(ARTIFACTS / "03_vocal_range_deleted.png"), full_page=True)
 
             unexpected_errors = [error for error in errors if "422 (Unprocessable Entity)" not in error]
@@ -893,6 +901,13 @@ def test_vertical_vocal_arrangement_range_drag_move_browser(tmp_path):
             page.screenshot(path=str(artifacts / "01_vertical_move_ghost.png"), full_page=True)
             page.mouse.up()
             wait_saved(base, project.id, lambda saved: notes_state(saved) == moved)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            lead_clips = saved["tracks"][0].get("vocal_clips", [])
+            harmony_clips = saved["tracks"][1].get("vocal_clips", [])
+            assert [(clip["start_ticks"], clip["duration_ticks"]) for clip in lead_clips] == [(1200, 240)]
+            assert [(clip["start_ticks"], clip["duration_ticks"]) for clip in harmony_clips] == [(240, 720)]
+            assert saved["tracks"][0]["notes"][0].get("clip_id") == lead_clips[0]["id"]
+            assert saved["tracks"][1]["notes"][0].get("clip_id") == harmony_clips[0]["id"]
             page.wait_for_timeout(250)
             page.screenshot(path=str(artifacts / "02_vertical_move_committed.png"), full_page=True)
 

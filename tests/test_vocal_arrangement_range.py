@@ -425,3 +425,103 @@ def test_vertical_multi_vocal_group_move_extracts_all_sources_before_inserting()
     with pytest.raises(ValueError, match="overlaps existing notes"):
         move_vocal_note_ranges(project, [lead.id, harmony.id], 0, 960, 0, 1)
     assert [[note.model_copy(deep=True) for note in track.notes] for track in (lead, harmony, third)] == before
+
+
+def test_vocal_copy_paste_assigns_fresh_durable_clip_membership():
+    from openace.core.models import ensure_track_vocal_clip_integrity
+
+    project, track, _, _ = fixture_project()
+    ensure_track_vocal_clip_integrity(track, project.ppq)
+    source_clip_ids = {clip.id for clip in track.vocal_clips}
+    assert source_clip_ids
+
+    pieces = copy_vocal_note_range(project, track.id, 240, 1200)
+    assert pieces
+    assert all(piece.clip_id is None for piece in pieces)
+
+    pasted = paste_vocal_notes(project, track.id, pieces, 2400)
+    assert pasted
+    assert all(note.clip_id and note.clip_id not in source_clip_ids for note in pasted)
+    pasted_clip_ids = {note.clip_id for note in pasted}
+    assert len(pasted_clip_ids) == 1
+    pasted_clip = next(clip for clip in track.vocal_clips if clip.id in pasted_clip_ids)
+    assert (pasted_clip.start_ticks, pasted_clip.duration_ticks) == (2400, 960)
+    ordered = sorted(track.vocal_clips, key=lambda item: item.start_ticks)
+    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(ordered, ordered[1:]))
+
+
+def test_vocal_horizontal_range_move_splits_and_moves_durable_clip_shell():
+    from openace.core.models import ensure_track_vocal_clip_integrity
+
+    project, track, _, _ = fixture_project()
+    ensure_track_vocal_clip_integrity(track, project.ppq)
+    original_clip = track.vocal_clips[0]
+
+    result = move_vocal_note_range(project, track.id, 240, 1200, 1920)
+
+    assert result["vocal_notes_moved"] == 2
+    ordered = sorted(track.vocal_clips, key=lambda item: item.start_ticks)
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in ordered] == [
+        (0, 240),
+        (1200, 240),
+        (2160, 960),
+    ]
+    assert ordered[0].id == original_clip.id
+    moving_shell = ordered[2]
+    moving_notes = [note for note in track.notes if 2160 <= note.start_ticks < 3120]
+    assert moving_notes
+    assert {note.clip_id for note in moving_notes} == {moving_shell.id}
+    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(ordered, ordered[1:]))
+
+
+def test_vocal_vertical_range_move_transfers_covered_clip_shell_once():
+    from openace.core.models import ensure_track_vocal_clip_integrity
+    from openace.core.partial_clips import move_vocal_note_ranges
+
+    project = Project(bpm=120, ppq=480)
+    lead = project.add_track(Track(name="Lead"))
+    harmony = Track(name="Harmony")
+    project.tracks.append(harmony)
+    lead.notes = [Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你")]
+    ensure_track_vocal_clip_integrity(lead, project.ppq)
+    original_clip = lead.vocal_clips[0]
+
+    result = move_vocal_note_ranges(project, [lead.id], 0, 960, 0, 1)
+
+    assert result["track_delta"] == 1
+    assert not lead.vocal_clips
+    assert len(harmony.vocal_clips) == 1
+    assert harmony.vocal_clips[0].id == original_clip.id
+    assert harmony.notes[0].clip_id == original_clip.id
+    assert not lead.notes
+
+
+def test_vocal_delete_range_splits_clip_shell_without_hidden_note_state():
+    from openace.core.models import ensure_track_vocal_clip_integrity
+
+    project, track, _, _ = fixture_project()
+    ensure_track_vocal_clip_integrity(track, project.ppq)
+
+    result = delete_vocal_note_range(project, track.id, 240, 1200)
+
+    assert result["vocal_notes_removed"] == 2
+    assert [(clip.start_ticks, clip.duration_ticks) for clip in track.vocal_clips] == [(0, 240), (1200, 240)]
+    assert len({clip.id for clip in track.vocal_clips}) == 2
+    assert {note.clip_id for note in track.notes} == {clip.id for clip in track.vocal_clips}
+
+
+def test_mixed_arrangement_move_copyback_preserves_vocal_clip_shells():
+    from openace.core.models import ensure_track_vocal_clip_integrity
+    from openace.core.partial_clips import move_arrangement_time_range
+
+    project = Project(bpm=120, ppq=480)
+    lead = project.add_track(Track(name="Lead"))
+    lead.notes = [Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你")]
+    ensure_track_vocal_clip_integrity(lead, project.ppq)
+    original_clip = lead.vocal_clips[0]
+
+    result = move_arrangement_time_range(project, [], [lead.id], 0, 960, 1920)
+
+    assert result["vocal_notes_moved"] == 1
+    assert [(clip.id, clip.start_ticks, clip.duration_ticks) for clip in lead.vocal_clips] == [(original_clip.id, 1920, 960)]
+    assert lead.notes[0].clip_id == original_clip.id

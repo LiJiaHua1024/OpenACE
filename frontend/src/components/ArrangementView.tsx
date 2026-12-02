@@ -2299,7 +2299,10 @@ export default function ArrangementView(props: Props) {
     for (const trackId of trackIds) {
       const target = project.tracks.find(track => track.id === trackId)
       const incoming = serverProject?.tracks?.find((track: any) => track.id === trackId)
-      if (target && incoming) target.notes = incoming.notes
+      if (target && incoming) {
+        target.notes = incoming.notes
+        target.vocal_clips = incoming.vocal_clips || []
+      }
     }
   }
 
@@ -2309,6 +2312,7 @@ export default function ArrangementView(props: Props) {
       const incoming = serverProject?.tracks?.find((track: any) => track.id === trackId)
       if (!target || !incoming) continue
       target.notes = incoming.notes
+      target.vocal_clips = incoming.vocal_clips || []
       target.clips = incoming.clips
       target.midi_clips = incoming.midi_clips
     }
