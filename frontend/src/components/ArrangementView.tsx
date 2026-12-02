@@ -2318,6 +2318,29 @@ export default function ArrangementView(props: Props) {
     }
   }
 
+  async function splitVocalClipAtCursor(menuItem: { trackId: string; vocalClipId?: string | null; ticks: number }) {
+    if (!menuItem.vocalClipId) return
+    setClipToolError('')
+    props.beginTransaction()
+    try {
+      await api.saveProject(props.project)
+      const response = await api.splitVocalClip(props.project.id, menuItem.trackId, menuItem.vocalClipId, snapMusicalTicks(menuItem.ticks))
+      props.updateProject(project => {
+        const target = project.tracks.find(track => track.id === menuItem.trackId)
+        const incoming = response.project?.tracks?.find((track: any) => track.id === menuItem.trackId)
+        if (target && incoming) {
+          target.notes = incoming.notes
+          target.vocal_clips = incoming.vocal_clips || []
+        }
+      }, true)
+      setMenu(null)
+    } catch (error) {
+      setClipToolError(arrangementErrorDetail(error))
+    } finally {
+      props.endTransaction()
+    }
+  }
+
   async function copyVocalSelection(selection: RangeSelectionState) {
     const vocalTrackIds = vocalRangeTrackIds(selection)
     if (!vocalTrackIds.length) return []
@@ -3581,6 +3604,7 @@ export default function ArrangementView(props: Props) {
               props.onOpenEditor?.()
               setMenu(null)
             }}>Open vocal editor</button>
+            <button onClick={() => void splitVocalClipAtCursor(menu)}>Split at cursor</button>
           </>}
           {midiArrangementMenu && <>
             {menu.midiClipId && <button onClick={() => toggleMidiClipDisabled(menu)}>{midiMenuClip(menu)?.clip.disabled ? 'Enable MIDI clip' : 'Disable MIDI clip'}</button>}

@@ -525,3 +525,26 @@ def test_mixed_arrangement_move_copyback_preserves_vocal_clip_shells():
     assert result["vocal_notes_moved"] == 1
     assert [(clip.id, clip.start_ticks, clip.duration_ticks) for clip in lead.vocal_clips] == [(original_clip.id, 1920, 960)]
     assert lead.notes[0].clip_id == original_clip.id
+
+
+def test_split_vocal_clip_at_truthfully_splits_note_and_shell():
+    from openace.core.models import ensure_track_vocal_clip_integrity
+    from openace.core.partial_clips import split_vocal_clip_at
+
+    project = Project(bpm=120, ppq=480)
+    track = project.add_track(Track(name="Lead"))
+    track.notes = [Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你")]
+    ensure_track_vocal_clip_integrity(track, project.ppq)
+    clip = track.vocal_clips[0]
+
+    result = split_vocal_clip_at(project, track.id, clip.id, 480)
+
+    assert result["vocal_notes_split"] == 1
+    assert [(item.start_ticks, item.duration_ticks) for item in track.vocal_clips] == [(0, 480), (480, 480)]
+    assert track.vocal_clips[0].id == clip.id
+    assert track.vocal_clips[1].id != clip.id
+    assert [(note.start_ticks, note.duration_ticks, note.lyric) for note in track.notes] == [(0, 480, "你"), (480, 480, "-")]
+    assert track.notes[0].clip_id == track.vocal_clips[0].id
+    assert track.notes[1].clip_id == track.vocal_clips[1].id
+    with pytest.raises(ValueError, match="inside the clip"):
+        split_vocal_clip_at(project, track.id, clip.id, 480)

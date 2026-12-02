@@ -686,6 +686,52 @@ def move_vocal_note_ranges_vertical(project: Project, track_ids: list[str], star
     }
 
 
+def split_vocal_clip_at(project: Project, track_id: str, clip_id: str, split_ticks: int) -> dict:
+    """Split one durable vocal clip and its note content at one absolute tick.
+
+    This is shell-only clip splitting plus the real lyric/phoneme note splitter;
+    OpenACE does not invent hidden-note trim state that ACE leaves undocumented.
+    """
+    track = _vocal_track(project, track_id)
+    clip = next((item for item in track.vocal_clips or [] if item.id == clip_id), None)
+    if clip is None:
+        raise KeyError(clip_id)
+    split = int(split_ticks)
+    clip_start = int(clip.start_ticks)
+    clip_end = clip_start + int(clip.duration_ticks)
+    if split <= clip_start or split >= clip_end:
+        raise ValueError("vocal clip split position must be inside the clip")
+    next_notes: list[Note] = []
+    split_count = 0
+    for note in sorted(track.notes, key=lambda item: (item.start_ticks, item.pitch, item.id)):
+        if int(note.start_ticks) < split < int(note.start_ticks) + int(note.duration_ticks):
+            left, right = split_note_object(project, track, note.model_copy(deep=True), split)
+            next_notes.extend([left, right])
+            split_count += 1
+        else:
+            next_notes.append(note.model_copy(deep=True))
+    second = clip.model_copy(deep=True)
+    second.id = new_id("vocalclip")
+    second.start_ticks = split
+    second.duration_ticks = clip_end - split
+    first = clip.model_copy(deep=True)
+    first.duration_ticks = split - clip_start
+    clips: list[VocalClip] = []
+    for item in track.vocal_clips or []:
+        if item.id == clip_id:
+            clips.extend([first, second])
+        else:
+            clips.append(item.model_copy(deep=True))
+    clips = sorted(clips, key=lambda item: (item.start_ticks, item.id))
+    _validate_vocal_clip_layout(clips, "vocal clip split")
+    _assign_vocal_clip_membership(next_notes, clips)
+    track.notes = sorted(next_notes, key=lambda item: (item.start_ticks, item.pitch, item.id))
+    track.vocal_clips = clips
+    validate_project(project)
+    project.touch()
+    return {"vocal_clip_split": 1, "vocal_notes_split": split_count, "first_clip_id": first.id, "second_clip_id": second.id}
+
+
 def paste_vocal_notes(project: Project, track_id: str, notes: list[Note], start_ticks: int) -> list[Note]:
     """Paste zero/relative-based vocal notes into a vocal track with explicit overlap rejection."""
     track = _vocal_track(project, track_id)
