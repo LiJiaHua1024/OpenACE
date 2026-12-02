@@ -696,6 +696,11 @@ class RenderService:
             render_track = track.model_copy(deep=True)
             render_track.notes = [note.model_copy(deep=True) for note in track.active_vocal_notes()]
             render_track.breaths = [breath.model_copy(deep=True) for breath in track.active_breaths()]
+            render_track.automation = track.active_vocal_automation()
+            # This deep-copied render input is already activation-filtered. Clearing
+            # durable shell ownership prevents clip automation from being merged twice
+            # while preserving note clip_id values for diagnostics/compatibility.
+            render_track.vocal_clips = []
             if not render_track.notes:
                 raise ValueError("vocal render requires at least one note in an active vocal clip")
             outdir = self.output_dir(project.id, job.id)
@@ -734,12 +739,12 @@ class RenderService:
                                 latest_track.active_vocal_notes(),
                                 actual_f0[0],
                                 actual_f0[1],
-                                latest_track.automation.pitch_cents,
+                                latest_track.active_vocal_automation().pitch_cents,
                             )
                             await asyncio.to_thread(write_acoustic_metrics, acoustic_metrics_path, acoustic_metrics)
                         if not diagnostic.exists():
                             provenance = "OPENACE_CI_SYNTH_FIXTURE=1 — ORCHESTRATION TEST AUDIO, NOT MODEL OUTPUT" if self.fixture_mode else self.vocal_engine_name
-                            await asyncio.to_thread(write_diagnostic, diagnostic, latest_project, latest_track.active_vocal_notes(), audio, sr, actual_f0, provenance, latest_track.automation.pitch_cents)
+                            await asyncio.to_thread(write_diagnostic, diagnostic, latest_project, latest_track.active_vocal_notes(), audio, sr, actual_f0, provenance, latest_track.active_vocal_automation().pitch_cents)
                     self._report_job_progress(job_id, 0.92, "adopting existing recovered vocal render")
                     job.output_path = str(wav)
                     job.diagnostic_path = str(diagnostic)
@@ -802,7 +807,7 @@ class RenderService:
                     render_track.sorted_notes(),
                     actual_f0[0],
                     actual_f0[1],
-                    track.automation.pitch_cents,
+                    render_track.automation.pitch_cents,
                 )
                 await asyncio.to_thread(write_acoustic_metrics, acoustic_metrics_path, acoustic_metrics)
             else:
@@ -829,7 +834,7 @@ class RenderService:
             if falsetto_applied:
                 provenance += " + Falsetto lane spectral-tilt DSP (not neural conditioning)"
             self._report_job_progress(job_id, 0.92, "writing acoustic diagnostic")
-            await asyncio.to_thread(write_diagnostic, diagnostic, project, render_track.sorted_notes(), audio, sr, actual_f0, provenance, track.automation.pitch_cents)
+            await asyncio.to_thread(write_diagnostic, diagnostic, project, render_track.sorted_notes(), audio, sr, actual_f0, provenance, render_track.automation.pitch_cents)
             completed_fingerprint = vocal_render_input_hash(project, render_track)
             self.raise_if_cancelled(job_id)
             latest_project = self.store.get(project.id)

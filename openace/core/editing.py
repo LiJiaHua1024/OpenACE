@@ -10,7 +10,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from openace.core.instruments import validate_instrument_name
-from openace.core.models import AudioClip, Breath, MidiClip, EffectInstance, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, TimeSignature, TimeSignaturePoint, Track, TrackType, Vibrato, new_id, effective_note_language
+from openace.core.models import AudioClip, Breath, CLIP_VOCAL_CONTROL_LANES, MidiClip, EffectInstance, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, TimeSignature, TimeSignaturePoint, Track, TrackType, Vibrato, new_id, effective_note_language
 from openace.core.phonemes import ensure_note_phonemes, ensure_ordered_note_phonemes, phonemes_for_text
 from openace.core.timing import validate_absolute_beat_anchor
 
@@ -19,11 +19,12 @@ AUTOMATION_KEYS = {"pitch_cents", "dynamic", "air", "falsetto", "tension", "ener
 
 def validate_project(project: Project) -> None:
     for track in project.tracks:
-        for point in track.automation.pitch_cents:
-            if point.value < -600 or point.value > 600:
-                raise ValueError("pitch_cents values must be within ±600 cents")
-            if point.absolute_pitch is not None and not 0.0 <= point.absolute_pitch <= 127.0:
-                raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
+        for automation in [track.automation, *[clip.automation for clip in track.vocal_clips or []]]:
+            for point in automation.pitch_cents:
+                if point.value < -600 or point.value > 600:
+                    raise ValueError("pitch_cents values must be within ±600 cents")
+                if point.absolute_pitch is not None and not 0.0 <= point.absolute_pitch <= 127.0:
+                    raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
     for track in project.vocal_tracks():
         ordered = sorted(track.notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
         for previous, following in zip(ordered, ordered[1:]):
@@ -860,7 +861,21 @@ def set_automation_lane(project: Project, track_id: str, lane: str, points: List
             raise ValueError("pan values must be normalized in [-1, 1]")
     elif any(point.value < 0 or point.value > 1 for point in parsed):
         raise ValueError(f"{lane} values must be normalized in [0, 1]")
-    setattr(track.automation, lane, parsed)
+    if track.type == TrackType.VOCAL and lane in CLIP_VOCAL_CONTROL_LANES:
+        # This atom replaces the whole effective lane, not merely the legacy/orphan
+        # track-level portion. Redistribute points by durable clip containment so a
+        # later replacement cannot leave stale clip-owned points behind.
+        setattr(track.automation, lane, [])
+        for clip in track.vocal_clips or []:
+            setattr(clip.automation, lane, [])
+        for point in parsed:
+            containing = [clip for clip in track.vocal_clips or [] if int(clip.start_ticks) <= int(point.ticks) < int(clip.start_ticks) + int(clip.duration_ticks)]
+            target = containing[-1].automation if containing else track.automation
+            getattr(target, lane).append(point.model_copy(deep=True))
+        for owner in [track.automation, *[clip.automation for clip in track.vocal_clips or []]]:
+            setattr(owner, lane, sorted(getattr(owner, lane), key=lambda point: point.ticks))
+    else:
+        setattr(track.automation, lane, parsed)
     return parsed
 
 

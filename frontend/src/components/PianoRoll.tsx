@@ -5,6 +5,7 @@ import { effectiveGridDivision, snapTicksToStep, type GridSnapMode } from '../ty
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, secondsToTicks, tickDurationSeconds, ticksForBar, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
+import { vocalAutomationTarget } from '../vocalAutomation'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
 import { auditionNotePitch } from '../noteAudition'
@@ -209,7 +210,8 @@ export default function PianoRoll(props: Props) {
   const framedTrackRef = useRef('')
   const editorTrack = useMemo(() => {
     if (!props.track || !props.clipId) return props.track
-    return { ...props.track, notes: props.track.notes.filter(note => note.clip_id === props.clipId) }
+    const clip = (props.track.vocal_clips || []).find(item => item.id === props.clipId)
+    return { ...props.track, notes: props.track.notes.filter(note => note.clip_id === props.clipId), automation: clip?.automation || props.track.automation }
   }, [props.track, props.clipId])
   const editorNotes = useMemo(() => editorTrack?.notes || [], [editorTrack])
 
@@ -730,7 +732,7 @@ export default function PianoRoll(props: Props) {
             }
           }
 
-          if ((tool === 'pitch' || tool === 'pitchBrush' || tool === 'fixedBrush' || tool === 'pitchEraser') && props.track.automation?.pitch_cents?.length) {
+          if ((tool === 'pitch' || tool === 'pitchBrush' || tool === 'fixedBrush' || tool === 'pitchEraser') && (editorTrack as Track).automation?.pitch_cents?.length) {
             const startX = Math.max(x, KEY_WIDTH)
             const endX = Math.min(x + w, width)
             if (endX > startX) {
@@ -740,8 +742,8 @@ export default function PianoRoll(props: Props) {
               let previousUserPoint: { x: number; y: number; voiced: boolean } | null = null
               for (let sx = startX; sx <= endX; sx += sampleStep) {
                 const tick = tickForX(sx)
-                const cents = pitchAutomationCentsAt(props.track.automation.pitch_cents, tick, note.pitch)
-                const voiced = pitchAutomationVoicedAt(props.track.automation.pitch_cents, tick)
+                const cents = pitchAutomationCentsAt((editorTrack as Track).automation.pitch_cents, tick, note.pitch)
+                const voiced = pitchAutomationVoicedAt((editorTrack as Track).automation.pitch_cents, tick)
                 const py = yForPitch(note.pitch + cents / 100) + view.rowHeight / 2
                 if (previousUserPoint) {
                   const segmentVoiced = previousUserPoint.voiced && voiced
@@ -790,19 +792,19 @@ export default function PianoRoll(props: Props) {
         ctx.fillText('-', x + 5, y + view.rowHeight * 0.68)
       }
 
-      if ((tool === 'pitch' || tool === 'pitchBrush' || tool === 'pitchEraser') && props.track.automation?.pitch_cents?.some(point => point.absolute_pitch != null)) {
+      if ((tool === 'pitch' || tool === 'pitchBrush' || tool === 'pitchEraser') && (editorTrack as Track).automation?.pitch_cents?.some(point => point.absolute_pitch != null)) {
         ctx.strokeStyle = '#f2f6ff99'
         ctx.lineWidth = 1.2
         let previousAbsolute: { x: number; y: number; voiced: boolean } | null = null
         for (let sx = KEY_WIDTH; sx <= width; sx += 4) {
           const tick = tickForX(sx)
           const hasWrittenNote = editorNotes.some(item => tick >= item.start_ticks && tick < item.start_ticks + item.duration_ticks)
-          const absolute = hasWrittenNote ? null : absolutePitchAutomationAt(props.track.automation.pitch_cents, tick)
+          const absolute = hasWrittenNote ? null : absolutePitchAutomationAt((editorTrack as Track).automation.pitch_cents, tick)
           if (absolute == null) {
             previousAbsolute = null
             continue
           }
-          const voiced = pitchAutomationVoicedAt(props.track.automation.pitch_cents, tick)
+          const voiced = pitchAutomationVoicedAt((editorTrack as Track).automation.pitch_cents, tick)
           const py = yForPitch(absolute) + view.rowHeight / 2
           if (previousAbsolute) {
             const segmentVoiced = previousAbsolute.voiced && voiced
@@ -986,12 +988,12 @@ export default function PianoRoll(props: Props) {
     else if (!last || Math.abs(ticks - last.ticks) >= 6 || Math.abs(drawnPitch - (last.drawn_pitch ?? drawnPitch)) * 100 >= 3 || last.voiced !== voiced) stroke.points.push(point)
     else return
     mutateTrack(track => {
-      const outside = track.automation.pitch_cents.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
+      const outside = vocalAutomationTarget(track, props.clipId).pitch_cents.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
       const rewritten = new Map(stroke.points.map(point => {
         const { drawn_pitch, ...automationPoint } = point
         return [point.ticks, automationPoint] as const
       }))
-      track.automation.pitch_cents = [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks)
+      vocalAutomationTarget(track, props.clipId).pitch_cents = [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks)
     }, true)
     setPitchReadout(note ? `${ticks} ticks · ${cents > 0 ? '+' : ''}${cents}¢ ${voiced ? 'voiced' : 'voiceless'} pitch` : `${ticks} ticks · absolute ${drawnPitch.toFixed(2)} ${voiced ? 'voiced' : 'voiceless'} pitch`)
   }
@@ -1003,9 +1005,9 @@ export default function PianoRoll(props: Props) {
     if (!rightmost || rightmost.voiced !== false) return
     const boundaryTick = stroke.maxTick + 1
     mutateTrack(track => {
-      if (!track.automation.pitch_cents.some(point => point.ticks === boundaryTick)) {
-        track.automation.pitch_cents.push({ ticks: boundaryTick, value: rightmost.value, curve: 'linear', voiced: true })
-        track.automation.pitch_cents.sort((a, b) => a.ticks - b.ticks)
+      if (!vocalAutomationTarget(track, props.clipId).pitch_cents.some(point => point.ticks === boundaryTick)) {
+        vocalAutomationTarget(track, props.clipId).pitch_cents.push({ ticks: boundaryTick, value: rightmost.value, curve: 'linear', voiced: true })
+        vocalAutomationTarget(track, props.clipId).pitch_cents.sort((a, b) => a.ticks - b.ticks)
       }
     }, true)
   }
@@ -1082,9 +1084,9 @@ export default function PianoRoll(props: Props) {
     else if (!last || Math.abs(ticks - last.ticks) >= 3 || Math.abs(cents - last.value) >= 1) stroke.points.push({ ticks, value: cents, curve: 'linear' })
     else return
     mutateTrack(track => {
-      const outside = track.automation.pitch_cents.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
+      const outside = vocalAutomationTarget(track, props.clipId).pitch_cents.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
       const rewritten = new Map(stroke.points.map(point => [point.ticks, point]))
-      track.automation.pitch_cents = [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks)
+      vocalAutomationTarget(track, props.clipId).pitch_cents = [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks)
     }, true)
     setPitchReadout(`${ticks} ticks · fixed ${fixedSourceF0Ref.current ? 'rendered' : 'target'} pitch ${cents > 0 ? '+' : ''}${cents}¢`)
   }
@@ -1096,7 +1098,7 @@ export default function PianoRoll(props: Props) {
     stroke.minTick = Math.min(stroke.minTick, ticks)
     stroke.maxTick = Math.max(stroke.maxTick, ticks)
     mutateTrack(track => {
-      const existing = track.automation.pitch_cents
+      const existing = vocalAutomationTarget(track, props.clipId).pitch_cents
       const outside = existing.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
       const next = [...outside]
       const middleTick = stroke.minTick + (stroke.maxTick - stroke.minTick) / 2
@@ -1105,7 +1107,7 @@ export default function PianoRoll(props: Props) {
         next.push({ ticks: stroke.minTick, value: 0, curve: 'linear' })
         if (stroke.maxTick !== stroke.minTick) next.push({ ticks: stroke.maxTick, value: 0, curve: 'linear' })
       }
-      track.automation.pitch_cents = next.sort((a, b) => a.ticks - b.ticks)
+      vocalAutomationTarget(track, props.clipId).pitch_cents = next.sort((a, b) => a.ticks - b.ticks)
       for (const note of track.notes) {
         const noteStartSeconds = ticksToSeconds(props.project, note.start_ticks)
         note.pitch_curve = note.pitch_curve.filter(point => {

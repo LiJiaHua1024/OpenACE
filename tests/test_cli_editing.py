@@ -47,6 +47,12 @@ def test_cli_agent_editing_commands_roundtrip(tmp_path):
     assert updated["pitch"] == 64
     lane = run_cli(tmp_path, "set-expression", project["id"], track_id, "dynamic", json.dumps([{"ticks": 0, "value": 0.5}]))
     assert lane[0]["value"] == 0.5
+    # Replacing the whole lane must also replace points previously migrated into
+    # clip-local ownership, or the next effective render would contain stale points.
+    lane = run_cli(tmp_path, "set-expression", project["id"], track_id, "dynamic", json.dumps([{"ticks": 0, "value": 0.7}]))
+    assert lane[0]["value"] == 0.7
+    lane = run_cli(tmp_path, "set-expression", project["id"], track_id, "dynamic", json.dumps([{"ticks": 0, "value": 0.5}]))
+    assert lane[0]["value"] == 0.5
     breath = run_cli(tmp_path, "upsert-breath", project["id"], track_id, json.dumps({"start_ticks": 960, "duration_ticks": 120, "intensity": 1.5, "timbre": "soft"}))
     assert breath["timbre"] == "soft"
 
@@ -62,7 +68,8 @@ def test_cli_agent_editing_commands_roundtrip(tmp_path):
     stored = ProjectStore(tmp_path / "projects").get(project["id"])
     stored_track = stored.track(track_id)
     assert stored_track.notes[1].pitch == 64
-    assert stored_track.automation.dynamic[0].value == 0.5
+    effective_dynamic = stored_track.active_vocal_automation().dynamic
+    assert [point.value for point in effective_dynamic] == [0.5]
     assert stored_track.breaths[0].intensity == 1.5
     assert stored_track.clips[0].label == ""
     assert stored.tempo_map[0].bpm == 65

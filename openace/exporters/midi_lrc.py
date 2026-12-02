@@ -40,7 +40,7 @@ def _note_pitchbend_events(project: Project, track: Track, channel: int) -> list
             absolute_ticks = project.seconds_to_ticks_float(position_s)
             offset_ms = (position_s - start_s) * 1000.0
             cents = note_expression_cents(note, offset_ms, duration_ms)
-            cents += envelope_value(track.automation.pitch_cents, absolute_ticks, default=0.0)
+            cents += envelope_value(track.active_vocal_automation().pitch_cents, absolute_ticks, default=0.0)
             value = _bend_value(cents)
             if value != last_value:
                 events.append((int(round(absolute_ticks)), value))

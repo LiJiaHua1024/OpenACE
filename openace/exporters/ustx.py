@@ -105,15 +105,15 @@ def _curve(points, mapper, tick_scale: float) -> dict[str, object]:
 
 def _part_curves(track, tick_scale: float) -> list[dict[str, object]]:
     curves: list[dict[str, object]] = []
-    if track.automation.dynamic:
+    if track.active_vocal_automation().dynamic:
         # OpenACE: normalized 0..1, 0.5 neutral, ±6dB.
         # OpenUtau dyn: decibels * 10 (descriptor range -240..120).
-        curve = _curve(track.automation.dynamic, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 120.0, tick_scale)
+        curve = _curve(track.active_vocal_automation().dynamic, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 120.0, tick_scale)
         curve["abbr"] = "dyn"
         curves.append(curve)
-    if track.automation.pitch_cents:
+    if track.active_vocal_automation().pitch_cents:
         # Both systems use cents for pitch deviation.
-        curve = _curve(track.automation.pitch_cents, lambda value: max(-1200.0, min(1200.0, value)), tick_scale)
+        curve = _curve(track.active_vocal_automation().pitch_cents, lambda value: max(-1200.0, min(1200.0, value)), tick_scale)
         curve["abbr"] = "pitd"
         curves.append(curve)
     return curves

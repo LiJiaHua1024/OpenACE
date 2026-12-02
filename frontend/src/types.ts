@@ -106,6 +106,7 @@ export interface VocalClip {
   duration_ticks: number
   disabled?: boolean
   color?: string | null
+  automation?: VocalAutomation
 }
 
 export interface MidiClip {

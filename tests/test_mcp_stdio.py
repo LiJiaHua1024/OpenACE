@@ -90,7 +90,10 @@ async def test_mcp_stdio_create_project_and_add_note(tmp_path, monkeypatch):
             fetched = await session.call_tool("get_project", {"project_id": project["id"]})
             fetched_project = json.loads(fetched.content[0].text)
             fetched_track = fetched_project["tracks"][0]
-            assert fetched_track["automation"]["dynamic"][1]["value"] == 1.0
+            dynamic_points = list(fetched_track["automation"]["dynamic"])
+            for vocal_clip in fetched_track.get("vocal_clips") or []:
+                dynamic_points.extend((vocal_clip.get("automation") or {}).get("dynamic") or [])
+            assert [point["value"] for point in sorted(dynamic_points, key=lambda point: point["ticks"])] == [0.5, 1.0]
             assert fetched_track["breaths"][0]["timbre"] == "strong"
             assert fetched_track["clips"][0]["path"] == str(media)
             assert fetched_project["bpm"] == 130

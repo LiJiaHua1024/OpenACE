@@ -126,6 +126,9 @@ class EnvelopePoint(BaseModel):
     absolute_pitch: Optional[float] = None
 
 
+CLIP_VOCAL_CONTROL_LANES = ("pitch_cents", "dynamic", "air", "falsetto", "tension", "energy")
+
+
 class VocalAutomation(BaseModel):
     """ACE-style continuous performance automation.
 
@@ -483,6 +486,9 @@ class VocalClip(BaseModel):
     duration_ticks: int = Field(gt=0)
     disabled: bool = False
     color: Optional[str] = None
+    # Vocal Control points owned by this durable clip. Ticks are absolute arrangement
+    # ticks for compatibility with the existing track-global editor/render model.
+    automation: VocalAutomation = Field(default_factory=VocalAutomation)
 
     @field_validator("color")
     @classmethod
@@ -575,6 +581,32 @@ class Track(BaseModel):
         disabled_spans = [(int(clip.start_ticks), int(clip.start_ticks) + int(clip.duration_ticks)) for clip in self.vocal_clips or [] if clip.disabled]
         return [breath for breath in self.breaths if not any(start <= int(breath.start_ticks) < end for start, end in disabled_spans)]
 
+    def active_vocal_automation(self) -> VocalAutomation:
+        """Effective sounding Vocal Control lanes.
+
+        Track-level lanes are legacy/orphan ownership. Clip-owned points sound only
+        while their owning clip is active and the point remains inside that clip's
+        current shell; this explicit boundary avoids hidden automation leaking into
+        neighboring clips after resize/split.
+        """
+        effective = self.automation.model_copy(deep=True)
+        lanes = list(CLIP_VOCAL_CONTROL_LANES)
+        for clip in sorted(self.vocal_clips or [], key=lambda item: (item.start_ticks, item.id)):
+            if clip.disabled:
+                continue
+            clip_start = int(clip.start_ticks)
+            clip_end = clip_start + int(clip.duration_ticks)
+            for lane in lanes:
+                points = [
+                    point.model_copy(deep=True)
+                    for point in getattr(clip.automation, lane)
+                    if clip_start <= int(point.ticks) < clip_end
+                ]
+                getattr(effective, lane).extend(points)
+        for lane in lanes:
+            setattr(effective, lane, sorted(getattr(effective, lane), key=lambda point: point.ticks))
+        return effective
+
     def add_note(self, note: Note) -> Note:
         self.notes.append(note)
         self.notes.sort(key=lambda n: (n.start_ticks, n.pitch))
@@ -640,6 +672,23 @@ def ensure_track_vocal_clip_integrity(track: Track, ppq: int = PPQ) -> None:
         clip.start_ticks = start
         clip.duration_ticks = max(1, end - start)
     track.vocal_clips = sorted(clips, key=lambda item: (item.start_ticks, item.id))
+
+    # Migrate legacy track-global Vocal Control points into the durable clip whose
+    # shell contains each point. Points outside every clip intentionally remain
+    # track-level legacy/orphan automation instead of being silently discarded.
+    for lane in CLIP_VOCAL_CONTROL_LANES:
+        remaining = []
+        for point in list(getattr(track.automation, lane)):
+            containing = [clip for clip in track.vocal_clips if int(clip.start_ticks) <= int(point.ticks) < int(clip.start_ticks) + int(clip.duration_ticks)]
+            if containing:
+                target = containing[-1]
+                if not any(existing.ticks == point.ticks and existing.value == point.value and existing.curve == point.curve for existing in getattr(target.automation, lane)):
+                    getattr(target.automation, lane).append(point.model_copy(deep=True))
+            else:
+                remaining.append(point)
+        setattr(track.automation, lane, remaining)
+        for clip in track.vocal_clips:
+            setattr(clip.automation, lane, sorted(getattr(clip.automation, lane), key=lambda point: point.ticks))
 
 
 def ensure_vocal_clip_integrity(project: "Project") -> None:

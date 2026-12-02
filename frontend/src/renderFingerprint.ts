@@ -53,6 +53,19 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
   }
   tempoMap.unshift({ ticks: 0, bpm: Math.min(360, Math.max(1, project.bpm)), curve: 'step', curve_mid_bpm: null })
   const automation = { ...(track.automation as any) }
+  for (const clip of (((track as any).vocal_clips || []) as any[]).filter(clip => !clip.disabled)) {
+    const clipStart = Number(clip.start_ticks)
+    const clipEnd = clipStart + Number(clip.duration_ticks)
+    for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'volume', 'pan']) {
+      automation[lane] = [
+        ...(automation[lane] || []),
+        ...(((clip.automation || {})[lane] || []) as any[]).filter(point => Number(point.ticks) >= clipStart && Number(point.ticks) < clipEnd),
+      ]
+    }
+  }
+  for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'volume', 'pan']) {
+    automation[lane] = [...(automation[lane] || [])].sort((a: any, b: any) => Number(a.ticks) - Number(b.ticks))
+  }
   delete automation.volume
   delete automation.pan
   for (const key of Object.keys(automation)) {

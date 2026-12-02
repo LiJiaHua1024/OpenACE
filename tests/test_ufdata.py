@@ -125,7 +125,11 @@ def test_ufdata_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
         response = client.post("/api/import/ufdata", files={"file": ("sample.ufdata", handle, "application/json")})
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["tracks"][0]["automation"]["pitch_cents"][1]["curve"] == "step"
+    imported_track = payload["tracks"][0]
+    pitch_points = list(imported_track["automation"]["pitch_cents"])
+    for clip in imported_track.get("vocal_clips") or []:
+        pitch_points.extend((clip.get("automation") or {}).get("pitch_cents") or [])
+    assert any(point["curve"] == "step" for point in pitch_points)
     roundtrip = client.put(f"/api/projects/{payload['id']}", json=payload)
     assert roundtrip.status_code == 200, roundtrip.text
     exported = client.get(f"/api/projects/{payload['id']}/export/ufdata")

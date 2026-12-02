@@ -3205,6 +3205,7 @@ export default function App() {
               <AutomationLane
                 project={project}
                 track={selectedTrack}
+                clipId={activeVocalClip?.id}
                 playheadTicks={playheadTicks}
                 beginTransaction={beginTransaction}
                 endTransaction={endTransaction}

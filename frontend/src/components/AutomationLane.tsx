@@ -3,6 +3,7 @@ import type { Breath, BreathTimbre, EnvelopePoint, Note, Phoneme, Project, Timel
 import { gridStepTicks, snapTicksToStep } from '../types'
 import { barTicks as musicalBarTicks, isBeatStart, isMeasureStart, tickDurationSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
+import { vocalAutomationTargetForLane } from '../vocalAutomation'
 
 const LANE_HEIGHT = 148
 const KEY_WIDTH = 64
@@ -13,6 +14,7 @@ type Tab = 'breath' | 'dynamic' | 'advanced' | 'pitch'
 interface Props {
   project: Project
   track?: Track
+  clipId?: string
   playheadTicks: number
   beginTransaction(): void
   endTransaction(): void
@@ -70,6 +72,8 @@ export default function AutomationLane(props: Props) {
   const [minValue, maxValue] = laneRange()
 
   function pointsFor(track: Track, key: LaneKey): EnvelopePoint[] {
+    const clip = props.clipId ? (track.vocal_clips || []).find(item => item.id === props.clipId) : undefined
+    if (clip && key !== 'volume' && key !== 'pan') return ((clip.automation as any)?.[key] || [])
     return (track.automation as any)[key] || []
   }
 
@@ -199,7 +203,7 @@ export default function AutomationLane(props: Props) {
       } else {
         upsertPoint(points, { ticks: Math.round(tick), value, curve: 'linear' })
       }
-      ;(track.automation as any)[lane] = points
+      ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = points
     }, true)
   }
 
@@ -356,7 +360,7 @@ export default function AutomationLane(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.track, props.timeline, tab, lane, ppq, xForTick, selectedBreathId, selection])
+  }, [props.project, props.track, props.timeline, props.clipId, tab, lane, ppq, xForTick, selectedBreathId, selection])
 
   function pointer(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -441,7 +445,7 @@ export default function AutomationLane(props: Props) {
       props.updateProject(project => {
         const track = project.tracks.find(t => t.id === props.track!.id)
         if (!track) return
-        ;(track.automation as any)[lane] = clonePoints(pointsFor(track, lane)).filter(point => !(point.ticks === target.ticks && point.value === target.value))
+        ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = clonePoints(pointsFor(track, lane)).filter(point => !(point.ticks === target.ticks && point.value === target.value))
       }, true)
       props.endTransaction()
       return
@@ -567,7 +571,7 @@ export default function AutomationLane(props: Props) {
         points[index] = { ...points[index], ticks: nextTicks, value: nextValue }
         const deduped = points.filter((point, candidate) => candidate === index || point.ticks !== nextTicks)
         deduped.sort((a, b) => a.ticks - b.ticks)
-        ;(track.automation as any)[lane] = deduped
+        ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = deduped
       }, true)
       automationPointDragRef.current = { ticks: nextTicks, value: nextValue }
       return
@@ -657,7 +661,7 @@ export default function AutomationLane(props: Props) {
         if (point.voiced !== undefined) pastedPoint.voiced = point.voiced
         return pastedPoint
       })
-      ;(track.automation as any)[lane] = [...kept, ...pasted].sort((a, b) => a.ticks - b.ticks)
+      ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = [...kept, ...pasted].sort((a, b) => a.ticks - b.ticks)
     }, false)
     setSelection({ start: targetStart, end: targetEnd })
   }
@@ -669,7 +673,7 @@ export default function AutomationLane(props: Props) {
     props.updateProject(project => {
       const track = project.tracks.find(item => item.id === trackId)
       if (!track) return
-      ;(track.automation as any)[lane] = clonePoints(pointsFor(track, lane)).filter(point => point.ticks < range.start || point.ticks > range.end)
+      ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = clonePoints(pointsFor(track, lane)).filter(point => point.ticks < range.start || point.ticks > range.end)
     }, false)
   }
 

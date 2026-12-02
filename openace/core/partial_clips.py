@@ -12,7 +12,7 @@ from typing import Any, Iterable, Optional
 
 from openace.core.midi_clips import slice_controller_curves
 from openace.core.editing import split_note_object, validate_project
-from openace.core.models import AudioClip, MidiClip, MidiNote, Note, Project, TrackType, VocalClip, new_id
+from openace.core.models import AudioClip, MidiClip, MidiNote, Note, Project, TrackType, VocalAutomation, VocalClip, new_id
 
 
 def audio_clip_duration(project: Project, clip: AudioClip) -> int:
@@ -698,6 +698,14 @@ def set_vocal_clip_disabled(project: Project, track_id: str, clip_id: str, disab
     return {"vocal_clip_disabled": bool(disabled), "clip_id": clip_id}
 
 
+def _filter_vocal_clip_automation_to_shell(clip: VocalClip) -> None:
+    """Drop clip-owned Vocal Control outside the current shell after destructive edit."""
+    start = int(clip.start_ticks)
+    end = start + int(clip.duration_ticks)
+    for lane in VocalAutomation.model_fields:
+        setattr(clip.automation, lane, [point for point in getattr(clip.automation, lane) if start <= int(point.ticks) < end])
+
+
 def resize_vocal_clip(project: Project, track_id: str, clip_id: str, start_ticks: int, end_ticks: int) -> dict:
     """Resize one durable vocal clip with explicit destructive edge trimming.
 
@@ -742,6 +750,7 @@ def resize_vocal_clip(project: Project, track_id: str, clip_id: str, start_ticks
         if item.id == clip_id:
             copied.start_ticks = start
             copied.duration_ticks = end - start
+            _filter_vocal_clip_automation_to_shell(copied)
         next_clips.append(copied)
     next_clips = sorted(next_clips, key=lambda item: (item.start_ticks, item.id))
     _validate_vocal_clip_layout(next_clips, "vocal clip resize")
@@ -781,8 +790,10 @@ def split_vocal_clip_at(project: Project, track_id: str, clip_id: str, split_tic
     second.id = new_id("vocalclip")
     second.start_ticks = split
     second.duration_ticks = clip_end - split
+    _filter_vocal_clip_automation_to_shell(second)
     first = clip.model_copy(deep=True)
     first.duration_ticks = split - clip_start
+    _filter_vocal_clip_automation_to_shell(first)
     clips: list[VocalClip] = []
     for item in track.vocal_clips or []:
         if item.id == clip_id:

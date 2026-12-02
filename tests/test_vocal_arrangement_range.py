@@ -528,7 +528,7 @@ def test_mixed_arrangement_move_copyback_preserves_vocal_clip_shells():
 
 
 def test_split_vocal_clip_at_truthfully_splits_note_and_shell():
-    from openace.core.models import ensure_track_vocal_clip_integrity
+    from openace.core.models import EnvelopePoint, ensure_track_vocal_clip_integrity
     from openace.core.partial_clips import split_vocal_clip_at
 
     project = Project(bpm=120, ppq=480)
@@ -536,6 +536,7 @@ def test_split_vocal_clip_at_truthfully_splits_note_and_shell():
     track.notes = [Note(start_ticks=0, duration_ticks=960, pitch=60, lyric="你")]
     ensure_track_vocal_clip_integrity(track, project.ppq)
     clip = track.vocal_clips[0]
+    clip.automation.pitch_cents = [EnvelopePoint(ticks=240, value=100), EnvelopePoint(ticks=720, value=-100)]
 
     result = split_vocal_clip_at(project, track.id, clip.id, 480)
 
@@ -546,12 +547,14 @@ def test_split_vocal_clip_at_truthfully_splits_note_and_shell():
     assert [(note.start_ticks, note.duration_ticks, note.lyric) for note in track.notes] == [(0, 480, "你"), (480, 480, "-")]
     assert track.notes[0].clip_id == track.vocal_clips[0].id
     assert track.notes[1].clip_id == track.vocal_clips[1].id
+    assert [point.ticks for point in track.vocal_clips[0].automation.pitch_cents] == [240]
+    assert [point.ticks for point in track.vocal_clips[1].automation.pitch_cents] == [720]
     with pytest.raises(ValueError, match="inside the clip"):
         split_vocal_clip_at(project, track.id, clip.id, 480)
 
 
 def test_resize_vocal_clip_destructively_trims_edges_and_rejects_overlap():
-    from openace.core.models import ensure_track_vocal_clip_integrity
+    from openace.core.models import EnvelopePoint, ensure_track_vocal_clip_integrity
     from openace.core.partial_clips import resize_vocal_clip
 
     project = Project(bpm=120, ppq=480)
@@ -559,15 +562,18 @@ def test_resize_vocal_clip_destructively_trims_edges_and_rejects_overlap():
     track.notes = [Note(start_ticks=240, duration_ticks=960, pitch=60, lyric="你")]
     ensure_track_vocal_clip_integrity(track, project.ppq)
     clip = track.vocal_clips[0]
+    clip.automation.pitch_cents = [EnvelopePoint(ticks=300, value=100), EnvelopePoint(ticks=600, value=-100)]
 
     result = resize_vocal_clip(project, track.id, clip.id, 480, 960)
     assert result["vocal_notes_trimmed"] == 1
     assert (clip := track.vocal_clips[0]).start_ticks == 480 and clip.duration_ticks == 480
     assert [(n.start_ticks, n.duration_ticks, n.lyric) for n in track.notes] == [(480, 480, "-")]
     assert track.notes[0].clip_id == clip.id
+    assert [point.ticks for point in clip.automation.pitch_cents] == [600]
 
     result = resize_vocal_clip(project, track.id, clip.id, 480, 1440)
     assert (track.vocal_clips[0].start_ticks, track.vocal_clips[0].duration_ticks) == (480, 960)
+    assert [point.ticks for point in track.vocal_clips[0].automation.pitch_cents] == [600]
     other = type(clip)(start_ticks=1440, duration_ticks=480)
     track.vocal_clips.append(other)
     with pytest.raises(ValueError, match="overlaps an existing vocal clip"):

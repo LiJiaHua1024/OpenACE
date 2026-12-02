@@ -119,6 +119,7 @@ interface DragState {
   pairedClipId?: string
   pairedOriginalFade?: number
   noteOriginals?: Record<string, number>
+  automationOriginals?: Record<string, number[]>
   clipOriginals?: { trackId: string; trackIndex: number; clipId: string; startTicks: number }[]
   clipAssignments?: Record<string, string>
   rangeStartTicks?: number
@@ -1341,6 +1342,10 @@ export default function ArrangementView(props: Props) {
         props.beginTransaction()
         const noteOriginals: Record<string, number> = {}
         for (const note of track.notes) if (note.clip_id === vocalClip.id) noteOriginals[note.id] = note.start_ticks
+        const automationOriginals: Record<string, number[]> = {}
+        for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy']) {
+          automationOriginals[lane] = (((vocalClip.automation as any)?.[lane] || []) as { ticks: number }[]).map(point => point.ticks)
+        }
         dragRef.current = {
           kind: 'vocal-clip',
           trackId: track.id,
@@ -1350,6 +1355,7 @@ export default function ArrangementView(props: Props) {
           originalStart: vocalClip.start_ticks,
           originalDuration: vocalClip.duration_ticks,
           noteOriginals,
+          automationOriginals,
           clipAssignments: { [vocalClip.id]: track.id },
         }
         canvasRef.current?.setPointerCapture(event.pointerId)
@@ -1720,6 +1726,14 @@ export default function ArrangementView(props: Props) {
           if (drag.clipAssignments) drag.clipAssignments[clip.id] = destination.id
         }
         clip.start_ticks = Math.max(0, drag.originalStart + allowedDelta)
+        for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy']) {
+          const points = ((clip.automation as any)?.[lane] || []) as { ticks: number }[]
+          const originals = drag.automationOriginals?.[lane] || []
+          points.forEach((point, index) => {
+            if (originals[index] !== undefined) point.ticks = Math.max(0, originals[index] + allowedDelta)
+          })
+          points.sort((a, b) => a.ticks - b.ticks)
+        }
         for (const note of destination.notes) {
           if (memberIds.has(note.id)) note.start_ticks = Math.max(0, (drag.noteOriginals?.[note.id] ?? note.start_ticks) + allowedDelta)
         }

@@ -72,10 +72,10 @@ def export_svp(project: Project, output_path: Path) -> Path:
             "notes": notes,
             "parameters": {
                 # pitchDelta is cents; loudness is dB; tension/breathiness are -1..1.
-                "pitchDelta": _svp_curve(project, track.automation.pitch_cents, lambda value: value),
-                "loudness": _svp_curve(project, track.automation.dynamic, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 12.0),
-                "tension": _svp_curve(project, track.automation.tension, _centered_unit),
-                "breathiness": _svp_curve(project, track.automation.air, _centered_unit),
+                "pitchDelta": _svp_curve(project, track.active_vocal_automation().pitch_cents, lambda value: value),
+                "loudness": _svp_curve(project, track.active_vocal_automation().dynamic, lambda value: (max(0.0, min(1.0, value)) - 0.5) * 12.0),
+                "tension": _svp_curve(project, track.active_vocal_automation().tension, _centered_unit),
+                "breathiness": _svp_curve(project, track.active_vocal_automation().air, _centered_unit),
                 "voicing": {"mode": "linear", "points": []},
                 "gender": {"mode": "linear", "points": []},
                 "toneShift": {"mode": "linear", "points": []},

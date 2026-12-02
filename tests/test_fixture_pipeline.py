@@ -1135,3 +1135,43 @@ def test_vocal_render_excludes_notes_in_deactivated_clips(monkeypatch, tmp_path)
     empty_result = asyncio.run(service.run_vocal_render(empty_job.id))
     assert empty_result.status == RenderJobStatus.FAILED
     assert "active vocal clip" in empty_result.message
+
+
+def test_vocal_clip_local_automation_migration_and_render_input(monkeypatch, tmp_path):
+    from openace.core.models import EnvelopePoint, VocalClip
+
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("fixture-clip-automation")
+    track = project.add_track(Track(name="Lead"))
+    first = track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
+    second = track.add_note(Note(start_ticks=960, duration_ticks=480, pitch=64, lyric="好"))
+    active = VocalClip(start_ticks=0, duration_ticks=480, name="Active")
+    muted = VocalClip(start_ticks=960, duration_ticks=480, name="Muted", disabled=True)
+    first.clip_id = active.id
+    second.clip_id = muted.id
+    track.vocal_clips = [active, muted]
+    track.automation.pitch_cents = [
+        EnvelopePoint(ticks=120, value=100),
+        EnvelopePoint(ticks=2000, value=300),
+    ]
+    muted.automation.pitch_cents = [EnvelopePoint(ticks=960, value=-200)]
+    store.save(project)
+
+    assert [point.ticks for point in track.automation.pitch_cents] == [2000]
+    assert [(point.ticks, point.value) for point in active.automation.pitch_cents] == [(120, 100)]
+    effective = track.active_vocal_automation().pitch_cents
+    assert [(point.ticks, point.value) for point in effective] == [(120, 100), (2000, 300)]
+
+    service = RenderService(store, tmp_path / "renders")
+    captured = []
+    original_render = service.vocal_engine.render_score
+    def capturing_render(project, rendered_track, output_path, **kwargs):
+        captured.append([(point.ticks, point.value) for point in rendered_track.automation.pitch_cents])
+        return original_render(project, rendered_track, output_path, **kwargs)
+    service.vocal_engine.render_score = capturing_render
+
+    job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    result = asyncio.run(service.run_vocal_render(job.id))
+    assert result.status == RenderJobStatus.COMPLETED
+    assert captured == [[(120, 100), (2000, 300)]]
