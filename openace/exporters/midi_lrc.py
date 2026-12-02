@@ -27,7 +27,7 @@ def _note_pitchbend_events(project: Project, track: Track, channel: int) -> list
     """
     events: list[tuple[int, int]] = []
     last_value: int | None = None
-    for note in track.sorted_notes():
+    for note in track.active_vocal_notes():
         start_s = project.ticks_to_seconds(note.start_ticks)
         end_s = project.ticks_to_seconds(note.end_ticks)
         duration_ms = max(1e-9, (end_s - start_s) * 1000.0)
@@ -117,7 +117,7 @@ def export_midi(project: Project, output_path: Path) -> Path:
             # support still receive standard 14-bit pitchwheel curves.
             for controller, value in ((101, 0), (100, 0), (6, 6), (38, 0)):
                 events.append((0, 0, mido.Message("control_change", channel=channel, control=controller, value=value, time=0)))
-            for note in track.sorted_notes():
+            for note in track.active_vocal_notes():
                 if note.lyric:
                     events.append((note.start_ticks, 1, mido.MetaMessage("lyrics", text=note.lyric, time=0)))
                 events.append((note.start_ticks, 3, mido.Message("note_on", channel=channel, note=note.pitch, velocity=note.velocity, time=0)))
@@ -155,7 +155,7 @@ def export_lrc(project: Project, output_path: Path) -> Path:
         "[by:OpenACE]",
     ]
     for track in project.vocal_tracks():
-        for note in track.sorted_notes():
+        for note in track.active_vocal_notes():
             if not note.lyric:
                 continue
             lines.append(_lrc_time(project.ticks_to_seconds(note.start_ticks)) + note.lyric)

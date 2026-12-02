@@ -186,7 +186,7 @@ def export_ustx(project: Project, output_path: Path) -> Path:
         if track.type != TrackType.VOCAL:
             continue
         notes = []
-        sorted_notes = track.sorted_notes()
+        sorted_notes = track.active_vocal_notes()
         for note_index, note in enumerate(sorted_notes):
             previous_note = sorted_notes[note_index - 1] if note_index else None
             if note.vibrato:
@@ -219,7 +219,7 @@ def export_ustx(project: Project, output_path: Path) -> Path:
                 ],
             }
             notes.append(item)
-        max_end = max((int(round(note.end_ticks * tick_scale)) for note in track.notes), default=480)
+        max_end = max((int(round(note.end_ticks * tick_scale)) for note in sorted_notes), default=480)
         voice_parts.append(
             {
                 "name": track.name,

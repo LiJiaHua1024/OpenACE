@@ -35,7 +35,7 @@ def export_svp(project: Project, output_path: Path) -> Path:
     for index, track in enumerate(project.tracks):
         is_vocal = track.type == TrackType.VOCAL
         notes = []
-        for note in track.sorted_notes():
+        for note in track.active_vocal_notes():
             phonemes = " ".join(p.symbol for p in note.phonemes)
             note_seconds = project.tick_duration_seconds(note.start_ticks, note.duration_ticks)
             notes.append(

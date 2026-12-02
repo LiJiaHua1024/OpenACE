@@ -42,11 +42,11 @@ def export_ufdata(project: Project, output_path: Path, include_lyrics: bool = Tr
     source_tracks = [track for track in project.tracks if track.type == TrackType.VOCAL]
     exported_tracks = []
     if merge_tracks and source_tracks:
-        merged_notes = [note for track in source_tracks for note in track.sorted_notes()]
+        merged_notes = [note for track in source_tracks for note in track.active_vocal_notes()]
         source_tracks = [Track(name=project.title, notes=sorted(merged_notes, key=lambda note: (note.start_ticks, note.pitch)))]
     for track in source_tracks:
         notes = []
-        for note in track.sorted_notes():
+        for note in track.active_vocal_notes():
             phonemes = _phoneme_text(note)
             notes.append({
                 "key": int(note.pitch),

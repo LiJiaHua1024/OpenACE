@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from openace.core.midi_clips import create_midi_track
-from openace.core.models import MidiClip, MidiNote, Note, Project, Track, TrackType
+from openace.core.models import MidiClip, MidiNote, Note, Project, Track, TrackType, VocalClip
 from openace.core.project_store import ProjectStore
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,7 +46,13 @@ def test_arrangement_selection_exports_score_range_browser(tmp_path):
     project = Project(title="Arrangement Score Export", ppq=PPQ)
     vocal = Track(name="Lead Vocal", type=TrackType.VOCAL)
     project.tracks.append(vocal)
-    vocal.notes = [Note(start_ticks=240, duration_ticks=960, pitch=62, lyric="lo")]
+    active_clip = VocalClip(name="Active", start_ticks=240, duration_ticks=240)
+    disabled_clip = VocalClip(name="Disabled", start_ticks=480, duration_ticks=720, disabled=True)
+    vocal.vocal_clips = [active_clip, disabled_clip]
+    vocal.notes = [
+        Note(start_ticks=240, duration_ticks=240, pitch=62, lyric="lo", clip_id=active_clip.id),
+        Note(start_ticks=480, duration_ticks=240, pitch=64, lyric="muted", clip_id=disabled_clip.id),
+    ]
     midi_track = create_midi_track(project, "Keys")
     midi_track.midi_clips = [MidiClip(start_ticks=0, duration_ticks=1920, name="Riff", notes=[
         MidiNote(start_ticks=0, duration_ticks=960, pitch=60, velocity=100),
@@ -108,7 +114,7 @@ def test_arrangement_selection_exports_score_range_browser(tmp_path):
             assert payload["project"]["tracks"][0]["notes"] == [{
                 "key": 62,
                 "tickOn": 240,
-                "tickOff": 960,
+                "tickOff": 480,
                 "lyric": "lo",
                 "phoneme": None,
             }]

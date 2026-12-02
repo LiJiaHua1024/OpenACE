@@ -6,12 +6,17 @@ from pathlib import Path
 
 import mido
 import pytest
+import yaml
+import zipfile
 from fastapi.testclient import TestClient
 
-from openace.core.models import MidiClip, MidiControlPoint, MidiNote, Note, Project, TempoPoint, TimeSignaturePoint, Track, TrackType
+from openace.core.models import EnvelopePoint, MidiClip, MidiControlPoint, MidiNote, Note, Project, TempoPoint, TimeSignaturePoint, Track, TrackType, VocalClip
 from openace.core.project_store import ProjectStore
 from openace.core.score_range import slice_project_score_range
-from openace.exporters.midi_lrc import export_midi
+from openace.exporters.midi_lrc import export_lrc, export_midi
+from openace.exporters.svp import export_svp
+from openace.exporters.ustx import export_ustx
+from openace.exporters.vpr import export_vpr
 from openace.exporters.ufdata import export_ufdata
 from openace.server import app as app_module
 from openace import mcp_server as mcp_module
@@ -81,6 +86,66 @@ def test_score_range_slice_and_exporters_cut_shift_and_preserve_stepped_maps(tmp
     assert payload["project"]["tempos"][:2] == [{"tickPosition": 0, "bpm": 120.0}, {"tickPosition": 480, "bpm": 60.0}]
     with pytest.raises(ValueError, match="start_ticks"):
         slice_project_score_range(project, 1200, 480)
+
+
+def make_disabled_clip_project() -> Project:
+    project = Project(title="Disabled Clip Export", bpm=120)
+    active_clip = VocalClip(name="Active", start_ticks=0, duration_ticks=480)
+    disabled_clip = VocalClip(name="Disabled", start_ticks=480, duration_ticks=480, disabled=True)
+    active_clip.automation.pitch_cents = [EnvelopePoint(ticks=120, value=100.0, curve="step")]
+    disabled_clip.automation.pitch_cents = [EnvelopePoint(ticks=600, value=-100.0)]
+    vocal = Track(name="Lead", type=TrackType.VOCAL, notes=[
+        Note(start_ticks=0, duration_ticks=240, pitch=60, lyric="active", clip_id=active_clip.id),
+        Note(start_ticks=480, duration_ticks=240, pitch=62, lyric="disabled", clip_id=disabled_clip.id),
+    ], vocal_clips=[active_clip, disabled_clip])
+    project.tracks = [vocal]
+    return project
+
+
+def test_score_and_lyric_exporters_omit_disabled_vocal_clip_content(tmp_path):
+    project = make_disabled_clip_project()
+
+    midi_path = export_midi(project, tmp_path / "score.mid")
+    parsed = mido.MidiFile(midi_path)
+    note_numbers = [message.note for track in parsed.tracks for message in track if message.type == "note_on"]
+    lyrics = [message.text for track in parsed.tracks for message in track if message.type == "lyrics"]
+    assert note_numbers == [60]
+    assert lyrics == ["active"]
+
+    lrc = export_lrc(project, tmp_path / "score.lrc").read_text(encoding="utf-8")
+    assert "active" in lrc and "disabled" not in lrc
+
+    svp = json.loads(export_svp(project, tmp_path / "score.svp").read_text(encoding="utf-8"))
+    group = svp["tracks"][0]["mainGroup"]
+    assert [note["lyrics"] for note in group["notes"]] == ["active"]
+    pitch_points = group["parameters"]["pitchDelta"]["points"]
+    assert pitch_points[1::2] == [100.0]
+    assert -100.0 not in pitch_points
+
+    with zipfile.ZipFile(export_vpr(project, tmp_path / "score.vpr")) as archive:
+        vpr = json.loads(archive.read("Project/sequence.json"))
+    assert [note["lyric"] for note in vpr["tracks"][0]["parts"][0]["notes"]] == ["active"]
+
+    ufdata = json.loads(export_ufdata(project, tmp_path / "score.ufdata").read_text(encoding="utf-8"))
+    assert [note["lyric"] for note in ufdata["project"]["tracks"][0]["notes"]] == ["active"]
+    assert ufdata["project"]["tracks"][0]["pitch"]["values"] == [1.0]
+
+    ustx_text = export_ustx(project, tmp_path / "score.ustx").read_text(encoding="utf-8")
+    ustx = yaml.safe_load(ustx_text)
+    voice_notes = ustx["voice_parts"][0]["notes"]
+    assert [note["lyric"] for note in voice_notes] == ["active"]
+
+
+def test_score_range_slice_flattens_active_clip_content_and_automation(tmp_path):
+    project = make_disabled_clip_project()
+    sliced = slice_project_score_range(project, 0, 960)
+    vocal = sliced.tracks[0]
+    assert [(note.start_ticks, note.lyric, note.clip_id) for note in vocal.notes] == [(0, "active", None)]
+    assert vocal.vocal_clips == []
+    assert [(point.ticks, point.value) for point in vocal.automation.pitch_cents] == [(0, 100.0), (120, 100.0)]
+    assert all(point.value >= 0 for point in vocal.active_vocal_automation().pitch_cents)
+    ufdata = json.loads(export_ufdata(sliced, tmp_path / "range.ufdata").read_text(encoding="utf-8"))
+    assert [note["lyric"] for note in ufdata["project"]["tracks"][0]["notes"]] == ["active"]
 
 
 def test_score_range_export_api_cli_and_mcp(tmp_path, monkeypatch):

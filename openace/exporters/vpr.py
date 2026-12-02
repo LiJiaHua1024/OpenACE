@@ -26,7 +26,7 @@ def export_vpr(project: Project, output_path: Path) -> Path:
         voices.append({"vVoiceId": voice_id, "name": track.voice_id, "parameter": {"breathiness": 0, "brightness": 0, "clearness": 0, "genderFactor": 0, "opening": 0}})
         notes = []
         controllers = []
-        for note in track.sorted_notes():
+        for note in track.active_vocal_notes():
             notes.append(
                 {
                     "posTick": _vpr_ticks(project, note.start_ticks),

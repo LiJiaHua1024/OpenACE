@@ -16,6 +16,7 @@ from openace.core.models import (
     TimeSignature,
     TimeSignaturePoint,
     TrackType,
+    VocalAutomation,
     new_id,
 )
 from openace.core.timing import stepped_tempo_events
@@ -72,26 +73,26 @@ def slice_project_score_range(project: Project, start_ticks: int, end_ticks: int
         track.render_path = None
         track.created_by_job_id = None
         if track.type == TrackType.VOCAL:
+            # Export the sounding score, not disabled clip data. Effective clip-local
+            # automation is flattened into the sliced track before removing durable
+            # shells so exporters cannot omit it or count the same point twice.
+            effective_automation = source_track.active_vocal_automation()
             notes = []
-            for note in source_track.sorted_notes():
+            for note in source_track.active_vocal_notes():
                 overlap_start = max(start, note.start_ticks)
                 overlap_end = min(end, note.end_ticks)
                 if overlap_end <= overlap_start:
                     continue
                 item = note.model_copy(deep=True)
                 item.id = new_id("note")
+                item.clip_id = None
                 item.start_ticks = overlap_start - start
                 item.duration_ticks = overlap_end - overlap_start
                 notes.append(item)
             track.notes = notes
-            track.automation.pitch_cents = _slice_envelope(source_track.automation.pitch_cents, start, end)
-            track.automation.dynamic = []
-            track.automation.air = []
-            track.automation.falsetto = []
-            track.automation.tension = []
-            track.automation.energy = []
-            track.automation.volume = []
-            track.automation.pan = []
+            track.vocal_clips = []
+            track.automation = VocalAutomation()
+            track.automation.pitch_cents = _slice_envelope(effective_automation.pitch_cents, start, end)
             track.midi_clips = []
         else:
             clips = []

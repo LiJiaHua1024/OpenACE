@@ -744,7 +744,7 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
     for track in project.vocal_tracks():
         current = []
         previous_end = None
-        for note in track.sorted_notes():
+        for note in track.active_vocal_notes():
             if not note.lyric.strip():
                 continue
             note_start = project.ticks_to_seconds(note.start_ticks)
