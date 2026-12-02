@@ -107,7 +107,7 @@ interface Props {
 }
 
 interface DragState {
-  kind: 'clip' | 'notes' | 'trim-left' | 'trim-right' | 'stretch-right' | 'fade-in' | 'fade-out' | 'slip' | 'midi-clip' | 'midi-resize' | 'midi-fade-in' | 'midi-fade-out' | 'range-move' | 'vocal-range-move' | 'vocal-clip'
+  kind: 'clip' | 'notes' | 'trim-left' | 'trim-right' | 'stretch-right' | 'fade-in' | 'fade-out' | 'slip' | 'midi-clip' | 'midi-resize' | 'midi-fade-in' | 'midi-fade-out' | 'range-move' | 'vocal-range-move' | 'vocal-clip' | 'vocal-resize-left' | 'vocal-resize-right'
   trackId: string
   startX: number
   startY: number
@@ -895,6 +895,16 @@ export default function ArrangementView(props: Props) {
     })
   }
 
+  function vocalClipEdgeAt(track: Track, x: number) {
+    for (const clip of [...(track.vocal_clips || [])].reverse()) {
+      const x1 = xForTick(clip.start_ticks)
+      const x2 = x1 + Math.max(10, (clip.duration_ticks / ppq) * pxPerBeat)
+      if (Math.abs(x - x1) <= 6) return { clip, edge: 'left' as const }
+      if (Math.abs(x - x2) <= 6) return { clip, edge: 'right' as const }
+    }
+    return null
+  }
+
   function vocalClipMoveValid(track: Track, memberNotes: Note[], deltaTicks: number, movingIds: Set<string>, originalStarts: Record<string, number>, movingClipId: string | undefined, clipStart: number, clipDuration: number) {
     const clipEnd = clipStart + clipDuration
     const boundaryClear = (track.vocal_clips || []).every(other => {
@@ -1306,6 +1316,14 @@ export default function ArrangementView(props: Props) {
       const vocalRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === track.id) * ROW_HEIGHT
       const ticksAtPointer = tickForX(pos.x)
       const selectionTouchesThisVocalTrack = Boolean(rangeSelection && ticksAtPointer >= rangeSelection.startTicks && ticksAtPointer < rangeSelection.endTicks && scoreExportTrackIds(rangeSelection).includes(track.id))
+      const vocalEdge = vocalClipEdgeAt(track, pos.x)
+      if (vocalEdge && event.button === 0) {
+        props.onSelectVocalClip?.(track.id, vocalEdge.clip.id)
+        props.beginTransaction()
+        dragRef.current = { kind: vocalEdge.edge === 'left' ? 'vocal-resize-left' : 'vocal-resize-right', trackId: track.id, startX: pos.x, startY: pos.y, clipId: vocalEdge.clip.id, originalStart: vocalEdge.clip.start_ticks, originalDuration: vocalEdge.clip.duration_ticks }
+        canvasRef.current?.setPointerCapture(event.pointerId)
+        return
+      }
       if (vocalClip && selectionTouchesThisVocalTrack && pos.y <= vocalRowY + 16 && beginVocalRangeMove(track, pos)) {
         canvasRef.current?.setPointerCapture(event.pointerId)
         return
@@ -1504,8 +1522,9 @@ export default function ArrangementView(props: Props) {
       const midiEdge = (hoverTrack?.type === 'midi' || hoverTrack?.type === 'ai_instrument') && pos.x >= LABEL_WIDTH ? midiClipRightEdgeAt(hoverTrack, pos.x) : null
       const midiHover = (hoverTrack?.type === 'midi' || hoverTrack?.type === 'ai_instrument') && pos.x >= LABEL_WIDTH ? midiClipAt(hoverTrack, pos.x) : null
       const vocalHover = hoverTrack?.type === 'vocal' && pos.x >= LABEL_WIDTH ? vocalClipAt(hoverTrack, pos.x) : null
-      let cursor = (edge || midiEdge) ? 'ew-resize' : 'default'
-      if (!edge && !midiEdge && (hoverClip || midiHover || vocalHover) && hoverTrack) {
+      const vocalEdgeHover = hoverTrack?.type === 'vocal' && pos.x >= LABEL_WIDTH ? vocalClipEdgeAt(hoverTrack, pos.x) : null
+      let cursor = (edge || midiEdge || vocalEdgeHover) ? 'ew-resize' : 'default'
+      if (!edge && !midiEdge && !vocalEdgeHover && (hoverClip || midiHover || vocalHover) && hoverTrack) {
         const hoverRowY = RULER_HEIGHT + props.project.tracks.findIndex(trackItem => trackItem.id === hoverTrack.id) * ROW_HEIGHT
         cursor = pos.y <= hoverRowY + 16 ? 'grab' : 'crosshair'
       }
@@ -1640,6 +1659,21 @@ export default function ArrangementView(props: Props) {
           targetTrack.clips.push(clip)
           targetTrack.clips.sort((a, b) => a.start_ticks - b.start_ticks)
           if (drag.clipAssignments) drag.clipAssignments[clip.id] = targetTrack.id
+        }
+        return
+      }
+      if (drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right') {
+        const resizeTrack = project.tracks.find(item => item.id === drag.trackId)
+        const clip = (resizeTrack?.vocal_clips || []).find(item => item.id === drag.clipId)
+        if (!clip) return
+        const snap = Math.max(1, snapGrid)
+        if (drag.kind === 'vocal-resize-left') {
+          const end = drag.originalStart + drag.originalDuration
+          const start = Math.max(0, Math.min(end - snap, drag.originalStart + deltaTicks))
+          clip.start_ticks = start
+          clip.duration_ticks = end - start
+        } else {
+          clip.duration_ticks = Math.max(snap, drag.originalDuration + deltaTicks)
         }
         return
       }
@@ -1798,7 +1832,7 @@ export default function ArrangementView(props: Props) {
           if (original !== undefined) note.start_ticks = original + allowedDelta
         }
       }
-    }, true, drag.kind === 'stretch-right')
+    }, true, drag.kind === 'stretch-right' || drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right')
   }
 
   function onPointerUp(event: React.PointerEvent) {
@@ -1866,6 +1900,44 @@ export default function ArrangementView(props: Props) {
     repaintDragRef.current = null
     if (dragRef.current) {
       const drag = dragRef.current
+      if (drag.kind === 'vocal-resize-left' || drag.kind === 'vocal-resize-right') {
+        const track = props.project.tracks.find(item => item.id === drag.trackId)
+        const clip = track?.vocal_clips?.find(item => item.id === drag.clipId)
+        const startTicks = clip?.start_ticks ?? drag.originalStart ?? 0
+        const endTicks = startTicks + (clip?.duration_ticks ?? drag.originalDuration ?? 1)
+        dragRef.current = null
+        canvasRef.current?.releasePointerCapture(event.pointerId)
+        if (startTicks === drag.originalStart && endTicks === drag.originalStart + (drag.originalDuration || 0)) {
+          props.endTransaction()
+          return
+        }
+        void (async () => {
+          try {
+            const response = await api.resizeVocalClip(props.project.id, drag.trackId, drag.clipId!, startTicks, endTicks)
+            props.updateProject(project => {
+              const target = project.tracks.find(item => item.id === drag.trackId)
+              const incoming = response.project?.tracks?.find((item: any) => item.id === drag.trackId)
+              if (target && incoming) {
+                target.notes = incoming.notes
+                target.vocal_clips = incoming.vocal_clips || []
+              }
+            }, true)
+          } catch (error) {
+            props.updateProject(project => {
+              const target = project.tracks.find(item => item.id === drag.trackId)
+              const clip = target?.vocal_clips?.find(item => item.id === drag.clipId)
+              if (clip) {
+                clip.start_ticks = drag.originalStart
+                clip.duration_ticks = drag.originalDuration || clip.duration_ticks
+              }
+            }, true)
+            setClipToolError(arrangementErrorDetail(error))
+          } finally {
+            props.endTransaction()
+          }
+        })()
+        return
+      }
       if (drag.kind === 'vocal-range-move') {
         dragRef.current = null
         setVocalRangeDragPreview(null)

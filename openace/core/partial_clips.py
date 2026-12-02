@@ -686,6 +686,61 @@ def move_vocal_note_ranges_vertical(project: Project, track_ids: list[str], star
     }
 
 
+def resize_vocal_clip(project: Project, track_id: str, clip_id: str, start_ticks: int, end_ticks: int) -> dict:
+    """Resize one durable vocal clip with explicit destructive edge trimming.
+
+    ACE does not document hidden-note trim semantics and OpenACE vocal clips do not
+    store hidden local note data. Shrinking into member notes therefore cuts/removes
+    the covered edge truthfully with the shared note splitter; expansion only changes
+    shell bounds and is rejected when it would overlap another durable shell.
+    """
+    track = _vocal_track(project, track_id)
+    clip = next((item for item in track.vocal_clips or [] if item.id == clip_id), None)
+    if clip is None:
+        raise KeyError(clip_id)
+    start, end = _validate_range(start_ticks, end_ticks)
+    for other in track.vocal_clips or []:
+        if other.id == clip_id:
+            continue
+        other_end = int(other.start_ticks) + int(other.duration_ticks)
+        if start < other_end and end > int(other.start_ticks):
+            raise ValueError("vocal clip resize destination overlaps an existing vocal clip")
+    next_notes: list[Note] = []
+    trimmed = 0
+    removed = 0
+    for note in sorted(track.notes, key=lambda item: (item.start_ticks, item.pitch, item.id)):
+        if note.clip_id != clip_id:
+            next_notes.append(note.model_copy(deep=True))
+            continue
+        note_start = int(note.start_ticks)
+        note_end = note_start + int(note.duration_ticks)
+        if note_end <= start or note_start >= end:
+            removed += 1
+            continue
+        if note_start >= start and note_end <= end:
+            next_notes.append(note.model_copy(deep=True))
+            continue
+        piece = vocal_note_piece(project, track, note, start, end, fresh_id=False)
+        piece.clip_id = clip_id
+        next_notes.append(piece)
+        trimmed += 1
+    next_clips: list[VocalClip] = []
+    for item in track.vocal_clips or []:
+        copied = item.model_copy(deep=True)
+        if item.id == clip_id:
+            copied.start_ticks = start
+            copied.duration_ticks = end - start
+        next_clips.append(copied)
+    next_clips = sorted(next_clips, key=lambda item: (item.start_ticks, item.id))
+    _validate_vocal_clip_layout(next_clips, "vocal clip resize")
+    _assign_vocal_clip_membership(next_notes, next_clips)
+    track.notes = sorted(next_notes, key=lambda item: (item.start_ticks, item.pitch, item.id))
+    track.vocal_clips = next_clips
+    validate_project(project)
+    project.touch()
+    return {"vocal_clip_resized": 1, "vocal_notes_trimmed": trimmed, "vocal_notes_removed": removed, "start_ticks": start, "end_ticks": end}
+
+
 def split_vocal_clip_at(project: Project, track_id: str, clip_id: str, split_ticks: int) -> dict:
     """Split one durable vocal clip and its note content at one absolute tick.
 

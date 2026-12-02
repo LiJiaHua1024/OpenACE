@@ -548,3 +548,67 @@ def test_split_vocal_clip_at_truthfully_splits_note_and_shell():
     assert track.notes[1].clip_id == track.vocal_clips[1].id
     with pytest.raises(ValueError, match="inside the clip"):
         split_vocal_clip_at(project, track.id, clip.id, 480)
+
+
+def test_resize_vocal_clip_destructively_trims_edges_and_rejects_overlap():
+    from openace.core.models import ensure_track_vocal_clip_integrity
+    from openace.core.partial_clips import resize_vocal_clip
+
+    project = Project(bpm=120, ppq=480)
+    track = project.add_track(Track(name="Lead"))
+    track.notes = [Note(start_ticks=240, duration_ticks=960, pitch=60, lyric="你")]
+    ensure_track_vocal_clip_integrity(track, project.ppq)
+    clip = track.vocal_clips[0]
+
+    result = resize_vocal_clip(project, track.id, clip.id, 480, 960)
+    assert result["vocal_notes_trimmed"] == 1
+    assert (clip := track.vocal_clips[0]).start_ticks == 480 and clip.duration_ticks == 480
+    assert [(n.start_ticks, n.duration_ticks, n.lyric) for n in track.notes] == [(480, 480, "-")]
+    assert track.notes[0].clip_id == clip.id
+
+    result = resize_vocal_clip(project, track.id, clip.id, 480, 1440)
+    assert (track.vocal_clips[0].start_ticks, track.vocal_clips[0].duration_ticks) == (480, 960)
+    other = type(clip)(start_ticks=1440, duration_ticks=480)
+    track.vocal_clips.append(other)
+    with pytest.raises(ValueError, match="overlaps an existing vocal clip"):
+        resize_vocal_clip(project, track.id, clip.id, 480, 1500)
+
+
+def test_vocal_clip_resize_split_api_cli_and_mcp_atoms(tmp_path, monkeypatch, capsys):
+    import json
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import openace.cli as cli
+    import openace.mcp_server as mcp
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Vocal clip atoms")
+    track = project.tracks[0]
+    track.notes = [Note(start_ticks=240, duration_ticks=960, pitch=60, lyric="你")]
+    store.save(project)
+    track = store.get(project.id).tracks[0]
+    clip = track.vocal_clips[0]
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(cli, "services", lambda: (store, None))
+    monkeypatch.setattr(mcp, "store", store)
+    monkeypatch.setattr(mcp, "notify_web", lambda project: None)
+    client = TestClient(app_module.app)
+
+    response = client.post(f"/api/projects/{project.id}/tracks/{track.id}/vocal-clips/{clip.id}/resize", json={"start_ticks": 480, "end_ticks": 960})
+    assert response.status_code == 200, response.text
+    assert response.json()["vocal_notes_trimmed"] == 1
+    saved = store.get(project.id)
+    assert (saved.tracks[0].vocal_clips[0].start_ticks, saved.tracks[0].vocal_clips[0].duration_ticks) == (480, 480)
+
+    cli.cmd_split_vocal_clip(SimpleNamespace(project=project.id, track=track.id, clip=clip.id, split_ticks=720))
+    assert json.loads(capsys.readouterr().out)["vocal_notes_split"] == 1
+    saved = store.get(project.id)
+    assert len(saved.tracks[0].vocal_clips) == 2
+
+    payload = json.loads(mcp.resize_vocal_clip_tool(project.id, track.id, clip.id, 480, 720))
+    assert payload["end_ticks"] == 720
+    saved = store.get(project.id)
+    first = next(item for item in saved.tracks[0].vocal_clips if item.id == clip.id)
+    assert (first.start_ticks, first.duration_ticks) == (480, 240)

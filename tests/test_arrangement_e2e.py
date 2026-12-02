@@ -532,7 +532,31 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             assert len(empty_clips) == 2
             first_end = empty_clips[0]["start_ticks"] + empty_clips[0]["duration_ticks"]
             assert first_end <= empty_clips[1]["start_ticks"]
-            page.mouse.move(arrangement["x"] + 900, arrangement["y"] + 38)
+            # The exact right edge is a resize affordance. Probe the visible cursor
+            # rather than hard-coding a snap-aligned pixel coordinate, then expanding
+            # the empty durable shell into clear space commits through the backend.
+            canvas = page.locator(".arrangement-view canvas").first
+            resize_x = None
+            for offset in range(650, 150, -2):
+                candidate = arrangement["x"] + offset
+                page.mouse.move(candidate, arrangement["y"] + 38)
+                page.wait_for_timeout(8)
+                if canvas.evaluate("el => el.style.cursor") == "ew-resize":
+                    resize_x = candidate
+                    break
+            assert resize_x is not None
+            before_resize = empty_clips[0]
+            page.mouse.down()
+            page.mouse.move(resize_x + 80, arrangement["y"] + 38, steps=5)
+            page.mouse.up()
+            page.wait_for_timeout(700)
+            resized_empty = sorted(state()["tracks"][0].get("vocal_clips") or [], key=lambda item: item["start_ticks"])[0]
+            assert resized_empty["id"] == before_resize["id"]
+            assert resized_empty["duration_ticks"] > before_resize["duration_ticks"]
+
+            # Use the title-strip body rather than the exact left edge; the edge is
+            # now reserved for real clip resize.
+            page.mouse.move(arrangement["x"] + 1000, arrangement["y"] + 38)
             page.mouse.down()
             page.mouse.move(arrangement["x"] + 480, arrangement["y"] + 38, steps=8)
             page.mouse.up()
