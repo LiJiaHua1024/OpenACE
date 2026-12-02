@@ -1188,6 +1188,7 @@ class RenderJob(BaseModel):
     source_audio: Optional[str] = None
     reference_voice: Optional[str] = None
     caption: str = ""
+    lyrics: str = ""
     start_s: Optional[float] = None
     end_s: Optional[float] = None
     clip_id: Optional[str] = None

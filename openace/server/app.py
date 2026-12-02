@@ -321,6 +321,7 @@ class RenderRequest(BaseModel):
     source_audio: Optional[str] = None
     reference_voice: Optional[str] = None
     caption: str = ""
+    lyrics: str = ""
     start_s: float = 0.0
     end_s: float = -1.0
     clip_id: Optional[str] = None
@@ -2144,6 +2145,7 @@ async def render_text2music(project_id: str, request: RenderRequest):
             project_id,
             RenderMode.TEXT2MUSIC,
             caption=request.caption,
+            lyrics=request.lyrics,
             duration_seconds=request.duration_seconds,
             arrangement_start_ticks=request.arrangement_start_ticks,
         )

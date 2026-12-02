@@ -1071,6 +1071,41 @@ def test_text2music_generates_instrumental_at_arrangement_position(tmp_path, mon
     assert generated_track.created_by_job_id == job.id
 
 
+def test_text2music_passes_optional_lyrics_and_labels_generated_song(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("text2music-lyrics")
+    store.save(project)
+    service = RenderService(store, tmp_path / "renders")
+    captured = []
+    original = service.music_engine.text_to_music
+
+    def capturing_text_to_music(output_path, caption, duration, bpm, lyrics="[Instrumental]", **kwargs):
+        captured.append(lyrics)
+        return original(output_path, caption, duration, bpm, lyrics, **kwargs)
+
+    service.music_engine.text_to_music = capturing_text_to_music
+    job = service.create_job(
+        project.id,
+        RenderMode.TEXT2MUSIC,
+        caption="bright synth pop",
+        lyrics="La la la\nWe sing tonight",
+        duration_seconds=2.0,
+        arrangement_start_ticks=480,
+    )
+    assert job.lyrics == "La la la\nWe sing tonight"
+    result = asyncio.run(service.run_music_generation(job.id, None, "bright synth pop"))
+    assert result.status == "completed"
+    assert captured == ["La la la\nWe sing tonight"]
+    updated = store.get(project.id)
+    generated = next(clip for track in updated.tracks for clip in track.clips if clip.created_by_job_id == job.id)
+    assert generated.label == "Generated song"
+    assert generated.start_ticks == 480
+
+    with pytest.raises(ValueError, match="lyrics apply only"):
+        service.create_job(project.id, RenderMode.COVER, caption="x", lyrics="not valid", duration_seconds=2)
+
+
 def test_text2music_validation_and_recovery_contract(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
     store = ProjectStore(tmp_path / "projects")

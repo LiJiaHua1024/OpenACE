@@ -599,9 +599,9 @@ async def cover_generate(project_id: str, source_audio: str = "", caption: str =
     return dumps(result.model_dump(mode="json"))
 
 
-async def text2music(project_id: str, caption: str, duration_seconds: float, arrangement_start_ticks: int = 0) -> str:
-    """Generate a new instrumental accompaniment clip with the real ACE-Step text2music task and place it in the arrangement."""
-    job = render_service.create_job(project_id, RenderMode.TEXT2MUSIC, caption=caption, duration_seconds=duration_seconds, arrangement_start_ticks=arrangement_start_ticks)
+async def text2music(project_id: str, caption: str, duration_seconds: float, arrangement_start_ticks: int = 0, lyrics: str = "") -> str:
+    """Generate an ACE-Step text2music clip in the arrangement; optional lyrics create a lyric-guided song, while empty/[Instrumental] remains instrumental."""
+    job = render_service.create_job(project_id, RenderMode.TEXT2MUSIC, caption=caption, lyrics=lyrics, duration_seconds=duration_seconds, arrangement_start_ticks=arrangement_start_ticks)
     result = await render_service.run_music_generation(job.id, None, caption)
     notify_web(store.get(project_id))
     return dumps(result.model_dump(mode="json"))

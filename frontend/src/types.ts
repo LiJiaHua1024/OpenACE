@@ -538,6 +538,7 @@ export interface RenderJob {
   source_end_s?: number | null
   arrangement_start_ticks?: number | null
   duration_seconds?: number | null
+  lyrics?: string
   music_track_classes?: string[]
   music_track?: string
   cover_strength?: number | null

@@ -489,6 +489,7 @@ class RenderService:
         source_audio: Optional[str] = None,
         reference_voice: Optional[str] = None,
         caption: str = "",
+        lyrics: str = "",
         start_s: Optional[float] = None,
         end_s: Optional[float] = None,
         clip_id: Optional[str] = None,
@@ -513,6 +514,8 @@ class RenderService:
             raise ValueError("choose either automatic SVC key matching or a nonzero manual pitch shift, not both")
         if cover_strength is not None and mode != RenderMode.COVER:
             raise ValueError("cover_strength applies only to ACE-Step cover jobs")
+        if lyrics and mode != RenderMode.TEXT2MUSIC:
+            raise ValueError("lyrics apply only to ACE-Step text2music jobs")
         normalized_cover_strength = None
         if mode == RenderMode.COVER:
             if not caption.strip():
@@ -576,6 +579,7 @@ class RenderService:
             if duration_seconds is None or not 1.0 <= float(duration_seconds) <= 180.0:
                 raise ValueError("text2music duration_seconds must be between 1 and 180 seconds")
             arrangement_start_ticks = max(0, int(requested_arrangement_start_ticks or 0))
+            lyrics = str(lyrics or "")
             source_audio = None
             clip_id = None
         elif mode == RenderMode.INSTRUMENT_RENDER:
@@ -602,6 +606,7 @@ class RenderService:
             source_audio=source_audio,
             reference_voice=reference_voice,
             caption=caption,
+            lyrics=lyrics if mode == RenderMode.TEXT2MUSIC else "",
             start_s=start_s,
             end_s=end_s,
             clip_id=clip_id,
@@ -1025,7 +1030,7 @@ class RenderService:
                 duration_seconds = float(job.duration_seconds or 0.0)
                 if duration_seconds <= 0:
                     raise ValueError("text2music requires a positive duration")
-                await asyncio.to_thread(self.music_engine.text_to_music, wav, caption, duration_seconds, project.bpm, "[Instrumental]", cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                await asyncio.to_thread(self.music_engine.text_to_music, wav, caption, duration_seconds, project.bpm, job.lyrics or "[Instrumental]", cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 self.raise_if_cancelled(job_id)
             else:
                 if not source_audio:
@@ -1114,7 +1119,7 @@ class RenderService:
                         arrangement_start_ticks = source_clip.start_ticks
                 if existing_generated_clip is None:
                     if job.mode == RenderMode.TEXT2MUSIC:
-                        clip_label = "Generated instrumental"
+                        clip_label = "Generated song" if (job.lyrics or "").strip() and job.lyrics.strip().lower() != "[instrumental]" else "Generated instrumental"
                     elif job.mode == RenderMode.INSTRUMENT_LAYER:
                         clip_label = job.music_track.replace("_", " ").title() + " layer"
                     elif job.mode == RenderMode.EXTRACT_STEM:

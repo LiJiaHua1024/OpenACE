@@ -121,6 +121,8 @@ export default function RenderPanel(props: Props) {
   const [svcTransposeMode, setSvcTransposeMode] = useState<'preserve' | 'auto' | 'manual'>('preserve')
   const [svcPitchShift, setSvcPitchShift] = useState('0')
   const [instrumentalDuration, setInstrumentalDuration] = useState('8')
+  const [inspireLyrics, setInspireLyrics] = useState('')
+  const [inspireInstrumental, setInspireInstrumental] = useState(true)
   const [selectedBgmTracks, setSelectedBgmTracks] = useState<string[]>(DEFAULT_BGM_TRACKS)
   const [instrumentLayerTrack, setInstrumentLayerTrack] = useState('drums')
   const [extractTrack, setExtractTrack] = useState('vocals')
@@ -1293,15 +1295,28 @@ export default function RenderPanel(props: Props) {
           title="Generate a full-length ACE-Step cover from the selected source segment; output is a separate full cover lane, not SVC voice conversion or repaint"
           onClick={() => run('cover', () => api.coverGenerate(props.project.id, effectiveSourceAudio, caption, Math.max(0, Math.min(1, Number(coverStrength) || 0)), usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
         >Generate cover</button>
-        <div className="repaint-grid instrumental-grid">
-          <label>Instrumental seconds<input className="instrumental-duration-input" type="number" min="1" max="180" step="1" value={instrumentalDuration} onChange={event => setInstrumentalDuration(event.target.value)} /></label>
+        <div className="inspire-me-panel">
+          <div className="inspire-me-title">Inspire Me <span>local ACE-Step approximation</span></div>
+          <div className="repaint-grid instrumental-grid">
+            <label>Seconds<input className="instrumental-duration-input" type="number" min="1" max="180" step="1" value={instrumentalDuration} onChange={event => setInstrumentalDuration(event.target.value)} /></label>
+            <label className="inspire-instrumental-check"><input className="inspire-instrumental-input" type="checkbox" checked={inspireInstrumental} onChange={event => setInspireInstrumental(event.target.checked)} /> Instrumental</label>
+          </div>
+          {!inspireInstrumental && (
+            <textarea
+              className="inspire-lyrics-input"
+              rows={3}
+              placeholder="Lyrics for a lyric-guided ACE-Step song"
+              value={inspireLyrics}
+              onChange={event => setInspireLyrics(event.target.value)}
+            />
+          )}
         </div>
         <button
-          disabled={!caption.trim() || busy === 'text2music'}
+          disabled={!caption.trim() || (!inspireInstrumental && !inspireLyrics.trim()) || busy === 'text2music'}
           className="wide-action secondary instrumental-generate-button"
-          title="Generate a new instrumental at the playhead with the real ACE-Step text2music task"
-          onClick={() => run('text2music', () => api.text2music(props.project.id, caption, Math.max(1, Math.min(180, Number(instrumentalDuration) || 8)), props.playheadTicks))}
-        >Generate instrumental at playhead</button>
+          title="Generate music at the playhead with the real ACE-Step text2music task; optional lyrics are passed truthfully to ACE-Step, not interpreted by a fake cloud assistant"
+          onClick={() => run('text2music', () => api.text2music(props.project.id, caption, Math.max(1, Math.min(180, Number(instrumentalDuration) || 8)), props.playheadTicks, inspireInstrumental ? '[Instrumental]' : inspireLyrics))}
+        >{inspireInstrumental ? 'Generate instrumental at playhead' : 'Generate lyric-guided song'}</button>
         <p className="hint">Alt-drag on the arrangement timeline to draw the repaint region.</p>
         <div className="repaint-grid">
           <label>Start<input type="number" min="0" step="0.1" value={Number(repaintStart.toFixed(2))} onChange={e => props.onRepaintRange({ start: Number(e.target.value), end: repaintEnd })} /></label>
