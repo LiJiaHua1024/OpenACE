@@ -221,6 +221,7 @@ export default function TransportBar(props: Props) {
   const punchSessionRef = useRef<{ outTicks: number } | null>(null)
   const punchStopTimerRef = useRef<number | null>(null)
   const countInCancelRef = useRef<(() => void) | null>(null)
+  const recordingStartedPlaybackRef = useRef(false)
   const midiImportInputRef = useRef<HTMLInputElement | null>(null)
   const ustxImportInputRef = useRef<HTMLInputElement | null>(null)
   const audioImportInputRef = useRef<HTMLInputElement | null>(null)
@@ -365,7 +366,10 @@ export default function TransportBar(props: Props) {
         setCountInBeat('')
         setRecording(true)
         setRecordBusy(false)
-        if (!propsRef.current.playing) propsRef.current.onPlayToggle()
+        if (!propsRef.current.playing) {
+          recordingStartedPlaybackRef.current = true
+          propsRef.current.onPlayToggle()
+        }
       }
       if (preCountBars > 0) {
         setPreCounting(true)
@@ -428,7 +432,9 @@ export default function TransportBar(props: Props) {
     if (countInActive) countInCancelRef.current?.()
     if (recording) stopRecording()
     if (midiActive) props.onMidiRecordToggle?.()
-    if (props.playing) props.onPlayToggle()
+    const shouldStopPlayback = props.playing || recordingStartedPlaybackRef.current
+    recordingStartedPlaybackRef.current = false
+    if (shouldStopPlayback) props.onStop()
   }
 
   async function startMidiRecording(trackIdOverride?: string) {
@@ -462,7 +468,10 @@ export default function TransportBar(props: Props) {
       setPreCounting(false)
       setCountInBeat('')
       propsRef.current.onMidiRecordToggle?.(trackIdOverride, punch ? { startTicks: punch.startTicks, endTicks: punch.endTicks } : undefined)
-      if (!propsRef.current.playing) propsRef.current.onPlayToggle()
+      if (!propsRef.current.playing) {
+        recordingStartedPlaybackRef.current = true
+        propsRef.current.onPlayToggle()
+      }
     }
     if (preCountBars <= 0) {
       beginCapture()
@@ -519,7 +528,9 @@ export default function TransportBar(props: Props) {
       if (wasRecording) {
         clearPunchStopTimer()
         props.onMidiRecordToggle?.()
-        if (props.playing) props.onPlayToggle()
+        const shouldStopPlayback = props.playing || recordingStartedPlaybackRef.current
+        recordingStartedPlaybackRef.current = false
+        if (shouldStopPlayback) props.onStop()
       } else {
         void startMidiRecording()
       }
@@ -776,7 +787,7 @@ export default function TransportBar(props: Props) {
                 />
                 <span>ms</span>
               </label>
-              <p>Positive compensation trims that many milliseconds from the start of captured audio, moving recorded transients earlier.</p>
+              <p>Positive compensation trims that many milliseconds from the start of captured audio and shifts recorded MIDI notes earlier by the same amount, moving recorded transients/onsets earlier.</p>
               <p>Pre-count plays forced clicks first, then recording and playback begin at the marker; ACE’s documentation does not specify pre-roll playback during count-in.</p>
               <p>Automatic punch uses the current loop range as punch locators, crops the real captured PCM to that range, and stops capture at punch-out while playback continues. This locator reuse is an explicit OpenACE interpretation because ACE does not document independent punch-marker internals.</p>
             </div>

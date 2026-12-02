@@ -439,6 +439,7 @@ interface PlaybackState {
   transitionGains: GainNode[]
   ctx?: AudioContext
   starting?: boolean
+  startToken?: object
   generation: number
   analysers: Record<string, AnalyserNode>
   masterAnalyser?: AnalyserNode
@@ -1661,9 +1662,10 @@ export default function App() {
     const playbackZero = !session.playbackWasRunning && playback.current.startMs >= session.startMs && playback.current.startMs - session.startMs < 3000
       ? playback.current.startMs
       : session.startMs
+    const latencyCompMs = Math.max(0, Math.min(500, Number(window.localStorage.getItem('openace_record_latency_comp_ms') || 0) || 0))
     const events = session.completed.flatMap(event => {
-      const startSeconds = Math.max(0, (event.startMs - playbackZero) / 1000)
-      const endSeconds = Math.max(startSeconds, (event.endMs - playbackZero) / 1000)
+      const startSeconds = Math.max(0, (event.startMs - playbackZero - latencyCompMs) / 1000)
+      const endSeconds = Math.max(startSeconds, (event.endMs - playbackZero - latencyCompMs) / 1000)
       const rawStartTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, startSeconds)
       const rawEndTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, endSeconds)
       const startTicks = session.punchInTicks === null ? rawStartTicks : Math.max(rawStartTicks, session.punchInTicks)
@@ -2631,6 +2633,7 @@ export default function App() {
     if (playing) {
       playbackRecoveryInFlight.current = false
       playbackRecoveryGeneration.current += 1
+      playback.current.startToken = undefined
       setPlaying(false)
       stopPlaybackAudio()
       cancelAnimationFrame(playback.current.raf)
@@ -2658,17 +2661,27 @@ export default function App() {
       }
       if (startTicks !== Math.round(playheadTicks)) setPlayheadTicks(startTicks)
       setClipEditorAnchorTicks(startTicks)
+      const startToken = {}
+      playback.current.startToken = startToken
       const scheduled = await schedulePlayback(project, startTicks)
+      if (playback.current.startToken !== startToken) {
+        stopPlaybackAudio()
+        cancelAnimationFrame(playback.current.raf)
+        return
+      }
       if (recoveryGeneration !== null && playbackRecoveryGeneration.current !== recoveryGeneration) {
+        playback.current.startToken = undefined
         stopPlaybackAudio()
         cancelAnimationFrame(playback.current.raf)
         return
       }
       if (!scheduled) {
+        playback.current.startToken = undefined
         stopPlaybackAudio()
         cancelAnimationFrame(playback.current.raf)
         return
       }
+      playback.current.startToken = undefined
       playbackClockProbe.current = playback.current.ctx
         ? { clock: playback.current.ctx.currentTime, wall: performance.now() }
         : { clock: -1, wall: performance.now() }
@@ -2786,6 +2799,7 @@ export default function App() {
     }
     playbackRecoveryInFlight.current = false
     playbackRecoveryGeneration.current += 1
+    playback.current.startToken = undefined
     setPlaying(false)
     if (playbackAnchorTicksRef.current !== null) {
       setPlayheadTicks(playbackAnchorTicksRef.current)
