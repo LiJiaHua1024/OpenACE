@@ -313,6 +313,7 @@ class NoteRequest(BaseModel):
     pitch: int
     lyric: str = ""
     velocity: int = 90
+    clip_id: Optional[str] = None
 
 
 class RenderRequest(BaseModel):

@@ -664,10 +664,12 @@ export default function App() {
   const [project, setProject] = useState<Project | null>(null)
   const [selectedTrackId, setSelectedTrackId] = useState<string>()
   const [selectedMidiClipId, setSelectedMidiClipId] = useState<string>()
+  const [selectedVocalClipId, setSelectedVocalClipId] = useState<string>()
   const [firstSelectedTrackId, setFirstSelectedTrackId] = useState<string>()
   const [playheadTicks, setPlayheadTicks] = useState(0)
   const [clipEditorAnchorTicks, setClipEditorAnchorTicks] = useState(0)
   const [selectedMidiClipAnchorTicks, setSelectedMidiClipAnchorTicks] = useState(0)
+  const [selectedVocalClipAnchorTicks, setSelectedVocalClipAnchorTicks] = useState(0)
   const [audioEditorRequest, setAudioEditorRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
   const [audioEditorToggleRequest, setAudioEditorToggleRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
   const [playing, setPlaying] = useState(false)
@@ -1336,6 +1338,10 @@ export default function App() {
     ? selectedMidiClips.find(clip => clip.id === selectedMidiClipId)
     : undefined
   const activeMidiClip = explicitMidiClip || markerMidiClip
+  const selectedVocalClips = selectedTrack?.type === 'vocal' ? (selectedTrack.vocal_clips || []) : []
+  const markerVocalClip = selectedVocalClips.find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + clip.duration_ticks)
+  const explicitVocalClip = selectedVocalClips.find(clip => clip.id === selectedVocalClipId)
+  const activeVocalClip = explicitVocalClip || markerVocalClip || selectedVocalClips[0]
   const markerAudioClip = (selectedTrack?.type === 'audio' || selectedTrack?.type === 'accompaniment')
     ? (selectedTrack.clips || []).find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + (clip.duration_ticks || 0))
     : undefined
@@ -2374,12 +2380,17 @@ export default function App() {
     playbackAnchorTicksRef.current = target
     setPlayheadTicks(target)
     setClipEditorAnchorTicks(target)
+    if (selectedVocalClipId) {
+      const owner = projectRef.current?.tracks.find(track => (track.vocal_clips || []).some(clip => clip.id === selectedVocalClipId))
+      const clip = owner?.vocal_clips?.find(item => item.id === selectedVocalClipId)
+      if (clip && !(target >= clip.start_ticks && target < clip.start_ticks + clip.duration_ticks)) setSelectedVocalClipId(undefined)
+    }
     if (!playing) return
     const current = projectRef.current
     if (!current) return
     stopPlaybackAudio()
     void schedulePlayback(current, target)
-  }, [playing, schedulePlayback, stopPlaybackAudio])
+  }, [playing, schedulePlayback, stopPlaybackAudio, selectedVocalClipId])
 
   useEffect(() => {
     if (!playing || !project) {
@@ -3103,7 +3114,9 @@ export default function App() {
             onLoopToggle={toggleLoop}
             onSelectClip={clip => changeSourceAudio(clip.path, clip.id)}
             onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId); setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks) }}
+            onSelectVocalClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedVocalClipId(clipId); setSelectedVocalClipAnchorTicks(clipEditorAnchorTicks) }}
             selectedMidiClipId={selectedMidiClipId}
+            selectedVocalClipId={activeVocalClip?.id}
             onOpenEditor={() => setClipEditorVisibility(true)}
             onScoreSelectionChange={setArrangementScoreSelection}
           />
@@ -3147,6 +3160,7 @@ export default function App() {
               <PianoRoll
                 project={project}
                 track={selectedTrack}
+                clipId={activeVocalClip?.id}
                 playheadTicks={playheadTicks}
                 onSeek={seekTransport}
                 beginTransaction={beginTransaction}

@@ -319,3 +319,105 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             server.wait(timeout=5)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_vocal_clip_creation_and_editor_membership_browser_slice(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
+    env["OPENACE_PORT"] = "8856"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8856"
+    try:
+        wait_health(base)
+        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal clips QA"}).json()
+        track = project["tracks"][0]
+
+        def state():
+            return httpx.get(f"{base}/api/projects/{project['id']}").json()
+
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(base, wait_until="networkidle")
+            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.wait_for_selector(".arrangement-view canvas", timeout=5000)
+            page.wait_for_timeout(400)
+            arrangement = page.locator(".arrangement-view canvas").first.bounding_box()
+            assert arrangement
+
+            # Double-click two empty Vocal Track regions. ACE documents empty-lane
+            # double-click creation; one-bar default length is an explicit OpenACE choice.
+            page.mouse.dblclick(arrangement["x"] + 300, arrangement["y"] + 41)
+            page.wait_for_timeout(600)
+            page.mouse.dblclick(arrangement["x"] + 800, arrangement["y"] + 41)
+            page.wait_for_timeout(700)
+            clips = state()["tracks"][0].get("vocal_clips") or []
+            assert len(clips) == 2
+            first_clip, second_clip = clips
+            assert all(clip["id"].startswith("vocalclip_") for clip in clips)
+
+            # The second clip is active after creation. Create a note inside its
+            # arrangement-time extent in the open clip editor.
+            page.wait_for_selector(".piano-roll-canvas", timeout=5000)
+            piano = page.locator(".piano-roll-canvas").bounding_box()
+            assert piano
+            def create_note(x, y=128):
+                page.mouse.move(piano["x"] + x, piano["y"] + y)
+                page.mouse.down(); page.mouse.up()
+                page.mouse.down(); page.mouse.up()
+                page.wait_for_timeout(550)
+                page.keyboard.press("Escape")
+
+            create_note(800)
+            notes = state()["tracks"][0]["notes"]
+            assert len(notes) == 1
+            assert notes[0]["clip_id"] == second_clip["id"]
+
+            # Re-open the first clip and create a note there; membership follows the
+            # durable clip rather than becoming a track-global pseudo-group.
+            page.mouse.dblclick(arrangement["x"] + 330, arrangement["y"] + 41)
+            page.wait_for_timeout(500)
+            create_note(330, y=143)
+            notes = sorted(state()["tracks"][0]["notes"], key=lambda note: note["start_ticks"])
+            assert len(notes) == 2
+            assert notes[0]["clip_id"] == first_clip["id"]
+            assert notes[1]["clip_id"] == second_clip["id"]
+            assert notes[0]["clip_id"] != notes[1]["clip_id"]
+            assert first_clip["start_ticks"] <= notes[0]["start_ticks"] < first_clip["start_ticks"] + first_clip["duration_ticks"]
+            assert second_clip["start_ticks"] <= notes[1]["start_ticks"] < second_clip["start_ticks"] + second_clip["duration_ticks"]
+
+            # Active-clip bulk editing is a safety boundary: Ctrl+A/Delete in the
+            # second clip must not invisibly select/delete the first clip's note.
+            page.mouse.dblclick(arrangement["x"] + 800, arrangement["y"] + 41)
+            page.wait_for_timeout(500)
+            page.keyboard.press("Control+a")
+            page.keyboard.press("Delete")
+            page.wait_for_timeout(600)
+            remaining = state()["tracks"][0]["notes"]
+            assert len(remaining) == 1
+            assert remaining[0]["clip_id"] == first_clip["id"]
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(600)
+            assert len(state()["tracks"][0]["notes"]) == 2
+
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(700)
+            reloaded = state()["tracks"][0]
+            assert len(reloaded.get("vocal_clips") or []) == 2
+            assert len(reloaded["notes"]) == 2
+            assert {note["clip_id"] for note in reloaded["notes"]} == {first_clip["id"], second_clip["id"]}
+            assert not errors, errors[:3]
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()

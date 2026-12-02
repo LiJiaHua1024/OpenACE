@@ -22,6 +22,7 @@ export interface Note {
   pitch_modulation?: number
   vibrato?: { start_ratio: number; depth_cents: number; frequency_hz: number; phase: number; attack_ratio?: number; release_ratio?: number } | null
   techniques: string[]
+  clip_id?: string | null
 }
 
 export interface EnvelopePoint {
@@ -96,6 +97,15 @@ export interface MidiControlPoint {
   id: string
   tick: number
   value: number
+}
+
+export interface VocalClip {
+  id: string
+  name: string
+  start_ticks: number
+  duration_ticks: number
+  disabled?: boolean
+  color?: string | null
 }
 
 export interface MidiClip {
@@ -251,6 +261,7 @@ export interface Track {
   notes: Note[]
   clips: AudioClip[]
   midi_clips?: MidiClip[]
+  vocal_clips?: VocalClip[]
   automation: VocalAutomation
   breaths: Breath[]
   mute: boolean

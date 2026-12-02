@@ -88,6 +88,9 @@ class Note(BaseModel):
     pitch_modulation: float = 1.0
     vibrato: Optional[Vibrato] = None
     techniques: List[str] = Field(default_factory=list)
+    # Durable vocal-clip membership. Null exists only for legacy/in-flight projects;
+    # save/load integrity migration assigns a real clip deterministically.
+    clip_id: Optional[str] = None
 
     @field_validator("duration_ticks")
     @classmethod
@@ -465,6 +468,32 @@ class MidiClip(BaseModel):
         return self.start_ticks + self.duration_ticks
 
 
+class VocalClip(BaseModel):
+    """Durable vocal MIDI clip boundary.
+
+    Notes stay in absolute arrangement ticks for compatibility; `Note.clip_id` is
+    the durable membership link. ACE does not document overlap/trim semantics, so
+    this first integrity rule is explicit: non-empty clips expand to contain member
+    notes, while empty user-created clips keep their length.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("vocalclip"))
+    name: str = "Vocal Clip"
+    start_ticks: int = Field(ge=0)
+    duration_ticks: int = Field(gt=0)
+    disabled: bool = False
+    color: Optional[str] = None
+
+    @field_validator("color")
+    @classmethod
+    def valid_vocal_clip_color(cls, value: Optional[str]) -> Optional[str]:
+        return optional_hex_color(value)
+
+    @property
+    def end_ticks(self) -> int:
+        return self.start_ticks + self.duration_ticks
+
+
 class UnisonVoice(BaseModel):
     id: str = Field(default_factory=lambda: new_id("unisonvoice"))
     voice_id: str = "zero-shot-reference"
@@ -495,6 +524,7 @@ class Track(BaseModel):
     notes: List[Note] = Field(default_factory=list)
     clips: List[AudioClip] = Field(default_factory=list)
     midi_clips: List[MidiClip] = Field(default_factory=list)
+    vocal_clips: List[VocalClip] = Field(default_factory=list)
     automation: VocalAutomation = Field(default_factory=VocalAutomation)
     breaths: List[Breath] = Field(default_factory=list)
     mute: bool = False
@@ -550,6 +580,61 @@ class Track(BaseModel):
             if note.id == note_id:
                 return note
         raise KeyError(f"note not found: {note_id}")
+
+
+def ensure_track_vocal_clip_integrity(track: Track, ppq: int = PPQ) -> None:
+    """Assign durable vocal-clip membership and keep clip bounds truthful.
+
+    Legacy projects predate vocal clips and use track-global notes. For migration only,
+    contiguous/near-contiguous notes are grouped with the same <=2-beat heuristic that
+    the old arrangement pseudo-clip view used. This is a compatibility migration, not
+    a claim about ACE's undocumented grouping semantics.
+    """
+    if track.type != TrackType.VOCAL:
+        return
+    clips = list(track.vocal_clips or [])
+    clip_ids = {clip.id for clip in clips}
+    orphans: List[Note] = []
+    for note in sorted(track.notes, key=lambda item: (item.start_ticks, item.pitch, item.id)):
+        if note.clip_id in clip_ids:
+            continue
+        containing = [clip for clip in clips if clip.start_ticks <= note.start_ticks < clip.end_ticks]
+        if containing:
+            note.clip_id = containing[-1].id
+        else:
+            note.clip_id = None
+            orphans.append(note)
+
+    groups: List[List[Note]] = []
+    for note in orphans:
+        if groups:
+            previous_end = max(item.end_ticks for item in groups[-1])
+            if note.start_ticks - previous_end <= ppq * 2:
+                groups[-1].append(note)
+                continue
+        groups.append([note])
+    for group in groups:
+        start = min(note.start_ticks for note in group)
+        end = max(note.end_ticks for note in group)
+        clip = VocalClip(name="Vocal Clip", start_ticks=start, duration_ticks=max(1, end - start))
+        for note in group:
+            note.clip_id = clip.id
+        clips.append(clip)
+
+    for clip in clips:
+        members = [note for note in track.notes if note.clip_id == clip.id]
+        if not members:
+            continue
+        start = min(clip.start_ticks, min(note.start_ticks for note in members))
+        end = max(clip.end_ticks, max(note.end_ticks for note in members))
+        clip.start_ticks = start
+        clip.duration_ticks = max(1, end - start)
+    track.vocal_clips = sorted(clips, key=lambda item: (item.start_ticks, item.id))
+
+
+def ensure_vocal_clip_integrity(project: "Project") -> None:
+    for track in project.tracks:
+        ensure_track_vocal_clip_integrity(track, project.ppq)
 
 
 class TimeSignature(BaseModel):
@@ -983,13 +1068,16 @@ class Project(BaseModel):
 
     @classmethod
     def load_json(cls, text: str) -> "Project":
-        return cls.model_validate_json(text)
+        project = cls.model_validate_json(text)
+        ensure_vocal_clip_integrity(project)
+        return project
 
     def save(self, path: Path) -> None:
         """Persist project JSON atomically so concurrent readers never see partial writes."""
         import os
         import tempfile
 
+        ensure_vocal_clip_integrity(self)
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = self.dump_json() + "\n"
         temporary_name = None

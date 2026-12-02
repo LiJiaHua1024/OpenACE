@@ -319,6 +319,7 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
                 "pitch": 73,
                 "lyric": "啊",
                 "velocity": 100,
+                "clip_id": notes[0].get("clip_id"),
             })
             assert response.status_code == 200, response.text
             page.wait_for_timeout(500)

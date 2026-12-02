@@ -51,6 +51,7 @@ interface RenderedF0Curve {
 interface Props {
   project: Project
   track: Track | undefined
+  clipId?: string
   playheadTicks: number
   onSeek(ticks: number): void
   beginTransaction(): void
@@ -206,6 +207,11 @@ export default function PianoRoll(props: Props) {
   const [anchorMarquee, setAnchorMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
   const [selectedPitchAnchors, setSelectedPitchAnchors] = useState<string[]>([])
   const framedTrackRef = useRef('')
+  const editorTrack = useMemo(() => {
+    if (!props.track || !props.clipId) return props.track
+    return { ...props.track, notes: props.track.notes.filter(note => note.clip_id === props.clipId) }
+  }, [props.track, props.clipId])
+  const editorNotes = useMemo(() => editorTrack?.notes || [], [editorTrack])
 
   useEffect(() => {
     const track = props.track
@@ -276,8 +282,8 @@ export default function PianoRoll(props: Props) {
   }
 
   useEffect(() => {
-    if (!scaleFoldActive || !props.track) return
-    const visibleIds = new Set(props.track.notes.filter(note => pitchVisibleWhenFolded(note.pitch)).map(note => note.id))
+    if (!props.track) return
+    const visibleIds = new Set(editorNotes.filter(note => pitchVisibleWhenFolded(note.pitch)).map(note => note.id))
     const pruneIds = (ids: string[]) => ids.filter(id => visibleIds.has(id))
     setSelectedNoteIds(current => {
       const next = pruneIds(current)
@@ -294,7 +300,7 @@ export default function PianoRoll(props: Props) {
     setVibratoEditor(current => current && !visibleIds.has(current.noteId) ? null : current)
     setPhonemeEditor(current => current && !visibleIds.has(current.noteId) ? null : current)
     setEditing(current => current && !visibleIds.has(current.note.id) ? null : current)
-  }, [scaleFoldActive, scaleRoot, scaleType, props.track])
+  }, [editorNotes, scaleFoldActive, scaleRoot, scaleType, props.track])
 
   const xForTick = useCallback((ticks: number) => KEY_WIDTH + ((ticks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat, [props.timeline.scrollTicks, props.timeline.pxPerBeat, ppq])
   const tickForX = useCallback((x: number) => Math.max(0, props.timeline.scrollTicks + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq), [props.timeline.scrollTicks, props.timeline.pxPerBeat, ppq])
@@ -348,24 +354,24 @@ export default function PianoRoll(props: Props) {
 
   const hitNote = useCallback((x: number, y: number) => {
     if (!props.track || y >= laneTop()) return null
-    for (let i = props.track.notes.length - 1; i >= 0; i--) {
-      const note = props.track.notes[i]
+    for (let i = editorNotes.length - 1; i >= 0; i--) {
+      const note = editorNotes[i]
       const rect = noteRect(note)
       if (x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h) return note
     }
     return null
-  }, [props.track, noteRect, laneTop])
+  }, [props.track, editorNotes, noteRect, laneTop])
 
   const hitVelocityNote = useCallback((x: number, y: number) => {
     if (!props.track || y < laneTop()) return null
-    for (let i = props.track.notes.length - 1; i >= 0; i--) {
-      const note = props.track.notes[i]
+    for (let i = editorNotes.length - 1; i >= 0; i--) {
+      const note = editorNotes[i]
       if (!pitchVisibleWhenFolded(note.pitch)) continue
       const rect = noteRect(note)
       if (x >= rect.x && x <= rect.x + rect.w) return note
     }
     return null
-  }, [props.track, noteRect, laneTop])
+  }, [props.track, editorNotes, noteRect, laneTop])
 
   const trackId = props.track?.id
   const trackRenderPath = props.track?.render_path
@@ -524,7 +530,7 @@ export default function PianoRoll(props: Props) {
 
       if (props.track) {
         let visibleNoteCount = 0
-        for (const note of props.track.notes) {
+        for (const note of editorNotes) {
           if (!pitchVisibleWhenFolded(note.pitch)) continue
           const x = xForTick(note.start_ticks)
           const w = Math.max(5, (note.duration_ticks / ppq) * props.timeline.pxPerBeat)
@@ -532,7 +538,7 @@ export default function PianoRoll(props: Props) {
           if (!(x + w < KEY_WIDTH || x > width || y > velocityTop || y + view.rowHeight < RULER_HEIGHT)) visibleNoteCount++
         }
         const drawDenseLabels = visibleNoteCount <= 220
-        for (const note of props.track.notes) {
+        for (const note of editorNotes) {
           if (!pitchVisibleWhenFolded(note.pitch)) continue
           const x = xForTick(note.start_ticks)
           const w = Math.max(5, (note.duration_ticks / ppq) * props.timeline.pxPerBeat)
@@ -789,7 +795,7 @@ export default function PianoRoll(props: Props) {
         let previousAbsolute: { x: number; y: number; voiced: boolean } | null = null
         for (let sx = KEY_WIDTH; sx <= width; sx += 4) {
           const tick = tickForX(sx)
-          const hasWrittenNote = props.track.notes.some(item => tick >= item.start_ticks && tick < item.start_ticks + item.duration_ticks)
+          const hasWrittenNote = editorNotes.some(item => tick >= item.start_ticks && tick < item.start_ticks + item.duration_ticks)
           const absolute = hasWrittenNote ? null : absolutePitchAutomationAt(props.track.automation.pitch_cents, tick)
           if (absolute == null) {
             previousAbsolute = null
@@ -830,7 +836,7 @@ export default function PianoRoll(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(wrap)
     return () => observer.disconnect()
-  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled])
+  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, editorNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled])
 
   useEffect(() => {
     const canvas = playheadCanvasRef.current
@@ -952,7 +958,7 @@ export default function PianoRoll(props: Props) {
     const stroke = pitchStrokeRef.current
     if (!stroke || !props.track) return
     const rawTick = tickForX(x)
-    const occupyingNote = props.track.notes.find(item => rawTick >= item.start_ticks && rawTick < item.start_ticks + item.duration_ticks)
+    const occupyingNote = editorNotes.find(item => rawTick >= item.start_ticks && rawTick < item.start_ticks + item.duration_ticks)
     if (occupyingNote && !pitchVisibleWhenFolded(occupyingNote.pitch)) return
     const note = occupyingNote
     const ticks = Math.max(0, Math.round(rawTick))
@@ -1065,7 +1071,7 @@ export default function PianoRoll(props: Props) {
     const stroke = fixedStrokeRef.current
     if (!stroke || !props.track) return
     const ticks = Math.max(0, Math.round(tickForX(x)))
-    const note = props.track.notes.find(item => ticks >= item.start_ticks && ticks < item.start_ticks + item.duration_ticks)
+    const note = editorNotes.find(item => ticks >= item.start_ticks && ticks < item.start_ticks + item.duration_ticks)
     if (!note || !pitchVisibleWhenFolded(note.pitch)) return
     const cents = Math.max(-600, Math.min(600, Math.round(fixedPitchCentsAt(note, ticks))))
     stroke.minTick = Math.min(stroke.minTick, ticks)
@@ -1120,7 +1126,8 @@ export default function PianoRoll(props: Props) {
   }
 
   function resolveNoteOverlaps(track: Track) {
-    const ordered = [...track.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || a.id.localeCompare(b.id))
+    const scoped = props.clipId ? track.notes.filter(note => note.clip_id === props.clipId) : track.notes
+    const ordered = [...scoped].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || a.id.localeCompare(b.id))
     for (let index = ordered.length - 2; index >= 0; index--) {
       const note = ordered[index]
       const next = ordered[index + 1]
@@ -1128,7 +1135,14 @@ export default function PianoRoll(props: Props) {
         note.duration_ticks = Math.max(0, next.start_ticks - note.start_ticks)
       }
     }
-    track.notes = ordered.filter(note => note.duration_ticks > 0)
+    const surviving = new Set(ordered.filter(note => note.duration_ticks > 0).map(note => note.id))
+    if (!props.clipId) {
+      track.notes = ordered.filter(note => surviving.has(note.id))
+      return
+    }
+    track.notes = track.notes
+      .filter(note => note.clip_id !== props.clipId || surviving.has(note.id))
+      .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
   }
 
   function pointerPos(event: React.PointerEvent | React.MouseEvent) {
@@ -1138,7 +1152,7 @@ export default function PianoRoll(props: Props) {
 
   function snapshotsFor(ids: string[]): Record<string, NoteSnapshot> {
     const result: Record<string, NoteSnapshot> = {}
-    for (const note of props.track?.notes || []) {
+    for (const note of editorNotes) {
       if (ids.includes(note.id)) result[note.id] = { start: note.start_ticks, duration: note.duration_ticks, pitch: note.pitch }
     }
     return result
@@ -1175,8 +1189,8 @@ export default function PianoRoll(props: Props) {
 
   function hitVibratoHandle(x: number, y: number) {
     if (!props.track || y >= laneTop()) return null
-    for (let index = props.track.notes.length - 1; index >= 0; index--) {
-      const note = props.track.notes[index]
+    for (let index = editorNotes.length - 1; index >= 0; index--) {
+      const note = editorNotes[index]
       if (!note.vibrato) continue
       const positions = vibratoHandlePositions(note)
       const tests: { mode: 'depth' | 'phase' | 'frequency' | 'attack' | 'release'; x: number; y: number }[] = [
@@ -1198,7 +1212,7 @@ export default function PianoRoll(props: Props) {
     const left = Math.min(x1, x2), right = Math.max(x1, x2)
     const top = Math.min(y1, y2), bottom = Math.max(y1, y2)
     const ids: string[] = []
-    for (const note of props.track.notes) {
+    for (const note of editorNotes) {
       if (!note.vibrato) continue
       const rect = noteRect(note)
       const positions = vibratoHandlePositions(note)
@@ -1244,7 +1258,7 @@ export default function PianoRoll(props: Props) {
   function updateVibratoGesture(x: number, y: number) {
     const gesture = vibratoGestureRef.current
     if (!gesture || !props.track) return
-    const sourceNote = props.track.notes.find(note => note.id === gesture.noteId)
+    const sourceNote = editorNotes.find(note => note.id === gesture.noteId)
     if (!sourceNote) return
     const base = gesture.original || { start_ratio: 0.55, depth_cents: 35, frequency_hz: 5.2, phase: 0, attack_ratio: 0, release_ratio: 0 }
     let next = { ...base }
@@ -1295,7 +1309,7 @@ export default function PianoRoll(props: Props) {
   function hitPitchPoint(x: number, y: number) {
     if (!props.track || y >= laneTop()) return null
     let best: { note: Note; pointIndex: number; distance: number } | null = null
-    for (const note of props.track.notes) {
+    for (const note of editorNotes) {
       if (!pitchVisibleWhenFolded(note.pitch)) continue
       note.pitch_curve.forEach((point, pointIndex) => {
         const pos = pitchPointPosition(note, point)
@@ -1316,7 +1330,7 @@ export default function PianoRoll(props: Props) {
     const left = Math.min(x1, x2), right = Math.max(x1, x2)
     const top = Math.min(y1, y2), bottom = Math.max(y1, y2)
     const keys: string[] = []
-    for (const note of props.track.notes) {
+    for (const note of editorNotes) {
       if (!pitchVisibleWhenFolded(note.pitch)) continue
       for (const point of note.pitch_curve) {
         const pos = pitchPointPosition(note, point)
@@ -1341,7 +1355,7 @@ export default function PianoRoll(props: Props) {
     if (!props.track) return []
     const selected = new Set(selectedPitchAnchors)
     const originals: { noteId: string; pointIndex: number; offset_ms: number; cents: number }[] = []
-    for (const note of props.track.notes) {
+    for (const note of editorNotes) {
       note.pitch_curve.forEach((point, pointIndex) => {
         if (selected.has(pitchAnchorKey(note.id, point))) originals.push({ noteId: note.id, pointIndex, offset_ms: point.offset_ms, cents: point.cents })
       })
@@ -1547,7 +1561,7 @@ export default function PianoRoll(props: Props) {
 
     const orderedNoteRange = (anchorId: string, targetId: string) => {
       if (!props.track) return [targetId]
-      const ordered = [...props.track.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+      const ordered = [...editorNotes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
       const anchorIndex = ordered.findIndex(note => note.id === anchorId)
       const targetIndex = ordered.findIndex(note => note.id === targetId)
       if (anchorIndex < 0 || targetIndex < 0) return [targetId]
@@ -1581,7 +1595,7 @@ export default function PianoRoll(props: Props) {
       const rawStart = tickForX(x)
       const start = event.ctrlKey || event.metaKey ? Math.max(0, Math.round(rawStart)) : snapMusical(rawStart)
       const pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, pitchForY(y)))
-      const host = props.track.notes.find(note => pitchVisibleWhenFolded(note.pitch) && start > note.start_ticks && start < note.start_ticks + note.duration_ticks - 1 && note.pitch !== pitch)
+      const host = editorNotes.find(note => pitchVisibleWhenFolded(note.pitch) && start > note.start_ticks && start < note.start_ticks + note.duration_ticks - 1 && note.pitch !== pitch)
       if (host) {
         const duration = Math.min(step, host.start_ticks + host.duration_ticks - start - 1)
         if (duration > 0) {
@@ -1607,6 +1621,7 @@ export default function PianoRoll(props: Props) {
           pitch_snap_first: true,
           vibrato: null,
           techniques: [],
+          clip_id: props.clipId || null,
         })
         track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
       }, true)
@@ -1623,7 +1638,7 @@ export default function PianoRoll(props: Props) {
     if (hit) {
       let nextSelection = selectedNoteIds
       if (event.shiftKey) {
-        const anchorId = noteSelectionAnchorRef.current && props.track.notes.some(note => note.id === noteSelectionAnchorRef.current)
+        const anchorId = noteSelectionAnchorRef.current && editorNotes.some(note => note.id === noteSelectionAnchorRef.current)
           ? noteSelectionAnchorRef.current
           : (selectedNoteIds[0] || hit.id)
         nextSelection = orderedNoteRange(anchorId, hit.id)
@@ -1678,6 +1693,7 @@ export default function PianoRoll(props: Props) {
             pitch_snap_first: true,
             vibrato: null,
             techniques: [],
+            clip_id: props.clipId || null,
           })
           track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
         }, true)
@@ -1754,7 +1770,7 @@ export default function PianoRoll(props: Props) {
 
     const pitchDrag = pitchDragRef.current
     if (pitchDrag) {
-      const sourceNote = props.track.notes.find(item => item.id === pitchDrag.noteId)
+      const sourceNote = editorNotes.find(item => item.id === pitchDrag.noteId)
       const primary = pitchDrag.originals.find(item => item.noteId === pitchDrag.noteId && item.pointIndex === pitchDrag.pointIndex) || pitchDrag.originals[0]
       if (!sourceNote || !primary) return
       const rect = noteRect(sourceNote)
@@ -1777,7 +1793,7 @@ export default function PianoRoll(props: Props) {
 
     const melismaGesture = melismaGestureRef.current
     if (melismaGesture) {
-      const host = props.track.notes.find(note => note.id === melismaGesture.hostId)
+      const host = editorNotes.find(note => note.id === melismaGesture.hostId)
       if (!host) return
       const rawDeltaTicks = Math.round(((x - melismaGesture.startX) / props.timeline.pxPerBeat) * ppq)
       const deltaTicks = event.ctrlKey || event.metaKey || snapStep === null ? rawDeltaTicks : snapDelta(rawDeltaTicks, step)
@@ -1794,7 +1810,7 @@ export default function PianoRoll(props: Props) {
       setMarquee(current => current ? { ...current, x2: x, y2: y } : current)
       const x1 = Math.min(drag.startX, x), x2 = Math.max(drag.startX, x)
       const y1 = Math.min(drag.startY, y), y2 = Math.max(drag.startY, y)
-      const hits = props.track.notes.filter(note => {
+      const hits = editorNotes.filter(note => {
         const rect = noteRect(note)
         return rect.x < x2 && rect.x + rect.w > x1 && rect.y < y2 && rect.y + rect.h > y1
       }).map(note => note.id)
@@ -1952,7 +1968,7 @@ export default function PianoRoll(props: Props) {
     const createdId = newlyCreatedNoteIdRef.current
     newlyCreatedNoteIdRef.current = null
     if (createdId && props.track) {
-      const created = props.track.notes.find(note => note.id === createdId)
+      const created = editorNotes.find(note => note.id === createdId)
       if (created) {
         const rect = noteRect(created)
         setEditing({ note: created, x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, value: created.lyric })
@@ -1989,7 +2005,7 @@ export default function PianoRoll(props: Props) {
   }
 
   useEffect(() => {
-    if (editing && props.track && !props.track.notes.some(note => note.id === editing.note.id)) setEditing(null)
+    if (editing && props.track && !editorNotes.some(note => note.id === editing.note.id)) setEditing(null)
   }, [editing, props.track])
 
   function commitLyric(advance: -1 | 0 | 1 = 0) {
@@ -2003,12 +2019,12 @@ export default function PianoRoll(props: Props) {
     const noteId = editing.note.id
     let nextNote: Note | null = null
     if (advance && props.track) {
-      const ordered = [...props.track.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+      const ordered = [...editorNotes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
       const index = ordered.findIndex(note => note.id === noteId)
       nextNote = ordered[index + advance] || null
     }
-    const currentLyric = props.track?.notes.find(note => note.id === noteId)?.lyric ?? ''
-    const ordered = props.track ? [...props.track.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch) : []
+    const currentLyric = editorNotes.find(note => note.id === noteId)?.lyric ?? ''
+    const ordered = props.track ? [...editorNotes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch) : []
     const startIndex = ordered.findIndex(note => note.id === noteId)
     const tokens = props.track ? batchLyricTokens(value, props.track.language) : []
     const changed = tokens.length > 1
@@ -2046,13 +2062,13 @@ export default function PianoRoll(props: Props) {
 
   function selectedNotes(): Note[] {
     if (!props.track) return []
-    return props.track.notes.filter(note => selectedSet.has(note.id)).sort((a, b) => a.start_ticks - b.start_ticks)
+    return editorNotes.filter(note => selectedSet.has(note.id)).sort((a, b) => a.start_ticks - b.start_ticks)
   }
 
   function batchTargetNotes(): Note[] {
     if (!props.track) return []
     const selected = selectedNotes()
-    return (selected.length ? selected : [...props.track.notes]).sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+    return (selected.length ? selected : [...editorNotes]).sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
   }
 
   function openLyricsPanel() {
@@ -2119,6 +2135,7 @@ export default function PianoRoll(props: Props) {
         const note = cloneNote(source)
         note.id = `note_${crypto.randomUUID().slice(0, 12)}`
         note.start_ticks = source.start_ticks + delta
+        note.clip_id = props.clipId || null
         newIds.push(note.id)
         track.notes.push(note)
       }
@@ -2170,7 +2187,7 @@ export default function PianoRoll(props: Props) {
 
   async function splitNoteAtTick(noteId: string, splitTicks: number) {
     if (!props.track) return
-    const note = props.track.notes.find(item => item.id === noteId)
+    const note = editorNotes.find(item => item.id === noteId)
     if (!note) return
     if (splitTicks <= note.start_ticks || splitTicks >= note.start_ticks + note.duration_ticks) {
       setSplitError('Split position must be inside the note')
@@ -2228,14 +2245,14 @@ export default function PianoRoll(props: Props) {
 
   function splitSelectedAtPlayhead() {
     if (selectedNoteIds.length !== 1 || !props.track) return
-    const note = props.track.notes.find(item => item.id === selectedNoteIds[0])
+    const note = editorNotes.find(item => item.id === selectedNoteIds[0])
     if (!note) return
     void splitNoteAtTick(note.id, props.playheadTicks)
   }
 
   function selectedNoteContainsPlayhead() {
     if (selectedNoteIds.length !== 1 || !props.track) return false
-    const note = props.track.notes.find(item => item.id === selectedNoteIds[0])
+    const note = editorNotes.find(item => item.id === selectedNoteIds[0])
     return !!note && props.playheadTicks > note.start_ticks && props.playheadTicks < note.start_ticks + note.duration_ticks
   }
 
@@ -2262,7 +2279,7 @@ export default function PianoRoll(props: Props) {
 
   function quantizeSelection() {
     if (!props.track) return
-    const ids = selectedNoteIds.length ? selectedNoteIds : props.track.notes.map(note => note.id)
+    const ids = selectedNoteIds.length ? selectedNoteIds : editorNotes.map(note => note.id)
     const step = Math.max(1, Math.round(ppq / gridDivision))
     props.beginTransaction()
     mutateTrack(track => {
@@ -2347,7 +2364,7 @@ export default function PianoRoll(props: Props) {
 
   function openPhonemeEditor(x = 100, y = 92) {
     if (selectedNoteIds.length !== 1 || !props.track) return
-    const note = props.track.notes.find(item => item.id === selectedNoteIds[0])
+    const note = editorNotes.find(item => item.id === selectedNoteIds[0])
     if (!note) return
     setPhonemeEditor({
       noteId: note.id,
@@ -2360,7 +2377,7 @@ export default function PianoRoll(props: Props) {
 
   async function applyPhonemeOverride() {
     if (!phonemeEditor || !props.track) return
-    const note = props.track.notes.find(item => item.id === phonemeEditor.noteId)
+    const note = editorNotes.find(item => item.id === phonemeEditor.noteId)
     if (!note) return
     const symbols = phonemeEditor.value.split(/\s+/).filter(Boolean)
     try {
@@ -2388,7 +2405,7 @@ export default function PianoRoll(props: Props) {
 
   function nudgeSelection(direction: 'left' | 'right' | 'up' | 'down', octave = false) {
     if (!props.track || !selectedNoteIds.length) return
-    const notes = props.track.notes.filter(note => selectedSet.has(note.id))
+    const notes = editorNotes.filter(note => selectedSet.has(note.id))
     if (!notes.length) return
     props.beginTransaction()
     if (direction === 'left' || direction === 'right') {
@@ -2464,7 +2481,7 @@ export default function PianoRoll(props: Props) {
     }
     if ((event.ctrlKey || event.metaKey) && key === 'a') {
       event.preventDefault()
-      setSelectedNoteIds(props.track?.notes.filter(note => pitchVisibleWhenFolded(note.pitch)).map(note => note.id) || [])
+      setSelectedNoteIds(editorNotes.filter(note => pitchVisibleWhenFolded(note.pitch)).map(note => note.id))
       return
     }
     if ((event.ctrlKey || event.metaKey) && key === 'e') {
@@ -2579,12 +2596,12 @@ export default function PianoRoll(props: Props) {
           <button className="tool" onClick={() => void mergeSelectedNotes()} disabled={selectedNoteIds.length < 2} title="Merge exactly contiguous selected notes (Ctrl+J)">Merge</button>
           <button className={tool === 'vibrato' ? 'tool active' : 'tool'} onClick={() => setTool('vibrato')} title="Vibrato tool (4); drag right-to-left on a note to reshape vibrato, drag blank space to marquee-select vibratos, Delete removes selected vibratos">∿ Vib</button>
           <button className="tool" onClick={() => openVibratoEditor()} disabled={selectedNoteIds.length !== 1} title="Edit vibrato numerically for selected note">Vibrato…</button>
-          <button className="tool" onClick={openLyricsPanel} disabled={!props.track?.notes.length} title="Open the ACE-style lyrics panel (Ctrl/⌘+E)">Lyrics…</button>
+          <button className="tool" onClick={openLyricsPanel} disabled={!editorNotes.length} title="Open the ACE-style lyrics panel (Ctrl/⌘+E)">Lyrics…</button>
         </div>
         <label>Lang
           <select
             disabled={!selectedNoteIds.length}
-            value={selectedNoteIds.length === 1 ? (props.track?.notes.find(note => note.id === selectedNoteIds[0])?.language || '') : ''}
+            value={selectedNoteIds.length === 1 ? (editorNotes.find(note => note.id === selectedNoteIds[0])?.language || '') : ''}
             onChange={event => setSelectedNoteLanguage(event.target.value)}
             title="ACE-style per-note lyric language; blank inherits the track language"
           >
@@ -2674,7 +2691,7 @@ export default function PianoRoll(props: Props) {
             <button disabled={selectedNoteIds.length < 2} onClick={() => menuAction(() => void mergeSelectedNotes())}>Merge contiguous</button>
             <button disabled={selectedNoteIds.length !== 1} onClick={() => openVibratoEditor(menu.x + 8, menu.y + 8)}>Vibrato…</button>
             <button disabled={selectedNoteIds.length !== 1} onClick={() => openPhonemeEditor(menu.x + 8, menu.y + 8)}>Phonemes…</button>
-            <button disabled={!props.track?.notes.length} onClick={() => menuAction(openLyricsPanel)}>Edit lyrics…</button>
+            <button disabled={!editorNotes.length} onClick={() => menuAction(openLyricsPanel)}>Edit lyrics…</button>
             <button disabled={!selectedNoteIds.length} className="danger" onClick={() => menuAction(deleteSelection)}>Delete</button>
           </div>
         )}
@@ -2742,7 +2759,7 @@ export default function PianoRoll(props: Props) {
           </div>
         )}
         {vibratoEditor && props.track && (() => {
-          const note = props.track.notes.find(item => item.id === vibratoEditor.noteId)
+          const note = editorNotes.find(item => item.id === vibratoEditor.noteId)
           if (!note) return null
           const vibrato = note.vibrato || { start_ratio: 0.35, depth_cents: 35, frequency_hz: 5.2, phase: 0, attack_ratio: 0, release_ratio: 0 }
           return (

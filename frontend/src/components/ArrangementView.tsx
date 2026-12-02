@@ -58,6 +58,22 @@ function vocalNoteGroups(track: Track, ppq: number) {
   return groups
 }
 
+function vocalClipViews(track: Track, ppq: number) {
+  const durable = track.vocal_clips || []
+  if (durable.length) {
+    return durable.map(clip => ({
+      id: clip.id,
+      start: clip.start_ticks,
+      end: clip.start_ticks + clip.duration_ticks,
+      count: track.notes.filter(note => note.clip_id === clip.id).length,
+      name: clip.name || 'Vocal Clip',
+      disabled: !!clip.disabled,
+      color: clip.color || null,
+    }))
+  }
+  return vocalNoteGroups(track, ppq).map(group => ({ id: null as string | null, ...group, name: `${group.count} notes`, disabled: false, color: null as string | null }))
+}
+
 const CLIP_COLORS = ['#7c5cff', '#2fb996', '#e6a23c', '#e45c7a', '#46a3ff', '#9b7e46']
 const ACESTEP_STEM_TRACKS = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 
@@ -83,8 +99,10 @@ interface Props {
   onLoopToggle?(): void
   onSelectClip?(clip: AudioClip): void
   onSelectMidiClip?(trackId: string, clipId: string): void
+  onSelectVocalClip?(trackId: string, clipId: string): void
   onOpenEditor?(): void
   selectedMidiClipId?: string
+  selectedVocalClipId?: string
   onScoreSelectionChange?(selection: ArrangementScoreSelection | null): void
 }
 
@@ -439,15 +457,25 @@ export default function ArrangementView(props: Props) {
         ctx.fillStyle = '#dbe3f6d9'; ctx.font = '9px Inter'
         ctx.fillText(track.name, 8, y + 20, 50)
 
-        if (track.type === 'vocal' && track.notes.length) {
-          for (const group of vocalNoteGroups(track, ppq)) {
+        if (track.type === 'vocal') {
+          for (const group of vocalClipViews(track, ppq)) {
             const x = xForTick(group.start)
             const w = Math.max(10, ((group.end - group.start) / ppq) * pxPerBeat)
+            const clipColor = group.color || track.color
             const grad = ctx.createLinearGradient(x, y, x, y + ROW_HEIGHT)
-            grad.addColorStop(0, track.color); grad.addColorStop(1, '#25272b')
+            grad.addColorStop(0, group.disabled ? '#4a4d52' : clipColor); grad.addColorStop(1, '#25272b')
             ctx.fillStyle = grad
             ctx.beginPath(); ctx.roundRect(x, y + 4, w, ROW_HEIGHT - 8, 4); ctx.fill()
-            ctx.fillStyle = '#ffffffcc'; ctx.font = '9px Inter'; if (w > 32) ctx.fillText(`${group.count} notes`, x + 5, y + 21)
+            const clipSelected = !!group.id && props.selectedVocalClipId === group.id && track.id === props.selectedTrackId
+            ctx.strokeStyle = clipSelected ? '#ffffff' : shadeColor(clipColor, 0.18)
+            ctx.lineWidth = clipSelected ? 2 : 1
+            ctx.stroke()
+            ctx.lineWidth = 1
+            ctx.fillStyle = '#ffffffcc'; ctx.font = '9px Inter'
+            if (w > 32) {
+              const label = group.id ? `${group.name}${group.count ? ` · ${group.count}` : ''}` : `${group.count} notes`
+              ctx.fillText(fittedCanvasText(ctx, label, w - 10), x + 5, y + 21)
+            }
           }
         }
         for (const midiClip of track.midi_clips || []) {
@@ -685,7 +713,7 @@ export default function ArrangementView(props: Props) {
           const track = props.project.tracks[trackIndex]
           if (track.type !== 'vocal') continue
           const y = RULER_HEIGHT + trackIndex * ROW_HEIGHT
-          for (const group of vocalNoteGroups(track, ppq)) {
+          for (const group of vocalClipViews(track, ppq)) {
             const selStart = Math.max(rangeSelection.startTicks, group.start)
             const selEnd = Math.min(rangeSelection.endTicks, group.end)
             if (selEnd <= selStart) continue
@@ -788,7 +816,7 @@ export default function ArrangementView(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.selectedTrackId, props.repaintRange, props.loopRange, props.loopEnabled, waveforms, selectedClips, marquee, rangeSelection, vocalRangeDragPreview, arrangementScrollTop, scrollTicks, pxPerBeat, ppq, snapGrid])
+  }, [props.project, props.selectedTrackId, props.selectedMidiClipId, props.selectedVocalClipId, props.repaintRange, props.loopRange, props.loopEnabled, waveforms, selectedClips, marquee, rangeSelection, vocalRangeDragPreview, arrangementScrollTop, scrollTicks, pxPerBeat, ppq, snapGrid])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -1700,7 +1728,7 @@ export default function ArrangementView(props: Props) {
               scoreTrackIds.add(track.id)
             }
           }
-          if (track.type === 'vocal' && vocalNoteGroups(track, ppq).some(group => group.end > startTicks && group.start < endTicks)) {
+          if (track.type === 'vocal' && vocalClipViews(track, ppq).some(group => group.end > startTicks && group.start < endTicks)) {
             scoreTrackIds.add(track.id)
           }
         })
@@ -3239,11 +3267,30 @@ export default function ArrangementView(props: Props) {
     }
     if (track.type === 'vocal') {
       const tick = tickForX(pos.x)
-      if (vocalNoteGroups(track, ppq).some(group => tick >= group.start && tick < group.end)) {
+      const existing = vocalClipViews(track, ppq).find(group => group.id && tick >= group.start && tick < group.end)
+      if (existing?.id) {
+        props.onSelectVocalClip?.(track.id, existing.id)
         props.onSelect(track.id)
         props.onOpenEditor?.()
         return
       }
+      const ticks = snapMusicalTicks(tick)
+      const id = `vocalclip_${crypto.randomUUID().slice(0, 12)}`
+      props.updateProject(project => {
+        const mutableTrack = project.tracks.find(item => item.id === track.id)
+        if (!mutableTrack || mutableTrack.type !== 'vocal') return
+        mutableTrack.vocal_clips = [...(mutableTrack.vocal_clips || []), {
+          id,
+          name: 'Vocal Clip',
+          start_ticks: ticks,
+          duration_ticks: musicalBarTicks(project, ticks),
+          disabled: false,
+        }].sort((a, b) => a.start_ticks - b.start_ticks)
+      }, false)
+      props.onSelectVocalClip?.(track.id, id)
+      props.onSelect(track.id)
+      props.onOpenEditor?.()
+      return
     }
     const clip = clipAt(track, pos.x)
     if (clip) openClipEditor({ trackId: track.id, clipId: clip.id })
