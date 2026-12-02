@@ -3723,8 +3723,85 @@ export default function ArrangementView(props: Props) {
     return { x, y, ticks, track: trackAt(y) }
   }
 
+
+  function voiceDropPayload(event: React.DragEvent): { id: string; name: string; path: string } | null {
+    const raw = event.dataTransfer.getData('application/x-openace-voice')
+    if (!raw) return null
+    try {
+      const parsed = JSON.parse(raw)
+      return parsed?.id && parsed?.path ? { id: String(parsed.id), name: String(parsed.name || 'Voice'), path: String(parsed.path) } : null
+    } catch {
+      return null
+    }
+  }
+
+  function handleVoiceDrop(event: React.DragEvent): boolean {
+    const voice = voiceDropPayload(event)
+    if (!voice) return false
+    event.preventDefault()
+    const pos = mediaDropPosition(event)
+    const target = pos.track
+    if (target && target.type !== 'vocal') {
+      setClipToolError('Drop voices on a vocal lane or empty canvas; typed audio/MIDI lanes cannot host a vocal voice')
+      return true
+    }
+    const startTicks = Math.max(0, Math.round(pos.ticks))
+    const durationTicks = musicalBarTicks(props.project, startTicks)
+    if (target) {
+      const endTicks = startTicks + durationTicks
+      const overlap = (target.vocal_clips || []).some(clip => startTicks < clip.start_ticks + clip.duration_ticks && endTicks > clip.start_ticks)
+      if (overlap) {
+        setClipToolError('Voice drop would overlap an existing vocal clip')
+        return true
+      }
+    }
+    setClipToolError('')
+    const trackId = target?.id || `track_${crypto.randomUUID().slice(0, 12)}`
+    const clipId = `vocalclip_${crypto.randomUUID().slice(0, 12)}`
+    props.updateProject(project => {
+      let mutableTrack = target ? project.tracks.find(item => item.id === target.id) : undefined
+      if (!mutableTrack) {
+        mutableTrack = {
+          id: trackId,
+          name: voice.name,
+          type: 'vocal',
+          color: '#7c5cff',
+          voice_id: voice.id,
+          reference_voice_path: voice.path,
+          language: 'zh',
+          notes: [],
+          clips: [],
+          midi_clips: [],
+          vocal_clips: [],
+          automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] },
+          breaths: [],
+          effects: [],
+          mute: false,
+          solo: false,
+          volume: 0.8,
+          pan: 0,
+          render_path: null,
+          render_revision: 0,
+        } as Track
+        project.tracks.push(mutableTrack)
+      }
+      mutableTrack.voice_id = voice.id
+      mutableTrack.reference_voice_path = voice.path
+      mutableTrack.vocal_clips = [...(mutableTrack.vocal_clips || []), {
+        id: clipId,
+        name: 'Vocal Clip',
+        start_ticks: startTicks,
+        duration_ticks: durationTicks,
+        disabled: false,
+      }].sort((a, b) => a.start_ticks - b.start_ticks)
+    }, false)
+    props.onSelect(trackId)
+    props.onSelectVocalClip?.(trackId, clipId)
+    return true
+  }
+
   function onMediaDragOver(event: React.DragEvent) {
-    if (!event.dataTransfer.types.includes('application/x-openace-media')) return
+    if (!event.dataTransfer.types.includes('application/x-openace-media') && !event.dataTransfer.types.includes('application/x-openace-voice')) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
     const pos = mediaDropPosition(event)
@@ -3747,6 +3824,14 @@ export default function ArrangementView(props: Props) {
   }
 
   async function onMediaDrop(event: React.DragEvent) {
+    if (handleVoiceDrop(event)) {
+      if (mediaDropLeaveTimer.current !== null) {
+        window.clearTimeout(mediaDropLeaveTimer.current)
+        mediaDropLeaveTimer.current = null
+      }
+      setMediaDropTarget(null)
+      return
+    }
     const mediaName = event.dataTransfer.getData('application/x-openace-media')
     if (!mediaName) return
     event.preventDefault()

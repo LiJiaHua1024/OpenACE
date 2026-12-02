@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { LoudnessReading, Project, Track } from '../types'
+import { api } from '../api'
+import type { LoudnessReading, Project, Track, VoiceProfile } from '../types'
 import LevelMeter from './LevelMeter'
 import LoudnessMeter from './LoudnessMeter'
 import { vocalRenderIsStale } from '../renderFingerprint'
@@ -75,6 +76,9 @@ export default function TrackList(props: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const laneInnerRef = useRef<HTMLDivElement | null>(null)
   const [laneTopPadding, setLaneTopPadding] = useState(0)
+  const [voiceLibraryOpen, setVoiceLibraryOpen] = useState(false)
+  const [voices, setVoices] = useState<VoiceProfile[]>([])
+  const [voiceLibraryError, setVoiceLibraryError] = useState('')
 
   const orderedSelection = (ids: string[] = selectedTrackIds) => props.project.tracks.filter(track => ids.includes(track.id)).map(track => track.id)
 
@@ -144,6 +148,41 @@ export default function TrackList(props: Props) {
       window.removeEventListener('keydown', key)
     }
   }, [menu])
+
+
+  useEffect(() => {
+    if (!voiceLibraryOpen) return
+    let cancelled = false
+    const refresh = () => {
+      api.listVoices()
+        .then(items => { if (!cancelled) { setVoices(items); setVoiceLibraryError('') } })
+        .catch(error => { if (!cancelled) setVoiceLibraryError(error?.message || String(error)) })
+    }
+    refresh()
+    const events = new EventSource('/api/events')
+    events.addEventListener('voice_library', refresh)
+    return () => { cancelled = true; events.close() }
+  }, [voiceLibraryOpen])
+
+  function voiceDropPayload(event: React.DragEvent): VoiceProfile | null {
+    const raw = event.dataTransfer.getData('application/x-openace-voice')
+    if (!raw) return null
+    try { return JSON.parse(raw) as VoiceProfile } catch { return null }
+  }
+
+  function replaceTrackVoice(event: React.DragEvent, track: Track) {
+    const voice = voiceDropPayload(event)
+    if (!voice || track.type !== 'vocal') return
+    event.preventDefault()
+    event.stopPropagation()
+    props.updateProject(project => {
+      const target = project.tracks.find(item => item.id === track.id)
+      if (!target || target.type !== 'vocal') return
+      target.voice_id = voice.id
+      target.reference_voice_path = voice.path
+    }, false)
+    props.onSelect(track.id)
+  }
 
   function focusTrackName(trackId: string) {
     const input = nameInputs.current[trackId]
@@ -334,7 +373,25 @@ export default function TrackList(props: Props) {
         <button className="tiny-button" onClick={() => props.onAddTrack('accompaniment')}>+ BGM</button>
         <button className="tiny-button" title="Create a non-source General MIDI track" onClick={() => props.onAddTrack('midi')}>+ MIDI</button>
         <button className="tiny-button" title="Create an open MIDI-DDSP AI instrument track (not ACE proprietary parity)" onClick={() => props.onAddTrack('ai_instrument')}>+ AI</button>
+        <button className={`tiny-button voice-library-toggle ${voiceLibraryOpen ? 'active' : ''}`} title="Open the local zero-shot Voice Library; drag voices onto vocal tracks or the canvas" onClick={() => setVoiceLibraryOpen(open => !open)}>Voices</button>
       </div>
+      {voiceLibraryOpen && (
+        <div className="voice-library-popover" onClick={event => event.stopPropagation()}>
+          <div className="voice-library-head"><strong>Voice Library</strong><span>local zero-shot references</span><button onClick={() => setVoiceLibraryOpen(false)}>×</button></div>
+          {voiceLibraryError && <div className="error-text">{voiceLibraryError}</div>}
+          {!voiceLibraryError && !voices.length && <div className="voice-library-empty">No local reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.</div>}
+          {voices.map(voice => (
+            <div key={voice.id} className="voice-library-card" draggable title={`${voice.duration_seconds.toFixed(1)}s · ${voice.sample_rate}Hz${voice.quality_warnings.length ? ` · ${voice.quality_warnings.join('; ')}` : ''}`} onDragStart={event => {
+              event.dataTransfer.setData('application/x-openace-voice', JSON.stringify(voice))
+              event.dataTransfer.effectAllowed = 'copy'
+            }}>
+              <b>{voice.name}</b>
+              <span>{voice.duration_seconds.toFixed(1)}s · {voice.channels}ch{voice.quality_warnings.length ? ` · ${voice.quality_warnings.length} warning${voice.quality_warnings.length === 1 ? '' : 's'}` : ''}</span>
+            </div>
+          ))}
+          <div className="voice-library-note">Drag onto empty canvas to create a vocal clip, onto a vocal lane to load it there, or onto a vocal track header to replace its voice. OpenACE exposes local zero-shot references only; premade/cloud ACE voices are not faked.</div>
+        </div>
+      )}
       <div ref={scrollRef} className="tracks-scroll" style={{ paddingTop: laneTopPadding }}>
         <div ref={laneInnerRef} className="tracks-lane-inner">
         {props.project.tracks.map((track, trackIndex) => (
@@ -344,6 +401,8 @@ export default function TrackList(props: Props) {
             className={`track-card ${orderedSelection().includes(track.id) ? 'multi-selected' : ''} ${track.id === props.selectedTrackId ? 'selected' : ''}`}
             onClick={event => selectTrack(event, track.id)}
             onContextMenu={event => openMenu(event, track.id)}
+            onDragOver={event => { if (track.type === 'vocal' && event.dataTransfer.types.includes('application/x-openace-voice')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } }}
+            onDrop={event => replaceTrackVoice(event, track)}
           >
             <div className="track-color" style={{ background: track.color }} />
             <div className="track-main">
