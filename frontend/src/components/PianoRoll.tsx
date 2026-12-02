@@ -8,6 +8,7 @@ import { vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 import { vocalAutomationTarget } from '../vocalAutomation'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
+import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
@@ -256,17 +257,28 @@ export default function PianoRoll(props: Props) {
   const snapMusical = (ticks: number) => snapTicksToStep(ticks, snapStep)
   const selectedSet = new Set(selectedNoteIds)
 
-  const scaleFoldActive = scaleFoldEnabled && scaleMode === 'scale'
+  const [foldCanvasWidth, setFoldCanvasWidth] = useState(1200)
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const update = () => setFoldCanvasWidth(canvas.getBoundingClientRect().width || 1200)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(canvas)
+    return () => observer.disconnect()
+  }, [])
+  const foldVisibleStart = scaleMode === 'chord' ? props.timeline.scrollTicks : 0
+  const foldVisibleEnd = scaleMode === 'chord' ? foldVisibleStart + (Math.max(120, foldCanvasWidth - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq : 0
+  const foldedPitchClasses = useMemo(
+    () => foldPitchClassesForMode(props.project, scaleMode, scaleRoot, scaleType, foldVisibleStart, foldVisibleEnd),
+    [props.project, scaleMode, scaleRoot, scaleType, foldVisibleStart, foldVisibleEnd],
+  )
+  const scaleFoldActive = scaleFoldEnabled && !!foldedPitchClasses
 
   const foldedPitches = useMemo(() => {
-    if (!scaleFoldActive) return null
-    const pitchClasses = new Set(scalePitchClasses(scaleRoot, scaleType))
-    const pitches: number[] = []
-    for (let pitch = MAX_PITCH; pitch >= MIN_PITCH; pitch--) {
-      if (pitchClasses.has(pitch % 12)) pitches.push(pitch)
-    }
-    return pitches
-  }, [scaleFoldActive, scaleRoot, scaleType])
+    if (!scaleFoldActive || !foldedPitchClasses) return null
+    return pitchesForFoldClasses(foldedPitchClasses, MIN_PITCH, MAX_PITCH)
+  }, [scaleFoldActive, foldedPitchClasses])
 
   function foldedScalePitches() {
     return foldedPitches
@@ -276,8 +288,6 @@ export default function PianoRoll(props: Props) {
     const anchor = pitches.find(pitch => pitch <= view.topPitch) || pitches[pitches.length - 1]
     return Math.max(0, pitches.indexOf(anchor))
   }
-
-  const foldedPitchClasses = useMemo(() => new Set(scalePitchClasses(scaleRoot, scaleType)), [scaleRoot, scaleType])
 
   function pitchVisibleWhenFolded(pitch: number) {
     return !scaleFoldActive || foldedPitchClasses.has(((Math.round(pitch) % 12) + 12) % 12)
@@ -302,7 +312,7 @@ export default function PianoRoll(props: Props) {
     setVibratoEditor(current => current && !visibleIds.has(current.noteId) ? null : current)
     setPhonemeEditor(current => current && !visibleIds.has(current.noteId) ? null : current)
     setEditing(current => current && !visibleIds.has(current.note.id) ? null : current)
-  }, [editorNotes, scaleFoldActive, scaleRoot, scaleType, props.track])
+  }, [editorNotes, scaleFoldActive, foldedPitchClasses, props.track])
 
   const xForTick = useCallback((ticks: number) => KEY_WIDTH + ((ticks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat, [props.timeline.scrollTicks, props.timeline.pxPerBeat, ppq])
   const tickForX = useCallback((x: number) => Math.max(0, props.timeline.scrollTicks + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq), [props.timeline.scrollTicks, props.timeline.pxPerBeat, ppq])
@@ -323,14 +333,14 @@ export default function PianoRoll(props: Props) {
       }
     }
     return RULER_HEIGHT + (coordinate - foldedAnchorIndex(folded)) * view.rowHeight
-  }, [view, scaleFoldActive, scaleRoot, scaleType])
+  }, [view, scaleFoldActive, foldedPitches])
   const pitchForY = useCallback((y: number) => {
     const folded = foldedScalePitches()
     if (!folded) return Math.round(view.topPitch - (y - RULER_HEIGHT) / view.rowHeight)
     const row = Math.floor((y - RULER_HEIGHT) / view.rowHeight)
     const index = Math.max(0, Math.min(folded.length - 1, foldedAnchorIndex(folded) + row))
     return folded[index]
-  }, [view, scaleFoldActive, scaleRoot, scaleType])
+  }, [view, scaleFoldActive, foldedPitches])
   const continuousPitchForY = useCallback((y: number) => {
     const folded = foldedScalePitches()
     if (!folded) return view.topPitch - (y - RULER_HEIGHT) / view.rowHeight
@@ -340,7 +350,7 @@ export default function PianoRoll(props: Props) {
     const high = folded[index]
     const low = folded[index + 1]
     return high - (high - low) * fraction
-  }, [view, scaleFoldActive, scaleRoot, scaleType])
+  }, [view, scaleFoldActive, foldedPitches])
 
   const laneTop = useCallback(() => {
     const rect = canvasRef.current?.getBoundingClientRect()
@@ -352,7 +362,7 @@ export default function PianoRoll(props: Props) {
     const w = Math.max(5, (note.duration_ticks / ppq) * props.timeline.pxPerBeat)
     const y = pitchVisibleWhenFolded(note.pitch) ? yForPitch(note.pitch) : Number.NaN
     return { x, y, w, h: view.rowHeight }
-  }, [xForTick, yForPitch, ppq, props.timeline.pxPerBeat, view.rowHeight, scaleFoldActive, scaleRoot, scaleType])
+  }, [xForTick, yForPitch, ppq, props.timeline.pxPerBeat, view.rowHeight, scaleFoldActive, foldedPitches])
 
   const hitNote = useCallback((x: number, y: number) => {
     if (!props.track || y >= laneTop()) return null
@@ -2662,13 +2672,13 @@ export default function PianoRoll(props: Props) {
             window.localStorage.setItem('openace_scale_type', value)
           }}
           foldEnabled={scaleFoldEnabled}
+          foldDisabled={scaleMode === 'chord' && !foldedPitchClasses}
+          foldDisabledTitle="No chord tones in the visible range; scroll to a chord clip or add one before folding"
           onToggleFold={() => {
             const next = !scaleFoldEnabled
             setScaleFoldEnabled(next)
-            setScaleMode('scale')
             setScaleBackgroundEnabled(true)
             window.localStorage.setItem('openace_scale_fold', next ? 'on' : 'off')
-            window.localStorage.setItem('openace_scale_mode', 'scale')
             window.localStorage.setItem('openace_scale_background', 'on')
           }}
         />

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MidiClip, MidiControlPoint, MidiNote, Project, TimelineState, Track } from '../types'
 import { cloneMidiControllerCurves, gridStepTicks, midiControllerValueAt, sliceMidiControllerCurves, snapTicksToStep } from '../types'
 import { ticksForBar, barForTick, beatUnitTicks, signatureAtTick } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
+import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
@@ -251,16 +252,27 @@ export default function GeneralMidiEditor(props: Props) {
     const absolute = props.timeline.scrollTicks + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq
     return absolute - clip.start_ticks
   }
-  const scaleFoldActive = scaleFoldEnabled && scaleMode === 'scale'
+  const [foldCanvasWidth, setFoldCanvasWidth] = useState(1200)
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const update = () => setFoldCanvasWidth(canvas.getBoundingClientRect().width || 1200)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(canvas)
+    return () => observer.disconnect()
+  }, [])
+  const foldVisibleStart = scaleMode === 'chord' ? props.timeline.scrollTicks : 0
+  const foldVisibleEnd = scaleMode === 'chord' ? foldVisibleStart + (Math.max(120, foldCanvasWidth - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq : 0
+  const foldedPitchClasses = useMemo(
+    () => foldPitchClassesForMode(props.project, scaleMode, scaleRoot, scaleType, foldVisibleStart, foldVisibleEnd),
+    [props.project, scaleMode, scaleRoot, scaleType, foldVisibleStart, foldVisibleEnd],
+  )
+  const scaleFoldActive = scaleFoldEnabled && !!foldedPitchClasses
 
   function foldedScalePitches() {
-    if (!scaleFoldActive) return null
-    const pitchClasses = new Set(scalePitchClasses(scaleRoot, scaleType))
-    const pitches: number[] = []
-    for (let pitch = MAX_PITCH; pitch >= MIN_PITCH; pitch--) {
-      if (pitchClasses.has(pitch % 12)) pitches.push(pitch)
-    }
-    return pitches
+    if (!scaleFoldActive || !foldedPitchClasses) return null
+    return pitchesForFoldClasses(foldedPitchClasses, MIN_PITCH, MAX_PITCH)
   }
 
   function foldedAnchor(pitches: number[]) {
@@ -287,6 +299,20 @@ export default function GeneralMidiEditor(props: Props) {
     const index = folded.indexOf(foldedAnchor(folded)) + row
     return index >= 0 && index < folded.length ? folded[index] : Number.NaN
   }
+
+  function pitchVisibleWhenFolded(pitch: number) {
+    return !scaleFoldActive || !!foldedPitchClasses?.has(((Math.round(pitch) % 12) + 12) % 12)
+  }
+
+  useEffect(() => {
+    if (!clip) return
+    const visibleIds = new Set(notes.filter(note => note.start_ticks < clip.duration_ticks && pitchVisibleWhenFolded(note.pitch)).map(note => note.id))
+    const knownIds = new Set(notes.map(note => note.id))
+    setSelectedNoteIds(current => {
+      const next = current.filter(id => visibleIds.has(id) || !knownIds.has(id))
+      return next.length === current.length ? current : next
+    })
+  }, [clip?.id, notes, scaleFoldActive, foldedPitchClasses])
 
   function mutateClip(mutator: (clip: MidiClip) => void, transient = false, undoKey?: string) {
     if (!clip) return
@@ -815,7 +841,7 @@ export default function GeneralMidiEditor(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.timeline, clip, notes, selectedNoteIds, selectedControlIds, controlMarquee, noteMarquee, topPitch, controlLanes, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool])
+  }, [props.project, props.timeline, clip, notes, selectedNoteIds, selectedControlIds, controlMarquee, noteMarquee, topPitch, controlLanes, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, scaleFoldActive, foldedPitchClasses, foldCanvasWidth, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool])
 
   function point(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -838,6 +864,7 @@ export default function GeneralMidiEditor(props: Props) {
   function hitVelocityNote(x: number) {
     if (!clip) return null
     for (const note of [...visibleNotes()].reverse()) {
+      if (!pitchVisibleWhenFolded(note.pitch)) continue
       const x1 = xForLocal(note.start_ticks)
       const x2 = xForLocal(Math.min(note.start_ticks + note.duration_ticks, clip.duration_ticks))
       if (x >= x1 && x <= x2) return note
@@ -1461,13 +1488,13 @@ export default function GeneralMidiEditor(props: Props) {
             window.localStorage.setItem('openace_scale_type', value)
           }}
           foldEnabled={scaleFoldEnabled}
+          foldDisabled={scaleMode === 'chord' && !foldedPitchClasses}
+          foldDisabledTitle="No chord tones in the visible range; scroll to a chord clip or add one before folding"
           onToggleFold={() => {
             const next = !scaleFoldEnabled
             setScaleFoldEnabled(next)
-            setScaleMode('scale')
             setScaleBackgroundEnabled(true)
             window.localStorage.setItem('openace_scale_fold', next ? 'on' : 'off')
-            window.localStorage.setItem('openace_scale_mode', 'scale')
             window.localStorage.setItem('openace_scale_background', 'on')
           }}
         />

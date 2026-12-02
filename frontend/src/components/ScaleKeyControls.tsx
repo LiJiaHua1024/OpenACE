@@ -11,6 +11,8 @@ interface Props {
   onRootChange(value: number): void
   onScaleTypeChange(value: string): void
   foldEnabled?: boolean
+  foldDisabled?: boolean
+  foldDisabledTitle?: string
   onToggleFold?(): void
 }
 
@@ -53,12 +55,12 @@ export default function ScaleKeyControls(props: Props) {
                   <option value="minor">Natural minor</option>
                 </select>
               </label>
-              {props.onToggleFold && (
-                <label className="scale-fold-row">Fold
-                  <input aria-label="Fold scale rows" type="checkbox" checked={!!props.foldEnabled} onChange={props.onToggleFold} />
-                </label>
-              )}
             </>
+          )}
+          {props.onToggleFold && (
+            <label className="scale-fold-row" title={props.foldDisabled ? props.foldDisabledTitle || 'Folding is unavailable' : 'Compress visible rows to the active scale/chord pitch classes'}>Fold
+              <input aria-label="Fold scale rows" type="checkbox" checked={!!props.foldEnabled} disabled={!!props.foldDisabled} onChange={props.onToggleFold} />
+            </label>
           )}
         </div>
       )}

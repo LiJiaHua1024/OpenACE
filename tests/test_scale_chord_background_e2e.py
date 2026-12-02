@@ -365,3 +365,181 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             server.wait(timeout=5)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
+    env["OPENACE_PORT"] = "8856"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8856"
+    try:
+        wait_health(base)
+        project = httpx.post(f"{base}/api/projects", json={"title": "Chord fold QA"}).json()
+        vocal_track = project["tracks"][0]
+        midi_track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={"name": "Keys"}).json()["track"]
+        midi_clip = httpx.post(
+            f"{base}/api/projects/{project['id']}/midi-clips",
+            json={"track_id": midi_track["id"], "start_ticks": 0, "duration_ticks": 3840, "name": "Theme"},
+        ).json()["clip"]
+        chord_clip = httpx.post(f"{base}/api/projects/{project['id']}/chord-track/clips", json={"start_ticks": 0}).json()["clip"]
+
+        state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+        clip_state = state["chord_track"]["clips"][0]
+        first, second = clip_state["chords"][0], clip_state["chords"][1]
+        first.update({"start_ticks": 0, "duration_ticks": 1920, "root": 0, "quality": "major", "bass_pc": None})
+        second.update({"start_ticks": 1920, "duration_ticks": 1920, "root": 2, "quality": "minor", "bass_pc": None})
+        clip_state["chords"] = [first, second]
+        clip_state["loop_count"] = 1
+        response = httpx.put(f"{base}/api/projects/{project['id']}", json=state)
+        assert response.status_code == 200, response.text
+
+        def midi_notes():
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            track = next(item for item in state["tracks"] if item["id"] == midi_track["id"])
+            return track["midi_clips"][0]["notes"]
+
+        def vocal_notes():
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            return next(item for item in state["tracks"] if item["id"] == vocal_track["id"])["notes"]
+
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(f"{base}/?qa=chord-fold", wait_until="networkidle")
+            page.wait_for_timeout(700)
+            page.locator(f'[data-track-id="{midi_track["id"]}"]').click()
+            page.wait_for_selector(".general-midi-editor", timeout=5000)
+            page.wait_for_timeout(350)
+
+            response = httpx.put(
+                f"{base}/api/projects/{project['id']}/midi-clips/{midi_clip['id']}/notes",
+                json={"notes": [{"start_ticks": 0, "duration_ticks": 480, "pitch": 71, "velocity": 99}]},
+            )
+            assert response.status_code == 200, response.text
+            page.wait_for_timeout(450)
+            canvas = page.locator(".general-midi-canvas-wrap canvas")
+            box = canvas.bounding_box()
+            assert box
+            # Select visible chromatic B4 before folding. Once B4 is hidden by the
+            # chord fold, the stale selection must be pruned rather than allowing
+            # invisible deletion/mutation.
+            page.mouse.click(box["x"] + 100, box["y"] + 188)
+            page.wait_for_timeout(250)
+
+            page.locator('.general-midi-editor [aria-label="Scale background settings"]').click()
+            page.locator('.general-midi-editor select[aria-label="Scale mode"]').select_option("chord")
+            fold = page.locator('.general-midi-editor input[aria-label="Fold scale rows"]')
+            assert fold.is_visible()
+            assert fold.is_enabled()
+            fold.check()
+            page.wait_for_timeout(400)
+            assert page.evaluate("window.localStorage.getItem('openace_scale_mode')") == "chord"
+            assert page.evaluate("window.localStorage.getItem('openace_scale_fold')") == "on"
+            page.evaluate("document.activeElement && document.activeElement.blur()")
+            page.keyboard.press("Delete")
+            page.wait_for_timeout(300)
+            assert [note["pitch"] for note in midi_notes()] == [71]
+
+            canvas = page.locator(".general-midi-canvas-wrap canvas")
+            box = canvas.bounding_box()
+            assert box
+            # Union of visible C-major and D-minor tones is C/D/E/F/G/A. With
+            # General MIDI topPitch C6, compressed row 6 is C5 (center y=104).
+            x = box["x"] + 350
+            y = box["y"] + 104
+            page.mouse.move(x, y)
+            page.mouse.down(); page.mouse.up()
+            page.mouse.down(); page.mouse.up()
+            page.wait_for_timeout(500)
+            assert sorted(note["pitch"] for note in midi_notes()) == [71, 72]
+            page.keyboard.press("ArrowDown")
+            page.wait_for_timeout(350)
+            created = max(midi_notes(), key=lambda note: note["start_ticks"])
+            assert created["pitch"] == 69  # A4, the next lower chord-fold degree
+
+            def gm_pixel(cx, cy):
+                return page.evaluate(
+                    """([x, y]) => {
+                      const canvas = document.querySelector('.general-midi-canvas-wrap canvas')
+                      const scale = canvas.width / canvas.getBoundingClientRect().width
+                      return Array.from(canvas.getContext('2d').getImageData(x * scale, y * scale, 1, 1).data)
+                    }""",
+                    [cx, cy],
+                )
+
+            def note_colored(px):
+                return max(px[:3]) > 100
+
+            # A4 is compressed to row 7 (center y=116); B4 is outside the chord
+            # union, so it is hidden rather than deleted.
+            assert note_colored(gm_pixel(340, 116))
+            assert not note_colored(gm_pixel(100, 152))
+            assert sorted(note["pitch"] for note in midi_notes()) == [69, 71]
+            page.screenshot(path=str(ARTIFACTS / "09_instrument_chord_folded.png"), full_page=True)
+
+            # The same chord-fold mode applies to the vocal editor. Vocal topPitch
+            # is G5, so row 4 is C5 (center y≈97); ArrowDown reaches A4.
+            page.locator(f'[data-track-id="{vocal_track["id"]}"]').click()
+            page.wait_for_selector(".piano-roll-canvas", timeout=5000)
+            page.wait_for_timeout(450)
+            vocal_canvas = page.locator(".piano-roll-canvas")
+            vocal_box = vocal_canvas.bounding_box()
+            assert vocal_box
+            x = vocal_box["x"] + 300
+            y = vocal_box["y"] + 98
+            page.mouse.move(x, y)
+            page.mouse.down(); page.mouse.up()
+            page.mouse.down(); page.mouse.up()
+            page.wait_for_timeout(600)
+            assert [note["pitch"] for note in vocal_notes()] == [72]
+            page.keyboard.press("Escape")
+            page.keyboard.press("ArrowDown")
+            page.wait_for_timeout(350)
+            assert vocal_notes()[0]["pitch"] == 69
+
+            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            vocal_state = next(item for item in state["tracks"] if item["id"] == vocal_track["id"])
+            vocal_state["notes"].append({
+                "id": "hidden_b4",
+                "start_ticks": 0,
+                "duration_ticks": 240,
+                "pitch": 71,
+                "lyric": "啊",
+                "velocity": 90,
+                "phonemes": [],
+                "pitch_curve": [],
+                "pitch_snap_first": True,
+                "vibrato": None,
+                "techniques": [],
+                "clip_id": vocal_state["notes"][0].get("clip_id"),
+            })
+            response = httpx.put(f"{base}/api/projects/{project['id']}", json=state)
+            assert response.status_code == 200, response.text
+            page.wait_for_timeout(500)
+            assert sorted(note["pitch"] for note in vocal_notes()) == [69, 71]
+            page.screenshot(path=str(ARTIFACTS / "10_vocal_chord_folded.png"), full_page=True)
+
+            page.locator('.piano-roll-shell [aria-label="Scale background settings"]').click()
+            vocal_fold = page.locator('.piano-roll-shell input[aria-label="Fold scale rows"]')
+            assert vocal_fold.is_checked()
+            vocal_fold.uncheck()
+            page.wait_for_timeout(400)
+            assert page.evaluate("window.localStorage.getItem('openace_scale_fold')") == "off"
+            assert sorted(note["pitch"] for note in vocal_notes()) == [69, 71]
+            page.screenshot(path=str(ARTIFACTS / "11_vocal_chord_unfolded.png"), full_page=True)
+            assert not errors, errors[:3]
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
