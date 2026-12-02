@@ -2985,3 +2985,20 @@ Validation: TypeScript and production build passed. Extended focused browser tes
 Implemented the smallest robust shared-scroll equivalent: arrangement `scrollTop` remains the single authoritative vertical scroll state, compact headers are passive exact mirrors, geometry is measured directly against the arrangement viewport with ResizeObserver, and no second visible lane scrollbar exists. Voice Library moved below the lane viewport so opening it no longer pushes headers out of alignment or covers drop targets.
 
 Validation: TypeScript and production build passed. Focused alignment plus Voice Library browser tests passed exit0. Independent visible production-browser QC found no defects: exact 0px lane/header center delta in small and 13-track projects with library closed/open, exact top/mid/bottom synchronization (`263=maxScroll` at bottom), no visible double scrollbar, master/loudness visibility, voice click/drag regression, undo/redo/reload, arrangement seek/clip selection, narrow zero overflow, and clean console/page/network. Evidence: `artifacts/e2e_screenshots/task315_scroll_architecture_qc/`; recording `/home/ubuntu/screencasts/task315-scroll-architecture-qc/task315-scroll-architecture-qc-edited.mp4`. Final full automated suite passed: `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q`, explicit `pytest-exit:0`.
+
+## Task316 — overlapping Clip Editor ownership verification
+
+Implemented and browser-verified the explicit deterministic cross-track Clip Editor winner model described in `PARITY_MATRIX.md`: current-anchor explicit owner, then selected-track hit, then topmost/frontmost marker-hit clip for non-score lanes; selected empty score tracks still open their empty editor; clickable owner cycling in the fixed-height control strip; sole audio editor auto-open/close behavior; and real-seek invalidation of pinned ownership.
+
+Evidence:
+- Production TypeScript check: passed.
+- Production frontend build: passed.
+- Focused `tests/test_clip_editor_structure_e2e.py`: passed exit0.
+- Broader focused arrangement/header/Voice Library/auto-punch batch: passed exit0 (7 tests).
+- Independent visible production-browser QC: final verdict no defects after TASK316-R1 fix and adversarial mixed-owner retest.
+- Screenshots/results: `artifacts/e2e_screenshots/task316_editor_winner_qc/`, `artifacts/e2e_screenshots/task316_editor_winner_retest/`.
+- Recordings on validation VM: `/home/ubuntu/screencasts/task316-editor-winner-qc/task316-editor-winner-qc-edited.mp4`, `/home/ubuntu/screencasts/task316-winner-retest/task316-winner-retest-edited.mp4`, `/home/ubuntu/screencasts/task316-r1-fix-retest/task316-r1-fix-retest-edited.mp4`.
+
+Regression note: the first attempted full-suite run was invalidated by stale exact test servers occupying ports 8805/8845 after the run was interrupted; a clean isolated `tests/test_chord_track_e2e.py` rerun passed exit0. The first full clean run then exposed two real integration regressions: empty selected score tracks were hidden behind another track’s marker-hit clip, and the owner affordance added a layout row that invalidated fixed-coordinate editor gestures. Both were fixed; the focused four failing/browser structure batch passed exit0 (7 tests). Final clean full automated suite: `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with explicit `pytest-exit:0`.
+
+Final independent visible production-browser QC after the empty-score/layout fixes: no confirmed defects. Verified overlap order vocal→Keys overlap→Keys clip→audio, sole audio dock auto-open/close, mixed explicit-away plus marker-hit audio candidates without duplicates, real-seek invalidation, empty vocal editor fallback, exact unchanged piano-roll geometry (`y=425,height=281`) when the owner affordance appears, zero 800px overflow, and clean console/page/network. Evidence: `artifacts/e2e_screenshots/task316_final_layout_qc/`; recording `/home/ubuntu/screencasts/task316-final-layout-qc/task316-final-layout-qc-edited.mp4` on the validation VM.

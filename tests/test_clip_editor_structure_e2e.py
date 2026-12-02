@@ -43,6 +43,8 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
     audio.clips.append(AudioClip(path="missing.wav", start_ticks=0, duration_ticks=960, label="ref-a"))
     audio.clips.append(AudioClip(path="missing.wav", start_ticks=1920, duration_ticks=960, label="ref-b"))
     project.add_track(audio)
+    empty = Track(name="Empty Lane", type=TrackType.AUDIO)
+    project.add_track(empty)
     store = ProjectStore(tmp_path / "data" / "projects")
     store.save(project)
 
@@ -62,6 +64,40 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             page.wait_for_selector(".piano-roll-shell", timeout=8000)
             initial_height = page.locator(".arrangement-view").evaluate("el => el.getBoundingClientRect().height")
             assert initial_height < 180
+
+            # Overlapping vocal/MIDI/audio clips at the marker use the explicit
+            # OpenACE winner rule: selected-track hit first, otherwise topmost;
+            # the ownership strip visibly cycles co-located candidates.
+            arrangement = page.locator(".arrangement-content canvas")
+            box = arrangement.bounding_box()
+            assert box
+            page.mouse.click(box["x"] + 20, box["y"] + 24 + 3 * 34 + 17)
+            page.wait_for_timeout(350)
+            owner = page.locator(".clip-editor-owner-hint")
+            assert owner.count() == 1
+            assert "vocal · Lead" in (owner.text_content() or "")
+            assert "1/3" in (owner.text_content() or "")
+            assert page.locator(".piano-roll-shell").count() == 1
+            owner.click()
+            page.wait_for_timeout(250)
+            assert "midi · Keys" in (owner.text_content() or "")
+            assert "2/3" in (owner.text_content() or "")
+            assert page.locator(".general-midi-editor").count() == 1
+            owner.click()
+            page.wait_for_timeout(250)
+            assert "audio · Reference Audio" in (owner.text_content() or "")
+            assert "3/3" in (owner.text_content() or "")
+            assert page.locator(".general-midi-editor").count() == 0
+            assert page.locator(".piano-roll-shell").count() == 0
+            page.wait_for_selector(".audio-clip-editor", timeout=5000)
+            assert "ref-a" in (page.locator(".audio-clip-editor-header").text_content() or "")
+            owner.click()
+            page.wait_for_timeout(350)
+            assert "vocal · Lead" in (owner.text_content() or "")
+            assert page.locator(".audio-clip-editor").count() == 0
+            assert page.locator(".piano-roll-shell").count() == 1
+            page.mouse.click(box["x"] + 20, box["y"] + 24 + 17)
+            page.wait_for_timeout(250)
 
             # ACE documents Shift+Tab as the clip-viewer open/collapse shortcut.
             page.keyboard.press("Shift+Tab")

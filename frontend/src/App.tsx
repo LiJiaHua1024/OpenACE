@@ -679,7 +679,12 @@ export default function App() {
   const [audioEditorRequest, setAudioEditorRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
   const [audioEditorToggleRequest, setAudioEditorToggleRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
   const [audioEditorDockNode, setAudioEditorDockNode] = useState<HTMLDivElement | null>(null)
+  const [audioEditorOwner, setAudioEditorOwner] = useState<{ trackId: string; clipId: string; anchorTicks: number } | null>(null)
+  const [audioEditorOpen, setAudioEditorOpen] = useState(false)
   const [voicePlacement, setVoicePlacement] = useState<{ id: string; name: string; path: string } | null>(null)
+  const [clipEditorCycleOverride, setClipEditorCycleOverride] = useState<{ kind: 'audio' | 'midi' | 'vocal'; trackId: string; clipId: string; anchorTicks: number } | null>(null)
+  const [clipEditorWinnerRevision, setClipEditorWinnerRevision] = useState(0)
+  const [clipEditorPinnedCandidates, setClipEditorPinnedCandidates] = useState<{ kind: 'audio' | 'midi' | 'vocal'; trackId: string; clipId: string; anchorTicks: number }[]>([])
   const [playing, setPlaying] = useState(false)
   const [videoMonitorOpen, setVideoMonitorOpen] = useState(false)
   const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4), gridMode: (window.localStorage.getItem('openace_grid_mode') || 'fixed') as TimelineState['gridMode'] })
@@ -1360,20 +1365,117 @@ export default function App() {
 
   const selectedTrack = project?.tracks.find(t => t.id === selectedTrackId) || project?.tracks[0]
   const selectedMidiClips = (selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? (selectedTrack.midi_clips || []) : []
-  const markerMidiClip = selectedMidiClips.find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + clip.duration_ticks)
   const explicitMidiClip = selectedMidiClipAnchorTicks === clipEditorAnchorTicks
     ? selectedMidiClips.find(clip => clip.id === selectedMidiClipId)
     : undefined
-  const activeMidiClip = explicitMidiClip || markerMidiClip
   const selectedVocalClips = selectedTrack?.type === 'vocal' ? (selectedTrack.vocal_clips || []) : []
-  const markerVocalClip = selectedVocalClips.find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + clip.duration_ticks)
-  const explicitVocalClip = selectedVocalClips.find(clip => clip.id === selectedVocalClipId)
-  const activeVocalClip = explicitVocalClip || markerVocalClip || selectedVocalClips[0]
-
-  const markerAudioClip = (selectedTrack?.type === 'audio' || selectedTrack?.type === 'accompaniment')
-    ? (selectedTrack.clips || []).find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + (clip.duration_ticks || 0))
+  const explicitVocalClip = selectedVocalClipAnchorTicks === clipEditorAnchorTicks
+    ? selectedVocalClips.find(clip => clip.id === selectedVocalClipId)
     : undefined
-  const scoreEditorKind = selectedTrack?.type === 'vocal' ? 'vocal' : (selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? 'midi' : null
+
+  type ClipEditorCandidate = { kind: 'audio' | 'midi' | 'vocal'; track: Track; clip: any; clipId: string; trackIndex: number; clipIndex: number }
+  const resolveClipEditorCandidate = (kind: 'audio' | 'midi' | 'vocal', trackId: string, clipId: string): ClipEditorCandidate | undefined => {
+    const trackIndex = project?.tracks.findIndex(item => item.id === trackId) ?? -1
+    const track = trackIndex >= 0 ? project?.tracks[trackIndex] : undefined
+    if (!track) return undefined
+    if (kind === 'audio') {
+      if (track.type !== 'audio' && track.type !== 'accompaniment') return undefined
+      const clipIndex = track.clips.findIndex(item => item.id === clipId)
+      const clip = track.clips[clipIndex]
+      return clip ? { kind, track, clip, clipId: clip.id, trackIndex, clipIndex } : undefined
+    }
+    if (kind === 'midi') {
+      if (track.type !== 'midi' && track.type !== 'ai_instrument') return undefined
+      const clipIndex = (track.midi_clips || []).findIndex(item => item.id === clipId)
+      const clip = (track.midi_clips || [])[clipIndex]
+      return clip ? { kind, track, clip, clipId: clip.id, trackIndex, clipIndex } : undefined
+    }
+    if (track.type !== 'vocal') return undefined
+    const clipIndex = (track.vocal_clips || []).findIndex(item => item.id === clipId)
+    const clip = (track.vocal_clips || [])[clipIndex]
+    return clip ? { kind, track, clip, clipId: clip.id, trackIndex, clipIndex } : undefined
+  }
+  const rememberClipEditorCandidate = (kind: 'audio' | 'midi' | 'vocal', trackId: string, clipId: string, anchorTicks = clipEditorAnchorTicks) => {
+    setClipEditorPinnedCandidates(items => [
+      { kind, trackId, clipId, anchorTicks },
+      ...items.filter(item => !(item.anchorTicks === anchorTicks && item.kind === kind && item.trackId === trackId && item.clipId === clipId)),
+    ].slice(0, 24))
+  }
+  const clipEditorCandidates: ClipEditorCandidate[] = []
+  ;(project?.tracks || []).forEach((track, trackIndex) => {
+    const hit = (start: number, duration: number) => clipEditorAnchorTicks >= start && clipEditorAnchorTicks < start + duration
+    if (track.type === 'audio' || track.type === 'accompaniment') {
+      ;(track.clips || []).forEach((clip, clipIndex) => {
+        if (hit(clip.start_ticks, clip.duration_ticks || 0)) clipEditorCandidates.push({ kind: 'audio', track, clip, clipId: clip.id, trackIndex, clipIndex })
+      })
+    } else if (track.type === 'midi' || track.type === 'ai_instrument') {
+      ;(track.midi_clips || []).forEach((clip, clipIndex) => {
+        if (hit(clip.start_ticks, clip.duration_ticks)) clipEditorCandidates.push({ kind: 'midi', track, clip, clipId: clip.id, trackIndex, clipIndex })
+      })
+    } else if (track.type === 'vocal') {
+      ;(track.vocal_clips || []).forEach((clip, clipIndex) => {
+        if (hit(clip.start_ticks, clip.duration_ticks)) clipEditorCandidates.push({ kind: 'vocal', track, clip, clipId: clip.id, trackIndex, clipIndex })
+      })
+    }
+  })
+  clipEditorCandidates.sort((a, b) => a.trackIndex - b.trackIndex || b.clipIndex - a.clipIndex)
+  const cycleCandidate = clipEditorCycleOverride && clipEditorCycleOverride.anchorTicks === clipEditorAnchorTicks
+    ? resolveClipEditorCandidate(clipEditorCycleOverride.kind, clipEditorCycleOverride.trackId, clipEditorCycleOverride.clipId)
+    : undefined
+  const explicitScoreCandidate = explicitMidiClip && selectedTrack
+    ? { kind: 'midi' as const, track: selectedTrack, clip: explicitMidiClip, clipId: explicitMidiClip.id, trackIndex: project?.tracks.indexOf(selectedTrack) || 0, clipIndex: selectedMidiClips.indexOf(explicitMidiClip) }
+    : explicitVocalClip && selectedTrack
+      ? { kind: 'vocal' as const, track: selectedTrack, clip: explicitVocalClip, clipId: explicitVocalClip.id, trackIndex: project?.tracks.indexOf(selectedTrack) || 0, clipIndex: selectedVocalClips.indexOf(explicitVocalClip) }
+      : undefined
+  const explicitAudioCandidate = audioEditorOpen && audioEditorOwner && audioEditorOwner.anchorTicks === clipEditorAnchorTicks
+    ? resolveClipEditorCandidate('audio', audioEditorOwner.trackId, audioEditorOwner.clipId)
+    : undefined
+  const pinnedExplicitCandidates: ClipEditorCandidate[] = []
+  for (const pinned of clipEditorPinnedCandidates) {
+    if (pinned.anchorTicks !== clipEditorAnchorTicks) continue
+    const resolved = resolveClipEditorCandidate(pinned.kind, pinned.trackId, pinned.clipId)
+    if (resolved) pinnedExplicitCandidates.push(resolved)
+  }
+  const selectedTrackHit = clipEditorCandidates.find(candidate => candidate.track.id === selectedTrack?.id)
+  const selectedScoreTrack = selectedTrack?.type === 'vocal' || selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument'
+  const clipEditorWinner = cycleCandidate || explicitScoreCandidate || explicitAudioCandidate || selectedTrackHit || (selectedScoreTrack ? undefined : clipEditorCandidates[0])
+  const clipEditorTrack = clipEditorWinner?.track || selectedTrack
+  const clipEditorOwnerCandidates: ClipEditorCandidate[] = []
+  const addOwnerCandidate = (candidate: ClipEditorCandidate | undefined) => {
+    if (candidate && !clipEditorOwnerCandidates.some(item => item.kind === candidate.kind && item.track.id === candidate.track.id && item.clipId === candidate.clipId)) {
+      clipEditorOwnerCandidates.push(candidate)
+    }
+  }
+  for (const candidate of [explicitScoreCandidate, explicitAudioCandidate, ...pinnedExplicitCandidates]) {
+    if (candidate && !clipEditorCandidates.some(item => item.kind === candidate.kind && item.track.id === candidate.track.id && item.clipId === candidate.clipId)) {
+      addOwnerCandidate(candidate)
+    }
+  }
+  clipEditorCandidates.forEach(addOwnerCandidate)
+  if (clipEditorWinner && !clipEditorOwnerCandidates.some(candidate => candidate.kind === clipEditorWinner.kind && candidate.track.id === clipEditorWinner.track.id && candidate.clipId === clipEditorWinner.clipId)) {
+    clipEditorOwnerCandidates.unshift(clipEditorWinner)
+  }
+  const clipEditorWinnerIndex = clipEditorWinner ? clipEditorOwnerCandidates.findIndex(candidate => candidate.kind === clipEditorWinner.kind && candidate.track.id === clipEditorWinner.track.id && candidate.clipId === clipEditorWinner.clipId) : -1
+  const cycleClipEditorWinner = () => {
+    if (clipEditorOwnerCandidates.length < 2) return
+    const next = clipEditorOwnerCandidates[(clipEditorWinnerIndex + 1) % clipEditorOwnerCandidates.length]
+    setClipEditorCycleOverride({ kind: next.kind, trackId: next.track.id, clipId: next.clipId, anchorTicks: clipEditorAnchorTicks })
+    setClipEditorWinnerRevision(value => value + 1)
+    if (next.kind === 'audio') setAudioEditorToggleRequest({ trackId: next.track.id, clipId: next.clipId, nonce: Date.now() })
+  }
+
+  const editorMidiClips = (clipEditorTrack?.type === 'midi' || clipEditorTrack?.type === 'ai_instrument') ? (clipEditorTrack.midi_clips || []) : []
+  const markerMidiClip = editorMidiClips.find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + clip.duration_ticks)
+  const activeMidiClip = clipEditorWinner?.kind === 'midi' ? clipEditorWinner.clip : explicitMidiClip || markerMidiClip
+  const editorVocalClips = clipEditorTrack?.type === 'vocal' ? (clipEditorTrack.vocal_clips || []) : []
+  const markerVocalClip = editorVocalClips.find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + clip.duration_ticks)
+  const activeVocalClip = clipEditorWinner?.kind === 'vocal' ? clipEditorWinner.clip : explicitVocalClip || markerVocalClip || editorVocalClips[0]
+
+  const markerAudioTarget = clipEditorWinner?.kind === 'audio' ? { track: clipEditorWinner.track, clip: clipEditorWinner.clip as AudioClip } : undefined
+  const markerAudioClip = markerAudioTarget?.clip
+  const scoreEditorKind = clipEditorWinner
+    ? (clipEditorWinner.kind === 'vocal' ? 'vocal' : clipEditorWinner.kind === 'midi' ? 'midi' : null)
+    : clipEditorTrack?.type === 'vocal' ? 'vocal' : (clipEditorTrack?.type === 'midi' || clipEditorTrack?.type === 'ai_instrument') ? 'midi' : null
   const contextualClipEditorVisible = clipEditorVisible && Boolean(scoreEditorKind)
   const recordingArmTrack = project?.tracks.find(t => t.id === firstSelectedTrackId) || selectedTrack
 
@@ -2822,7 +2924,7 @@ export default function App() {
       if (event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault()
         if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
-        else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+        else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
         return
       }
       if (event.code === 'Space') { event.preventDefault(); event.shiftKey ? continuePlayToggle() : playToggle() }
@@ -3152,6 +3254,20 @@ export default function App() {
             editorAnchorTicks={clipEditorAnchorTicks}
             audioEditorRequest={audioEditorRequest}
             audioEditorToggleRequest={audioEditorToggleRequest}
+            clipEditorWinnerKind={clipEditorWinner?.kind || null}
+            clipEditorWinnerTrackId={clipEditorWinner?.track.id}
+            clipEditorWinnerClipId={clipEditorWinner?.clipId}
+            clipEditorWinnerRevision={clipEditorWinnerRevision}
+            onAudioEditorOwnerChange={owner => {
+              setAudioEditorOpen(Boolean(owner))
+              setAudioEditorOwner(owner)
+              if (owner) {
+                rememberClipEditorCandidate('audio', owner.trackId, owner.clipId, owner.anchorTicks)
+                setSelectedMidiClipId(undefined)
+                setSelectedVocalClipId(undefined)
+                setClipEditorCycleOverride(null)
+              }
+            }}
             audioEditorDock={audioEditorDockNode}
             onSelect={setSelectedTrackId}
             onSeek={seekTransport}
@@ -3167,8 +3283,8 @@ export default function App() {
             onLoopRange={setArrangementLoop}
             onLoopToggle={toggleLoop}
             onSelectClip={clip => changeSourceAudio(clip.path, clip.id)}
-            onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId); setSelectedVocalClipId(undefined); setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks) }}
-            onSelectVocalClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedVocalClipId(clipId); setSelectedMidiClipId(undefined); setSelectedVocalClipAnchorTicks(clipEditorAnchorTicks) }}
+            onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId); setSelectedVocalClipId(undefined); setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks); rememberClipEditorCandidate('midi', trackId, clipId); setClipEditorCycleOverride(null) }}
+            onSelectVocalClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedVocalClipId(clipId); setSelectedMidiClipId(undefined); setSelectedVocalClipAnchorTicks(clipEditorAnchorTicks); rememberClipEditorCandidate('vocal', trackId, clipId); setClipEditorCycleOverride(null) }}
             selectedMidiClipId={selectedMidiClipId}
             selectedVocalClipId={activeVocalClip?.id}
             onOpenEditor={() => setClipEditorVisibility(true)}
@@ -3176,22 +3292,29 @@ export default function App() {
             voicePlacement={voicePlacement}
             onVoicePlacementChange={setVoicePlacement}
           />
-          <button
-            type="button"
-            className="editor-visibility-toggle"
-            title={scoreEditorKind ? (clipEditorVisible ? 'Hide Clip Editor (Shift+Tab); double-click a vocal or MIDI clip to reopen' : 'Show Clip Editor (Shift+Tab)') : markerAudioClip ? 'Open/close Audio Editor for the audio clip at the marker line (Shift+Tab)' : 'Clip Editor is available for vocal and MIDI score tracks; place the marker line on an audio clip or double-click it to edit audio'}
-            disabled={!scoreEditorKind && !markerAudioClip}
-            onClick={() => {
-              if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
-              else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
-            }}
-          >
-            {scoreEditorKind ? (clipEditorVisible ? '▾ Clip Editor' : '▴ Clip Editor') : markerAudioClip ? '▴ Audio Editor' : '— Clip Editor'}
-          </button>
-          {contextualClipEditorVisible && ((selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? (
+          <div className="clip-editor-control-strip">
+            <button
+              type="button"
+              className="editor-visibility-toggle"
+              title={scoreEditorKind ? (clipEditorVisible ? 'Hide Clip Editor (Shift+Tab); double-click a vocal or MIDI clip to reopen' : 'Show Clip Editor (Shift+Tab)') : markerAudioClip ? 'Open/close Audio Editor for the audio clip at the marker line (Shift+Tab)' : 'Clip Editor is available for vocal and MIDI score tracks; place the marker line on an audio clip or double-click it to edit audio'}
+              disabled={!scoreEditorKind && !markerAudioClip}
+              onClick={() => {
+                if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
+                else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+              }}
+            >
+              {scoreEditorKind ? (clipEditorVisible ? '▾ Clip Editor' : '▴ Clip Editor') : markerAudioClip ? '▴ Audio Editor' : '— Clip Editor'}
+            </button>
+            {clipEditorWinner && (
+              <button type="button" className="clip-editor-owner-hint" disabled={clipEditorOwnerCandidates.length < 2} title={clipEditorOwnerCandidates.length > 1 ? 'Overlapping clips at the marker line: click to cycle the explicit OpenACE winner' : 'Clip Editor owner at the marker line'} onClick={cycleClipEditorWinner}>
+                {clipEditorWinner.kind} · {clipEditorWinner.track.name} · {clipEditorWinner.clip.name || clipEditorWinner.clip.label || 'clip'}{clipEditorOwnerCandidates.length > 1 ? ` · ${clipEditorWinnerIndex + 1}/${clipEditorOwnerCandidates.length}` : ''}
+              </button>
+            )}
+          </div>
+          {contextualClipEditorVisible && ((clipEditorTrack?.type === 'midi' || clipEditorTrack?.type === 'ai_instrument') ? (
             <GeneralMidiEditor
               project={project}
-              track={selectedTrack}
+              track={clipEditorTrack}
               clip={activeMidiClip}
               playheadTicks={playheadTicks}
               timeline={timeline}
@@ -3211,11 +3334,11 @@ export default function App() {
                 setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks)
               }}
             />
-          ) : selectedTrack && (
+          ) : clipEditorTrack && (
             <>
               <PianoRoll
                 project={project}
-                track={selectedTrack}
+                track={clipEditorTrack}
                 clipId={activeVocalClip?.id}
                 playheadTicks={playheadTicks}
                 onSeek={seekTransport}
@@ -3229,7 +3352,7 @@ export default function App() {
               />
               <AutomationLane
                 project={project}
-                track={selectedTrack}
+                track={clipEditorTrack}
                 clipId={activeVocalClip?.id}
                 playheadTicks={playheadTicks}
                 beginTransaction={beginTransaction}

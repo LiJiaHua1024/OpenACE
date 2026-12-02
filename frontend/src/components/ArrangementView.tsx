@@ -85,7 +85,12 @@ interface Props {
   editorAnchorTicks?: number
   audioEditorRequest?: { trackId: string; clipId: string; nonce: number } | null
   audioEditorToggleRequest?: { trackId: string; clipId: string; nonce: number } | null
+  clipEditorWinnerKind?: 'audio' | 'midi' | 'vocal' | null
+  clipEditorWinnerTrackId?: string
+  clipEditorWinnerClipId?: string
+  clipEditorWinnerRevision?: number
   audioEditorDock?: HTMLDivElement | null
+  onAudioEditorOwnerChange?(owner: { trackId: string; clipId: string; anchorTicks: number } | null): void
   onSelect(trackId: string): void
   onSeek(ticks: number): void
   beginTransaction(): void
@@ -170,6 +175,7 @@ export default function ArrangementView(props: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number; trackId: string; clipId: string | null; midiClipId?: string | null; vocalClipId?: string | null; ticks: number } | null>(null)
   const [clipEditorTarget, setClipEditorTarget] = useState<{ trackId: string; clipId: string } | null>(null)
   const clipEditorOpenedAnchorRef = useRef(0)
+  const clipEditorOpenedWinnerRevisionRef = useRef(0)
 
   useEffect(() => {
     const request = props.audioEditorRequest
@@ -178,6 +184,7 @@ export default function ArrangementView(props: Props) {
     const clip = track?.clips.find(item => item.id === request.clipId)
     if (track && clip && (track.type === 'audio' || track.type === 'accompaniment')) {
       clipEditorOpenedAnchorRef.current = props.editorAnchorTicks ?? props.playheadTicks
+      clipEditorOpenedWinnerRevisionRef.current = props.clipEditorWinnerRevision || 0
       setClipEditorTarget({ trackId: track.id, clipId: clip.id })
     }
   }, [props.audioEditorRequest])
@@ -189,21 +196,35 @@ export default function ArrangementView(props: Props) {
     const clip = track?.clips.find(item => item.id === request.clipId)
     if (!track || !clip || (track.type !== 'audio' && track.type !== 'accompaniment')) return
     clipEditorOpenedAnchorRef.current = props.editorAnchorTicks ?? props.playheadTicks
+    clipEditorOpenedWinnerRevisionRef.current = props.clipEditorWinnerRevision || 0
     setClipEditorTarget(current => current?.trackId === track.id && current.clipId === clip.id ? null : { trackId: track.id, clipId: clip.id })
   }, [props.audioEditorToggleRequest])
 
   useEffect(() => {
+    props.onAudioEditorOwnerChange?.(clipEditorTarget ? { ...clipEditorTarget, anchorTicks: clipEditorOpenedAnchorRef.current } : null)
+  }, [clipEditorTarget])
+
+  useEffect(() => {
     if (!clipEditorTarget) return
     const anchorTicks = props.editorAnchorTicks ?? props.playheadTicks
-    const selectedTrack = props.project.tracks.find(item => item.id === props.selectedTrackId)
-    if (!selectedTrack || (selectedTrack.type !== 'audio' && selectedTrack.type !== 'accompaniment')) return
-    if (anchorTicks === clipEditorOpenedAnchorRef.current) return
-    const markerClip = (selectedTrack.clips || []).find(clip => anchorTicks >= clip.start_ticks && anchorTicks < clip.start_ticks + clipDuration(clip))
-    if (markerClip && (markerClip.id !== clipEditorTarget.clipId || selectedTrack.id !== clipEditorTarget.trackId)) {
-      clipEditorOpenedAnchorRef.current = anchorTicks
-      setClipEditorTarget({ trackId: selectedTrack.id, clipId: markerClip.id })
+    const winnerRevision = props.clipEditorWinnerRevision || 0
+    if (anchorTicks === clipEditorOpenedAnchorRef.current && winnerRevision === clipEditorOpenedWinnerRevisionRef.current) return
+    const winnerTrack = props.project.tracks.find(item => item.id === props.clipEditorWinnerTrackId)
+    const winnerClip = winnerTrack?.clips.find(item => item.id === props.clipEditorWinnerClipId)
+    if (props.clipEditorWinnerKind === 'audio' && winnerTrack && winnerClip) {
+      if (winnerClip.id !== clipEditorTarget.clipId || winnerTrack.id !== clipEditorTarget.trackId) {
+        clipEditorOpenedAnchorRef.current = anchorTicks
+        clipEditorOpenedWinnerRevisionRef.current = winnerRevision
+        setClipEditorTarget({ trackId: winnerTrack.id, clipId: winnerClip.id })
+      }
+      return
     }
-  }, [props.editorAnchorTicks, props.playheadTicks, props.selectedTrackId, props.project, clipEditorTarget])
+    if (props.clipEditorWinnerKind === 'midi' || props.clipEditorWinnerKind === 'vocal') {
+      clipEditorOpenedAnchorRef.current = anchorTicks
+      clipEditorOpenedWinnerRevisionRef.current = winnerRevision
+      setClipEditorTarget(null)
+    }
+  }, [props.editorAnchorTicks, props.playheadTicks, props.project, props.clipEditorWinnerKind, props.clipEditorWinnerTrackId, props.clipEditorWinnerClipId, props.clipEditorWinnerRevision, clipEditorTarget])
   const [selectedClips, setSelectedClips] = useState<{ trackId: string; clipId: string }[]>([])
   const [marquee, setMarquee] = useState<{ startX: number; startY: number; currentX: number; currentY: number; additive: boolean } | null>(null)
   const [rangeSelection, setRangeSelection] = useState<RangeSelectionState | null>(null)
@@ -3615,6 +3636,8 @@ export default function ArrangementView(props: Props) {
     setMenu(null)
     setClipToolNotice('')
     clipEditorOpenedAnchorRef.current = props.editorAnchorTicks ?? props.playheadTicks
+    clipEditorOpenedWinnerRevisionRef.current = props.clipEditorWinnerRevision || 0
+    props.onAudioEditorOwnerChange?.({ ...target, anchorTicks: clipEditorOpenedAnchorRef.current })
     setClipEditorTarget(target)
   }
 

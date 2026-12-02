@@ -1921,12 +1921,21 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .ufdata-export-options label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ufdata-export-options input { accent-color: #d8a94f; }
 
-.editor-visibility-toggle {
+.clip-editor-control-strip {
   flex: none;
   height: 18px;
-  border: 0;
+  display: flex;
+  align-items: stretch;
   border-bottom: 1px solid #24272a;
   background: #101214;
+  overflow: hidden;
+}
+.editor-visibility-toggle {
+  flex: 1 1 auto;
+  min-width: 86px;
+  height: 18px;
+  border: 0;
+  background: transparent;
   color: #69737f;
   font-size: 9px;
   letter-spacing: .04em;
@@ -2087,3 +2096,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .voice-placement-armed canvas { cursor: copy; }
 .voice-placement-hint { position: sticky; top: 28px; left: 70px; z-index: 8; display: inline-block; margin-left: 70px; padding: 4px 8px; border: 1px solid #3f89ad; border-radius: 5px; background: #10253acc; color: #ccefff; font-size: 10px; pointer-events: none; }
 button.track-voice-entry { border: 0; padding: 0; cursor: pointer; font: inherit; }
+
+.clip-editor-owner-hint { flex: 0 1 auto; min-width: 120px; max-width: 58%; height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; border-left: 1px solid #24272a; border-radius: 0; background: #0e1012; color: #8290a5; padding: 1px 7px; font-size: 9px; text-align: left; }
+.clip-editor-owner-hint:not(:disabled):hover { color: #e7f0ff; border-color: #6388c9; }
+.clip-editor-owner-hint:disabled { cursor: default; opacity: .82; }
