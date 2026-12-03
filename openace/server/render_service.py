@@ -23,7 +23,7 @@ from openace.core.instruments import AI_INSTRUMENTS
 from openace.core.project_store import ProjectStore
 from openace.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
 from openace.core.unison import mix_unison_layers, validate_unison
-from openace.core.vocal_rendering import ClipLocalRenderUnsupported, VocalClipRenderSpec, build_vocal_clip_render_plan
+from openace.core.vocal_rendering import ClipLocalRenderUnsupported, VocalClipRenderSpec, build_independent_vocal_mix, build_vocal_clip_render_plan
 from openace.engines.acestep import ACEStepEngine, normalize_complete_track_classes, normalize_extract_track_name, normalize_instrument_track_name
 from openace.engines.base import EngineUnavailable
 from openace.engines.fixture import FixtureMusicEngine, FixtureVocalEngine, fixture_enabled, fixture_separate_stems
@@ -116,7 +116,7 @@ def job_created_clips(project: Project, job_id: str) -> list[tuple[Track, AudioC
     ]
 
 
-def resolve_vocal2bgm_source(project: Project, source_audio: Optional[str], track_id: Optional[str], clip_id: Optional[str]) -> tuple[str, int, Optional[float], Optional[float], Optional[str]]:
+def resolve_vocal2bgm_source(project: Project, source_audio: Optional[str], track_id: Optional[str], clip_id: Optional[str], independent_cache_dir: Optional[Path] = None) -> tuple[str, int, Optional[float], Optional[float], Optional[str]]:
     """Resolve Vocal2BGM input and arrangement anchoring without inventing timeline context."""
     if track_id:
         try:
@@ -125,6 +125,10 @@ def resolve_vocal2bgm_source(project: Project, source_audio: Optional[str], trac
             raise ValueError(f"Vocal2BGM track not found: {track_id}") from exc
         if track.type != TrackType.VOCAL:
             raise ValueError("Vocal2BGM track must be a vocal track")
+        if independent_cache_dir is not None:
+            independent_mix = build_independent_vocal_mix(project, track, independent_cache_dir)
+            if independent_mix is not None:
+                return str(independent_mix), 0, None, None, None
         if not track.render_path:
             raise ValueError("selected vocal track has no rendered audio; render it before Vocal2BGM")
         if not track.render_fingerprint or track.render_fingerprint != vocal_render_input_hash(project, track):
@@ -551,6 +555,7 @@ class RenderService:
                 source_audio,
                 track_id,
                 clip_id,
+                self.render_root / project_id / "vocal_independent_mixes",
             )
             normalized_music_tracks = normalize_complete_track_classes(music_track_classes)
         elif mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER}:
@@ -560,6 +565,7 @@ class RenderService:
                 source_audio,
                 track_id,
                 clip_id,
+                self.render_root / project_id / "vocal_independent_mixes",
             )
             normalized_music_track = normalize_instrument_track_name(music_track) if mode == RenderMode.INSTRUMENT_LAYER else (normalize_extract_track_name(music_track) if mode == RenderMode.EXTRACT_STEM else "")
         elif mode == RenderMode.SVC:

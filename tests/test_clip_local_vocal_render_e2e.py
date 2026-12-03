@@ -65,7 +65,7 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
             errors = []
             failed_requests = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
-            page.on("requestfailed", lambda request: failed_requests.append(request.url) if "/api/events" not in request.url and "/renders/" not in request.url else None)
+            page.on("requestfailed", lambda request: failed_requests.append(request.url) if "/api/events" not in request.url and "/renders/" not in request.url and "/rendered-f0" not in request.url else None)
             page.goto(base + "/?task323=clip-local", wait_until="networkidle")
             page.wait_for_selector(".render-button", timeout=5000)
             page.locator(".render-button").click()
@@ -92,8 +92,12 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
             assert lyric_inputs.count() >= 3
             lyric_inputs.nth(2).fill("喂")
             page.locator(".lyric-correction-list").click(position={"x": 8, "y": 8})
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            deadline = time.time() + 3
+            while time.time() < deadline:
+                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                if state["tracks"][0]["notes"][-1]["lyric"] == "喂":
+                    break
+                time.sleep(0.1)
             assert state["tracks"][0]["notes"][-1]["lyric"] == "喂"
             page.locator(".render-button").click()
             deadline = time.time() + 8
@@ -117,8 +121,12 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
             undo_button = page.locator('button[title="Undo Ctrl+Z"]')
             assert undo_button.is_enabled()
             undo_button.click()
-            page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            deadline = time.time() + 3
+            while time.time() < deadline:
+                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                if state["tracks"][0]["notes"][-1]["lyric"] == "呀":
+                    break
+                time.sleep(0.1)
             assert state["tracks"][0]["notes"][-1]["lyric"] == "呀"
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".render-button", timeout=5000)

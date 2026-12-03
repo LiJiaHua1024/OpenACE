@@ -35,6 +35,7 @@ from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_
 from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
 from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.render_fingerprint import vocal_render_input_hash
+from openace.core.vocal_rendering import build_independent_vocal_mix
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
@@ -2052,14 +2053,33 @@ def rendered_f0(project_id: str, track_id: str):
         track = project.track(track_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
-    if track.type != TrackType.VOCAL or not track.render_path:
+    if track.type != TrackType.VOCAL:
         raise HTTPException(404, "fresh vocal render is not available")
-    if not track.render_fingerprint or track.render_fingerprint != vocal_render_input_hash(project, track):
-        raise HTTPException(409, "vocal render is stale; render the current score before inspecting rendered pitch")
-    wav = Path(track.render_path)
+    assembled_fresh = bool(
+        track.render_path
+        and Path(track.render_path).exists()
+        and track.render_fingerprint
+        and track.render_fingerprint == vocal_render_input_hash(project, track)
+    )
+    if assembled_fresh:
+        wav = Path(track.render_path)
+        f0_path = wav.parent / "f0.json"
+        source = "fresh-rendered-f0"
+    else:
+        try:
+            independent_mix = build_independent_vocal_mix(project, track, render_service.render_root / project_id / "vocal_independent_mixes")
+        except RuntimeError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if independent_mix is not None:
+            wav = independent_mix
+            f0_path = wav.parent / f"{wav.stem}.f0.json"
+            source = "fresh-independent-clip-f0"
+        else:
+            if not track.render_path:
+                raise HTTPException(404, "fresh vocal render is not available")
+            raise HTTPException(409, "vocal render is stale; render the current score before inspecting rendered pitch")
     if not wav.exists():
         raise HTTPException(404, "vocal render file is missing")
-    f0_path = wav.parent / "f0.json"
     if not f0_path.exists():
         try:
             times, values = extract_f0(wav)
@@ -2070,7 +2090,7 @@ def rendered_f0(project_id: str, track_id: str):
         payload = json.loads(f0_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(500, "rendered F0 cache is unreadable") from exc
-    payload["source"] = "fresh-rendered-f0"
+    payload["source"] = source
     return payload
 
 

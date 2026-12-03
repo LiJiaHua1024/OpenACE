@@ -140,6 +140,34 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
   return vocalRenderInputHash(localProject, localTrack)
 }
 
+
+export function hasFreshIndependentVocalRender(project: Project, track: Track): boolean {
+  if (track.type !== 'vocal' || track.vocal_render_mode !== 'clip_local') return false
+  const clips = (((track as any).vocal_clips || []) as any[])
+  if (!clips.length) return false
+  const byId = new Map(clips.map(clip => [clip.id, clip]))
+  const disabled = new Set(clips.filter(clip => clip.disabled).map(clip => clip.id))
+  const activeNotes = [...track.notes].filter(note => !disabled.has((note as any).clip_id))
+  if (!activeNotes.length) return false
+  const used = new Map<string, any>()
+  for (const note of activeNotes) {
+    const clip = byId.get((note as any).clip_id)
+    if (!clip || clip.disabled) return false
+    used.set(clip.id, clip)
+  }
+  const spans = [...used.values()].map(clip => [Number(clip.start_ticks), Number(clip.start_ticks) + Number(clip.duration_ticks)])
+  const disabledSpans = clips.filter(clip => clip.disabled).map(clip => [Number(clip.start_ticks), Number(clip.start_ticks) + Number(clip.duration_ticks)])
+  for (const breath of ((track as any).breaths || []) as any[]) {
+    if (disabledSpans.some(([start, end]) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end)) continue
+    if (!spans.some(([start, end]) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end)) return false
+  }
+  for (const clip of used.values()) {
+    if (!clip.render_path || !clip.render_fingerprint) return false
+    if (vocalClipRenderInputHash(project, track, clip) !== clip.render_fingerprint) return false
+  }
+  return true
+}
+
 export function vocalRenderIsStale(project: Project, track: Track): boolean {
   if (track.type !== 'vocal') return false
   if (!track.render_path) return false

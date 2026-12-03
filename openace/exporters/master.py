@@ -18,7 +18,7 @@ from openace.core.expression import _seconds_to_ticks_array
 from openace.core.effects import apply_effect_chain, apply_room_effect
 from openace.core.chords import render_chord_track_audio
 from openace.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
-from openace.core.vocal_rendering import ClipLocalRenderUnsupported, build_vocal_clip_render_input
+from openace.core.vocal_rendering import independent_vocal_clip_render_sources
 
 
 def _resolve(path_value: str) -> Path:
@@ -478,37 +478,10 @@ def _apply_disabled_vocal_clip_mutes(data: np.ndarray, project: Project, track, 
 
 def _independent_vocal_clip_sources(project: Project, track) -> Optional[List[Tuple[Path, int]]]:
     """Return fresh independently rendered vocal clips, or None when any input is stale/unsupported."""
-    if getattr(track, "type", None) != "vocal" or getattr(track, "vocal_render_mode", None) != "clip_local":
+    sources = independent_vocal_clip_render_sources(project, track)
+    if sources is None:
         return None
-    active_notes = track.active_vocal_notes()
-    if not active_notes:
-        return None
-    clips = {clip.id: clip for clip in track.vocal_clips or []}
-    used = {}
-    for note in active_notes:
-        clip = clips.get(note.clip_id)
-        if clip is None or clip.disabled:
-            return None
-        used[clip.id] = clip
-    spans = [(int(clip.start_ticks), int(clip.end_ticks)) for clip in used.values()]
-    for breath in track.active_breaths():
-        if not any(start <= int(breath.start_ticks) < end for start, end in spans):
-            return None
-    sources: List[Tuple[Path, int]] = []
-    for clip in sorted(used.values(), key=lambda item: (int(item.start_ticks), item.id)):
-        if not clip.render_path or not clip.render_fingerprint:
-            return None
-        try:
-            spec = build_vocal_clip_render_input(project, track, clip)
-        except ClipLocalRenderUnsupported:
-            return None
-        if spec.fingerprint != clip.render_fingerprint:
-            return None
-        path = _resolve(clip.render_path)
-        if not path.exists():
-            return None
-        sources.append((path, int(clip.start_ticks)))
-    return sources or None
+    return [(path, int(clip.start_ticks)) for clip, path in sources]
 
 def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_mixdown: bool = True, clip_ids: Optional[set[str]] = None) -> List[Tuple[np.ndarray, int]]:
     """Decode one track's render/clips into timeline-positioned export buffers."""

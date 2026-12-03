@@ -3,6 +3,10 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+import pytest
+from fastapi.testclient import TestClient
+
+import openace.server.app as app_module
 
 from openace.core.audio import read_audio
 from openace.core.models import Note, RenderMode, TempoPoint, Track, VocalClip
@@ -228,3 +232,90 @@ def test_whole_track_fallback_mode_does_not_use_stale_clip_provenance(monkeypatc
     export_master_wav(project, output, sample_rate=48000)
     audio, sr = read_audio(output)
     assert float(np.max(np.abs(audio[:int(1.0 * sr)]))) > 0.01
+
+
+def test_independent_vocal_mix_respects_tempo_positions(monkeypatch, tmp_path):
+    def tempo(project, track, first, second):
+        project.tempo_map = [TempoPoint(ticks=1920, bpm=60)]
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path, tempo)
+    project = store.get(project_id)
+    track = project.track(track_id)
+    from openace.core.vocal_rendering import build_independent_vocal_mix
+    mix = build_independent_vocal_mix(project, track, tmp_path / "mixes")
+    assert mix is not None
+    audio, sr = read_audio(mix)
+    assert float(np.max(np.abs(audio[int(3.10 * sr):int(3.80 * sr)]))) < 1e-5
+    assert float(np.max(np.abs(audio[int(4.02 * sr):int(4.40 * sr)]))) > 0.01
+
+
+def test_independent_vocal_mix_matches_assembly_peak_and_channel_widening(monkeypatch, tmp_path):
+    from openace.core.vocal_rendering import build_independent_vocal_mix
+    import openace.core.vocal_rendering as vocal_rendering
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("independent-mix-edges")
+    track = project.tracks[0]
+    first = VocalClip(start_ticks=0, duration_ticks=960, name="mono")
+    second = VocalClip(start_ticks=0, duration_ticks=960, name="stereo")
+    mono_path = tmp_path / "mono.wav"
+    stereo_path = tmp_path / "stereo.wav"
+    sf.write(str(mono_path), np.full(4800, 0.8, dtype=np.float32), 48000, subtype="PCM_24")
+    sf.write(str(stereo_path), np.full((2400, 2), 0.5, dtype=np.float32), 48000, subtype="PCM_24")
+    monkeypatch.setattr(
+        vocal_rendering,
+        "independent_vocal_clip_render_sources",
+        lambda project_arg, track_arg: [(first, mono_path), (second, stereo_path)],
+    )
+    mix = build_independent_vocal_mix(project, track, tmp_path / "mixes")
+    assert mix is not None
+    audio, sr = read_audio(mix)
+    assert sr == 48000
+    assert audio.ndim == 2 and audio.shape[1] == 2
+    scale = 0.98 / 1.3
+    assert float(np.max(np.abs(audio[:2400]))) == pytest.approx(0.98, abs=2e-3)
+    assert audio[3000, 0] == pytest.approx(0.8 * scale, abs=2e-3)
+    assert audio[3000, 1] == pytest.approx(0.8 * scale, abs=2e-3)
+
+
+def test_vocal2bgm_track_source_reuses_fresh_independent_mix(monkeypatch, tmp_path):
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path)
+    project = store.get(project_id)
+    track = project.track(track_id)
+    Path(track.render_path).unlink()
+    job = service.create_job(project_id, RenderMode.VOCAL2BGM, track_id, caption="backing")
+    assert "vocal_independent_mixes" in job.source_audio
+    assert "independent-vocal-mix-" in job.source_audio
+    assert Path(job.source_audio).exists()
+
+    edited = store.get(project_id)
+    edited.tracks[0].notes[-1].pitch += 1
+    store.save(edited)
+    with pytest.raises(ValueError, match="stale"):
+        service.create_job(project_id, RenderMode.VOCAL2BGM, track_id, caption="backing")
+
+
+def test_rendered_f0_uses_independent_mix_without_assembled_render(monkeypatch, tmp_path):
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path)
+    project = store.get(project_id)
+    track = project.track(track_id)
+    Path(track.render_path).unlink()
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(app_module, "render_service", service)
+    seen = []
+
+    def fake_extract(path):
+        seen.append(str(path))
+        return [0.0, 0.01], [220.0, None]
+
+    monkeypatch.setattr(app_module, "extract_f0", fake_extract)
+    client = TestClient(app_module.app)
+    response = client.get(f"/api/projects/{project_id}/tracks/{track_id}/rendered-f0")
+    assert response.status_code == 200, response.text
+    assert response.json()["source"] == "fresh-independent-clip-f0"
+    assert seen and "vocal_independent_mixes" in seen[0]
+
+    edited = store.get(project_id)
+    edited.tracks[0].notes[-1].pitch += 1
+    store.save(edited)
+    response = client.get(f"/api/projects/{project_id}/tracks/{track_id}/rendered-f0")
+    assert response.status_code == 409

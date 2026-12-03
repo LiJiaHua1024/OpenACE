@@ -8,6 +8,16 @@ rather than silently changing acoustic meaning.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import os
+import uuid
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from openace.core.audio import read_audio
+from openace.core.render_fingerprint import canonical_json
 
 from openace.core.models import (
     CLIP_VOCAL_CONTROL_LANES,
@@ -170,3 +180,119 @@ def build_vocal_clip_render_plan(project: Project, track: Track) -> list[VocalCl
     if not specs:
         raise ClipLocalRenderUnsupported("no active vocal clips contain notes")
     return specs
+
+
+def independent_vocal_clip_render_sources(project: Project, track: Track) -> list[tuple[VocalClip, Path]] | None:
+    """Return fresh clip-local rendered sources when they exactly represent current input."""
+    if getattr(track, "vocal_render_mode", None) != "clip_local":
+        return None
+    active_notes = track.active_vocal_notes()
+    if not active_notes:
+        return None
+    clips = {clip.id: clip for clip in track.vocal_clips or []}
+    used: dict[str, VocalClip] = {}
+    for note in active_notes:
+        clip = clips.get(note.clip_id)
+        if clip is None or clip.disabled:
+            return None
+        used[clip.id] = clip
+    spans = [(int(clip.start_ticks), int(clip.end_ticks)) for clip in used.values()]
+    for breath in track.active_breaths():
+        if not any(start <= int(breath.start_ticks) < end for start, end in spans):
+            return None
+    sources: list[tuple[VocalClip, Path]] = []
+    for clip in sorted(used.values(), key=lambda item: (int(item.start_ticks), item.id)):
+        if not clip.render_path or not clip.render_fingerprint:
+            return None
+        try:
+            spec = build_vocal_clip_render_input(project, track, clip)
+        except ClipLocalRenderUnsupported:
+            return None
+        if spec.fingerprint != clip.render_fingerprint:
+            return None
+        path = Path(clip.render_path)
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        if not path.exists():
+            return None
+        sources.append((clip, path))
+    return sources or None
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path) -> Path | None:
+    """Materialize a content-addressed arrangement-timeline mix of fresh vocal clips."""
+    sources = independent_vocal_clip_render_sources(project, track)
+    if sources is None:
+        return None
+    decoded = []
+    sample_rates = set()
+    for clip, path in sources:
+        audio, sample_rate = read_audio(path)
+        if not len(audio):
+            raise RuntimeError(f"independent vocal clip render is empty: {path}")
+        decoded.append((clip, path, audio, sample_rate))
+        sample_rates.add(sample_rate)
+    if len(sample_rates) != 1:
+        raise RuntimeError("independent vocal clip renders use mixed sample rates; render the vocal track again")
+    sample_rate = sample_rates.pop()
+    key_payload = {
+        "schema": "independent-vocal-mix-v2",
+        "ppq": project.ppq,
+        "tempo_map": [point.model_dump(mode="json") for point in project.normalized_tempo_map()],
+        "sources": [
+            {
+                "clip_id": clip.id,
+                "fingerprint": clip.render_fingerprint,
+                "sha256": _file_sha256(path),
+                "start_ticks": int(clip.start_ticks),
+            }
+            for clip, path, _audio, _sample_rate in decoded
+        ],
+    }
+    digest = hashlib.sha256(canonical_json(key_payload).encode("utf-8")).hexdigest()[:24]
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    output = cache_dir / f"independent-vocal-mix-{digest}.wav"
+    if output.exists():
+        return output
+    prepared = []
+    channels = 1
+    length = 1
+    for clip, _path, audio, _sample_rate in decoded:
+        if audio.ndim == 1:
+            audio = audio[:, None]
+        channels = max(channels, audio.shape[1])
+        offset = int(round(project.ticks_to_seconds(int(clip.start_ticks)) * sample_rate))
+        length = max(length, offset + len(audio))
+        prepared.append((offset, audio))
+    mixed = np.zeros((length, channels), dtype=np.float32)
+    for offset, audio in prepared:
+        if audio.shape[1] < channels:
+            if audio.shape[1] == 1:
+                audio = audio.repeat(channels, axis=1)
+            else:
+                widened = np.zeros((len(audio), channels), dtype=audio.dtype)
+                widened[:, :audio.shape[1]] = audio
+                audio = widened
+        end = min(length, offset + len(audio))
+        if end > offset:
+            mixed[offset:end] += audio[:end - offset, :channels].astype(np.float32, copy=False)
+    if not len(mixed):
+        raise RuntimeError("independent vocal clip mix is empty")
+    peak = float(np.max(np.abs(mixed))) if mixed.size else 0.0
+    if peak > 0.98:
+        mixed *= 0.98 / peak
+    temporary = cache_dir / f".{output.stem}.{uuid.uuid4().hex}.tmp.wav"
+    try:
+        sf.write(str(temporary), mixed, sample_rate, subtype="PCM_24")
+        os.replace(temporary, output)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return output

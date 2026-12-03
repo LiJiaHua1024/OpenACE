@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
 import { barForTick, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import type { ArrangementScoreSelection, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
-import { vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
+import { hasFreshIndependentVocalRender, vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 
 interface Props {
   project: Project
@@ -171,10 +171,12 @@ export default function RenderPanel(props: Props) {
     return `${formatted}s total`
   }
   const staleRender = props.track ? vocalRenderIsStale(props.project, props.track) : false
+  const independentVocalFresh = props.track ? hasFreshIndependentVocalRender(props.project, props.track) : false
   const repaintClip = overlappingRepaintClip(props.project, repaintStart, repaintEnd, sourceAudio)
   const selectedVocalRender = props.track?.type === 'vocal' ? (props.track.render_path || '') : ''
   const usesSelectedVocalRender = !sourceAudio && Boolean(selectedVocalRender)
   const effectiveSourceAudio = sourceAudio || selectedVocalRender
+  const selectedVocalRenderBlocked = usesSelectedVocalRender && staleRender && !independentVocalFresh
   const explicitSourceClip = props.sourceClipId ? props.project.tracks.flatMap(track => track.clips).find(clip => clip.id === props.sourceClipId) || null : null
   const vocal2bgmClip = explicitSourceClip || (sourceAudio ? sourceClipForPath(props.project, sourceAudio, props.playheadTicks) : null)
 
@@ -190,7 +192,7 @@ export default function RenderPanel(props: Props) {
           if (track.type !== 'vocal' || !track.notes.length) continue
           const fingerprint = vocalRenderInputHash(props.project, track)
           const stale = !track.render_path || vocalRenderIsStale(props.project, track)
-          if (!stale) {
+          if (!stale || hasFreshIndependentVocalRender(props.project, track)) {
             delete autoRenderAttempts.current[track.id]
             continue
           }
@@ -1074,7 +1076,7 @@ export default function RenderPanel(props: Props) {
               <button onClick={() => transposeNotes(1)}>+1</button>
               <button onClick={() => transposeNotes(12)}>+12</button>
             </div>
-            {staleRender && <div className="stale-render-warning">Rendered audio is older than the current notes, expression, tempo, or voice. Playback/export still use the old render until you render again.</div>}
+            {staleRender && <div className="stale-render-warning">Rendered audio is older than the current notes, expression, tempo, or voice. {independentVocalFresh ? 'Playback/export and generation inputs use fresh independent clip renders; render again only when you need refreshed assembled-track diagnostics/consumers.' : 'Playback/export still use the old render until you render again.'}</div>}
             <button disabled={!props.track.notes.length || busy === 'vocal'} className="render-button" onClick={renderVocalManually}>
               {busy === 'vocal' ? 'Rendering…' : 'Render vocal'}
             </button>
@@ -1257,8 +1259,8 @@ export default function RenderPanel(props: Props) {
             >{name.replace('_', ' ')}</button>
           ))}
         </div>
-        <button disabled={!effectiveSourceAudio || !selectedBgmTracks.length || (usesSelectedVocalRender && staleRender) || busy === 'bgm'} className="wide-action" title={!selectedBgmTracks.length ? 'Choose at least one accompaniment instrument' : usesSelectedVocalRender && staleRender ? 'Selected vocal render is stale; render it first' : usesSelectedVocalRender ? 'Use the selected vocal track render as input' : (vocal2bgmClip ? 'Use the matching arrangement clip segment as input' : 'Use the uploaded source file as input')} onClick={() => run('bgm', () => api.vocal2bgm(props.project.id, effectiveSourceAudio, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id, selectedBgmTracks))}>Vocal2BGM</button>
-        {usesSelectedVocalRender && <div className="hint vocal2bgm-source">input: selected vocal render</div>}
+        <button disabled={!effectiveSourceAudio || !selectedBgmTracks.length || selectedVocalRenderBlocked || busy === 'bgm'} className="wide-action" title={!selectedBgmTracks.length ? 'Choose at least one accompaniment instrument' : selectedVocalRenderBlocked ? 'Selected vocal render is stale; render it first' : usesSelectedVocalRender && independentVocalFresh ? 'Use fresh independent vocal clip audio as input' : usesSelectedVocalRender ? 'Use the selected vocal track render as input' : (vocal2bgmClip ? 'Use the matching arrangement clip segment as input' : 'Use the uploaded source file as input')} onClick={() => run('bgm', () => api.vocal2bgm(props.project.id, effectiveSourceAudio, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id, selectedBgmTracks))}>Vocal2BGM</button>
+        {usesSelectedVocalRender && <div className="hint vocal2bgm-source">input: {independentVocalFresh ? 'fresh independent vocal clips' : 'selected vocal render'}</div>}
         {vocal2bgmClip && <div className="hint vocal2bgm-source">Vocal2BGM/SVC/separation input: visible clip segment · aligned to clip start</div>}
         <div className="repaint-grid instrument-layer-grid">
           <label>Instrument layer
@@ -1268,7 +1270,7 @@ export default function RenderPanel(props: Props) {
           </label>
         </div>
         <button
-          disabled={!effectiveSourceAudio || (usesSelectedVocalRender && staleRender) || busy === 'instrument-layer'}
+          disabled={!effectiveSourceAudio || selectedVocalRenderBlocked || busy === 'instrument-layer'}
           className="wide-action secondary instrument-layer-button"
           title="Generate one isolated ACE-Step lego instrument track conditioned on the selected source segment; output is a separate accompaniment lane, not a full mix"
           onClick={() => run('instrument-layer', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
@@ -1281,7 +1283,7 @@ export default function RenderPanel(props: Props) {
           </label>
         </div>
         <button
-          disabled={!effectiveSourceAudio || (usesSelectedVocalRender && staleRender) || busy === 'extract-stem'}
+          disabled={!effectiveSourceAudio || selectedVocalRenderBlocked || busy === 'extract-stem'}
           className="wide-action secondary extract-stem-button"
           title="Extract one isolated ACE-Step stem from the selected source segment; output is a separate audio lane, not a dry/wet Demucs pair"
           onClick={() => run('extract-stem', () => api.extractStem(props.project.id, effectiveSourceAudio, extractTrack, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
@@ -1290,7 +1292,7 @@ export default function RenderPanel(props: Props) {
           <label>Cover strength<input className="cover-strength-input" type="number" min="0" max="1" step="0.05" value={coverStrength} onChange={event => setCoverStrength(event.target.value)} /></label>
         </div>
         <button
-          disabled={!effectiveSourceAudio || !caption.trim() || (usesSelectedVocalRender && staleRender) || busy === 'cover'}
+          disabled={!effectiveSourceAudio || !caption.trim() || selectedVocalRenderBlocked || busy === 'cover'}
           className="wide-action secondary cover-button"
           title="Generate a full-length ACE-Step cover from the selected source segment; output is a separate full cover lane, not SVC voice conversion or repaint"
           onClick={() => run('cover', () => api.coverGenerate(props.project.id, effectiveSourceAudio, caption, Math.max(0, Math.min(1, Number(coverStrength) || 0)), usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}

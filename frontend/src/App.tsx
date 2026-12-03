@@ -14,7 +14,7 @@ import VideoLane from './components/VideoLane'
 import VideoMonitor from './components/VideoMonitor'
 import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
-import { canonicalJson, vocalClipRenderInputHash } from './renderFingerprint'
+import { canonicalJson, hasFreshIndependentVocalRender, vocalClipRenderInputHash } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
 import type { ArrangementScoreSelection, AudioClip, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, TimelineState, Track } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
@@ -744,7 +744,7 @@ type VocalPlaybackSource = {
 }
 
 function independentVocalPlaybackSources(project: Project, track: Track): VocalPlaybackSource[] | null {
-  if (track.type !== 'vocal' || track.vocal_render_mode !== 'clip_local') return null
+  if (!hasFreshIndependentVocalRender(project, track)) return null
   const clips = ((track as any).vocal_clips || []) as any[]
   if (!clips.length) return null
   const disabled = new Set(clips.filter(clip => clip.disabled).map(clip => clip.id))

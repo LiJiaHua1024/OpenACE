@@ -4,7 +4,7 @@ import type { Note, Project, TimelineState, Track } from '../types'
 import { effectiveGridDivision, snapTicksToStep, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, secondsToTicks, tickDurationSeconds, ticksForBar, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
-import { vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
+import { hasFreshIndependentVocalRender, vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 import { vocalAutomationTarget } from '../vocalAutomation'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
@@ -390,10 +390,13 @@ export default function PianoRoll(props: Props) {
   const trackRenderRevision = props.track?.render_revision
   const trackRenderFingerprint = props.track?.render_fingerprint
   const trackInputFingerprint = useMemo(() => props.track && props.track.type === 'vocal' ? vocalRenderInputHash(props.project, props.track) : '', [props.project, props.track])
+  const assembledRenderedF0Fresh = Boolean(props.track?.render_path && trackRenderFingerprint && trackRenderFingerprint === trackInputFingerprint)
+  const independentRenderedF0Fresh = useMemo(() => props.track ? hasFreshIndependentVocalRender(props.project, props.track) : false, [props.project, props.track])
+  const renderedF0Available = props.track?.type === 'vocal' && (assembledRenderedF0Fresh || independentRenderedF0Fresh)
 
   useEffect(() => {
     let cancelled = false
-    if (!props.track || props.track.type !== 'vocal' || !props.track.render_path || !trackRenderFingerprint || trackRenderFingerprint !== trackInputFingerprint) {
+    if (!props.track || !renderedF0Available) {
       setRenderedF0(null)
       return
     }
@@ -401,9 +404,9 @@ export default function PianoRoll(props: Props) {
       .then(curve => { if (!cancelled) setRenderedF0(curve) })
       .catch(() => { if (!cancelled) setRenderedF0(null) })
     return () => { cancelled = true }
-  }, [props.project.id, trackId, trackRenderPath, trackRenderRevision, trackRenderFingerprint, trackInputFingerprint])
+  }, [props.project.id, trackId, trackRenderPath, trackRenderRevision, trackRenderFingerprint, trackInputFingerprint, renderedF0Available])
 
-  const freshRenderedF0 = renderedF0 && props.track && props.track.type === 'vocal' && !vocalRenderIsStale(props.project, props.track) ? renderedF0 : null
+  const freshRenderedF0 = renderedF0 && renderedF0Available ? renderedF0 : null
 
   useEffect(() => {
     const canvas = canvasRef.current
