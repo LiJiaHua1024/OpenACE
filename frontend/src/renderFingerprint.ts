@@ -1,4 +1,5 @@
-import type { Project, Track } from './types'
+import type { Project, Track, VocalClip } from './types'
+import { bpmAt, normalizedTempoMap } from './tempo'
 
 function numberText(value: number): string {
   if (value === 0) return '0'
@@ -92,6 +93,51 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
       return payload
     }),
   }))
+}
+
+
+export function vocalClipRenderInputHash(project: Project, track: Track, clip: VocalClip): string | null {
+  if (clip.disabled) return null
+  const members = [...track.notes]
+    .filter(note => (note as any).clip_id === clip.id)
+    .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || String(a.id).localeCompare(String(b.id)))
+  if (!members.length || members[0].lyric.trim() === '-') return null
+  const start = Math.trunc(clip.start_ticks)
+  const end = start + Math.trunc(clip.duration_ticks)
+  if (members.some(note => note.start_ticks < start || note.start_ticks + note.duration_ticks > end)) return null
+  const tempoPoints = normalizedTempoMap(project)
+  if (tempoPoints.some(point => point.curve_mid_bpm != null)) return null
+  const lanes = ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy']
+  const automation: any = { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] }
+  for (const lane of lanes) {
+    const legacyPoints = [...(((track.automation as any) || {})[lane] || [])]
+    if (legacyPoints.some((point: any) => !(Number(point.ticks) >= start && Number(point.ticks) < end))) return null
+    const clipPoints = [...((((clip.automation as any) || {})[lane]) || [])]
+      .filter((point: any) => Number(point.ticks) >= start && Number(point.ticks) < end)
+    automation[lane] = [...legacyPoints, ...clipPoints]
+      .sort((a: any, b: any) => Number(a.ticks) - Number(b.ticks))
+      .map((point: any) => ({ ...point, ticks: Math.trunc(Number(point.ticks) - start) }))
+  }
+  const localTrack: Track = {
+    ...track,
+    notes: members.map(note => ({ ...note, start_ticks: Math.trunc(note.start_ticks - start) })),
+    breaths: [...((track as any).breaths || [])]
+      .filter((breath: any) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end)
+      .map((breath: any) => ({ ...breath, start_ticks: Math.trunc(Number(breath.start_ticks) - start) })),
+    automation,
+    vocal_clips: [],
+    clips: [],
+    midi_clips: [],
+  } as Track
+  const localProject: Project = {
+    ...project,
+    bpm: bpmAt(project, start),
+    tempo_map: tempoPoints.slice(1)
+      .map(point => ({ ...point, ticks: Math.trunc(point.ticks) - start }))
+      .filter(point => point.ticks > 0),
+    tracks: [localTrack],
+  }
+  return vocalRenderInputHash(localProject, localTrack)
 }
 
 export function vocalRenderIsStale(project: Project, track: Track): boolean {

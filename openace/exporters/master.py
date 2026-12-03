@@ -18,6 +18,7 @@ from openace.core.expression import _seconds_to_ticks_array
 from openace.core.effects import apply_effect_chain, apply_room_effect
 from openace.core.chords import render_chord_track_audio
 from openace.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
+from openace.core.vocal_rendering import ClipLocalRenderUnsupported, build_vocal_clip_render_input
 
 
 def _resolve(path_value: str) -> Path:
@@ -474,6 +475,41 @@ def _apply_disabled_vocal_clip_mutes(data: np.ndarray, project: Project, track, 
             gain[end:up_end] *= np.linspace(0.0, 1.0, up_end - end, dtype=np.float32)[:, None]
     return (data * gain).astype(data.dtype, copy=False)
 
+
+def _independent_vocal_clip_sources(project: Project, track) -> Optional[List[Tuple[Path, int]]]:
+    """Return fresh independently rendered vocal clips, or None when any input is stale/unsupported."""
+    if getattr(track, "type", None) != "vocal" or getattr(track, "vocal_render_mode", None) != "clip_local":
+        return None
+    active_notes = track.active_vocal_notes()
+    if not active_notes:
+        return None
+    clips = {clip.id: clip for clip in track.vocal_clips or []}
+    used = {}
+    for note in active_notes:
+        clip = clips.get(note.clip_id)
+        if clip is None or clip.disabled:
+            return None
+        used[clip.id] = clip
+    spans = [(int(clip.start_ticks), int(clip.end_ticks)) for clip in used.values()]
+    for breath in track.active_breaths():
+        if not any(start <= int(breath.start_ticks) < end for start, end in spans):
+            return None
+    sources: List[Tuple[Path, int]] = []
+    for clip in sorted(used.values(), key=lambda item: (int(item.start_ticks), item.id)):
+        if not clip.render_path or not clip.render_fingerprint:
+            return None
+        try:
+            spec = build_vocal_clip_render_input(project, track, clip)
+        except ClipLocalRenderUnsupported:
+            return None
+        if spec.fingerprint != clip.render_fingerprint:
+            return None
+        path = _resolve(clip.render_path)
+        if not path.exists():
+            return None
+        sources.append((path, int(clip.start_ticks)))
+    return sources or None
+
 def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_mixdown: bool = True, clip_ids: Optional[set[str]] = None) -> List[Tuple[np.ndarray, int]]:
     """Decode one track's render/clips into timeline-positioned export buffers."""
     buffers: List[Tuple[np.ndarray, int]] = []
@@ -481,13 +517,41 @@ def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_
     if midi_buffer is not None:
         buffers.append(midi_buffer)
     clip_paths = {str(_resolve(clip.path)) for clip in track.clips}
-    sources: List[Tuple[Path, AudioClip | None]] = []
-    if track.render_path and clip_ids is None:
+    sources: List[Tuple[Path, AudioClip | None, int | None]] = []
+    independent_vocal_sources = _independent_vocal_clip_sources(project, track) if clip_ids is None else None
+    if independent_vocal_sources is not None:
+        combined: Optional[np.ndarray] = None
+        for path, start_ticks in independent_vocal_sources:
+            data, sr = read_audio(path)
+            if sr != sample_rate:
+                data = resample_linear(data, sr, sample_rate)
+                sr = sample_rate
+            if data.ndim == 1:
+                data = data[:, None]
+            timeline_offset = int(round(project.ticks_to_seconds(start_ticks) * sample_rate))
+            end = timeline_offset + len(data)
+            channels = max(data.shape[1], combined.shape[1] if combined is not None else 0)
+            if combined is None or len(combined) < end or combined.shape[1] < channels:
+                next_combined = np.zeros((max(end, len(combined) if combined is not None else 0), channels), dtype=np.float32)
+                if combined is not None:
+                    next_combined[:len(combined), :combined.shape[1]] = combined
+                combined = next_combined
+            if data.shape[1] < channels:
+                widened = np.zeros((len(data), channels), dtype=data.dtype)
+                widened[:, :data.shape[1]] = data
+                data = widened
+            combined[timeline_offset:end] += data.astype(np.float32, copy=False)
+        if combined is not None and len(combined):
+            roomed = apply_room_effect(combined, sample_rate, project.room_size, track.room_x, track.room_distance, track.type)
+            effected = apply_effect_chain(roomed, sample_rate, track.effects)
+            processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
+            buffers.append((processed, sample_rate))
+    elif track.render_path and clip_ids is None:
         render_path = _resolve(track.render_path)
         if str(render_path) not in clip_paths:
-            sources.append((render_path, None))
-    sources.extend((_resolve(clip.path), clip) for clip in track.clips if not clip.disabled and (clip_ids is None or clip.id in clip_ids))
-    for path, clip in sources:
+            sources.append((render_path, None, None))
+    sources.extend((_resolve(clip.path), clip, None) for clip in track.clips if not clip.disabled and (clip_ids is None or clip.id in clip_ids))
+    for path, clip, vocal_source_start_ticks in sources:
         if not path.exists():
             continue
         data, sr = read_audio(path)
@@ -496,7 +560,7 @@ def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_
             sr = sample_rate
         if data.ndim == 1:
             data = data[:, None]
-        start_ticks = getattr(clip, "start_ticks", 0) if clip is not None else 0
+        start_ticks = getattr(clip, "start_ticks", 0) if clip is not None else (vocal_source_start_ticks or 0)
         source_offset_ticks = getattr(clip, "offset_ticks", 0) if clip is not None else 0
         duration_ticks = getattr(clip, "duration_ticks", None) if clip is not None else None
         source_offset_seconds = project.seconds_between_ticks(start_ticks - source_offset_ticks, start_ticks) if clip is not None else project.ticks_to_seconds(source_offset_ticks)
@@ -511,7 +575,7 @@ def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_
         if clip is not None:
             data = _apply_clip_fades(data, project, clip, sample_rate)
             data = apply_automatic_crossfades(data, project, track, clip, sample_rate)
-        elif track.type == "vocal":
+        elif track.type == "vocal" and vocal_source_start_ticks is None:
             data = _apply_disabled_vocal_clip_mutes(data, project, track, sample_rate)
         timeline_offset = int(round(project.ticks_to_seconds(start_ticks) * sample_rate))
         if timeline_offset:

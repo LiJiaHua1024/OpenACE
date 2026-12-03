@@ -2,10 +2,12 @@ import asyncio
 from pathlib import Path
 
 import numpy as np
+import soundfile as sf
 
 from openace.core.audio import read_audio
 from openace.core.models import Note, RenderMode, TempoPoint, Track, VocalClip
 from openace.core.project_store import ProjectStore
+from openace.exporters.master import export_master_wav
 from openace.server.render_service import RenderService
 
 
@@ -135,3 +137,94 @@ def test_step_tempo_positions_clips_on_global_timeline(monkeypatch, tmp_path):
     # 2880 ticks is 4 seconds with 120 BPM before tick 1920 and 60 BPM after it.
     assert float(np.max(np.abs(audio[int(3.10 * sr):int(3.80 * sr)]))) < 1e-5
     assert float(np.max(np.abs(audio[int(4.02 * sr):int(4.40 * sr)]))) > 0.01
+
+
+
+def silence_audio_file(path: str):
+    audio, sr = read_audio(Path(path))
+    sf.write(str(path), np.zeros_like(audio), sr, subtype="PCM_24")
+
+
+def rendered_two_clip_state(monkeypatch, tmp_path, mutate=None):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project, track, first, second = make_two_clip_project(store)
+    if mutate:
+        mutate(project, track, first, second)
+        store.save(project)
+    service = RenderService(store, tmp_path / "renders")
+    job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    result = asyncio.run(service.run_vocal_render(job.id))
+    assert result.status == "completed", result.error
+    return store, service, project.id, track.id, first.id, second.id, result
+
+
+def test_master_export_uses_fresh_independent_vocal_clip_sources(monkeypatch, tmp_path):
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path)
+    project = store.get(project_id)
+    track = project.track(track_id)
+    assert track.vocal_render_mode == "clip_local"
+    silence_audio_file(track.render_path)
+    output = tmp_path / "master.wav"
+    export_master_wav(project, output, sample_rate=48000)
+    audio, sr = read_audio(output)
+    assert float(np.max(np.abs(audio[int(0.05 * sr):int(0.45 * sr)]))) > 0.01
+    assert float(np.max(np.abs(audio[int(3.02 * sr):int(3.40 * sr)]))) > 0.01
+
+
+def test_master_export_omits_disabled_clip_without_rerender(monkeypatch, tmp_path):
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path)
+    project = store.get(project_id)
+    track = project.track(track_id)
+    track.vocal_clips[1].disabled = True
+    silence_audio_file(track.render_path)
+    output = tmp_path / "master.wav"
+    export_master_wav(project, output, sample_rate=48000)
+    audio, sr = read_audio(output)
+    assert float(np.max(np.abs(audio[int(0.05 * sr):int(0.45 * sr)]))) > 0.01
+    assert len(audio) < int(3.0 * sr) or float(np.max(np.abs(audio[int(3.02 * sr):int(3.40 * sr)]))) < 1e-5
+
+
+def test_master_export_falls_back_to_track_render_when_one_clip_input_is_stale(monkeypatch, tmp_path):
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path)
+    project = store.get(project_id)
+    track = project.track(track_id)
+    for clip in track.vocal_clips:
+        silence_audio_file(clip.render_path)
+    track.notes[-1].pitch += 1
+    output = tmp_path / "master.wav"
+    export_master_wav(project, output, sample_rate=48000)
+    audio, sr = read_audio(output)
+    assert float(np.max(np.abs(audio[int(3.02 * sr):int(3.40 * sr)]))) > 0.01
+
+
+def test_master_export_positions_independent_clips_with_tempo_map(monkeypatch, tmp_path):
+    def tempo(project, track, first, second):
+        project.tempo_map = [TempoPoint(ticks=1920, bpm=60)]
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path, tempo)
+    project = store.get(project_id)
+    track = project.track(track_id)
+    assert track.vocal_render_mode == "clip_local"
+    silence_audio_file(track.render_path)
+    output = tmp_path / "master.wav"
+    export_master_wav(project, output, sample_rate=48000)
+    audio, sr = read_audio(output)
+    assert float(np.max(np.abs(audio[int(3.10 * sr):int(3.80 * sr)]))) < 1e-5
+    assert float(np.max(np.abs(audio[int(4.02 * sr):int(4.40 * sr)]))) > 0.01
+
+
+def test_whole_track_fallback_mode_does_not_use_stale_clip_provenance(monkeypatch, tmp_path):
+    def curve(project, track, first, second):
+        project.tempo_map = [TempoPoint(ticks=960, bpm=150, curve="linear", curve_mid_bpm=90)]
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path, curve)
+    project = store.get(project_id)
+    track = project.track(track_id)
+    assert track.vocal_render_mode == "whole_track"
+    for clip in track.vocal_clips:
+        clip.render_path = str(tmp_path / "silent-clip.wav")
+        clip.render_fingerprint = "stale"
+    sf.write(str(tmp_path / "silent-clip.wav"), np.zeros(4800), 48000, subtype="PCM_24")
+    output = tmp_path / "master.wav"
+    export_master_wav(project, output, sample_rate=48000)
+    audio, sr = read_audio(output)
+    assert float(np.max(np.abs(audio[:int(1.0 * sr)]))) > 0.01

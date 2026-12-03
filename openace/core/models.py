@@ -569,6 +569,7 @@ class Track(BaseModel):
     render_path: Optional[str] = None
     render_revision: int = 0
     render_fingerprint: Optional[str] = None
+    vocal_render_mode: Optional[Literal["clip_local", "whole_track"]] = None
 
     @model_validator(mode="after")
     def unison_invariants(self):

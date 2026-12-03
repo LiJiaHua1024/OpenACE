@@ -1017,6 +1017,7 @@ class RenderService:
             latest_track.render_path = str(wav)
             latest_track.render_revision += 1
             latest_track.render_fingerprint = completed_fingerprint
+            latest_track.vocal_render_mode = "clip_local" if clip_specs is not None else "whole_track"
             if clip_specs is not None:
                 clip_outputs = {clip_id: (str(path), fingerprint) for clip_id, _start, path, fingerprint in clip_entries}
                 for latest_clip in latest_track.vocal_clips or []:

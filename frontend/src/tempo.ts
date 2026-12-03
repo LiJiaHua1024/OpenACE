@@ -22,10 +22,10 @@ interface TempoProject {
 export function normalizedTempoMap(project: TempoProject): TempoPoint[] {
   const deduped = new Map<number, TempoPoint>()
   for (const point of project.tempo_map || []) {
-    if (point.ticks > 0 && point.bpm > 0) deduped.set(Math.round(point.ticks), { ...point, ticks: Math.round(point.ticks), curve: point.curve || 'step' })
+    if (point.ticks > 0 && point.bpm > 0) deduped.set(Math.round(point.ticks), { ...point, ticks: Math.round(point.ticks), bpm: Math.min(360, Math.max(1, point.bpm)), curve: point.curve || 'step' })
   }
   const later = Array.from(deduped.values()).sort((a, b) => a.ticks - b.ticks)
-  return [{ ticks: 0, bpm: Math.max(1, project.bpm || 120), curve: 'step' }, ...later]
+  return [{ ticks: 0, bpm: Math.min(360, Math.max(1, project.bpm || 120)), curve: 'step' }, ...later]
 }
 
 function rawCurveBpmAt(startBpm: number, endBpm: number, ratio: number, curveMidBpm: number): number {

@@ -295,6 +295,7 @@ export interface Track {
   render_path?: string | null
   render_revision: number
   render_fingerprint?: string | null
+  vocal_render_mode?: 'clip_local' | 'whole_track' | null
 }
 
 export type GridSnapMode = 'fixed' | 'auto-narrow' | 'auto-medium' | 'auto-wide' | 'off'

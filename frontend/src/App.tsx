@@ -14,7 +14,7 @@ import VideoLane from './components/VideoLane'
 import VideoMonitor from './components/VideoMonitor'
 import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
-import { canonicalJson } from './renderFingerprint'
+import { canonicalJson, vocalClipRenderInputHash } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
 import type { ArrangementScoreSelection, AudioClip, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, TimelineState, Track } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
@@ -661,6 +661,7 @@ function undoSemanticSignature(project: Project): string {
   for (const track of copy.tracks) {
     delete (track as any).render_path
     delete (track as any).render_fingerprint
+    delete (track as any).vocal_render_mode
     ;(track as any).render_revision = 0
     if ((track as any).reference_voice_path === undefined) (track as any).reference_voice_path = null
     if ((track as any).openutau_singer === undefined) (track as any).openutau_singer = ''
@@ -727,6 +728,54 @@ function undoSemanticSignature(project: Project): string {
     }
   }
   return canonicalJson(copy)
+}
+
+
+type VocalPlaybackSource = {
+  path: string
+  startTicks: number
+  offsetTicks: number
+  durationTicks: number | null
+  fadeInTicks: number
+  fadeOutTicks: number
+  gainDb: number
+  clip: AudioClip | null
+  vocalIndependent?: boolean
+}
+
+function independentVocalPlaybackSources(project: Project, track: Track): VocalPlaybackSource[] | null {
+  if (track.type !== 'vocal' || track.vocal_render_mode !== 'clip_local') return null
+  const clips = ((track as any).vocal_clips || []) as any[]
+  if (!clips.length) return null
+  const disabled = new Set(clips.filter(clip => clip.disabled).map(clip => clip.id))
+  const activeNotes = [...track.notes]
+    .filter(note => !disabled.has((note as any).clip_id))
+    .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+  if (!activeNotes.length) return null
+  const byId = new Map(clips.map(clip => [clip.id, clip]))
+  const usedIds = new Set<string>()
+  for (const note of activeNotes) {
+    const clipId = (note as any).clip_id
+    if (!clipId || !byId.has(clipId) || disabled.has(clipId)) return null
+    usedIds.add(clipId)
+  }
+  const sources: VocalPlaybackSource[] = []
+  for (const clip of clips.filter(clip => usedIds.has(clip.id)).sort((a, b) => Number(a.start_ticks) - Number(b.start_ticks) || String(a.id).localeCompare(String(b.id)))) {
+    if (!clip.render_path || !clip.render_fingerprint) return null
+    if (vocalClipRenderInputHash(project, track, clip) !== clip.render_fingerprint) return null
+    sources.push({
+      path: clip.render_path,
+      startTicks: Math.trunc(Number(clip.start_ticks)),
+      offsetTicks: 0,
+      durationTicks: null,
+      fadeInTicks: 0,
+      fadeOutTicks: 0,
+      gainDb: 0,
+      clip: null,
+      vocalIndependent: true,
+    })
+  }
+  return sources.length ? sources : null
 }
 
 export default function App() {
@@ -2146,10 +2195,13 @@ export default function App() {
   }, [masterVolumeSetting])
 
   const preloadPlaybackMedia = useCallback((targetProject: Project) => {
-    const urls = Array.from(new Set(targetProject.tracks.flatMap(track => [
-      renderFileUrl(track.render_path),
-      ...(track.clips || []).map(clip => renderFileUrl(clip.path)),
-    ]).filter((url): url is string => Boolean(url))))
+    const urls = Array.from(new Set(targetProject.tracks.flatMap(track => {
+      const independent = independentVocalPlaybackSources(targetProject, track)
+      return [
+        ...(independent ? independent.map(source => renderFileUrl(source.path)) : [renderFileUrl(track.render_path)]),
+        ...(track.clips || []).map(clip => renderFileUrl(clip.path)),
+      ]
+    }).filter((url): url is string => Boolean(url))))
     if (!urls.length) return
     const decodeContext = playbackDecodeContext()
     prewarmPlaybackContext()
@@ -2220,7 +2272,7 @@ export default function App() {
     const renderedTracks = targetProject.tracks
       .map(track => {
         const clipPaths = new Set((track.clips || []).map(clip => clip.path))
-        const sources: { path: string; startTicks: number; offsetTicks: number; durationTicks: number | null; fadeInTicks: number; fadeOutTicks: number; gainDb: number; clip: AudioClip | null }[] = (track.clips || []).filter(clip => !clip.disabled).map(clip => ({
+        const sources: VocalPlaybackSource[] = (track.clips || []).filter(clip => !clip.disabled).map(clip => ({
           path: clip.path,
           startTicks: clip.start_ticks || 0,
           offsetTicks: clip.offset_ticks || 0,
@@ -2230,7 +2282,9 @@ export default function App() {
           gainDb: clip.gain_db || 0,
           clip,
         }))
-        if (track.render_path && !clipPaths.has(track.render_path)) sources.push({ path: track.render_path, startTicks: 0, offsetTicks: 0, durationTicks: null, fadeInTicks: 0, fadeOutTicks: 0, gainDb: 0, clip: null })
+        const independentVocalSources = independentVocalPlaybackSources(targetProject, track)
+        if (independentVocalSources) sources.push(...independentVocalSources)
+        else if (track.render_path && !clipPaths.has(track.render_path)) sources.push({ path: track.render_path, startTicks: 0, offsetTicks: 0, durationTicks: null, fadeInTicks: 0, fadeOutTicks: 0, gainDb: 0, clip: null })
         return { ...track, playbackSources: sources }
       })
     const videoState = targetProject.video_track
@@ -2293,7 +2347,7 @@ export default function App() {
       if (!url || !ctx) return null
       try {
         const buffer = await decodePlaybackBuffer(ctx, url)
-        return { track, buffer, sourceStartTicks: sourceSpec.startTicks, sourceOffsetTicks: sourceSpec.offsetTicks, sourceDurationTicks: sourceSpec.durationTicks, fadeInTicks: sourceSpec.fadeInTicks, fadeOutTicks: sourceSpec.fadeOutTicks, gainDb: sourceSpec.gainDb, clip: sourceSpec.clip }
+        return { track, buffer, sourceStartTicks: sourceSpec.startTicks, sourceOffsetTicks: sourceSpec.offsetTicks, sourceDurationTicks: sourceSpec.durationTicks, fadeInTicks: sourceSpec.fadeInTicks, fadeOutTicks: sourceSpec.fadeOutTicks, gainDb: sourceSpec.gainDb, clip: sourceSpec.clip, vocalIndependent: sourceSpec.vocalIndependent }
       } catch { return null }
     })))
     if (playback.current.generation !== generation) return false
@@ -2422,7 +2476,7 @@ export default function App() {
         ? tickDurationSeconds(targetProject, clipEndTicks - (item.fadeOutTicks || 0), item.fadeOutTicks || 0)
         : tickDurationSeconds(targetProject, item.sourceStartTicks, item.fadeOutTicks || 0)
       const positionNow = Math.max(0, localOffset)
-      const vocalDisabledSpans = !item.clip && item.track.type === 'vocal'
+      const vocalDisabledSpans = !item.clip && item.track.type === 'vocal' && !item.vocalIndependent
         ? ((item.track.vocal_clips || []) as any[]).filter(clip => clip.disabled).map(clip => ({ start: Number(clip.start_ticks), end: Number(clip.start_ticks) + Number(clip.duration_ticks) }))
         : []
       const fadeGainAt = (position: number) => {
