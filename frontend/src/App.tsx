@@ -14,7 +14,7 @@ import VideoLane from './components/VideoLane'
 import VideoMonitor from './components/VideoMonitor'
 import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
-import { canonicalJson, hasFreshIndependentVocalRender, vocalClipRenderInputHash } from './renderFingerprint'
+import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
 import type { ArrangementScoreSelection, AudioClip, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, TimelineState, Track } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
@@ -743,8 +743,21 @@ type VocalPlaybackSource = {
   vocalIndependent?: boolean
 }
 
-function independentVocalPlaybackSources(project: Project, track: Track): VocalPlaybackSource[] | null {
-  if (!hasFreshIndependentVocalRender(project, track)) return null
+function independentVocalPlaybackSources(project: Project, track: Track, independentMixPath?: string): VocalPlaybackSource[] | null {
+  if (!hasFreshIndependentVocalRender(project, track)) {
+    if (!independentMixPath || !hasFreshIndependentVocalGenerationMix(project, track)) return null
+    return [{
+      path: independentMixPath,
+      startTicks: 0,
+      offsetTicks: 0,
+      durationTicks: null,
+      fadeInTicks: 0,
+      fadeOutTicks: 0,
+      gainDb: 0,
+      clip: null,
+      vocalIndependent: true,
+    }]
+  }
   const clips = ((track as any).vocal_clips || []) as any[]
   if (!clips.length) return null
   const disabled = new Set(clips.filter(clip => clip.disabled).map(clip => clip.id))
@@ -776,6 +789,19 @@ function independentVocalPlaybackSources(project: Project, track: Track): VocalP
     })
   }
   return sources.length ? sources : null
+}
+
+async function materializeIndependentVocalPlaybackMixes(project: Project): Promise<Map<string, string>> {
+  const entries = await Promise.all(project.tracks.map(async track => {
+    if (track.type !== 'vocal' || hasFreshIndependentVocalRender(project, track) || !hasFreshIndependentVocalGenerationMix(project, track)) return [track.id, null] as const
+    try {
+      const result = await api.independentVocalMix(project, track.id)
+      return [track.id, result.path] as const
+    } catch {
+      return [track.id, null] as const
+    }
+  }))
+  return new Map(entries.filter((entry): entry is readonly [string, string] => Boolean(entry[1])))
 }
 
 export default function App() {
@@ -2269,6 +2295,8 @@ export default function App() {
     const deferred = deferredStartClock !== undefined && Number.isFinite(deferredStartClock)
     const generation = deferred ? playback.current.generation : playback.current.generation + 1
     if (!deferred) playback.current.generation = generation
+    const independentMixPaths = await materializeIndependentVocalPlaybackMixes(targetProject)
+    if (playback.current.generation !== generation) return false
     const renderedTracks = targetProject.tracks
       .map(track => {
         const clipPaths = new Set((track.clips || []).map(clip => clip.path))
@@ -2282,7 +2310,7 @@ export default function App() {
           gainDb: clip.gain_db || 0,
           clip,
         }))
-        const independentVocalSources = independentVocalPlaybackSources(targetProject, track)
+        const independentVocalSources = independentVocalPlaybackSources(targetProject, track, independentMixPaths.get(track.id))
         if (independentVocalSources) sources.push(...independentVocalSources)
         else if (track.render_path && !clipPaths.has(track.render_path)) sources.push({ path: track.render_path, startTicks: 0, offsetTicks: 0, durationTicks: null, fadeInTicks: 0, fadeOutTicks: 0, gainDb: 0, clip: null })
         return { ...track, playbackSources: sources }

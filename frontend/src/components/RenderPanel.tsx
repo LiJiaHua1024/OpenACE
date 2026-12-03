@@ -1081,7 +1081,7 @@ export default function RenderPanel(props: Props) {
               <button onClick={() => transposeNotes(1)}>+1</button>
               <button onClick={() => transposeNotes(12)}>+12</button>
             </div>
-            {staleRender && <div className="stale-render-warning">Rendered audio is older than the current notes, expression, tempo, or voice. {independentVocalFresh ? 'Playback/export and generation inputs use fresh independent clip renders; render again only when you need refreshed assembled-track diagnostics/consumers.' : independentVocalGenerationFresh ? 'Generation inputs use fresh independent clip mixes, including post-render breath overlays; playback/export still use the old assembled render until you render again.' : 'Playback/export still use the old render until you render again.'}</div>}
+            {staleRender && <div className="stale-render-warning">Rendered audio is older than the current notes, expression, tempo, or voice. {independentVocalFresh ? 'Playback/export and generation inputs use fresh independent clip renders; render again only when you need refreshed assembled-track diagnostics/consumers.' : independentVocalGenerationFresh ? 'Playback/export and generation inputs use fresh independent clip mixes, including post-render breath overlays; render again only when you need refreshed assembled-track diagnostics/consumers.' : 'Playback/export still use the old render until you render again.'}</div>}
             <button disabled={!props.track.notes.length || busy === 'vocal'} className="render-button" onClick={renderVocalManually}>
               {busy === 'vocal' ? 'Rendering…' : 'Render vocal'}
             </button>

@@ -408,13 +408,8 @@ def _reference_donor_cache_token(track: Track) -> dict:
         return {"path": raw, "unreadable": True}
 
 
-def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path) -> Path | None:
-    """Materialize a content-addressed arrangement-timeline mix of fresh vocal clips.
-
-    Unlike interactive raw-clip playback, this offline buffer can exactly include
-    unowned gap/trailing breath overlays: they are post-render donor-noise additions
-    applied once after clip assembly rather than neural inputs to any clip.
-    """
+def _decoded_independent_vocal_render_sources(project: Project, track: Track):
+    """Decode fresh independent vocal sources and identify once-only outside breaths."""
     sources = independent_vocal_clip_render_sources(project, track, allow_unowned_breaths=True)
     if sources is None:
         return None
@@ -435,36 +430,11 @@ def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path)
         for breath in track.active_breaths()
         if not any(start <= int(breath.start_ticks) < end for start, end in spans)
     ]
-    breath_payloads = []
-    for breath in sorted(outside_breaths, key=lambda item: (item.start_ticks, item.duration_ticks, item.id)):
-        payload = breath.model_dump(mode="json")
-        payload.pop("id", None)
-        breath_payloads.append(payload)
-    key_payload = {
-        "schema": "independent-vocal-mix-v3",
-        "ppq": project.ppq,
-        "tempo_map": [point.model_dump(mode="json") for point in project.normalized_tempo_map()],
-        "outside_breaths": breath_payloads,
-        "reference_donor": _reference_donor_cache_token(track),
-        "sources": [
-            {
-                "clip_id": clip.id,
-                "fingerprint": clip.render_fingerprint,
-                "sha256": _file_sha256(path),
-                "start_ticks": int(clip.start_ticks),
-            }
-            for clip, path, _audio, _sample_rate in decoded
-        ],
-    }
-    digest = hashlib.sha256(canonical_json(key_payload).encode("utf-8")).hexdigest()[:24]
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    output = cache_dir / f"independent-vocal-mix-{digest}.wav"
-    checksum_output = Path(str(output) + ".sha256")
-    if output.exists():
-        if audio_cache_file_valid(output):
-            return output
-        output.unlink(missing_ok=True)
-        checksum_output.unlink(missing_ok=True)
+    return decoded, sample_rate, outside_breaths
+
+
+def _assemble_independent_vocal_mix_audio(project: Project, track: Track, decoded, sample_rate: int, outside_breaths) -> np.ndarray:
+    """Assemble fresh clips on the arrangement timeline and apply outside breaths once."""
     prepared = []
     channels = 1
     length = 1
@@ -513,6 +483,60 @@ def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path)
             reference_audio,
             reference_sample_rate,
         )
+    return mixed
+
+
+def independent_vocal_mix_audio(project: Project, track: Track) -> tuple[np.ndarray, int] | None:
+    """Render the exact independent arrangement-timeline vocal mix without cache persistence."""
+    prepared_input = _decoded_independent_vocal_render_sources(project, track)
+    if prepared_input is None:
+        return None
+    decoded, sample_rate, outside_breaths = prepared_input
+    return _assemble_independent_vocal_mix_audio(project, track, decoded, sample_rate, outside_breaths), sample_rate
+
+
+def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path) -> Path | None:
+    """Materialize a content-addressed arrangement-timeline mix of fresh vocal clips.
+
+    Unlike interactive raw-clip playback, this offline buffer can exactly include
+    unowned gap/trailing breath overlays: they are post-render donor-noise additions
+    applied once after clip assembly rather than neural inputs to any clip.
+    """
+    prepared_input = _decoded_independent_vocal_render_sources(project, track)
+    if prepared_input is None:
+        return None
+    decoded, sample_rate, outside_breaths = prepared_input
+    breath_payloads = []
+    for breath in sorted(outside_breaths, key=lambda item: (item.start_ticks, item.duration_ticks, item.id)):
+        payload = breath.model_dump(mode="json")
+        payload.pop("id", None)
+        breath_payloads.append(payload)
+    key_payload = {
+        "schema": "independent-vocal-mix-v3",
+        "ppq": project.ppq,
+        "tempo_map": [point.model_dump(mode="json") for point in project.normalized_tempo_map()],
+        "outside_breaths": breath_payloads,
+        "reference_donor": _reference_donor_cache_token(track),
+        "sources": [
+            {
+                "clip_id": clip.id,
+                "fingerprint": clip.render_fingerprint,
+                "sha256": _file_sha256(path),
+                "start_ticks": int(clip.start_ticks),
+            }
+            for clip, path, _audio, _sample_rate in decoded
+        ],
+    }
+    digest = hashlib.sha256(canonical_json(key_payload).encode("utf-8")).hexdigest()[:24]
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    output = cache_dir / f"independent-vocal-mix-{digest}.wav"
+    checksum_output = Path(str(output) + ".sha256")
+    if output.exists():
+        if audio_cache_file_valid(output):
+            return output
+        output.unlink(missing_ok=True)
+        checksum_output.unlink(missing_ok=True)
+    mixed = _assemble_independent_vocal_mix_audio(project, track, decoded, sample_rate, outside_breaths)
     temporary = cache_dir / f".{output.stem}.{uuid.uuid4().hex}.tmp.wav"
     temporary_checksum = None
     try:

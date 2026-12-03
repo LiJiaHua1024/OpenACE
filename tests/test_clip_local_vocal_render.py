@@ -369,6 +369,18 @@ def test_independent_generation_mix_applies_gap_breath_overlay_and_invalidates_o
     changed_overlay = changed_audio[int(1.01 * mixed_sr):int(1.11 * mixed_sr)]
     assert float(np.max(np.abs(changed_overlay - overlay))) > 1e-5
 
+    silence_audio_file(track.render_path)
+    first_export = tmp_path / "independent-overlay-master.wav"
+    export_master_wav(project, first_export, sample_rate=48000)
+    first_master, master_sr = read_audio(first_export)
+    overlay_slice = first_master[int(1.01 * master_sr):int(1.11 * master_sr)]
+    vocal_slice = first_master[int(0.05 * master_sr):int(0.45 * master_sr)]
+    overlay_rms = float(np.sqrt(np.mean(np.square(overlay_slice))))
+    vocal_rms = float(np.sqrt(np.mean(np.square(vocal_slice))))
+    assert overlay_rms > 1e-5
+    assert vocal_rms > 1e-4
+    assert overlay_rms / vocal_rms > 1e-3
+
 
 def test_vocal2bgm_track_source_reuses_fresh_independent_mix(monkeypatch, tmp_path):
     store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path)

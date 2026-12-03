@@ -18,7 +18,7 @@ from openace.core.expression import _seconds_to_ticks_array
 from openace.core.effects import apply_effect_chain, apply_room_effect
 from openace.core.chords import render_chord_track_audio
 from openace.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
-from openace.core.vocal_rendering import independent_vocal_clip_render_sources
+from openace.core.vocal_rendering import independent_vocal_clip_render_sources, independent_vocal_mix_audio
 
 
 def _resolve(path_value: str) -> Path:
@@ -492,6 +492,9 @@ def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_
     clip_paths = {str(_resolve(clip.path)) for clip in track.clips}
     sources: List[Tuple[Path, AudioClip | None, int | None]] = []
     independent_vocal_sources = _independent_vocal_clip_sources(project, track) if clip_ids is None else None
+    independent_overlay_mix = None
+    if independent_vocal_sources is None and clip_ids is None and track.type == "vocal":
+        independent_overlay_mix = independent_vocal_mix_audio(project, track)
     if independent_vocal_sources is not None:
         combined: Optional[np.ndarray] = None
         for path, start_ticks in independent_vocal_sources:
@@ -519,6 +522,16 @@ def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_
             effected = apply_effect_chain(roomed, sample_rate, track.effects)
             processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
             buffers.append((processed, sample_rate))
+    elif independent_overlay_mix is not None:
+        data, source_rate = independent_overlay_mix
+        if source_rate != sample_rate:
+            data = resample_linear(data, source_rate, sample_rate)
+        if data.ndim == 1:
+            data = data[:, None]
+        roomed = apply_room_effect(data, sample_rate, project.room_size, track.room_x, track.room_distance, track.type)
+        effected = apply_effect_chain(roomed, sample_rate, track.effects)
+        processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
+        buffers.append((processed, sample_rate))
     elif track.render_path and clip_ids is None:
         render_path = _resolve(track.render_path)
         if str(render_path) not in clip_paths:

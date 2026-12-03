@@ -2045,6 +2045,32 @@ def time_manual_phonemes(request: PhonemeTimingRequest):
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.post("/api/projects/{project_id}/tracks/{track_id}/independent-vocal-mix")
+def materialize_independent_vocal_mix(project_id: str, track_id: str, payload: Optional[Project] = None):
+    """Materialize the exact clip-independent vocal arrangement mix for playback/export.
+
+    The browser may pass its current project snapshot so a just-edited breath does not
+    depend on the debounced project save having landed first. The snapshot is used only
+    for validation/cache identity; it is not persisted by this endpoint.
+    """
+    project = payload or get_project(project_id)
+    if project.id != project_id:
+        raise HTTPException(422, "independent vocal mix project snapshot id does not match the URL")
+    try:
+        track = project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if track.type != TrackType.VOCAL:
+        raise HTTPException(404, "independent vocal mix is not available")
+    try:
+        mix = build_independent_vocal_mix(project, track, render_service.render_root / project_id / "vocal_independent_mixes")
+    except RuntimeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if mix is None:
+        raise HTTPException(409, "fresh independent vocal clip mix is unavailable; render the current vocal clips")
+    return {"path": str(mix)}
+
+
 @app.get("/api/projects/{project_id}/tracks/{track_id}/rendered-f0")
 def rendered_f0(project_id: str, track_id: str):
     """Return extracted F0 for a fresh vocal render so pitch tools can inspect real output."""
