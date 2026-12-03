@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import openace.server.app as app_module
 
 from openace.core.audio import read_audio
-from openace.core.models import Note, RenderMode, TempoPoint, Track, VocalClip
+from openace.core.models import Breath, Note, RenderMode, TempoPoint, Track, VocalClip
 from openace.core.project_store import ProjectStore
 from openace.exporters.master import export_master_wav
 from openace.server.render_service import RenderService
@@ -298,6 +298,21 @@ def test_independent_vocal_mix_matches_assembly_peak_and_channel_widening(monkey
     assert float(np.max(np.abs(audio[:2400]))) == pytest.approx(0.98, abs=2e-3)
     assert audio[3000, 0] == pytest.approx(0.8 * scale, abs=2e-3)
     assert audio[3000, 1] == pytest.approx(0.8 * scale, abs=2e-3)
+
+
+def test_independent_sources_conservatively_reject_gap_breath_overlay(monkeypatch, tmp_path):
+    def gap_breath(project, track, first, second):
+        track.breaths = [Breath(start_ticks=first.end_ticks, duration_ticks=240)]
+
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path, gap_breath)
+    assert result.status == "completed", result.error
+    assert "clip-local 2 clip(s)" in result.message
+    project = store.get(project_id)
+    track = project.track(track_id)
+    assert track.vocal_render_mode == "clip_local"
+    from openace.core.vocal_rendering import build_independent_vocal_mix, independent_vocal_clip_render_sources
+    assert independent_vocal_clip_render_sources(project, track) is None
+    assert build_independent_vocal_mix(project, track, tmp_path / "mixes") is None
 
 
 def test_vocal2bgm_track_source_reuses_fresh_independent_mix(monkeypatch, tmp_path):

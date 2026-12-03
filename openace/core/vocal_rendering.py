@@ -3,9 +3,12 @@
 The clip-local renderer intentionally supports a bounded exact subset: step,
 plain-linear, and exactly representable integer-piece shaped tempo maps; combined
 legacy/clip Vocal Control envelopes localized with exact boundary anchors; and
-explicit symbolic continuation carry-in for clips beginning with melisma. Inputs
-outside that bounded subset fall back to the legacy whole-track render rather than
-silently changing acoustic meaning.
+explicit symbolic continuation carry-in for clips beginning with melisma. Breath
+markers outside rendered clip shells are post-render donor-noise overlays rather
+than neural inputs, so they do not force whole-track fallback; the render service
+applies them once after arrangement-timeline assembly. Inputs outside that bounded
+subset fall back to the legacy whole-track render rather than silently changing
+acoustic meaning.
 """
 from __future__ import annotations
 
@@ -272,20 +275,27 @@ def build_vocal_clip_render_plan(project: Project, track: Track) -> list[VocalCl
         if clip.disabled or not _clip_members(track, clip):
             continue
         specs.append(build_vocal_clip_render_input(project, track, clip))
-    covered_spans = [(int(spec.clip.start_ticks), int(spec.clip.end_ticks)) for spec in specs]
-    if any(
-        not any(start <= int(breath.start_ticks) < end for start, end in covered_spans)
-        for breath in track.active_breaths()
-    ):
-        raise ClipLocalRenderUnsupported(
-            "breath events outside active clip shells have no exact clip-local owner; whole-track rendering is required"
-        )
     covered = {note.id for spec in specs for note in spec.track.notes}
     if covered != {note.id for note in active_notes}:
         raise ClipLocalRenderUnsupported("active vocal notes are not fully covered by active durable clips")
     if not specs:
         raise ClipLocalRenderUnsupported("no active vocal clips contain notes")
     return specs
+
+
+def breaths_outside_clip_render_spans(track: Track, specs: list[VocalClipRenderSpec]):
+    """Active breath events not owned by any rendered clip shell.
+
+    These are still truthful post-render donor-noise overlays, but they cannot be
+    baked into any one independent clip cache. The render service applies them once
+    to the assembled arrangement-timeline vocal instead.
+    """
+    spans = [(int(spec.clip.start_ticks), int(spec.clip.end_ticks)) for spec in specs]
+    return [
+        breath.model_copy(deep=True)
+        for breath in track.active_breaths()
+        if not any(start <= int(breath.start_ticks) < end for start, end in spans)
+    ]
 
 
 def independent_vocal_clip_render_sources(project: Project, track: Track) -> list[tuple[VocalClip, Path]] | None:

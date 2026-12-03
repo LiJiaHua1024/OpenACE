@@ -4,6 +4,7 @@ from openace.core.models import Breath, EnvelopePoint, Note, Phoneme, Project, T
 from openace.core.expression import envelope_value
 from openace.core.vocal_rendering import (
     ClipLocalRenderUnsupported,
+    breaths_outside_clip_render_spans,
     build_vocal_clip_render_input,
     build_vocal_clip_render_plan,
 )
@@ -224,8 +225,22 @@ def test_clip_render_plan_covers_active_clips_and_rejects_orphans():
         build_vocal_clip_render_plan(project, track)
 
 
-def test_breath_outside_active_clip_shell_forces_whole_track_fallback():
+def test_breath_outside_active_clip_shell_is_global_overlay_not_clip_input():
     project, track, clip = make_clip_track(0)
-    track.breaths = [Breath(start_ticks=clip.end_ticks, duration_ticks=120)]
-    with pytest.raises(ClipLocalRenderUnsupported, match="breath events outside"):
-        build_vocal_clip_render_plan(project, track)
+    breath = Breath(start_ticks=clip.end_ticks, duration_ticks=120)
+    track.breaths = [breath]
+    specs = build_vocal_clip_render_plan(project, track)
+    assert len(specs) == 1
+    assert specs[0].track.breaths == []
+    assert [item.id for item in breaths_outside_clip_render_spans(track, specs)] == [breath.id]
+
+    fingerprint = specs[0].fingerprint
+    breath.intensity = 1.8
+    changed_specs = build_vocal_clip_render_plan(project, track)
+    assert changed_specs[0].fingerprint == fingerprint
+
+    breath.start_ticks = clip.start_ticks + 240
+    moved_specs = build_vocal_clip_render_plan(project, track)
+    assert moved_specs[0].fingerprint != fingerprint
+    assert [item.start_ticks for item in moved_specs[0].track.breaths] == [240]
+    assert breaths_outside_clip_render_spans(track, moved_specs) == []

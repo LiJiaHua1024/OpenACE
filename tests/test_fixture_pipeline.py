@@ -1272,3 +1272,106 @@ def test_cross_clip_melisma_seed_renders_clip_locally_and_invalidates_dependent_
     assert clips[1].render_path != first_paths[1]
     assert clips[2].render_path == first_paths[2]
 
+
+
+def test_outside_shell_breath_renders_clip_locally_and_reuses_neural_clip_cache(monkeypatch, tmp_path):
+    from openace.core.models import VocalClip
+    from openace.core.editing import validate_project
+
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    sr = 24000
+    reference = np.zeros(sr * 2, dtype=np.float32)
+    rng = np.random.default_rng(31)
+    reference[int(0.15 * sr):int(0.75 * sr)] = rng.normal(0.0, 0.08, int(0.60 * sr)).astype(np.float32)
+    reference_path = tmp_path / "breath-reference.wav"
+    sf.write(reference_path, reference, sr)
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("fixture-gap-breath")
+    track = project.tracks[0]
+    first_clip = VocalClip(start_ticks=0, duration_ticks=480, name="first")
+    second_clip = VocalClip(start_ticks=960, duration_ticks=480, name="second")
+    track.vocal_clips = [first_clip, second_clip]
+    first = track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
+    second = track.add_note(Note(start_ticks=960, duration_ticks=480, pitch=64, lyric="呀"))
+    first.clip_id = first_clip.id
+    second.clip_id = second_clip.id
+    breath = Breath(start_ticks=480, duration_ticks=240, intensity=1.0)
+    track.breaths = [breath]
+    track.reference_voice_path = str(reference_path)
+    validate_project(project)
+    store.save(project)
+
+    service = RenderService(store, tmp_path / "renders")
+    job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    first_result = asyncio.run(service.run_vocal_render(job.id))
+    assert first_result.status == RenderJobStatus.COMPLETED
+    assert "clip-local 2 clip(s), 0 cache reuse(s)" in first_result.message
+    assert "1 real-donor breath overlay(s)" in first_result.message
+    first_audio, out_sr = read_audio(Path(first_result.output_path))
+    breath_region = slice(int(0.56 * out_sr), int(0.70 * out_sr))
+    first_breath_rms = float(np.sqrt(np.mean(first_audio[breath_region, 0] ** 2)))
+    assert first_breath_rms > 0.004
+
+    state = store.get(project.id)
+    first_paths = [clip.render_path for clip in state.tracks[0].vocal_clips]
+    assert all(first_paths)
+    state.tracks[0].breaths[0].intensity = 1.8
+    store.save(state)
+
+    job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    second_result = asyncio.run(service.run_vocal_render(job.id))
+    assert second_result.status == RenderJobStatus.COMPLETED
+    assert "clip-local 2 clip(s), 2 cache reuse(s)" in second_result.message
+    state = store.get(project.id)
+    assert [clip.render_path for clip in state.tracks[0].vocal_clips] == first_paths
+    second_audio, second_sr = read_audio(Path(second_result.output_path))
+    assert second_sr == out_sr
+    second_breath_rms = float(np.sqrt(np.mean(second_audio[breath_region, 0] ** 2)))
+    assert second_breath_rms > first_breath_rms * 1.25
+
+
+def test_trailing_outside_shell_breath_extends_assembled_output(monkeypatch, tmp_path):
+    from openace.core.models import VocalClip
+
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    sr = 24000
+    reference = np.zeros(sr * 2, dtype=np.float32)
+    rng = np.random.default_rng(32)
+    reference[int(0.15 * sr):int(0.75 * sr)] = rng.normal(0.0, 0.08, int(0.60 * sr)).astype(np.float32)
+    reference_path = tmp_path / "trailing-breath-reference.wav"
+    sf.write(reference_path, reference, sr)
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("fixture-trailing-gap-breath")
+    track = project.tracks[0]
+    first_clip = VocalClip(start_ticks=0, duration_ticks=480, name="first")
+    second_clip = VocalClip(start_ticks=960, duration_ticks=480, name="second")
+    track.vocal_clips = [first_clip, second_clip]
+    first = track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
+    second = track.add_note(Note(start_ticks=960, duration_ticks=480, pitch=64, lyric="呀"))
+    first.clip_id = first_clip.id
+    second.clip_id = second_clip.id
+    track.breaths = [Breath(start_ticks=480, duration_ticks=240, intensity=1.0)]
+    track.reference_voice_path = str(reference_path)
+    store.save(project)
+
+    service = RenderService(store, tmp_path / "renders")
+    first_job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    first_result = asyncio.run(service.run_vocal_render(first_job.id))
+    assert first_result.status == RenderJobStatus.COMPLETED
+    assert "clip-local 2 clip(s)" in first_result.message
+
+    state = store.get(project.id)
+    state.tracks[0].vocal_clips[1].disabled = True
+    store.save(state)
+    job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    result = asyncio.run(service.run_vocal_render(job.id))
+    assert result.status == RenderJobStatus.COMPLETED
+    assert "clip-local 1 clip(s), 1 cache reuse(s)" in result.message
+    assert "1 real-donor breath overlay(s)" in result.message
+    assert "donor unavailable" not in result.message
+    audio, out_sr = read_audio(Path(result.output_path))
+    assert len(audio) / out_sr >= 0.745
+    overlay = audio[int(0.54 * out_sr):int(0.70 * out_sr), 0]
+    assert float(np.sqrt(np.mean(overlay ** 2))) > 0.004

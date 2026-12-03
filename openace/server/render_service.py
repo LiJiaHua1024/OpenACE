@@ -23,7 +23,7 @@ from openace.core.instruments import AI_INSTRUMENTS
 from openace.core.project_store import ProjectStore
 from openace.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
 from openace.core.unison import mix_unison_layers, validate_unison
-from openace.core.vocal_rendering import ClipLocalRenderUnsupported, VocalClipRenderSpec, build_independent_vocal_mix, build_vocal_clip_render_plan
+from openace.core.vocal_rendering import ClipLocalRenderUnsupported, VocalClipRenderSpec, breaths_outside_clip_render_spans, build_independent_vocal_mix, build_vocal_clip_render_plan
 from openace.engines.acestep import ACEStepEngine, normalize_complete_track_classes, normalize_extract_track_name, normalize_instrument_track_name
 from openace.engines.base import EngineUnavailable
 from openace.engines.fixture import FixtureMusicEngine, FixtureVocalEngine, fixture_enabled, fixture_separate_stems
@@ -960,6 +960,35 @@ class RenderService:
                 applied_lanes = [name for name in lane_order if name in applied_lane_names]
                 self._report_job_progress(job_id, 0.82, f"assembling {total} clip-local vocal render(s)")
                 await asyncio.to_thread(self._assemble_vocal_clip_timeline, project, clip_entries, wav)
+                outside_breaths = breaths_outside_clip_render_spans(track, clip_specs)
+                if outside_breaths:
+                    self._report_job_progress(job_id, 0.84, "applying outside-shell breath overlays")
+                    overlay_track = track.model_copy(deep=True)
+                    overlay_track.breaths = outside_breaths
+                    audio, sample_rate = await asyncio.to_thread(read_audio, wav)
+                    required_end = max(
+                        project.ticks_to_seconds(breath.start_ticks)
+                        + project.tick_duration_seconds(breath.start_ticks, max(1, breath.duration_ticks))
+                        for breath in outside_breaths
+                    )
+                    required_samples = int(np.ceil(required_end * sample_rate))
+                    if required_samples > len(audio):
+                        padding = required_samples - len(audio)
+                        pad_shape = (padding, audio.shape[1]) if audio.ndim > 1 else (padding,)
+                        audio = np.concatenate([audio, np.zeros(pad_shape, dtype=audio.dtype)], axis=0)
+                    reference_audio, reference_sr = await asyncio.to_thread(load_reference_audio, track.reference_voice_path)
+                    audio, outside_breath_result = await asyncio.to_thread(
+                        apply_breath_events,
+                        audio,
+                        sample_rate,
+                        project,
+                        overlay_track,
+                        reference_audio,
+                        reference_sr,
+                    )
+                    if outside_breath_result.applied:
+                        await asyncio.to_thread(sf.write, str(wav), audio, sample_rate, subtype="PCM_24")
+                    breath_applied += int(outside_breath_result.applied)
             else:
                 self._report_job_progress(job_id, 0.06, f"whole-track vocal render fallback: {clip_fallback_reason}")
                 await self._render_vocal_source(job_id, project, render_track, wav)
