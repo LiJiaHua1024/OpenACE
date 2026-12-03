@@ -61,6 +61,12 @@ def test_clip_local_input_localizes_only_owned_and_in_span_automation_and_breath
 def test_clip_local_input_rejects_curved_tempo_cross_boundary_legacy_automation_and_initial_melisma():
     project, track, clip = make_clip_track(480)
     project.tempo_map = [TempoPoint(ticks=960, bpm=60, curve="linear", curve_mid_bpm=90)]
+    spec = build_vocal_clip_render_input(project, track, clip)
+    assert spec.project.tempo_map
+    assert all(point.curve_mid_bpm is None for point in spec.project.tempo_map)
+
+    project, track, clip = make_clip_track(480)
+    project.tempo_map = [TempoPoint(ticks=480, bpm=60, curve="linear", curve_mid_bpm=90)]
     with pytest.raises(ClipLocalRenderUnsupported, match="curved tempo"):
         build_vocal_clip_render_input(project, track, clip)
 

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import hashlib
 import os
 import uuid
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 import numpy as np
@@ -51,19 +52,50 @@ def _clip_members(track: Track, clip: VocalClip):
     )
 
 
+def _expanded_exact_tempo_map(project: Project) -> list[TempoPoint]:
+    """Expand shaped curves into the exact public 64-piece linear approximation.
+
+    The schema stores tempo points at integer ticks. A curved segment can therefore
+    be represented exactly only when every one of its 64 public piece boundaries is
+    an integer tick; otherwise whole-track rendering remains the truthful fallback.
+    """
+    points = project.normalized_tempo_map()
+    expanded: list[TempoPoint] = [points[0].model_copy(deep=True)]
+    for original_previous, point in zip(points, points[1:]):
+        if point.curve == "linear" and point.curve_mid_bpm is not None:
+            span = int(point.ticks) - int(original_previous.ticks)
+            pieces = 64
+            if span <= 0 or span % pieces:
+                raise ClipLocalRenderUnsupported(
+                    "shaped curved tempo transition boundaries do not align exactly to integer ticks; whole-track rendering is required"
+                )
+            for index in range(1, pieces):
+                ratio = index / pieces
+                expanded.append(
+                    TempoPoint(
+                        ticks=int(original_previous.ticks + span * index // pieces),
+                        bpm=float(Decimal.from_float(Project._raw_curve_bpm_at(original_previous.bpm, point.bpm, ratio, point.curve_mid_bpm)).quantize(Decimal("0.000000001"), rounding=ROUND_HALF_UP)),
+                        curve="linear",
+                        curve_mid_bpm=None,
+                    )
+                )
+            expanded.append(
+                TempoPoint(ticks=int(point.ticks), bpm=point.bpm, curve="linear", curve_mid_bpm=None)
+            )
+        else:
+            expanded.append(point.model_copy(deep=True))
+    return expanded
+
+
 def _translated_tempo_map(project: Project, offset_ticks: int) -> tuple[float, list[TempoPoint]]:
     """Translate global tempo automation so a clip start becomes local tick zero.
 
-    This is exact for step points and plain linear ramps: the inserted local anchor
-    lies on the same ramp, and later endpoints keep their original slope in tick
-    space. Shaped quadratic-midpoint ramps are excluded because truncating their
-    public 64-piece approximation requires a distinct exact curve representation.
+    Step/plain-linear segments translate directly. Supported shaped curves are first
+    expanded into their exact public piecewise-linear representation; the inserted
+    local anchor then lies on the same linear piece and later endpoints keep the
+    same slope in tick space.
     """
-    points = project.normalized_tempo_map()
-    if any(point.curve_mid_bpm is not None for point in points):
-        raise ClipLocalRenderUnsupported(
-            "clip-local vocal rendering does not yet support shaped curved tempo transitions; use step/plain linear tempo or whole-track rendering"
-        )
+    points = _expanded_exact_tempo_map(project)
     translated: list[TempoPoint] = []
     for point in points[1:]:
         local_tick = int(point.ticks) - int(offset_ticks)

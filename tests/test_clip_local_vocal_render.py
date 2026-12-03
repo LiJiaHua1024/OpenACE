@@ -111,13 +111,36 @@ def render_two_clip_fixture(monkeypatch, tmp_path, mutate=None):
     return project, track, first, second, result, calls
 
 
-def test_curved_tempo_falls_back_to_one_exact_whole_track_render(monkeypatch, tmp_path):
+def test_integer_piece_curved_tempo_uses_exact_clip_local_render(monkeypatch, tmp_path):
     def curve(project, track, first, second):
-        project.tempo_map = [TempoPoint(ticks=960, bpm=150, curve="linear", curve_mid_bpm=90)]
+        project.tempo_map = [TempoPoint(ticks=1920, bpm=150, curve="linear", curve_mid_bpm=90)]
+    project, track, first, second, result, calls = render_two_clip_fixture(monkeypatch, tmp_path, curve)
+    assert result.status == "completed", result.error
+    assert "clip-local 2 clip(s)" in result.message
+    assert calls == [[0, 480], [0]]
+
+
+def test_fractional_piece_curved_tempo_still_falls_back(monkeypatch, tmp_path):
+    def curve(project, track, first, second):
+        project.tempo_map = [TempoPoint(ticks=480, bpm=150, curve="linear", curve_mid_bpm=90)]
     project, track, first, second, result, calls = render_two_clip_fixture(monkeypatch, tmp_path, curve)
     assert result.status == "completed", result.error
     assert "clip-local" not in result.message
     assert calls == [[0, 480, 2880]]
+
+
+def test_translated_expanded_curved_tempo_timing_matches_global_exactly(monkeypatch, tmp_path):
+    store = ProjectStore(tmp_path / "projects")
+    project, track, first, second = make_two_clip_project(store)
+    project.tempo_map = [TempoPoint(ticks=1920, bpm=150, curve="linear", curve_mid_bpm=90)]
+    from openace.core.vocal_rendering import build_vocal_clip_render_input
+    spec = build_vocal_clip_render_input(project, track, second)
+    offset = int(second.start_ticks)
+    for ticks in [0, 1, 17.5, 30, 61.25, 240, 959.75]:
+        expected = project.ticks_to_seconds(offset + ticks) - project.ticks_to_seconds(offset)
+        actual = spec.project.ticks_to_seconds(ticks)
+        assert actual == pytest.approx(expected, abs=1e-9)
+        assert spec.project.bpm_at(ticks) == pytest.approx(project.bpm_at(offset + ticks), abs=1e-9)
 
 
 def test_disabled_clip_is_excluded_from_clip_local_render(monkeypatch, tmp_path):
@@ -219,7 +242,7 @@ def test_master_export_positions_independent_clips_with_tempo_map(monkeypatch, t
 
 def test_whole_track_fallback_mode_does_not_use_stale_clip_provenance(monkeypatch, tmp_path):
     def curve(project, track, first, second):
-        project.tempo_map = [TempoPoint(ticks=960, bpm=150, curve="linear", curve_mid_bpm=90)]
+        project.tempo_map = [TempoPoint(ticks=480, bpm=150, curve="linear", curve_mid_bpm=90)]
     store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path, curve)
     project = store.get(project_id)
     track = project.track(track_id)

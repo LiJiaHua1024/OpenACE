@@ -96,6 +96,40 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
 }
 
 
+type FingerprintTempoPoint = { ticks: number; bpm: number; curve?: 'step' | 'linear'; curve_mid_bpm?: number | null }
+
+function rawCurveBpmAt(startBpm: number, endBpm: number, ratio: number, curveMidBpm: number): number {
+  const control = Math.min(360, Math.max(1, 2 * curveMidBpm - 0.5 * (startBpm + endBpm)))
+  const curved = (1 - ratio) ** 2 * startBpm + 2 * (1 - ratio) * ratio * control + ratio ** 2 * endBpm
+  return Math.min(360, Math.max(1, curved))
+}
+
+function expandedExactTempoMap(points: FingerprintTempoPoint[]): FingerprintTempoPoint[] | null {
+  const expanded: FingerprintTempoPoint[] = [{ ...points[0] }]
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1]
+    const point = points[index]
+    if (point.curve === 'linear' && point.curve_mid_bpm != null) {
+      const span = Math.trunc(point.ticks) - Math.trunc(previous.ticks)
+      const pieces = 64
+      if (span <= 0 || span % pieces !== 0) return null
+      for (let piece = 1; piece < pieces; piece += 1) {
+        expanded.push({
+          ticks: Math.trunc(previous.ticks + span * piece / pieces),
+          bpm: Number(rawCurveBpmAt(previous.bpm, point.bpm, piece / pieces, point.curve_mid_bpm).toFixed(9)),
+          curve: 'linear',
+          curve_mid_bpm: null,
+        })
+      }
+      expanded.push({ ...point, curve: 'linear', curve_mid_bpm: null })
+    } else {
+      expanded.push({ ...point })
+    }
+  }
+  return expanded
+}
+
+
 export function vocalClipRenderInputHash(project: Project, track: Track, clip: VocalClip): string | null {
   if (clip.disabled) return null
   const members = [...track.notes]
@@ -105,8 +139,9 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
   const start = Math.trunc(clip.start_ticks)
   const end = start + Math.trunc(clip.duration_ticks)
   if (members.some(note => note.start_ticks < start || note.start_ticks + note.duration_ticks > end)) return null
-  const tempoPoints = normalizedTempoMap(project)
-  if (tempoPoints.some(point => point.curve_mid_bpm != null)) return null
+  const exactTempoPoints = expandedExactTempoMap(normalizedTempoMap(project))
+  if (!exactTempoPoints) return null
+  const tempoPoints = exactTempoPoints
   const lanes = ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy']
   const automation: any = { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] }
   for (const lane of lanes) {
