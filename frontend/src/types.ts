@@ -459,6 +459,10 @@ export interface VoiceProfile {
   source_voice_id?: string | null
   trim_start_seconds?: number | null
   trim_end_seconds?: number | null
+  origin?: string
+  native_language?: string | null
+  tags?: string[]
+  license_label?: string | null
 }
 
 export interface MediaFile {

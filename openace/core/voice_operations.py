@@ -35,6 +35,8 @@ def delete_voice_with_project_cleanup(
     durably saved, so a failed unassignment cannot silently strand the library state.
     """
     voice = voice_library.get(voice_id)
+    if voice_library.is_premade_voice(voice):
+        raise ValueError("built-in open demo voices cannot be deleted; assign a different voice or create a trimmed custom copy")
     usages = scan_voice_usage(store, voice)
     if usages and not unassign:
         project, track = usages[0]

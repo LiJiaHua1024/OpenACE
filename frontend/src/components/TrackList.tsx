@@ -82,6 +82,7 @@ export default function TrackList(props: Props) {
   const [voiceLibraryOpen, setVoiceLibraryOpen] = useState(false)
   const [voices, setVoices] = useState<VoiceProfile[]>([])
   const [voiceLibraryError, setVoiceLibraryError] = useState('')
+  const [voiceLibraryTab, setVoiceLibraryTab] = useState<'premade' | 'custom'>('premade')
 
   const orderedSelection = (ids: string[] = selectedTrackIds) => props.project.tracks.filter(track => ids.includes(track.id)).map(track => track.id)
 
@@ -367,6 +368,24 @@ export default function TrackList(props: Props) {
     }
   }
 
+  const premadeVoices = voices.filter(voice => voice.origin === 'premade-open-demo')
+  const customVoices = voices.filter(voice => voice.origin !== 'premade-open-demo')
+  const visibleLibraryVoices = voiceLibraryTab === 'premade' ? premadeVoices : customVoices
+
+  function renderVoiceLibraryCard(voice: VoiceProfile) {
+    const provenance = voice.license_label ? ` · ${voice.license_label}` : ''
+    return (
+      <div key={voice.id} className={`voice-library-card${props.voicePlacementVoiceId === voice.id ? ' armed' : ''}${voice.origin === 'premade-open-demo' ? ' premade' : ''}`} draggable title={`${voice.duration_seconds.toFixed(1)}s · ${voice.sample_rate}Hz${provenance}${voice.quality_warnings.length ? ` · ${voice.quality_warnings.join('; ')}` : ''}`} onDragStart={event => {
+        event.dataTransfer.setData('application/x-openace-voice', JSON.stringify(voice))
+        event.dataTransfer.effectAllowed = 'copy'
+      }} onClick={() => props.onVoicePlacementChange?.(props.voicePlacementVoiceId === voice.id ? null : { id: voice.id, name: voice.name, path: voice.path })}>
+        <b>{voice.name}</b>
+        <span>{voice.duration_seconds.toFixed(1)}s · {voice.channels}ch{voice.native_language ? ` · ${voice.native_language}` : ''}{voice.quality_warnings.length ? ` · ${voice.quality_warnings.length} warning${voice.quality_warnings.length === 1 ? '' : 's'}` : ''}</span>
+        {voice.license_label && <em>{voice.license_label}</em>}
+      </div>
+    )
+  }
+
   const menuTrack = menu ? props.project.tracks.find(track => track.id === menu.trackId) : undefined
   const menuIndex = menuTrack ? props.project.tracks.findIndex(track => track.id === menuTrack.id) : -1
   const menuSelection = menuTrack ? selectionForMenu(menuTrack.id) : []
@@ -421,19 +440,17 @@ export default function TrackList(props: Props) {
       </div>
       {voiceLibraryOpen && (
         <div className="voice-library-popover" onClick={event => event.stopPropagation()}>
-          <div className="voice-library-head"><strong>Voice Library</strong><span>local zero-shot references</span><button onClick={() => { setVoiceLibraryOpen(false); props.onVoicePlacementChange?.(null) }}>×</button></div>
+          <div className="voice-library-head"><strong>Voice Library</strong><span>open demo + local zero-shot references</span><button onClick={() => { setVoiceLibraryOpen(false); props.onVoicePlacementChange?.(null) }}>×</button></div>
+          <div className="voice-library-tabs" role="tablist" aria-label="Voice sources">
+            <button role="tab" aria-selected={voiceLibraryTab === 'premade'} className={voiceLibraryTab === 'premade' ? 'active' : ''} onClick={() => setVoiceLibraryTab('premade')}>Pre-made open demos ({premadeVoices.length})</button>
+            <button role="tab" aria-selected={voiceLibraryTab === 'custom'} className={voiceLibraryTab === 'custom' ? 'active' : ''} onClick={() => setVoiceLibraryTab('custom')}>Custom zero-shot ({customVoices.length})</button>
+          </div>
           {voiceLibraryError && <div className="error-text">{voiceLibraryError}</div>}
-          {!voiceLibraryError && !voices.length && <div className="voice-library-empty">No local reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.</div>}
-          {voices.map(voice => (
-            <div key={voice.id} className={`voice-library-card${props.voicePlacementVoiceId === voice.id ? ' armed' : ''}`} draggable title={`${voice.duration_seconds.toFixed(1)}s · ${voice.sample_rate}Hz${voice.quality_warnings.length ? ` · ${voice.quality_warnings.join('; ')}` : ''}`} onDragStart={event => {
-              event.dataTransfer.setData('application/x-openace-voice', JSON.stringify(voice))
-              event.dataTransfer.effectAllowed = 'copy'
-            }} onClick={() => props.onVoicePlacementChange?.(props.voicePlacementVoiceId === voice.id ? null : { id: voice.id, name: voice.name, path: voice.path })}>
-              <b>{voice.name}</b>
-              <span>{voice.duration_seconds.toFixed(1)}s · {voice.channels}ch{voice.quality_warnings.length ? ` · ${voice.quality_warnings.length} warning${voice.quality_warnings.length === 1 ? '' : 's'}` : ''}</span>
-            </div>
-          ))}
-          <div className="voice-library-note">Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas/lane for the same result, or onto a vocal track header to replace its voice. OpenACE exposes local zero-shot references only; premade/cloud ACE voices are not faked.</div>
+          {!voiceLibraryError && !visibleLibraryVoices.length && (
+            <div className="voice-library-empty">{voiceLibraryTab === 'premade' ? 'Bundled open demo references are missing; reinstall OpenACE resources.' : 'No custom reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.'}</div>
+          )}
+          {visibleLibraryVoices.map(renderVoiceLibraryCard)}
+          <div className="voice-library-note">Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas/lane for the same result, or onto a vocal track header to replace its voice. Bundled entries are Apache-2.0 SoulX demo references, not ACE Studio proprietary premade voices. Cloned/community/blended/cloud voice sources are absent and not faked.</div>
         </div>
       )}
       {props.getMasterLevel && (

@@ -75,6 +75,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
 
             page.locator(".voice-library-toggle").click()
             page.wait_for_selector(".voice-library-card", timeout=5000)
+            page.locator(".voice-library-tabs button").nth(1).click()
             assert "Aria" in page.locator(".voice-library-popover").text_content()
             assert "local zero-shot" in page.locator(".voice-library-popover").text_content()
 

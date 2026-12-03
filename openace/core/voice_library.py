@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO, Dict, List, Optional
 
@@ -35,6 +36,10 @@ class VoiceProfile(BaseModel):
     source_voice_id: Optional[str] = None
     trim_start_seconds: Optional[float] = None
     trim_end_seconds: Optional[float] = None
+    origin: str = "custom"
+    native_language: Optional[str] = None
+    tags: List[str] = []
+    license_label: Optional[str] = None
 
 
 
@@ -111,6 +116,55 @@ def validate_unison_preset_fields(name: str, tags: Optional[List[str]], language
     }
 
 
+PREMADE_VOICE_ROOT = Path(__file__).resolve().parents[1] / "resources" / "premade_voices"
+PREMADE_VOICE_SOURCE = "premade-open-demo"
+PREMADE_VOICE_LICENSE = "SoulX-Singer example prompt · Apache-2.0 · open demo reference, not an ACE Studio voice"
+
+
+@lru_cache(maxsize=1)
+def premade_voice_profiles() -> List[VoiceProfile]:
+    """Return immutable bundled open demo references with truthful provenance.
+
+    These are unmodified Apache-2.0 SoulX-Singer prompt examples. They make a fresh
+    OpenACE install usable without claiming access to ACE Studio's proprietary
+    premade singer catalog, license system, avatars, or cloud management.
+    """
+    definitions = [
+        ("premade-soulx-demo-zh", "Open Demo Voice · Mandarin", "soulx_demo_zh_prompt.mp3", "zh", ["open-demo", "mandarin", "zero-shot"]),
+        ("premade-soulx-demo-en", "Open Demo Voice · English", "soulx_demo_en_prompt.mp3", "en", ["open-demo", "english", "zero-shot"]),
+    ]
+    profiles: List[VoiceProfile] = []
+    for voice_id, name, filename, language, tags in definitions:
+        path = PREMADE_VOICE_ROOT / filename
+        if not path.exists():
+            continue
+        info = sf.info(str(path))
+        duration = info.frames / float(info.samplerate)
+        sample_rate = int(info.samplerate)
+        quality = analyze_voice_quality(path, duration, sample_rate)
+        profiles.append(VoiceProfile(
+            id=voice_id,
+            name=name,
+            path=str(path.resolve()),
+            created_at=0.0,
+            duration_seconds=round(duration, 3),
+            sample_rate=sample_rate,
+            channels=int(info.channels),
+            size_bytes=path.stat().st_size,
+            origin=PREMADE_VOICE_SOURCE,
+            native_language=language,
+            tags=tags,
+            license_label=PREMADE_VOICE_LICENSE,
+            **quality,
+        ))
+    return profiles
+
+
+def premade_voice_paths() -> set[Path]:
+    """Resolve every bundled demo path allowed outside the mutable voice root."""
+    return {Path(voice.path).resolve() for voice in premade_voice_profiles()}
+
+
 def analyze_voice_quality(path: Path, duration: float, sample_rate: int) -> dict:
     """Measure conservative reference-audio quality signals without judging model output."""
     try:
@@ -185,17 +239,34 @@ class VoiceLibrary:
         temporary.replace(self.metadata_path)
 
     def list(self) -> List[VoiceProfile]:
-        return sorted(
+        customs = sorted(
             [voice for voice in self._load() if Path(voice.path).exists()],
             key=lambda voice: voice.created_at,
             reverse=True,
         )
+        return customs + list(premade_voice_profiles())
 
     def get(self, voice_id: str) -> VoiceProfile:
         for voice in self._load():
             if voice.id == voice_id:
                 return voice
+        for voice in premade_voice_profiles():
+            if voice.id == voice_id:
+                return voice
         raise KeyError(f"voice not found: {voice_id}")
+
+    @staticmethod
+    def is_premade_voice(voice: VoiceProfile) -> bool:
+        """Whether a profile is an immutable bundled open demo reference."""
+        return voice.origin == PREMADE_VOICE_SOURCE
+
+    def audio_path_allowed(self, voice: VoiceProfile, path: Path) -> bool:
+        """Validate that a served voice path is inside the mutable root or a bundled demo."""
+        resolved = path.resolve()
+        root = self.root.resolve()
+        if root in resolved.parents:
+            return True
+        return self.is_premade_voice(voice) and resolved in premade_voice_paths()
 
     def create(self, filename: str, stream: BinaryIO) -> VoiceProfile:
         original = Path(filename or "reference.wav").name
@@ -250,7 +321,8 @@ class VoiceLibrary:
             raise ValueError("trim end exceeds reference duration")
         source_path = Path(source_voice.path).resolve()
         root = self.root.resolve()
-        if root not in source_path.parents or not source_path.exists():
+        allowed_external = self.is_premade_voice(source_voice) and source_path in premade_voice_paths()
+        if (root not in source_path.parents and not allowed_external) or not source_path.exists():
             raise ValueError("reference voice audio not found")
         try:
             data, sample_rate = sf.read(str(source_path), always_2d=True)
@@ -280,6 +352,9 @@ class VoiceLibrary:
             source_voice_id=source_voice.id,
             trim_start_seconds=round(float(start_seconds), 3),
             trim_end_seconds=round(float(end_seconds), 3),
+            native_language=source_voice.native_language,
+            tags=list(source_voice.tags),
+            license_label=source_voice.license_label,
             **quality,
         )
         voices = self._load()
@@ -288,6 +363,8 @@ class VoiceLibrary:
         return voice
 
     def rename(self, voice_id: str, name: str) -> VoiceProfile:
+        if any(voice.id == voice_id for voice in premade_voice_profiles()):
+            raise ValueError("built-in open demo voices cannot be renamed; create a trimmed custom copy instead")
         cleaned = name.strip()
         if not cleaned:
             raise ValueError("voice name must not be empty")
@@ -301,6 +378,8 @@ class VoiceLibrary:
         raise KeyError(f"voice not found: {voice_id}")
 
     def delete(self, voice_id: str) -> VoiceProfile:
+        if any(voice.id == voice_id for voice in premade_voice_profiles()):
+            raise ValueError("built-in open demo voices cannot be deleted; assign a different voice or create a trimmed custom copy")
         voices = self._load()
         for index, voice in enumerate(voices):
             if voice.id == voice_id:

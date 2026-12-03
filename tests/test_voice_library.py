@@ -5,7 +5,11 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.voice_library import VoiceLibrary
+from openace.core.voice_library import PREMADE_VOICE_LICENSE, VoiceLibrary
+
+
+def custom_voice_items(library):
+    return [voice for voice in library.list() if voice.origin == "custom"]
 
 
 def wav_bytes(seconds=0.5, sr=24000):
@@ -26,14 +30,14 @@ def test_voice_library_create_list_rename_delete_persists(tmp_path):
     assert "My_Singer_" in voice.path or "My_Singer" in voice.path
 
     reloaded = VoiceLibrary(tmp_path / "voices")
-    assert [item.id for item in reloaded.list()] == [voice.id]
+    assert [item.id for item in custom_voice_items(reloaded)] == [voice.id]
     renamed = reloaded.rename(voice.id, "Lead reference")
     assert renamed.name == "Lead reference"
     assert VoiceLibrary(tmp_path / "voices").get(voice.id).name == "Lead reference"
 
     deleted = reloaded.delete(voice.id)
     assert deleted.id == voice.id
-    assert reloaded.list() == []
+    assert custom_voice_items(reloaded) == []
     assert not (tmp_path / "voices" / (voice.id + "_My_Singer_.wav")).exists()
 
 
@@ -45,7 +49,7 @@ def test_voice_library_rejects_non_audio_and_too_short_files(tmp_path):
         library.create("broken.wav", io.BytesIO(b"not audio"))
     with pytest.raises(ValueError, match="too short"):
         library.create("tiny.wav", wav_bytes(seconds=0.01))
-    assert library.list() == []
+    assert custom_voice_items(library) == []
     assert list((tmp_path / "voices").glob("*.wav")) == []
 
 
@@ -86,7 +90,7 @@ def test_voice_library_trimmed_copy_preserves_source_and_reanalyzes(tmp_path):
     data, sr = sf.read(trimmed.path)
     assert sr == source.sample_rate
     assert len(data) == pytest.approx(1.5 * source.sample_rate, abs=2)
-    assert [item.id for item in library.list()][:2] == [trimmed.id, source.id]
+    assert [item.id for item in custom_voice_items(library)][:2] == [trimmed.id, source.id]
 
 
 def test_voice_library_trim_rejects_invalid_ranges(tmp_path):
@@ -95,7 +99,7 @@ def test_voice_library_trim_rejects_invalid_ranges(tmp_path):
     for start, end in [(-0.1, 0.5), (0.5, 0.5), (0.9, 1.2)]:
         with pytest.raises(ValueError):
             library.create_trimmed_copy(source.id, start, end)
-    assert len(library.list()) == 1
+    assert len(custom_voice_items(library)) == 1
 
 
 def test_voice_delete_cleanup_rejects_or_unassigns_project_references(tmp_path):
@@ -122,7 +126,62 @@ def test_voice_delete_cleanup_rejects_or_unassigns_project_references(tmp_path):
     assert reloaded.track(track.id).voice_id == ""
     assert reloaded.track(track.id).reference_voice_path is None
     assert [item.id for item in published] == [project.id]
-    assert library.list() == []
+    assert custom_voice_items(library) == []
+
+
+def test_bundled_open_demo_voices_are_truthful_and_immutable(tmp_path):
+    library = VoiceLibrary(tmp_path / "voices")
+    premade = [voice for voice in library.list() if voice.origin == "premade-open-demo"]
+    assert [voice.id for voice in premade] == ["premade-soulx-demo-zh", "premade-soulx-demo-en"]
+    assert all(Path(voice.path).exists() for voice in premade)
+    assert all(voice.license_label == PREMADE_VOICE_LICENSE for voice in premade)
+    assert {voice.native_language for voice in premade} == {"zh", "en"}
+    assert library.get("premade-soulx-demo-zh").name == "Open Demo Voice · Mandarin"
+
+    with pytest.raises(ValueError, match="cannot be renamed"):
+        library.rename("premade-soulx-demo-zh", "renamed")
+    with pytest.raises(ValueError, match="cannot be deleted"):
+        library.delete("premade-soulx-demo-en")
+    assert len([voice for voice in library.list() if voice.origin == "premade-open-demo"]) == 2
+
+
+def test_bundled_open_demo_voice_can_be_trimmed_into_custom_copy(tmp_path):
+    library = VoiceLibrary(tmp_path / "voices")
+    source = library.get("premade-soulx-demo-en")
+    trimmed = library.create_trimmed_copy(source.id, 1.0, 2.5)
+    assert trimmed.origin == "custom"
+    assert trimmed.source_voice_id == source.id
+    assert trimmed.license_label == source.license_label
+    assert trimmed.native_language == source.native_language
+    assert Path(trimmed.path).resolve().parent == (tmp_path / "voices").resolve()
+    assert Path(trimmed.path).exists() and Path(source.path).exists()
+    assert library.get(trimmed.id).duration_seconds == pytest.approx(1.5, abs=0.03)
+
+
+def test_voice_api_serves_bundled_demo_and_keeps_it_immutable(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import openace.server.app as app_module
+
+    monkeypatch.setattr(app_module, "voice_library", VoiceLibrary(tmp_path / "voices"))
+    client = TestClient(app_module.app)
+    listed = client.get("/api/voices")
+    assert listed.status_code == 200
+    premade = [item for item in listed.json() if item["origin"] == "premade-open-demo"]
+    assert len(premade) == 2
+    assert all("not an ACE Studio voice" in item["license_label"] for item in premade)
+
+    audio = client.get("/api/voices/premade-soulx-demo-en/audio")
+    assert audio.status_code == 200
+    assert len(audio.content) > 1000
+    assert client.patch("/api/voices/premade-soulx-demo-en", json={"name": "new"}).status_code == 422
+    assert client.delete("/api/voices/premade-soulx-demo-en").status_code == 422
+
+    trimmed = client.post("/api/voices/premade-soulx-demo-en/trim", json={"start_seconds": 1.0, "end_seconds": 2.0})
+    assert trimmed.status_code == 200
+    assert trimmed.json()["origin"] == "custom"
+    assert trimmed.json()["source_voice_id"] == "premade-soulx-demo-en"
+    assert trimmed.json()["license_label"] == premade[1]["license_label"]
 
 
 def test_cli_and_mcp_voice_library_atoms_use_same_persistent_library(tmp_path, monkeypatch):
@@ -153,7 +212,7 @@ def test_cli_and_mcp_voice_library_atoms_use_same_persistent_library(tmp_path, m
     assert renamed["name"] == "Trimmed agent voice"
     deleted = json.loads(mcp.delete_voice(trimmed["id"]))
     assert deleted["ok"] is True
-    assert len(json.loads(cli_json(cli.cmd_list_voices, argparse.Namespace()))) == 1
+    assert len([item for item in json.loads(cli_json(cli.cmd_list_voices, argparse.Namespace())) if item["origin"] == "custom"]) == 1
 
 
 def cli_json(func, args):

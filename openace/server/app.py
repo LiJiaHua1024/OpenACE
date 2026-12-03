@@ -2277,8 +2277,7 @@ def voice_audio(voice_id: str):
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     path = Path(voice.path).resolve()
-    voices_root = VOICES.resolve()
-    if voices_root not in path.parents or not path.exists():
+    if not voice_library.audio_path_allowed(voice, path) or not path.exists():
         raise HTTPException(404, "voice audio not found")
     return FileResponse(str(path), filename=path.name)
 
@@ -2315,6 +2314,8 @@ def delete_voice(voice_id: str, unassign: bool = False):
         raise HTTPException(404, str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     event_bus.publish("voice_library", {"action": "deleted", "voice_id": voice_id, "unassigned": result["unassigned"]})
     return {"ok": True, **result}
 

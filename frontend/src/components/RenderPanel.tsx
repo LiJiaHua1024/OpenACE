@@ -980,7 +980,7 @@ export default function RenderPanel(props: Props) {
             </div>
             <select className="voice-select" value={selectedVoice?.id || ''} onChange={event => assignVoice(event.target.value)}>
               <option value="">No reference assigned</option>
-              {voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name} · {voice.duration_seconds.toFixed(1)}s</option>)}
+              {voices.map(voice => <option key={voice.id} value={voice.id}>{voice.origin === 'premade-open-demo' ? '◎ ' : ''}{voice.name} · {voice.duration_seconds.toFixed(1)}s</option>)}
             </select>
             <input ref={referenceInput} hidden type="file" accept="audio/*" onChange={e => { const file = e.target.files?.[0]; if (file) uploadReference(file); e.target.value = '' }} />
             {selectedVoice && (
@@ -995,13 +995,14 @@ export default function RenderPanel(props: Props) {
                   <label>end<input type="number" min="0" max={selectedVoice.duration_seconds} step="0.05" value={trimEnd} onChange={event => setTrimEnd(Number(event.target.value))} /></label>
                   <button disabled={trimEnd <= trimStart || trimEnd - trimStart <= 0.05} onClick={trimSelectedVoice}>Trim copy</button>
                 </div>
+                {selectedVoice.license_label && <div className="voice-metrics voice-license">{selectedVoice.license_label}</div>}
                 {selectedVoice.source_voice_id && <div className="voice-metrics">trimmed copy {selectedVoice.trim_start_seconds?.toFixed(2)}–{selectedVoice.trim_end_seconds?.toFixed(2)}s; original preserved</div>}
               </div>
             )}
             <div className="voice-actions">
               <button onClick={() => referenceInput.current?.click()}>Upload</button>
-              <button disabled={!selectedVoice} onClick={renameSelectedVoice}>Rename</button>
-              <button disabled={!selectedVoice} onClick={deleteSelectedVoice}>Delete</button>
+              <button disabled={!selectedVoice || selectedVoice.origin === 'premade-open-demo'} title={selectedVoice?.origin === 'premade-open-demo' ? 'Built-in open demo voices cannot be renamed; trim a custom copy instead' : undefined} onClick={renameSelectedVoice}>Rename</button>
+              <button disabled={!selectedVoice || selectedVoice.origin === 'premade-open-demo'} title={selectedVoice?.origin === 'premade-open-demo' ? 'Built-in open demo voices cannot be deleted' : undefined} onClick={deleteSelectedVoice}>Delete</button>
             </div>
             <section className="unison-panel" aria-label="Vocal unison controls">
               <label className="unison-toggle">
