@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import type { LoudnessReading, Project, Track, VoiceProfile } from '../types'
+import type { LoudnessReading, Project, Track, VoiceLibraryState, VoiceProfile } from '../types'
 import LevelMeter from './LevelMeter'
 import LoudnessMeter from './LoudnessMeter'
 import { vocalRenderIsStale } from '../renderFingerprint'
@@ -82,7 +82,12 @@ export default function TrackList(props: Props) {
   const [voiceLibraryOpen, setVoiceLibraryOpen] = useState(false)
   const [voices, setVoices] = useState<VoiceProfile[]>([])
   const [voiceLibraryError, setVoiceLibraryError] = useState('')
-  const [voiceLibraryTab, setVoiceLibraryTab] = useState<'premade' | 'custom'>('premade')
+  const [voiceLibraryState, setVoiceLibraryState] = useState<VoiceLibraryState | null>(null)
+  const [voiceLibraryTab, setVoiceLibraryTab] = useState<'all' | 'premade' | 'custom' | 'likes' | 'recent'>('all')
+  const [voiceLibraryQuery, setVoiceLibraryQuery] = useState('')
+  const [voiceLanguageFilter, setVoiceLanguageFilter] = useState('all')
+  const [voiceQualityFilter, setVoiceQualityFilter] = useState('all')
+  const [voiceInfoId, setVoiceInfoId] = useState<string | null>(null)
 
   const orderedSelection = (ids: string[] = selectedTrackIds) => props.project.tracks.filter(track => ids.includes(track.id)).map(track => track.id)
 
@@ -168,8 +173,8 @@ export default function TrackList(props: Props) {
     if (!voiceLibraryOpen) return
     let cancelled = false
     const refresh = () => {
-      api.listVoices()
-        .then(items => { if (!cancelled) { setVoices(items); setVoiceLibraryError('') } })
+      api.voiceLibrary()
+        .then(payload => { if (!cancelled) { setVoices(payload.voices); setVoiceLibraryState(payload); setVoiceLibraryError('') } })
         .catch(error => { if (!cancelled) setVoiceLibraryError(error?.message || String(error)) })
     }
     refresh()
@@ -184,6 +189,29 @@ export default function TrackList(props: Props) {
     try { return JSON.parse(raw) as VoiceProfile } catch { return null }
   }
 
+  function applyVoiceLibraryPayload(payload: VoiceLibraryState) {
+    setVoices(payload.voices)
+    setVoiceLibraryState(payload)
+    setVoiceLibraryError('')
+  }
+
+  function markVoiceUsed(voiceId: string) {
+    api.recordVoiceUse(voiceId).then(applyVoiceLibraryPayload).catch(() => {})
+  }
+
+  function toggleVoiceLike(event: React.MouseEvent, voice: VoiceProfile) {
+    event.preventDefault()
+    event.stopPropagation()
+    const liked = !(voiceLibraryState?.likes || []).includes(voice.id)
+    api.setVoiceLike(voice.id, liked).then(applyVoiceLibraryPayload).catch(error => setVoiceLibraryError(error?.message || String(error)))
+  }
+
+  function toggleVoiceInfo(event: React.MouseEvent, voice: VoiceProfile) {
+    event.preventDefault()
+    event.stopPropagation()
+    setVoiceInfoId(current => current === voice.id ? null : voice.id)
+  }
+
   function replaceTrackVoice(event: React.DragEvent, track: Track) {
     const voice = voiceDropPayload(event)
     if (!voice || track.type !== 'vocal') return
@@ -195,6 +223,7 @@ export default function TrackList(props: Props) {
       target.voice_id = voice.id
       target.reference_voice_path = voice.path
     }, false)
+    markVoiceUsed(voice.id)
     props.onSelect(track.id)
   }
 
@@ -370,18 +399,53 @@ export default function TrackList(props: Props) {
 
   const premadeVoices = voices.filter(voice => voice.origin === 'premade-open-demo')
   const customVoices = voices.filter(voice => voice.origin !== 'premade-open-demo')
-  const visibleLibraryVoices = voiceLibraryTab === 'premade' ? premadeVoices : customVoices
+  const voiceLikes = new Set(voiceLibraryState?.likes || [])
+  const voiceRecentRank = new Map((voiceLibraryState?.recent || []).map((item, index) => [item.voice_id, index]))
+  const voiceLanguages = Array.from(new Set(voices.map(voice => voice.native_language || 'unknown'))).sort()
+  const normalizedVoiceQuery = voiceLibraryQuery.trim().toLowerCase()
+  const visibleLibraryVoices = voices.filter(voice => {
+    if (voiceLibraryTab === 'premade' && voice.origin !== 'premade-open-demo') return false
+    if (voiceLibraryTab === 'custom' && voice.origin === 'premade-open-demo') return false
+    if (voiceLibraryTab === 'likes' && !voiceLikes.has(voice.id)) return false
+    if (voiceLibraryTab === 'recent' && !voiceRecentRank.has(voice.id)) return false
+    if (voiceLanguageFilter !== 'all' && (voice.native_language || 'unknown') !== voiceLanguageFilter) return false
+    if (voiceQualityFilter === 'clean' && voice.quality_warnings.length) return false
+    if (voiceQualityFilter === 'warnings' && !voice.quality_warnings.length) return false
+    if (normalizedVoiceQuery) {
+      const haystack = `${voice.name} ${voice.id} ${voice.origin || 'custom'} ${voice.native_language || 'unknown'} ${(voice.tags || []).join(' ')} ${voice.license_label || ''}`.toLowerCase()
+      if (!haystack.includes(normalizedVoiceQuery)) return false
+    }
+    return true
+  }).sort((a, b) => voiceLibraryTab === 'recent' ? (voiceRecentRank.get(a.id) ?? 999) - (voiceRecentRank.get(b.id) ?? 999) : 0)
 
   function renderVoiceLibraryCard(voice: VoiceProfile) {
     const provenance = voice.license_label ? ` · ${voice.license_label}` : ''
+    const liked = voiceLikes.has(voice.id)
+    const infoOpen = voiceInfoId === voice.id
     return (
       <div key={voice.id} className={`voice-library-card${props.voicePlacementVoiceId === voice.id ? ' armed' : ''}${voice.origin === 'premade-open-demo' ? ' premade' : ''}`} draggable title={`${voice.duration_seconds.toFixed(1)}s · ${voice.sample_rate}Hz${provenance}${voice.quality_warnings.length ? ` · ${voice.quality_warnings.join('; ')}` : ''}`} onDragStart={event => {
         event.dataTransfer.setData('application/x-openace-voice', JSON.stringify(voice))
         event.dataTransfer.effectAllowed = 'copy'
       }} onClick={() => props.onVoicePlacementChange?.(props.voicePlacementVoiceId === voice.id ? null : { id: voice.id, name: voice.name, path: voice.path })}>
-        <b>{voice.name}</b>
+        <div className="voice-library-card-title">
+          <b>{voice.name}</b>
+          <span className="voice-card-tools">
+            <button aria-label={`${liked ? 'Unlike' : 'Like'} ${voice.name}`} className={liked ? 'voice-like active' : 'voice-like'} title={liked ? 'Unlike voice' : 'Like voice'} onClick={event => toggleVoiceLike(event, voice)}>♥</button>
+            <button aria-label={`${infoOpen ? 'Hide' : 'Show'} info for ${voice.name}`} className={infoOpen ? 'voice-info-toggle active' : 'voice-info-toggle'} title="Voice info" onClick={event => toggleVoiceInfo(event, voice)}>i</button>
+          </span>
+        </div>
         <span>{voice.duration_seconds.toFixed(1)}s · {voice.channels}ch{voice.native_language ? ` · ${voice.native_language}` : ''}{voice.quality_warnings.length ? ` · ${voice.quality_warnings.length} warning${voice.quality_warnings.length === 1 ? '' : 's'}` : ''}</span>
-        {voice.license_label && <em>{voice.license_label}</em>}
+        {voice.license_label && <em>Apache-2.0 demo · info for full provenance</em>}
+        {infoOpen && (
+          <div className="voice-library-info">
+            <div>{voice.origin === 'premade-open-demo' ? 'Built-in open demo' : 'Custom zero-shot'} · {(voice.sample_rate / 1000).toFixed(1)}kHz · {(voice.size_bytes / 1024).toFixed(0)}KB</div>
+            <div>peak {voice.peak_level.toFixed(2)} · RMS {voice.rms_dbfs.toFixed(1)}dB · voiced {voice.voiced_seconds.toFixed(1)}s</div>
+            {voice.license_label && <div className="voice-info-license">{voice.license_label}</div>}
+            {(voice.tags || []).length > 0 && <div>tags {(voice.tags || []).join(', ')}</div>}
+            {voice.source_voice_id && <div>trimmed from {voice.source_voice_id} at {voice.trim_start_seconds?.toFixed(2)}–{voice.trim_end_seconds?.toFixed(2)}s</div>}
+            {voice.quality_warnings.length ? voice.quality_warnings.map((warning, index) => <div key={index} className="voice-info-warning">{warning}</div>) : <div>No measured quality warnings.</div>}
+          </div>
+        )}
       </div>
     )
   }
@@ -440,17 +504,36 @@ export default function TrackList(props: Props) {
       </div>
       {voiceLibraryOpen && (
         <div className="voice-library-popover" onClick={event => event.stopPropagation()}>
-          <div className="voice-library-head"><strong>Voice Library</strong><span>open demo + local zero-shot references</span><button onClick={() => { setVoiceLibraryOpen(false); props.onVoicePlacementChange?.(null) }}>×</button></div>
+          <div className="voice-library-head"><strong>Voice Library</strong><span>local</span><button onClick={() => { setVoiceLibraryOpen(false); props.onVoicePlacementChange?.(null) }}>×</button></div>
+          <div className="voice-library-controls">
+            <input aria-label="Search voices" placeholder="Search voices" value={voiceLibraryQuery} onChange={event => setVoiceLibraryQuery(event.target.value)} />
+            <select aria-label="Voice language filter" value={voiceLanguageFilter} onChange={event => setVoiceLanguageFilter(event.target.value)}>
+              <option value="all">All languages</option>
+              {voiceLanguages.map(language => <option key={language} value={language}>{language === 'unknown' ? 'Unknown language' : language}</option>)}
+            </select>
+            <select aria-label="Voice quality filter" value={voiceQualityFilter} onChange={event => setVoiceQualityFilter(event.target.value)}>
+              <option value="all">All quality</option>
+              <option value="clean">No warnings</option>
+              <option value="warnings">Has warnings</option>
+            </select>
+          </div>
           <div className="voice-library-tabs" role="tablist" aria-label="Voice sources">
-            <button role="tab" aria-selected={voiceLibraryTab === 'premade'} className={voiceLibraryTab === 'premade' ? 'active' : ''} onClick={() => setVoiceLibraryTab('premade')}>Pre-made open demos ({premadeVoices.length})</button>
-            <button role="tab" aria-selected={voiceLibraryTab === 'custom'} className={voiceLibraryTab === 'custom' ? 'active' : ''} onClick={() => setVoiceLibraryTab('custom')}>Custom zero-shot ({customVoices.length})</button>
+            {([
+              ['all', 'All', `All voices (${voices.length})`],
+              ['premade', 'Demo', `Pre-made open demos (${premadeVoices.length})`],
+              ['custom', 'User', `Custom zero-shot (${customVoices.length})`],
+              ['likes', '♥', `Likes (${voiceLikes.size})`],
+              ['recent', 'Rec', 'Recent voice use'],
+            ] as const).map(([tab, label, fullLabel]) => (
+              <button key={tab} data-voice-tab={tab} role="tab" aria-selected={voiceLibraryTab === tab} title={fullLabel} className={voiceLibraryTab === tab ? 'active' : ''} onClick={() => setVoiceLibraryTab(tab)}>{label}</button>
+            ))}
           </div>
           {voiceLibraryError && <div className="error-text">{voiceLibraryError}</div>}
           {!voiceLibraryError && !visibleLibraryVoices.length && (
-            <div className="voice-library-empty">{voiceLibraryTab === 'premade' ? 'Bundled open demo references are missing; reinstall OpenACE resources.' : 'No custom reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.'}</div>
+            <div className="voice-library-empty">{normalizedVoiceQuery || voiceLanguageFilter !== 'all' || voiceQualityFilter !== 'all' ? 'No voices match the truthful local metadata filters.' : voiceLibraryTab === 'likes' ? 'No liked voices yet. Use the heart on a real voice card.' : voiceLibraryTab === 'recent' ? 'No recent voice use yet. Assign or place a voice in a project.' : voiceLibraryTab === 'premade' ? 'Bundled open demo references are missing; reinstall OpenACE resources.' : voiceLibraryTab === 'custom' ? 'No custom reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.' : 'No voices available.'}</div>
           )}
           {visibleLibraryVoices.map(renderVoiceLibraryCard)}
-          <div className="voice-library-note">Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas/lane for the same result, or onto a vocal track header to replace its voice. Bundled entries are Apache-2.0 SoulX demo references, not ACE Studio proprietary premade voices. Cloned/community/blended/cloud voice sources are absent and not faked.</div>
+          <div className="voice-library-note">Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas/lane for the same result, or onto a vocal track header to replace its voice. Likes/Recent are local usage metadata recorded only after real assignment or placement. Bundled entries are Apache-2.0 SoulX demo references, not ACE Studio proprietary premade voices. Cloned/community/blended/cloud sources and unavailable ACE singer attributes are absent and not faked.</div>
         </div>
       )}
       {props.getMasterLevel && (

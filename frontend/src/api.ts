@@ -1,4 +1,4 @@
-import type { AudioClip, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -82,6 +82,9 @@ export const api = {
   separate: (projectId: string, sourceAudio: string, clipId?: string) => request<RenderJob>(`/api/projects/${projectId}/render/separate`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, clip_id: clipId || null }) })),
   svc: (projectId: string, sourceAudio: string, referenceVoice: string, clipId?: string, transpose?: { pitchShift: number; autoShift: boolean }) => request<RenderJob>(`/api/projects/${projectId}/render/svc`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, reference_voice: referenceVoice, clip_id: clipId || null, pitch_shift: transpose?.pitchShift || 0, auto_shift: transpose?.autoShift || false }) })),
   listVoices: () => request<VoiceProfile[]>('/api/voices'),
+  voiceLibrary: () => request<VoiceLibraryState>('/api/voice-library'),
+  setVoiceLike: (voiceId: string, liked: boolean) => request<VoiceLibraryState>(`/api/voice-library/likes/${encodeURIComponent(voiceId)}`, json({ method: 'PUT', body: JSON.stringify({ liked }) })),
+  recordVoiceUse: (voiceId: string) => request<VoiceLibraryState>(`/api/voice-library/recent/${encodeURIComponent(voiceId)}`, json({ method: 'POST' })),
   renameVoice: (voiceId: string, name: string) => request<VoiceProfile>(`/api/voices/${voiceId}`, json({ method: 'PATCH', body: JSON.stringify({ name }) })),
   trimVoice: (voiceId: string, startSeconds: number, endSeconds: number) => request<VoiceProfile>(`/api/voices/${voiceId}/trim`, json({ method: 'POST', body: JSON.stringify({ start_seconds: startSeconds, end_seconds: endSeconds }) })),
   updateMediaOrganization: (mediaName: string, patch: { tags?: string[]; folders?: string[]; display_name?: string }) => request<MediaFile>(`/api/media/${encodeURIComponent(mediaName)}/organization`, json({ method: 'PATCH', body: JSON.stringify(patch) })),

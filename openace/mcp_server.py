@@ -1184,6 +1184,23 @@ def list_voices() -> str:
     return dumps([voice.model_dump(mode="json") for voice in voice_library().list()])
 
 
+def list_voice_library() -> str:
+    """List voices plus local-only likes/recent state; no ACE cloud or proprietary singer catalog is implied."""
+    return dumps(voice_library().library_payload())
+
+
+def like_voice(voice_id: str, liked: bool = True) -> str:
+    """Persistently like or unlike an existing custom/premade voice in the local library."""
+    voice_library().set_voice_like(voice_id, liked)
+    return dumps(voice_library().library_payload())
+
+
+def record_voice_use(voice_id: str) -> str:
+    """Record a real local voice assignment/placement use for Recent ordering."""
+    voice_library().record_voice_use(voice_id)
+    return dumps(voice_library().library_payload())
+
+
 def import_voice(path: str, name: str = "") -> str:
     """Import a local reference audio file into the persistent voice library."""
     source = Path(path)
@@ -1441,6 +1458,9 @@ def build_mcp_server():
     mcp.tool()(list_ai_instruments)
     mcp.tool()(create_ai_instrument)
     mcp.tool()(list_voices)
+    mcp.tool()(list_voice_library)
+    mcp.tool()(like_voice)
+    mcp.tool()(record_voice_use)
     mcp.tool()(list_unison_presets)
     mcp.tool()(save_unison_preset)
     mcp.tool()(apply_unison_preset_to_track)

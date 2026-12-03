@@ -3826,6 +3826,7 @@ export default function ArrangementView(props: Props) {
         disabled: false,
       }].sort((a, b) => a.start_ticks - b.start_ticks)
     }, false)
+    api.recordVoiceUse(voice.id).catch(() => {})
     props.onSelect(trackId)
     props.onSelectVocalClip?.(trackId, clipId)
     return true

@@ -391,6 +391,81 @@ class VoiceLibrary:
 
 
     @property
+    def library_state_path(self) -> Path:
+        return self.root / "voice_library_state.json"
+
+    def _library_voice_ids(self) -> set[str]:
+        return {voice.id for voice in self.list()}
+
+    def load_library_state(self) -> Dict:
+        """Load persistent local voice likes/recents, pruning references to deleted voices."""
+        valid_ids = self._library_voice_ids()
+        state = {"likes": [], "recent": []}
+        if self.library_state_path.exists():
+            try:
+                raw = json.loads(self.library_state_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    state = raw
+            except Exception:
+                state = {"likes": [], "recent": []}
+        likes = []
+        for item in state.get("likes", []) if isinstance(state.get("likes", []), list) else []:
+            voice_id = str(item)
+            if voice_id in valid_ids and voice_id not in likes:
+                likes.append(voice_id)
+        recent = []
+        for item in state.get("recent", []) if isinstance(state.get("recent", []), list) else []:
+            if not isinstance(item, dict):
+                continue
+            voice_id = str(item.get("voice_id") or item.get("id") or "")
+            if voice_id not in valid_ids or any(entry["voice_id"] == voice_id for entry in recent):
+                continue
+            try:
+                at = float(item.get("at", 0.0))
+            except Exception:
+                at = 0.0
+            recent.append({"voice_id": voice_id, "at": at})
+        recent.sort(key=lambda item: item["at"], reverse=True)
+        return {"likes": likes[:128], "recent": recent[:24]}
+
+    def _save_library_state(self, state: Dict) -> None:
+        temporary = self.library_state_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(self.library_state_path)
+
+    def set_voice_like(self, voice_id: str, liked: bool) -> Dict:
+        """Persist whether an existing custom or premade voice is liked."""
+        self.get(voice_id)
+        state = self.load_library_state()
+        likes = [item for item in state["likes"] if item != voice_id]
+        if liked:
+            likes.append(voice_id)
+        state["likes"] = likes[:128]
+        self._save_library_state(state)
+        return state
+
+    def record_voice_use(self, voice_id: str) -> Dict:
+        """Record a real assignment/placement use for local Recent ordering."""
+        self.get(voice_id)
+        state = self.load_library_state()
+        entry = {"voice_id": voice_id, "at": time.time()}
+        state["recent"] = [entry] + [item for item in state["recent"] if item.get("voice_id") != voice_id]
+        state["recent"] = state["recent"][:12]
+        self._save_library_state(state)
+        return state
+
+    def library_payload(self) -> Dict:
+        """Return voices plus truthful local-only library state for API/CLI/MCP clients."""
+        state = self.load_library_state()
+        return {
+            "voices": [voice.model_dump(mode="json") for voice in self.list()],
+            "likes": state["likes"],
+            "recent": state["recent"],
+            "path": str(self.root),
+            "truth": "Local OpenACE voice-library state only. Likes/Recent are local usage metadata; ACE proprietary singer catalogs, cloud accounts, license management, and unavailable singer attributes are not faked.",
+        }
+
+    @property
     def unison_presets_path(self) -> Path:
         return self.root / "unison_presets.json"
 

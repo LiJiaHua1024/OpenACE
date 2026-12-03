@@ -75,9 +75,34 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
 
             page.locator(".voice-library-toggle").click()
             page.wait_for_selector(".voice-library-card", timeout=5000)
-            page.locator(".voice-library-tabs button").nth(1).click()
+            page.locator('[data-voice-tab="custom"]').click()
             assert "Aria" in page.locator(".voice-library-popover").text_content()
-            assert "local zero-shot" in page.locator(".voice-library-popover").text_content()
+            assert "Likes/Recent are local usage metadata" in page.locator(".voice-library-popover").text_content()
+
+            # Search, truthful metadata filters, likes, and info operate on the real local library.
+            page.locator('[aria-label="Search voices"]').fill("Aria")
+            popover_text = page.locator(".voice-library-popover").text_content() or ""
+            assert "Aria" in popover_text and "Bella" not in popover_text and "Mandarin" not in popover_text
+            page.locator('[aria-label="Search voices"]').fill("")
+            page.locator('[aria-label="Voice language filter"]').select_option("zh")
+            assert "No voices match" in (page.locator(".voice-library-popover").text_content() or "")
+            page.locator('[data-voice-tab="all"]').click()
+            assert "Mandarin" in (page.locator(".voice-library-popover").text_content() or "")
+            page.locator('[aria-label="Voice language filter"]').select_option("all")
+            page.locator('[aria-label="Voice quality filter"]').select_option("clean")
+            assert "Aria" in (page.locator(".voice-library-popover").text_content() or "")
+            page.locator('[aria-label="Voice quality filter"]').select_option("warnings")
+            assert "No voices match" in (page.locator(".voice-library-popover").text_content() or "")
+            page.locator('[aria-label="Voice quality filter"]').select_option("all")
+            page.locator('[aria-label="Show info for Aria"]').click()
+            assert "Custom zero-shot" in (page.locator(".voice-library-popover").text_content() or "")
+            assert "No measured quality warnings" in (page.locator(".voice-library-popover").text_content() or "")
+            page.locator('[aria-label="Like Aria"]').click()
+            page.wait_for_timeout(250)
+            page.locator('[data-voice-tab="likes"]').click()
+            likes_text = page.locator(".voice-library-popover").text_content() or ""
+            assert "Aria" in likes_text and "Bella" not in likes_text
+            page.locator('[data-voice-tab="custom"]').click()
 
             canvas = page.locator(".arrangement-content canvas")
             voice_card = page.locator(".voice-library-card", has_text="Aria").first
@@ -179,6 +204,16 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert saved["tracks"][-1]["voice_id"] == voice_b.id
             assert len(saved["tracks"][0]["vocal_clips"]) == 2
+
+            # Recent order is recorded only for successful placements/replacements and persists across reload.
+            page.locator(".voice-library-toggle").click()
+            page.locator('[data-voice-tab="recent"]').click()
+            page.wait_for_timeout(300)
+            recent_names = page.locator(".voice-library-card b").all_text_contents()
+            assert recent_names[:2] == ["Bella", "Aria"]
+            assert "local usage metadata" in (page.locator(".voice-library-popover").text_content() or "")
+            page.locator('[data-voice-tab="likes"]').click()
+            assert "Aria" in (page.locator(".voice-library-popover").text_content() or "")
             assert not errors, errors[:4]
             browser.close()
     finally:

@@ -98,7 +98,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   position: relative;
   flex: none;
   margin: 7px;
-  max-height: 210px;
+  max-height: 240px;
   overflow-y: auto;
   overflow-x: hidden;
   border: 1px solid #303337;
@@ -108,8 +108,8 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   padding: 7px;
 }
 .voice-library-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
-.voice-library-head strong { color: #e6ebf2; font-size: 11px; }
-.voice-library-head span { flex: 1; color: #76818e; font-size: 9px; }
+.voice-library-head strong { color: #e6ebf2; font-size: 11px; white-space: nowrap; }
+.voice-library-head span { flex: 1; color: #76818e; font-size: 8px; white-space: nowrap; text-align: right; }
 .voice-library-head button { border: 0; background: transparent; color: #9aa5b2; cursor: pointer; font-size: 14px; }
 .voice-library-card {
   border: 1px solid #2f4560;
@@ -122,9 +122,20 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .voice-library-card:active { cursor: grabbing; }
 .voice-library-card.premade { border-color: #3a5369; background: linear-gradient(180deg, #182330, #151b26); }
 .voice-library-card em { display: block; color: #6ea8cf; font-size: 8px; font-style: normal; margin-top: 3px; line-height: 1.3; }
-.voice-library-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 0 0 6px; }
-.voice-library-tabs button { border: 1px solid #2c3440; border-radius: 4px; background: #141922; color: #8290a5; cursor: pointer; font-size: 9px; padding: 4px 3px; }
+.voice-library-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; margin: 0 0 6px; }
+.voice-library-tabs button { border: 1px solid #2c3440; border-radius: 4px; background: #141922; color: #8290a5; cursor: pointer; font-size: 8px; padding: 3px 1px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .voice-library-tabs button.active { border-color: #4c9ed9; color: #d9edff; background: #172638; }
+.voice-library-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 6px; }
+.voice-library-controls input { grid-column: 1 / -1; }
+.voice-library-controls input, .voice-library-controls select { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid #2c3440; border-radius: 4px; background: #10151d; color: #c8d4e5; font-size: 9px; padding: 4px 5px; }
+.voice-library-card-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 4px; }
+.voice-library-card-title b { flex: 1; min-width: 0; }
+.voice-card-tools { display: flex; gap: 2px; flex: none; }
+.voice-like, .voice-info-toggle { width: 17px; height: 17px; border: 1px solid #35404f; border-radius: 4px; background: #111820; color: #76879a; cursor: pointer; font-size: 10px; line-height: 1; padding: 0; }
+.voice-like.active { color: #ff6f9e; border-color: #9d4566; background: #2b1722; }
+.voice-info-toggle.active { color: #88d8ff; border-color: #39799e; background: #132434; }
+.voice-library-info { border-top: 1px solid #2b3440; color: #8190a2; font-size: 8px; line-height: 1.35; margin-top: 5px; padding-top: 5px; overflow-wrap: anywhere; }
+.voice-info-warning { color: #d6a860; }
 .voice-library-card b { display: block; color: #dcecff; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .voice-library-card span { display: block; color: #8290a5; font-size: 9px; margin-top: 3px; }
 .voice-library-empty, .voice-library-note { color: #76818e; font-size: 9px; line-height: 1.4; padding: 5px 2px; }

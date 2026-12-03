@@ -2243,6 +2243,10 @@ class VoiceTrimRequest(BaseModel):
     end_seconds: float
 
 
+class VoiceLikeRequest(BaseModel):
+    liked: bool
+
+
 class MediaOrganizationRequest(BaseModel):
     tags: Optional[List[str]] = None
     folders: Optional[List[str]] = None
@@ -2258,6 +2262,33 @@ class SmartCollectionRequest(BaseModel):
 @app.get("/api/voices")
 def list_voices():
     return [voice.model_dump(mode="json") for voice in voice_library.list()]
+
+
+@app.get("/api/voice-library")
+def read_voice_library():
+    return voice_library.library_payload()
+
+
+@app.put("/api/voice-library/likes/{voice_id}")
+def update_voice_like(voice_id: str, request: VoiceLikeRequest):
+    try:
+        voice_library.set_voice_like(voice_id, request.liked)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    payload = voice_library.library_payload()
+    event_bus.publish("voice_library", {"action": "state", "voice_id": voice_id})
+    return payload
+
+
+@app.post("/api/voice-library/recent/{voice_id}")
+def update_voice_recent(voice_id: str):
+    try:
+        voice_library.record_voice_use(voice_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    payload = voice_library.library_payload()
+    event_bus.publish("voice_library", {"action": "state", "voice_id": voice_id})
+    return payload
 
 
 @app.post("/api/voices")

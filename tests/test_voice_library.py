@@ -158,6 +158,38 @@ def test_bundled_open_demo_voice_can_be_trimmed_into_custom_copy(tmp_path):
     assert library.get(trimmed.id).duration_seconds == pytest.approx(1.5, abs=0.03)
 
 
+def test_voice_library_likes_recents_are_persistent_validated_and_pruned(tmp_path):
+    library = VoiceLibrary(tmp_path / "voices")
+    custom = library.create("source.wav", wav_bytes(seconds=1.0))
+    premade_id = "premade-soulx-demo-zh"
+
+    library.set_voice_like(custom.id, True)
+    library.set_voice_like(premade_id, True)
+    library.record_voice_use(premade_id)
+    library.record_voice_use(custom.id)
+    library.record_voice_use(premade_id)
+
+    payload = library.library_payload()
+    assert payload["likes"] == [custom.id, premade_id]
+    assert [item["voice_id"] for item in payload["recent"]][:2] == [premade_id, custom.id]
+    assert payload["recent"][0]["at"] >= payload["recent"][1]["at"]
+    assert "Local OpenACE voice-library state only" in payload["truth"]
+
+    reloaded = VoiceLibrary(tmp_path / "voices")
+    assert reloaded.load_library_state()["likes"] == [custom.id, premade_id]
+    reloaded.set_voice_like(custom.id, False)
+    assert reloaded.load_library_state()["likes"] == [premade_id]
+    with pytest.raises(KeyError):
+        reloaded.set_voice_like("missing", True)
+    with pytest.raises(KeyError):
+        reloaded.record_voice_use("missing")
+
+    reloaded.delete(custom.id)
+    pruned = reloaded.load_library_state()
+    assert custom.id not in pruned["likes"]
+    assert all(item["voice_id"] != custom.id for item in pruned["recent"])
+
+
 def test_voice_api_serves_bundled_demo_and_keeps_it_immutable(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
@@ -182,6 +214,19 @@ def test_voice_api_serves_bundled_demo_and_keeps_it_immutable(tmp_path, monkeypa
     assert trimmed.json()["origin"] == "custom"
     assert trimmed.json()["source_voice_id"] == "premade-soulx-demo-en"
     assert trimmed.json()["license_label"] == premade[1]["license_label"]
+
+    library_payload = client.get("/api/voice-library")
+    assert library_payload.status_code == 200
+    assert len(library_payload.json()["voices"]) == 3
+    custom_id = trimmed.json()["id"]
+    liked = client.put(f"/api/voice-library/likes/{custom_id}", json={"liked": True})
+    assert liked.status_code == 200
+    assert liked.json()["likes"] == [custom_id]
+    recent = client.post(f"/api/voice-library/recent/{custom_id}")
+    assert recent.status_code == 200
+    assert recent.json()["recent"][0]["voice_id"] == custom_id
+    assert client.put("/api/voice-library/likes/missing", json={"liked": True}).status_code == 404
+    assert client.post("/api/voice-library/recent/missing").status_code == 404
 
 
 def test_cli_and_mcp_voice_library_atoms_use_same_persistent_library(tmp_path, monkeypatch):
@@ -210,6 +255,16 @@ def test_cli_and_mcp_voice_library_atoms_use_same_persistent_library(tmp_path, m
 
     renamed = json.loads(mcp.rename_voice(trimmed["id"], "Trimmed agent voice"))
     assert renamed["name"] == "Trimmed agent voice"
+    liked = json.loads(mcp.like_voice(imported["id"], True))
+    assert liked["likes"] == [imported["id"]]
+    cli_liked = json.loads(cli_json(cli.cmd_like_voice, argparse.Namespace(voice="premade-soulx-demo-en", unlike=False)))
+    assert cli_liked["likes"][-1] == "premade-soulx-demo-en"
+    used = json.loads(cli_json(cli.cmd_record_voice_use, argparse.Namespace(voice=imported["id"])))
+    assert used["recent"][0]["voice_id"] == imported["id"]
+    library_listing = json.loads(cli_json(cli.cmd_list_voice_library, argparse.Namespace()))
+    assert imported["id"] in library_listing["likes"]
+    assert json.loads(mcp.list_voice_library())["recent"][0]["voice_id"] == imported["id"]
+
     deleted = json.loads(mcp.delete_voice(trimmed["id"]))
     assert deleted["ok"] is True
     assert len([item for item in json.loads(cli_json(cli.cmd_list_voices, argparse.Namespace())) if item["origin"] == "custom"]) == 1

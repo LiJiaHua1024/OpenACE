@@ -1350,6 +1350,20 @@ def cmd_list_voices(args) -> None:
     emit([voice.model_dump(mode="json") for voice in voice_library().list()])
 
 
+def cmd_list_voice_library(args) -> None:
+    emit(voice_library().library_payload())
+
+
+def cmd_like_voice(args) -> None:
+    voice_library().set_voice_like(args.voice, not args.unlike)
+    emit(voice_library().library_payload())
+
+
+def cmd_record_voice_use(args) -> None:
+    voice_library().record_voice_use(args.voice)
+    emit(voice_library().library_payload())
+
+
 def cmd_import_voice(args) -> None:
     path = Path(args.path)
     if not path.exists():
@@ -1853,6 +1867,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("list-voices")
     p.set_defaults(func=cmd_list_voices)
+
+    p = sub.add_parser("list-voice-library")
+    p.set_defaults(func=cmd_list_voice_library)
+
+    p = sub.add_parser("like-voice")
+    p.add_argument("voice"); p.add_argument("--unlike", action="store_true")
+    p.set_defaults(func=cmd_like_voice)
+
+    p = sub.add_parser("record-voice-use")
+    p.add_argument("voice")
+    p.set_defaults(func=cmd_record_voice_use)
 
     p = sub.add_parser("import-voice")
     p.add_argument("path"); p.add_argument("--name")

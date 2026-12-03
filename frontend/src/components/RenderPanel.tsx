@@ -246,6 +246,7 @@ export default function RenderPanel(props: Props) {
     try {
       const voice = await uploadVoice(file)
       setVoices(current => [voice, ...current])
+      api.recordVoiceUse(voice.id).catch(() => {})
       props.onPatchTrack(props.track.id, { reference_voice_path: voice.path, voice_id: voice.id })
     } catch (e: any) { setError(readableError(e)) }
   }
@@ -253,6 +254,7 @@ export default function RenderPanel(props: Props) {
   function assignVoice(voiceId: string) {
     if (!props.track) return
     const voice = voices.find(item => item.id === voiceId)
+    if (voice) api.recordVoiceUse(voice.id).catch(() => {})
     props.onPatchTrack(props.track.id, {
       reference_voice_path: voice?.path || null,
       voice_id: voice?.id || '',
@@ -416,6 +418,7 @@ export default function RenderPanel(props: Props) {
 
   function assignUnisonVoice(rowId: string, voiceId: string) {
     const voice = voices.find(item => item.id === voiceId)
+    if (voice) api.recordVoiceUse(voice.id).catch(() => {})
     patchUnisonVoice(rowId, { voice_id: voice?.id || 'zero-shot-reference', reference_voice_path: voice?.path || null })
   }
 

@@ -465,6 +465,19 @@ export interface VoiceProfile {
   license_label?: string | null
 }
 
+export interface VoiceRecentEntry {
+  voice_id: string
+  at: number
+}
+
+export interface VoiceLibraryState {
+  voices: VoiceProfile[]
+  likes: string[]
+  recent: VoiceRecentEntry[]
+  path: string
+  truth: string
+}
+
 export interface MediaFile {
   id: string
   name: string
