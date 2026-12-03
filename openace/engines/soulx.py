@@ -13,7 +13,7 @@ from typing import Iterable, List, Optional, Sequence, Tuple
 import numpy as np
 from pypinyin import Style, lazy_pinyin
 
-from openace.core.models import Note, Project, Track, effective_note_language
+from openace.core.models import Note, Phoneme, Project, Track, effective_note_language
 from openace.core.phonemes import PhonemeError, cantonese_jyutping_syllables, ensure_note_phonemes, phonemes_for_text
 from openace.core.pitch import midi_to_hz, note_expression_cents, pitch_envelope_state
 from openace.core.timing import validate_absolute_beat_anchor
@@ -421,7 +421,23 @@ def _f0_for_notes(project: Project, notes: Sequence[Note], end_ms: int, pitch_au
     return [round(float(x), 1) for x in f0]
 
 
-def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: Path, preroll_s: float = SCORE_PREROLL_S) -> List[dict]:
+
+def continuation_seed_pair(continuation_seed: dict, track_language: str, phoneset: set[str]) -> Tuple[str, str]:
+    """Translate a portable lyric seed into the exact upstream continuation token pair."""
+    seed_language = str(continuation_seed.get("language") or track_language)
+    seed_note = Note(
+        start_ticks=0,
+        duration_ticks=1,
+        pitch=60,
+        lyric=str(continuation_seed.get("lyric") or ""),
+        language=seed_language,
+        phonemes=[Phoneme(symbol=str(symbol)) for symbol in continuation_seed.get("phoneme_symbols") or []],
+    )
+    seed_tokens = _soulx_tokens_for_note(seed_note, seed_language, phoneset)
+    return seed_tokens[-1], seed_note.lyric
+
+
+def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: Path, preroll_s: float = SCORE_PREROLL_S, continuation_seed: Tuple[str, str] | None = None) -> List[dict]:
     notes = track.sorted_notes()
     if not notes:
         raise ValueError("cannot render an empty vocal track")
@@ -470,8 +486,8 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
                 f"note {note.id} does not have enough preceding silence or sustained tail for its consonant preonset"
             )
 
-    continuation_token = None
-    continuation_lyric = None
+    continuation_token = continuation_seed[0] if continuation_seed is not None else None
+    continuation_lyric = continuation_seed[1] if continuation_seed is not None else None
     for note in notes:
         project_start_s = project.ticks_to_seconds(note.start_ticks)
         duration_s = project.tick_duration_seconds(note.start_ticks, note.duration_ticks)
@@ -605,14 +621,16 @@ class SoulXSingerEngine:
             raise EngineUnavailable(f"preprocess did not produce expected metadata: {metadata_path}")
         return _best_effort_atomic_copy(metadata_path, cache_path)
 
-    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice: Optional[Path] = None, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice: Optional[Path] = None, cancellation: Optional[CancellationToken] = None, progress=None, continuation_seed: dict | None = None) -> Path:
         self._require()
         model = self._model_path(svc=False)
         reference = reference_voice or (Path(track.reference_voice_path) if track.reference_voice_path else None)
         if reference is None or not reference.exists():
             raise EngineUnavailable("zero-shot SVS requires a reference voice audio file")
-        phoneset = self.repo / "soulxsinger/utils/phoneme/phone_set.json"
-        metadata = build_soulx_target_metadata(project, track, phoneset)
+        phoneset_path = self.repo / "soulxsinger/utils/phoneme/phone_set.json"
+        phoneset = set(json.loads(phoneset_path.read_text(encoding="utf-8")))
+        seed_pair = continuation_seed_pair(continuation_seed, track.language, phoneset) if continuation_seed else None
+        metadata = build_soulx_target_metadata(project, track, phoneset_path, continuation_seed=seed_pair)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="openace-soulx-") as tmp:
             tmpdir = Path(tmp)

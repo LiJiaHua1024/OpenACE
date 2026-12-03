@@ -1213,3 +1213,62 @@ def test_vocal_clip_local_automation_migration_and_render_input(monkeypatch, tmp
     assert captured[0][:2] == [(0, 100.0), (120, 100.0)]
     assert captured[0][2][0] == 480
     assert captured[0][2][1] == pytest.approx(100.0 + (300.0 - 100.0) * 360.0 / 1880.0)
+
+def test_cross_clip_melisma_seed_renders_clip_locally_and_invalidates_dependent_cache(monkeypatch, tmp_path):
+    from openace.core.models import VocalClip
+
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("fixture-cross-clip-melisma")
+    track = project.tracks[0]
+    first_clip = VocalClip(start_ticks=0, duration_ticks=480, name="source")
+    second_clip = VocalClip(start_ticks=480, duration_ticks=480, name="continuation")
+    third_clip = VocalClip(start_ticks=1920, duration_ticks=480, name="independent")
+    track.vocal_clips = [first_clip, second_clip, third_clip]
+    source = track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
+    continuation = track.add_note(Note(start_ticks=480, duration_ticks=480, pitch=62, lyric="-"))
+    independent = track.add_note(Note(start_ticks=1920, duration_ticks=480, pitch=64, lyric="呀"))
+    source.clip_id = first_clip.id
+    continuation.clip_id = second_clip.id
+    independent.clip_id = third_clip.id
+    from openace.core.editing import validate_project
+    validate_project(project)
+    store.save(project)
+
+    service = RenderService(store, tmp_path / "renders")
+    captured = []
+    original_render = service.vocal_engine.render_score
+    def capturing_render(project, rendered_track, output_path, **kwargs):
+        captured.append(kwargs.get("continuation_seed"))
+        return original_render(project, rendered_track, output_path, **kwargs)
+    service.vocal_engine.render_score = capturing_render
+
+    job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    result = asyncio.run(service.run_vocal_render(job.id))
+    assert result.status == RenderJobStatus.COMPLETED
+    assert "clip-local 3 clip(s), 0 cache reuse(s)" in result.message
+    assert captured[0] is None
+    assert captured[1]["lyric"] == "你"
+    assert captured[1]["language"] == "zh"
+    assert captured[1]["phoneme_symbols"]
+    assert captured[2] is None
+
+    state = store.get(project.id)
+    clips = state.tracks[0].vocal_clips
+    first_paths = [clip.render_path for clip in clips]
+    assert all(first_paths)
+
+    state.tracks[0].notes[0].lyric = "好"
+    state.tracks[0].notes[0].phonemes = []
+    validate_project(state)
+    store.save(state)
+    job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    result = asyncio.run(service.run_vocal_render(job.id))
+    assert result.status == RenderJobStatus.COMPLETED
+    assert "clip-local 3 clip(s), 1 cache reuse(s)" in result.message
+    state = store.get(project.id)
+    clips = state.tracks[0].vocal_clips
+    assert clips[0].render_path != first_paths[0]
+    assert clips[1].render_path != first_paths[1]
+    assert clips[2].render_path == first_paths[2]
+

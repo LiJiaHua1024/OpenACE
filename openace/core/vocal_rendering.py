@@ -2,9 +2,10 @@
 
 The clip-local renderer intentionally supports a bounded exact subset: step,
 plain-linear, and exactly representable integer-piece shaped tempo maps; combined
-legacy/clip Vocal Control envelopes localized with exact boundary anchors; and no
-cross-clip melisma dependency. Unsupported inputs fall back to the legacy
-whole-track render rather than silently changing acoustic meaning.
+legacy/clip Vocal Control envelopes localized with exact boundary anchors; and
+explicit symbolic continuation carry-in for clips beginning with melisma. Inputs
+outside that bounded subset fall back to the legacy whole-track render rather than
+silently changing acoustic meaning.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ import numpy as np
 import soundfile as sf
 
 from openace.core.audio import read_audio
-from openace.core.render_fingerprint import canonical_json
+from openace.core.render_fingerprint import canonical_json, fnv1a64
 
 from openace.core.expression import envelope_value
 from openace.core.models import (
@@ -30,6 +31,7 @@ from openace.core.models import (
     Track,
     VocalAutomation,
     VocalClip,
+    effective_note_language,
 )
 from openace.core.render_fingerprint import vocal_render_input_hash
 
@@ -46,6 +48,7 @@ class VocalClipRenderSpec:
     project: Project
     track: Track
     fingerprint: str
+    continuation_seed: dict | None = None
 
 
 def _clip_members(track: Track, clip: VocalClip):
@@ -146,24 +149,53 @@ def _localized_envelope_segment(points: list[EnvelopePoint], start: int, end: in
     return localized
 
 
+def _continuation_seed_for_clip(track: Track, members) -> dict | None:
+    """Capture the nearest preceding sung lyric needed by a leading '-' continuation.
+
+    The seed is symbolic score input, not a claim about undocumented neural cross-clip
+    context. It must participate in the render fingerprint because editing the source
+    lyric changes how this clip's first continuation should be sung.
+    """
+    first = members[0]
+    if first.lyric.strip() != "-":
+        return None
+    source = None
+    for note in track.active_vocal_notes():
+        if note.id == first.id:
+            break
+        lyric = note.lyric.strip()
+        if lyric and lyric != "-":
+            source = note
+    if source is None:
+        raise ClipLocalRenderUnsupported(
+            "vocal clip starts with a melisma continuation but no preceding sung lyric exists; whole-track rendering is required"
+        )
+    return {
+        "lyric": source.lyric,
+        "language": effective_note_language(source, track),
+        "phoneme_symbols": [phoneme.symbol for phoneme in source.phonemes],
+    }
+
+
+def _seeded_clip_fingerprint(base_fingerprint: str, continuation_seed: dict | None) -> str:
+    if continuation_seed is None:
+        return base_fingerprint
+    return fnv1a64(canonical_json({"base_hash": base_fingerprint, "continuation_seed": continuation_seed}))
+
+
 def build_vocal_clip_render_input(project: Project, track: Track, clip: VocalClip) -> VocalClipRenderSpec:
     """Build an exact clip-local project/track render input or fail loudly.
 
     Notes, breaths, and Vocal Control points remain absolute in project storage;
-    this helper shifts only the deep-copied render input. Track-level legacy
-    automation outside the clip is conservatively unsupported because its carried
-    interpolated value could cross the clip boundary. Clip-owned automation from
-    other clips is deliberately not part of this clip's input.
+    this helper shifts only the deep-copied render input. Legacy and clip-owned
+    automation are localized as one stable effective envelope. Clip-owned automation
+    from other clips is deliberately not part of this clip's input.
     """
     if clip.disabled:
         raise ClipLocalRenderUnsupported("disabled vocal clips have no sounding render input")
     members = _clip_members(track, clip)
     if not members:
         raise ClipLocalRenderUnsupported("active vocal clip has no member notes")
-    if members[0].lyric.strip() == "-":
-        raise ClipLocalRenderUnsupported(
-            "vocal clip starts with a melisma continuation that depends on a previous clip; whole-track rendering is required"
-        )
     start = int(clip.start_ticks)
     end = int(clip.end_ticks)
     if any(note.start_ticks < start or note.end_ticks > end for note in members):
@@ -215,8 +247,15 @@ def build_vocal_clip_render_input(project: Project, track: Track, clip: VocalCli
     local_project.bpm = bpm
     local_project.tempo_map = tempo_points
 
-    fingerprint = vocal_render_input_hash(local_project, local_track)
-    return VocalClipRenderSpec(clip=clip, project=local_project, track=local_track, fingerprint=fingerprint)
+    continuation_seed = _continuation_seed_for_clip(track, members)
+    fingerprint = _seeded_clip_fingerprint(vocal_render_input_hash(local_project, local_track), continuation_seed)
+    return VocalClipRenderSpec(
+        clip=clip,
+        project=local_project,
+        track=local_track,
+        fingerprint=fingerprint,
+        continuation_seed=continuation_seed,
+    )
 
 
 def build_vocal_clip_render_plan(project: Project, track: Track) -> list[VocalClipRenderSpec]:

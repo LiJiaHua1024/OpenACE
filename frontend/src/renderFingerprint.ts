@@ -175,12 +175,39 @@ function localizedEnvelopeSegment(points: any[], start: number, end: number): an
 }
 
 
+
+function continuationSeedForClip(track: Track, members: any[]): any | null {
+  const first = members[0]
+  if (!first || String(first.lyric || '').trim() !== '-') return null
+  const disabledClipIds = new Set((((track as any).vocal_clips || []) as any[]).filter(clip => clip.disabled).map(clip => clip.id))
+  const activeNotes = [...track.notes]
+    .filter(note => !(note as any).clip_id || !disabledClipIds.has((note as any).clip_id))
+    .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+  let source: any = null
+  for (const note of activeNotes) {
+    if (note.id === first.id) break
+    const lyric = String(note.lyric || '').trim()
+    if (lyric && lyric !== '-') source = note
+  }
+  if (!source) return null
+  return {
+    lyric: source.lyric,
+    language: source.language || track.language,
+    phoneme_symbols: [...(source.phonemes || [])].map((phoneme: any) => phoneme.symbol),
+  }
+}
+
+function seededClipFingerprint(baseHash: string, continuationSeed: any | null): string {
+  if (!continuationSeed) return baseHash
+  return fnv1a64(canonicalJson({ base_hash: baseHash, continuation_seed: continuationSeed }))
+}
+
 export function vocalClipRenderInputHash(project: Project, track: Track, clip: VocalClip): string | null {
   if (clip.disabled) return null
   const members = [...track.notes]
     .filter(note => (note as any).clip_id === clip.id)
     .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || String(a.id).localeCompare(String(b.id)))
-  if (!members.length || members[0].lyric.trim() === '-') return null
+  if (!members.length) return null
   const start = Math.trunc(clip.start_ticks)
   const end = start + Math.trunc(clip.duration_ticks)
   if (members.some(note => note.start_ticks < start || note.start_ticks + note.duration_ticks > end)) return null
@@ -219,7 +246,9 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
       .filter(point => point.ticks > 0),
     tracks: [localTrack],
   }
-  return vocalRenderInputHash(localProject, localTrack)
+  const continuationSeed = continuationSeedForClip(track, members)
+  if (members[0].lyric.trim() === '-' && !continuationSeed) return null
+  return seededClipFingerprint(vocalRenderInputHash(localProject, localTrack), continuationSeed)
 }
 
 

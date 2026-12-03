@@ -3081,3 +3081,11 @@ Validation before final regression: focused backend tests passed explicit exit0 
 
 Final full regression status: `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` explicit exit 0 on the final implementation tree.
 
+## Task328 — cross-clip melisma continuation carry-in
+
+Implemented symbolic continuation carry-in for durable vocal clips whose first note is `-`. The backend derives the nearest preceding active sung lyric, effective language, and phoneme symbols as a clip input seed; backend/frontend fingerprints hash that seed; and the render service passes it into SoulX score metadata so the first continuation is emitted as upstream note type `3` with the correct source lyric/token. Editing source lyric/language invalidates both source and dependent continuation clips while unrelated clips remain cache-reusable. Disabled-source or otherwise seedless input still uses conservative whole-track fallback. This is not a claim of exact undocumented neural cross-boundary context.
+
+Validation: focused backend suites passed explicit exit0; fixture integration verified seed delivery plus first+dependent re-render with exactly one unrelated cache reuse; direct metadata tests verified type `3`, text `你`, token `zh_ni3`, and representable custom English override conversion; TypeScript and production frontend build passed. Production-browser `tests/test_cross_clip_melisma_render_e2e.py` passed explicit exit0 after hardening job polling for the longer three-clip render. Independent visible production-browser/backend QC found no defects: compiled frontend/backend seeded hashes matched exactly, fresh-independent generation/F0 persisted across reload, seed-sensitive lyric/language invalidation was exact, disabled-source fallback remained conservative, undo/redo/step localization/narrow layout/console/network health passed, and claim inspection found no neural-exactness overstatement. Evidence: `artifacts/e2e_screenshots/cross_clip_melisma_qa/`, `artifacts/e2e_screenshots/task328_cross_clip_melisma_qc/`; recording `/home/ubuntu/screencasts/task328-crossclip-melisma-qc/task328-crossclip-melisma-qc-edited.mp4` on the validation VM.
+
+Final full regression `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with explicit exit 0.
+

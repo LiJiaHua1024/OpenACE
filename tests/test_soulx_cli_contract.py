@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from openace.core.models import Note, Project, Track
-from openace.engines.soulx import SoulXSingerEngine, build_soulx_target_metadata
+from openace.engines.soulx import SoulXSingerEngine, build_soulx_target_metadata, continuation_seed_pair
 
 
 def _write_generated_wav(path: Path) -> None:
@@ -356,3 +356,26 @@ def test_per_note_language_override_routes_soulx_tokens(tmp_path):
     assert "en_HH-AH0-L-OW1" in phonemes
     assert english.phonemes
     assert english.language == "en"
+
+def test_initial_melisma_uses_explicit_cross_clip_continuation_seed(tmp_path):
+    phoneset = tmp_path / "phoneset.json"
+    phoneset.write_text(json.dumps(["<SP>", "zh_ni3"]), encoding="utf-8")
+    project = Project(bpm=120)
+    track = Track(name="Lead", language="zh")
+    track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="-"))
+    project.add_track(track)
+
+    metadata = build_soulx_target_metadata(project, track, phoneset, continuation_seed=("zh_ni3", "你"))[0]
+    phonemes = metadata["phoneme"].split()
+    texts = metadata["text"].split()
+    types = metadata["note_type"].split()
+    index = phonemes.index("zh_ni3")
+    assert texts[index] == "你"
+    assert types[index] == "3"
+
+
+def test_continuation_seed_pair_uses_source_language_and_representable_override(tmp_path):
+    phoneset = {"<SP>", "en_HH-AH0-L-OW1", "en_HH", "en_AH0", "en_L", "en_OW1"}
+    seed = {"lyric": "hello", "language": "en", "phoneme_symbols": ["HH", "AH0", "L", "OW1"]}
+    assert continuation_seed_pair(seed, "zh", phoneset) == ("en_HH-AH0-L-OW1", "hello")
+

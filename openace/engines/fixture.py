@@ -43,7 +43,7 @@ def write_fixture_wav(path: Path, samples: np.ndarray, sample_rate: int = 24000)
 
 
 class FixtureVocalEngine:
-    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice=None, cancellation=None, progress=None) -> Path:
+    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice=None, cancellation=None, progress=None, continuation_seed=None) -> Path:
         require_fixture_enabled()
         delay = float(os.environ.get("OPENACE_CI_FIXTURE_DELAY_SECONDS", "0") or 0)
         if progress: progress(0.12, "fixture vocal synthesis stage")

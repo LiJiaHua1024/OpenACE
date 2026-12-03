@@ -636,7 +636,7 @@ class RenderService:
         self._publish_job(job)
         return job
 
-    async def _render_vocal_source(self, job_id: str, project: Project, track: Track, wav: Path, progress=None) -> None:
+    async def _render_vocal_source(self, job_id: str, project: Project, track: Track, wav: Path, progress=None, continuation_seed: dict | None = None) -> None:
         """Render one vocal or independently synthesized unison layers, then mix layers.
 
         ACE does not document its internal unison renderer or exact Offset/Spread
@@ -644,6 +644,7 @@ class RenderService:
         uses the explicit bounded mixing approximation documented in core.unison.
         """
         progress_callback = progress or self._progress_callback(job_id)
+        engine_kwargs = {"continuation_seed": continuation_seed} if continuation_seed is not None else {}
         if not track.unison_enabled:
             await asyncio.to_thread(
                 self.vocal_engine.render_score,
@@ -652,6 +653,7 @@ class RenderService:
                 wav,
                 cancellation=self.cancellation_token(job_id),
                 progress=progress_callback,
+                **engine_kwargs,
             )
             return
         validate_unison(track)
@@ -683,6 +685,7 @@ class RenderService:
                 reference_voice=reference,
                 cancellation=self.cancellation_token(job_id),
                 progress=layer_progress,
+                **engine_kwargs,
             )
             audio, sr = await asyncio.to_thread(read_audio, layer_wav)
             layers.append(audio)
@@ -814,7 +817,14 @@ class RenderService:
             except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
                 pass
         temporary_render = outdir / f"vocal_clip_{spec.clip.id}_{spec.fingerprint[:10]}.wav"
-        await self._render_vocal_source(job_id, spec.project, spec.track, temporary_render, progress=progress)
+        await self._render_vocal_source(
+            job_id,
+            spec.project,
+            spec.track,
+            temporary_render,
+            progress=progress,
+            continuation_seed=spec.continuation_seed,
+        )
         self.raise_if_cancelled(job_id)
         audio, sample_rate = await asyncio.to_thread(read_audio, temporary_render)
         if progress:

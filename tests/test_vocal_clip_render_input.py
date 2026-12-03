@@ -1,6 +1,6 @@
 import pytest
 
-from openace.core.models import Breath, EnvelopePoint, Note, Project, TempoPoint, Track, VocalClip
+from openace.core.models import Breath, EnvelopePoint, Note, Phoneme, Project, TempoPoint, Track, VocalClip
 from openace.core.expression import envelope_value
 from openace.core.vocal_rendering import (
     ClipLocalRenderUnsupported,
@@ -179,6 +179,33 @@ def test_cross_type_same_tick_ordering_is_preserved_in_localized_envelopes():
         assert envelope_value(spec.track.automation.dynamic, local_tick) == pytest.approx(
             envelope_value(combined, 480 + local_tick), abs=1e-9
         )
+
+
+def test_cross_clip_melisma_seed_allows_clip_local_rendering_and_invalidates_fingerprint():
+    project = Project(title="clip melisma", ppq=480, bpm=120)
+    track = project.add_track(Track(name="Lead"))
+    first_clip = VocalClip(start_ticks=0, duration_ticks=480)
+    second_clip = VocalClip(start_ticks=480, duration_ticks=480)
+    track.vocal_clips = [first_clip, second_clip]
+    source = Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你", clip_id=first_clip.id)
+    source.phonemes = [Phoneme(symbol="n", start_ms=-45, duration_ms=45), Phoneme(symbol="i", start_ms=0, duration_ms=300, is_vowel=True)]
+    continuation = Note(start_ticks=480, duration_ticks=480, pitch=62, lyric="-", clip_id=second_clip.id)
+    track.notes = [source, continuation]
+
+    specs = build_vocal_clip_render_plan(project, track)
+    assert len(specs) == 2
+    assert specs[1].continuation_seed == {
+        "lyric": "你",
+        "language": "zh",
+        "phoneme_symbols": ["n", "i"],
+    }
+    seeded_fingerprint = specs[1].fingerprint
+    assert seeded_fingerprint != specs[0].fingerprint
+
+    source.lyric = "好"
+    changed = build_vocal_clip_render_plan(project, track)[1]
+    assert changed.continuation_seed["lyric"] == "好"
+    assert changed.fingerprint != seeded_fingerprint
 
 
 def test_clip_render_plan_covers_active_clips_and_rejects_orphans():
