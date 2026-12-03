@@ -117,8 +117,8 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
             assert all(clip.get("render_path") and clip.get("render_fingerprint") for clip in clips)
             first_paths = [clip["render_path"] for clip in clips]
             source_hint = page.locator(".vocal2bgm-source").first
-            assert "selected vocal render" in source_hint.inner_text()
-            assert "fresh independent vocal clips" not in source_hint.inner_text()
+            assert "fresh independent vocal clip mix" in source_hint.inner_text()
+            assert "selected vocal render" not in source_hint.inner_text()
             bgm_button = page.locator("button", has_text="Vocal2BGM").first
             assert bgm_button.is_enabled()
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
@@ -128,7 +128,7 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
             state = put_project(base, state)
             assert state["tracks"][0]["breaths"][0]["intensity"] == pytest.approx(1.8)
             page.wait_for_timeout(500)
-            assert not bgm_button.is_enabled()
+            assert bgm_button.is_enabled()
             page.locator(".render-button").click()
             second_job = wait_vocal_job(base, excluded_ids=[first_job["id"]])
             assert second_job["status"] == "completed", second_job
@@ -138,8 +138,8 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
             assert [clip["render_path"] for clip in clips] == first_paths
             page.wait_for_timeout(500)
             assert bgm_button.is_enabled()
-            assert "selected vocal render" in source_hint.inner_text()
-            assert "fresh independent vocal clips" not in source_hint.inner_text()
+            assert "fresh independent vocal clip mix" in source_hint.inner_text()
+            assert "selected vocal render" not in source_hint.inner_text()
             page.screenshot(path=str(ARTIFACTS / "02_gap_breath_cache_reused.png"), full_page=True)
             assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 1
             assert errors == []

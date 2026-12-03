@@ -50,6 +50,12 @@ def test_vocal2bgm_ui_uses_independent_clips_after_disable_without_rerender(tmp_
     base = "http://127.0.0.1:8881"
     try:
         wait_health(base)
+        rng = np.random.default_rng(339)
+        reference_noise = np.zeros(48000 * 2, dtype=np.float32)
+        for burst_start in (12000, 24000, 36000):
+            reference_noise[burst_start:burst_start + 2400] += (rng.standard_normal(2400) * 0.05).astype(np.float32)
+        reference_path = tmp_path / "gap-breath-reference.wav"
+        sf.write(str(reference_path), reference_noise, 48000, subtype="PCM_24")
         project = httpx.post(f"{base}/api/projects", json={"title": "Independent Vocal2BGM QA"}).json()
         track = project["tracks"][0]
         for payload in [
@@ -58,14 +64,29 @@ def test_vocal2bgm_ui_uses_independent_clips_after_disable_without_rerender(tmp_
         ]:
             response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes", json=payload)
             assert response.status_code == 200, response.text
+        state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+        track_state = state["tracks"][0]
+        first = track_state["vocal_clips"][0]
+        track_state["reference_voice_path"] = str(reference_path)
+        breath_start_ticks = int(first["start_ticks"]) + int(first["duration_ticks"])
+        track_state["breaths"] = [{"start_ticks": breath_start_ticks, "duration_ticks": 240, "intensity": 0.9, "timbre": "natural"}]
+        response = httpx.put(f"{base}/api/projects/{project['id']}", json=state)
+        assert response.status_code == 200, response.text
         render_job = httpx.post(f"{base}/api/projects/{project['id']}/render/vocal", json={"track_id": track["id"]}).json()
         assert wait_job(base, render_job["id"])["status"] == "completed"
         state = httpx.get(f"{base}/api/projects/{project['id']}").json()
         track_state = state["tracks"][0]
         second = track_state["vocal_clips"][1]
+        track_state["breaths"][0]["intensity"] = 0.25
+        response = httpx.put(f"{base}/api/projects/{project['id']}", json=state)
+        assert response.status_code == 200, response.text
         response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/vocal-clips/{second['id']}/disabled", json={"disabled": True})
         assert response.status_code == 200, response.text
         assembled, assembled_sr = read_audio(Path(track_state["render_path"]))
+        breath_start_seconds = breath_start_ticks / float(state["ppq"]) * 0.5
+        breath_end_seconds = breath_start_seconds + 240 / float(state["ppq"]) * 0.5
+        assembled_overlay_rms = float(np.sqrt(np.mean(np.square(assembled[int((breath_start_seconds + 0.01) * assembled_sr):int((breath_end_seconds - 0.015) * assembled_sr)]))))
+        assert assembled_overlay_rms > 1e-5
         sf.write(track_state["render_path"], np.zeros_like(assembled), assembled_sr, subtype="PCM_24")
 
         with playwright.sync_playwright() as p:
@@ -79,7 +100,7 @@ def test_vocal2bgm_ui_uses_independent_clips_after_disable_without_rerender(tmp_
             button = page.get_by_role("button", name="Vocal2BGM")
             button.wait_for(timeout=5000)
             assert button.is_enabled()
-            assert "fresh independent vocal clips" in page.locator(".vocal2bgm-source").inner_text()
+            assert "fresh independent vocal clip mix" in page.locator(".vocal2bgm-source").inner_text()
             before_jobs = httpx.get(f"{base}/api/jobs").json()
             button.click()
             deadline = time.time() + 8
@@ -95,6 +116,8 @@ def test_vocal2bgm_ui_uses_independent_clips_after_disable_without_rerender(tmp_
             assert "vocal_independent_mixes" in bgm_job.get("source_audio", "")
             mix_audio, mix_sr = read_audio(Path(bgm_job["source_audio"]))
             assert len(mix_audio) / mix_sr < 2.0
+            mix_overlay_rms = float(np.sqrt(np.mean(np.square(mix_audio[int((breath_start_seconds + 0.01) * mix_sr):int((breath_end_seconds - 0.015) * mix_sr)]))))
+            assert assembled_overlay_rms * 0.1 < mix_overlay_rms < assembled_overlay_rms * 0.6
             assert len([job for job in httpx.get(f"{base}/api/jobs").json() if job["mode"] == "svs_score"]) == 1
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_vocal2bgm_independent_source.png"), full_page=True)

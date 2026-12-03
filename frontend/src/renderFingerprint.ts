@@ -271,7 +271,7 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
 }
 
 
-export function hasFreshIndependentVocalRender(project: Project, track: Track): boolean {
+export function hasFreshIndependentVocalRender(project: Project, track: Track, allowUnownedBreaths = false): boolean {
   if (track.type !== 'vocal' || track.vocal_render_mode !== 'clip_local') return false
   const clips = (((track as any).vocal_clips || []) as any[])
   if (!clips.length) return false
@@ -289,13 +289,17 @@ export function hasFreshIndependentVocalRender(project: Project, track: Track): 
   const disabledSpans = clips.filter(clip => clip.disabled).map(clip => [Number(clip.start_ticks), Number(clip.start_ticks) + Number(clip.duration_ticks)])
   for (const breath of ((track as any).breaths || []) as any[]) {
     if (disabledSpans.some(([start, end]) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end)) continue
-    if (!spans.some(([start, end]) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end)) return false
+    if (!allowUnownedBreaths && !spans.some(([start, end]) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end)) return false
   }
   for (const clip of used.values()) {
     if (!clip.render_path || !clip.render_fingerprint) return false
     if (vocalClipRenderInputHash(project, track, clip) !== clip.render_fingerprint) return false
   }
   return true
+}
+
+export function hasFreshIndependentVocalGenerationMix(project: Project, track: Track): boolean {
+  return hasFreshIndependentVocalRender(project, track, true)
 }
 
 export function vocalRenderIsStale(project: Project, track: Track): boolean {

@@ -304,7 +304,7 @@ def test_independent_vocal_mix_matches_assembly_peak_and_channel_widening(monkey
     monkeypatch.setattr(
         vocal_rendering,
         "independent_vocal_clip_render_sources",
-        lambda project_arg, track_arg: [(first, mono_path), (second, stereo_path)],
+        lambda project_arg, track_arg, allow_unowned_breaths=False: [(first, mono_path), (second, stereo_path)],
     )
     mix = build_independent_vocal_mix(project, track, tmp_path / "mixes")
     assert mix is not None
@@ -327,9 +327,47 @@ def test_independent_sources_conservatively_reject_gap_breath_overlay(monkeypatc
     project = store.get(project_id)
     track = project.track(track_id)
     assert track.vocal_render_mode == "clip_local"
+    from openace.core.vocal_rendering import independent_vocal_clip_render_sources
+    assert independent_vocal_clip_render_sources(project, track) is None
+
+
+def test_independent_generation_mix_applies_gap_breath_overlay_and_invalidates_on_edit(monkeypatch, tmp_path):
+    rng = np.random.default_rng(339)
+    reference_path = tmp_path / "breath-reference.wav"
+    reference_noise = np.zeros(48000 * 2, dtype=np.float32)
+    for burst_start in (12000, 24000, 36000):
+        reference_noise[burst_start:burst_start + 2400] += (rng.standard_normal(2400) * 0.05).astype(np.float32)
+    sf.write(str(reference_path), reference_noise, 48000, subtype="PCM_24")
+
+    def gap_breath(project, track, first, second):
+        track.reference_voice_path = str(reference_path)
+        track.breaths = [Breath(start_ticks=first.end_ticks, duration_ticks=240, intensity=0.9)]
+
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path, gap_breath)
+    assert result.status == "completed", result.error
+    assert "clip-local 2 clip(s)" in result.message
+    project = store.get(project_id)
+    track = project.track(track_id)
     from openace.core.vocal_rendering import build_independent_vocal_mix, independent_vocal_clip_render_sources
     assert independent_vocal_clip_render_sources(project, track) is None
-    assert build_independent_vocal_mix(project, track, tmp_path / "mixes") is None
+
+    mix = build_independent_vocal_mix(project, track, tmp_path / "mixes")
+    assert mix is not None
+    assert build_independent_vocal_mix(project, track, tmp_path / "mixes") == mix
+    mixed_audio, mixed_sr = read_audio(mix)
+    assembled_audio, assembled_sr = read_audio(Path(result.output_path))
+    assert mixed_sr == assembled_sr
+    assert len(mixed_audio) == len(assembled_audio)
+    assert np.max(np.abs(mixed_audio - assembled_audio)) < 3e-4
+    overlay = mixed_audio[int(1.01 * mixed_sr):int(1.11 * mixed_sr)]
+    assert float(np.max(np.abs(overlay))) > 1e-4
+
+    track.breaths[0].intensity = 0.25
+    changed = build_independent_vocal_mix(project, track, tmp_path / "mixes")
+    assert changed is not None and changed != mix
+    changed_audio, _ = read_audio(changed)
+    changed_overlay = changed_audio[int(1.01 * mixed_sr):int(1.11 * mixed_sr)]
+    assert float(np.max(np.abs(changed_overlay - overlay))) > 1e-5
 
 
 def test_vocal2bgm_track_source_reuses_fresh_independent_mix(monkeypatch, tmp_path):

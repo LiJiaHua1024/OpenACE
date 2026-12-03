@@ -110,7 +110,7 @@ def test_cross_clip_melisma_clip_local_render_cache_browser_slice(tmp_path):
             assert all(clip.get("render_path") and clip.get("render_fingerprint") for clip in clips)
             first_paths = [clip["render_path"] for clip in clips]
             source_hint = page.locator(".vocal2bgm-source").first
-            assert "fresh independent vocal clips" in source_hint.inner_text()
+            assert "fresh independent vocal clip mix" in source_hint.inner_text()
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_cross_clip_melisma_rendered.png"), full_page=True)
 

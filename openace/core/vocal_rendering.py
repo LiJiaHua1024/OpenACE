@@ -24,6 +24,7 @@ import numpy as np
 import soundfile as sf
 
 from openace.core.audio import read_audio
+from openace.core.breath import apply_breath_events, load_reference_audio
 from openace.core.render_fingerprint import canonical_json, fnv1a64
 
 from openace.core.expression import envelope_value
@@ -329,8 +330,13 @@ def breaths_outside_clip_render_spans(track: Track, specs: list[VocalClipRenderS
     ]
 
 
-def independent_vocal_clip_render_sources(project: Project, track: Track) -> list[tuple[VocalClip, Path]] | None:
-    """Return fresh clip-local rendered sources when they exactly represent current input."""
+def independent_vocal_clip_render_sources(project: Project, track: Track, allow_unowned_breaths: bool = False) -> list[tuple[VocalClip, Path]] | None:
+    """Return fresh clip-local rendered sources when they exactly represent current input.
+
+    Browser playback/export use the default strict mode because they schedule raw clip
+    files without a post-render overlay stage. Offline generation-input mixes may opt
+    into unowned breaths and apply those overlays once after arrangement assembly.
+    """
     if getattr(track, "vocal_render_mode", None) != "clip_local":
         return None
     active_notes = track.active_vocal_notes()
@@ -345,7 +351,7 @@ def independent_vocal_clip_render_sources(project: Project, track: Track) -> lis
         used[clip.id] = clip
     spans = [(int(clip.start_ticks), int(clip.end_ticks)) for clip in used.values()]
     for breath in track.active_breaths():
-        if not any(start <= int(breath.start_ticks) < end for start, end in spans):
+        if not allow_unowned_breaths and not any(start <= int(breath.start_ticks) < end for start, end in spans):
             return None
     sources: list[tuple[VocalClip, Path]] = []
     for clip in sorted(used.values(), key=lambda item: (int(item.start_ticks), item.id)):
@@ -388,9 +394,28 @@ def audio_cache_file_valid(path: Path) -> bool:
         return False
 
 
+def _reference_donor_cache_token(track: Track) -> dict:
+    """Identify reference-audio content visible to post-render breath extraction."""
+    raw = track.reference_voice_path
+    if not raw:
+        return {"path": None, "missing": True}
+    path = Path(raw)
+    if not path.exists():
+        return {"path": raw, "missing": True}
+    try:
+        return {"path": raw, "sha256": _file_sha256(path)}
+    except OSError:
+        return {"path": raw, "unreadable": True}
+
+
 def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path) -> Path | None:
-    """Materialize a content-addressed arrangement-timeline mix of fresh vocal clips."""
-    sources = independent_vocal_clip_render_sources(project, track)
+    """Materialize a content-addressed arrangement-timeline mix of fresh vocal clips.
+
+    Unlike interactive raw-clip playback, this offline buffer can exactly include
+    unowned gap/trailing breath overlays: they are post-render donor-noise additions
+    applied once after clip assembly rather than neural inputs to any clip.
+    """
+    sources = independent_vocal_clip_render_sources(project, track, allow_unowned_breaths=True)
     if sources is None:
         return None
     decoded = []
@@ -404,10 +429,23 @@ def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path)
     if len(sample_rates) != 1:
         raise RuntimeError("independent vocal clip renders use mixed sample rates; render the vocal track again")
     sample_rate = sample_rates.pop()
+    spans = [(int(clip.start_ticks), int(clip.end_ticks)) for clip, _path in sources]
+    outside_breaths = [
+        breath.model_copy(deep=True)
+        for breath in track.active_breaths()
+        if not any(start <= int(breath.start_ticks) < end for start, end in spans)
+    ]
+    breath_payloads = []
+    for breath in sorted(outside_breaths, key=lambda item: (item.start_ticks, item.duration_ticks, item.id)):
+        payload = breath.model_dump(mode="json")
+        payload.pop("id", None)
+        breath_payloads.append(payload)
     key_payload = {
-        "schema": "independent-vocal-mix-v2",
+        "schema": "independent-vocal-mix-v3",
         "ppq": project.ppq,
         "tempo_map": [point.model_dump(mode="json") for point in project.normalized_tempo_map()],
+        "outside_breaths": breath_payloads,
+        "reference_donor": _reference_donor_cache_token(track),
         "sources": [
             {
                 "clip_id": clip.id,
@@ -454,6 +492,27 @@ def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path)
     peak = float(np.max(np.abs(mixed))) if mixed.size else 0.0
     if peak > 0.98:
         mixed *= 0.98 / peak
+    if outside_breaths:
+        required_end = max(
+            project.ticks_to_seconds(breath.start_ticks)
+            + project.tick_duration_seconds(breath.start_ticks, max(1, breath.duration_ticks))
+            for breath in outside_breaths
+        )
+        required_samples = int(np.ceil(required_end * sample_rate))
+        if required_samples > len(mixed):
+            padding = required_samples - len(mixed)
+            mixed = np.concatenate([mixed, np.zeros((padding, mixed.shape[1]), dtype=mixed.dtype)], axis=0)
+        overlay_track = track.model_copy(deep=True)
+        overlay_track.breaths = outside_breaths
+        reference_audio, reference_sample_rate = load_reference_audio(track.reference_voice_path)
+        mixed, _breath_result = apply_breath_events(
+            mixed,
+            sample_rate,
+            project,
+            overlay_track,
+            reference_audio,
+            reference_sample_rate,
+        )
     temporary = cache_dir / f".{output.stem}.{uuid.uuid4().hex}.tmp.wav"
     temporary_checksum = None
     try:
