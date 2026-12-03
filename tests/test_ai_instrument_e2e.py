@@ -31,6 +31,7 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
     env = os.environ.copy()
     env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
     env["OPENACE_PORT"] = "8813"
+    env["OPENACE_MIDI_DDSP_EXECUTABLE"] = str(tmp_path / "missing-midi-ddsp")
     server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8813"
     try:

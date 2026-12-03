@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Optional
 
-from openace.core.midi_clips import slice_controller_curves
+from openace.core.midi_clips import slice_controller_curves, strip_ai_instrument_expression_data
 from openace.core.editing import split_note_object, validate_project
 from openace.core.models import AudioClip, Breath, CLIP_VOCAL_CONTROL_LANES, MidiClip, MidiNote, Note, EnvelopePoint, Project, TrackType, VocalAutomation, VocalClip, new_id
 
@@ -1444,6 +1444,8 @@ def move_arrangement_time_range_vertical(project: Project, media_track_ids: list
         target.clips.append(piece)
     for _source_id, target_id, piece, _original in moved_midi_entries:
         target = working.track(target_id)
+        if target.type == TrackType.MIDI:
+            strip_ai_instrument_expression_data(piece)
         target.midi_clips = list(target.midi_clips or [])
         target.midi_clips.append(piece)
 
@@ -1630,6 +1632,8 @@ def paste_arrangement_time_range(
     for track_id, source, relative_start in normalized_midi:
         track = working.track(track_id)
         clip = _fresh_midi_clip_copy(source, cursor + relative_start - relative_floor)
+        if track.type == TrackType.MIDI:
+            strip_ai_instrument_expression_data(clip)
         track.midi_clips = track.midi_clips or []
         track.midi_clips.append(clip)
         track.midi_clips.sort(key=lambda entry: (entry.start_ticks, entry.id))

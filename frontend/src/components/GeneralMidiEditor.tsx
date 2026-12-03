@@ -46,7 +46,7 @@ interface DragState {
 }
 
 interface ControlDragState {
-  mode: 'point' | 'draw'
+  mode: 'point' | 'draw' | 'erase'
   key: string
   laneIndex?: number
   pointId?: string
@@ -81,7 +81,7 @@ interface ControlClipboardItem {
   value: number
 }
 
-type LaneKey = 'velocity' | 'pitch_bend' | 'cc1' | 'other'
+type LaneKey = 'velocity' | 'pitch_bend' | 'cc1' | 'vibrato' | 'other'
 
 interface ControllerLaneState {
   id: string
@@ -89,7 +89,7 @@ interface ControllerLaneState {
 }
 
 function laneKind(key: string): LaneKey {
-  if (key === 'velocity' || key === 'pitch_bend' || key === 'cc1') return key
+  if (key === 'velocity' || key === 'pitch_bend' || key === 'cc1' || key === 'vibrato') return key
   return 'other'
 }
 
@@ -98,7 +98,7 @@ function controlKeyForKind(kind: LaneKey, otherController = 64) {
 }
 
 function validControllerKey(key: unknown) {
-  return key === 'velocity' || key === 'pitch_bend' || /^cc(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])$/.test(String(key || ''))
+  return key === 'velocity' || key === 'pitch_bend' || key === 'vibrato' || /^cc(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])$/.test(String(key || ''))
 }
 
 function loadControllerLanes(): ControllerLaneState[] {
@@ -197,6 +197,13 @@ export default function GeneralMidiEditor(props: Props) {
   const activeControlKey = activeLane?.key || 'velocity'
   const laneKey = laneKind(activeControlKey)
   const otherController = laneKey === 'other' ? Math.max(0, Math.min(127, Number(activeControlKey.slice(2)) || 0)) : 64
+
+  useEffect(() => {
+    if (props.track.type === 'ai_instrument') return
+    if (!controlLanes.some(lane => lane.key === 'vibrato')) return
+    setControlLanes(lanes => lanes.map(lane => lane.key === 'vibrato' ? { ...lane, key: 'velocity' } : lane))
+    setSelectedControlIds([])
+  }, [props.track.type, controlLanes])
 
 
   function audition(pitch: number, force = false) {
@@ -822,7 +829,7 @@ export default function GeneralMidiEditor(props: Props) {
         }
         ctx.fillStyle = active ? '#c9dbff' : '#8fa0c5'
         ctx.font = '9px Inter'
-        const laneLabel = kind === 'velocity' ? 'Velocity' : kind === 'pitch_bend' ? 'Pitch Bend' : key === 'cc1' ? 'Modulation' : `CC ${Number(key.slice(2)) || 0}`
+        const laneLabel = kind === 'velocity' ? 'Velocity' : kind === 'pitch_bend' ? 'Pitch Bend' : key === 'cc1' ? 'Modulation' : kind === 'vibrato' ? 'Vibrato' : `CC ${Number(key.slice(2)) || 0}`
         ctx.fillText(laneLabel, 7, bounds.top + 13)
       })
       if (noteMarquee) {
@@ -892,6 +899,15 @@ export default function GeneralMidiEditor(props: Props) {
     return null
   }
 
+  function eraseControlNearTick(key: string, tick: number) {
+    const radius = Math.max(6, Math.round((10 / Math.max(1, props.timeline.pxPerBeat)) * ppq))
+    mutateControlCurve(key, points => {
+      for (let index = points.length - 1; index >= 0; index -= 1) {
+        if (Math.abs(points[index].tick - tick) <= radius) points.splice(index, 1)
+      }
+    }, true)
+  }
+
   function onPointerDown(event: React.PointerEvent) {
     if (!clip) return
     const pos = point(event)
@@ -923,6 +939,12 @@ export default function GeneralMidiEditor(props: Props) {
       const tick = Math.max(0, Math.min(clip.duration_ticks, Math.round(localTickForX(pos.x))))
       const value = controlValueForY(pos.y, pos.height, key, controlLaneIndex)
       const hitPoint = hitControlPoint(pos.x, pos.y, pos.height, controlLaneIndex, key)
+      if (event.button === 2) {
+        props.beginTransaction()
+        controlDragRef.current = { mode: 'erase', key, laneIndex: controlLaneIndex, lastTick: tick }
+        eraseControlNearTick(key, tick)
+        return
+      }
       if (tool === 'erase') {
         if (hitPoint) mutateControlCurve(key, points => {
           const index = points.findIndex(point => point.id === hitPoint.id)
@@ -1074,6 +1096,9 @@ export default function GeneralMidiEditor(props: Props) {
           upsertControlPoint(controlDrag.key, tick, value, true)
           controlDrag.lastTick = tick
         }
+      } else if (controlDrag.mode === 'erase') {
+        eraseControlNearTick(controlDrag.key, tick)
+        controlDrag.lastTick = tick
       } else if (controlDrag.pointId) {
         const originals = controlDrag.originalPoints || []
         const range = controlRange(controlDrag.key)
@@ -1448,6 +1473,7 @@ export default function GeneralMidiEditor(props: Props) {
           <option value="velocity">Velocity</option>
           <option value="pitch_bend">Pitch Bend</option>
           <option value="cc1">Modulation</option>
+          {props.track.type === 'ai_instrument' && <option value="vibrato">Vibrato (Expression)</option>}
           <option value="other">Other CC</option>
         </select>
         {laneKey === 'other' && <input aria-label="Other MIDI CC" type="number" min={0} max={127} value={otherController} onChange={event => {
@@ -1497,7 +1523,7 @@ export default function GeneralMidiEditor(props: Props) {
         {clip && <button title="Split clip at playhead" onClick={splitClipAtPlayhead}>Split</button>}
         {clip && <button title="Duplicate clip immediately after its end" onClick={duplicateClip}>Duplicate</button>}
         {clip && <button title="Delete this clip" onClick={() => props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false)}>Delete clip</button>}
-        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlaps render as independent monophonic voice lanes · ' : ''}MIDI-DDSP open render · bounded deterministic articulation performance approximation · no ACE proprietary parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
+        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlaps render as independent monophonic voice lanes · ' : ''}MIDI-DDSP open render · articulation transforms + vibrato via custom driver · stock fallback fails if vibrato is authored · no ACE parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
       </div>
       <div className="general-midi-canvas-wrap">
         <AuditionKeyToggle enabled={auditionEnabled} onToggle={toggleAudition} />
@@ -1536,7 +1562,7 @@ export default function GeneralMidiEditor(props: Props) {
             window.localStorage.setItem('openace_scale_background', 'on')
           }}
         />
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} />
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={event => event.preventDefault()} />
         <div className="general-midi-playhead-overlay" style={{ transform: `translateX(${absoluteX(props.playheadTicks)}px)` }} />
       </div>
     </div>

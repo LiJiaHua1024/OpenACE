@@ -117,7 +117,7 @@ def test_ai_instrument_articulation_browser_slice(tmp_path):
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             state = httpx.get(f"{base}/api/projects/{project_id}").json()
             assert state["tracks"][0]["midi_clips"][0]["notes"][0]["articulation"] == "pizzicato"
-            assert "bounded deterministic articulation performance approximation" in page.locator(".midi-editor-truth").inner_text()
+            assert "articulation transforms" in page.locator(".midi-editor-truth").inner_text()
 
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_articulation_editor.png"), full_page=True)

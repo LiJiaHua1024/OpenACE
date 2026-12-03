@@ -265,7 +265,7 @@ def test_bounded_ai_instrument_articulations_transform_exported_performance(tmp_
     import mido
     from openace.core.instruments import ai_instrument_performance_segments
     from openace.core.midi_clips import create_midi_track, move_midi_clip
-    from openace.core.models import MidiNote
+    from openace.core.models import MidiControlPoint, MidiNote
 
     project, track = _project_with_instrument()
     clip = track.midi_clips[0]
@@ -302,10 +302,26 @@ def test_bounded_ai_instrument_articulations_transform_exported_performance(tmp_
     pizzicato_off = next(item for item in absolute if item[0] >= pizzicato_on[0] and item[2] == 62 and (item[1] == "note_off" or item[3] == 0))
     assert 180 <= pizzicato_off[0] - pizzicato_on[0] <= 225
 
+    clip.controller_curves["vibrato"] = [MidiControlPoint(tick=0, value=127)]
     midi_track = create_midi_track(project, "General MIDI")
     moved, converted = move_midi_clip(project, clip.id, midi_track.id, clip.start_ticks)
     assert converted
     assert all(note.articulation == "smart" for note in moved.notes)
+    assert "vibrato" not in moved.controller_curves
+
+    # Mixed arrangement-range paste into General MIDI uses the same documented
+    # type-specific payload loss rather than leaving hidden dead AI-only data.
+    project, track = _project_with_instrument()
+    source_clip = track.midi_clips[0]
+    source_clip.notes[0].articulation = "pizzicato"
+    source_clip.controller_curves["vibrato"] = [MidiControlPoint(tick=0, value=127)]
+    general = create_midi_track(project, "Range target")
+    from openace.core.partial_clips import paste_arrangement_time_range
+    paste_arrangement_time_range(project, [], [{"track_id": general.id, "clip": source_clip, "relative_start": 0}], [], 0)
+    pasted = project.track(general.id).midi_clips[0]
+    assert all(note.articulation == "smart" for note in pasted.notes)
+    assert "vibrato" not in pasted.controller_curves
+
     with pytest.raises(ValueError):
         MidiNote(start_ticks=0, duration_ticks=480, pitch=60, articulation="growl")
 
@@ -331,3 +347,111 @@ def test_project_put_rejects_invalid_articulation_with_controlled_422(tmp_path, 
     assert "articulation" in str(response.json()["detail"])
     unchanged = client.get(f"/api/projects/{project.id}").json()
     assert next(item for item in unchanged["tracks"] if item["type"] == "ai_instrument")["midi_clips"][0]["notes"][0]["articulation"] == "smart"
+
+
+def test_stock_midi_ddsp_fallback_fails_loudly_for_authored_vibrato(tmp_path):
+    from openace.core.models import MidiControlPoint
+
+    project, track = _project_with_instrument()
+    track.midi_clips[0].controller_curves["vibrato"] = [MidiControlPoint(tick=0, value=96)]
+    engine = MidiDDSPEngine(str(_fake_midi_ddsp(tmp_path)))
+    with pytest.raises(EngineUnavailable, match="stock CLI ignores"):
+        engine.render_track(project, track, tmp_path / "vibrato-stock.wav")
+
+
+def test_vibrato_expression_schema_override_payload_and_driver_row_mapping(tmp_path):
+    import json
+    from pydantic import ValidationError
+
+    from openace.core.instruments import ai_instrument_vibrato_override_parts
+    from openace.core.models import MidiClip, MidiControlPoint
+    from openace.engines.midi_ddsp_render import apply_vibrato_overrides
+
+    clip = MidiClip(start_ticks=0, duration_ticks=960, controller_curves={"vibrato": [{"tick": 0, "value": 0}, {"tick": 480, "value": 127}]})
+    assert clip.controller_curves["vibrato"][1].value == 127
+    with pytest.raises(ValidationError):
+        MidiClip(start_ticks=0, duration_ticks=960, controller_curves={"vibrato": [{"tick": 0, "value": 128}]})
+    with pytest.raises(ValidationError):
+        MidiClip(start_ticks=0, duration_ticks=960, controller_curves={"split_tones": [{"tick": 0, "value": 127}]})
+
+    project, track = _project_with_instrument()
+    stored_clip = track.midi_clips[0]
+    stored_clip.controller_curves["vibrato"] = [
+        MidiControlPoint(tick=0, value=0),
+        MidiControlPoint(tick=960, value=127),
+    ]
+    parts = ai_instrument_vibrato_override_parts(project, track)
+    assert len(parts) == 1
+    assert [round(note["vibrato"], 6) for note in parts[0]["notes"]] == [0.0, 1.0]
+    assert all(note["end_seconds"] > note["start_seconds"] for note in parts[0]["notes"])
+
+    stored_clip.controller_curves.pop("vibrato")
+    assert all("vibrato" not in note for note in ai_instrument_vibrato_override_parts(project, track)[0]["notes"])
+
+    # Uncontrolled notes remain ordered placeholders so later controlled clips
+    # cannot shift onto earlier generated rows in the custom driver.
+    later = create_midi_clip(project, track.id, 2880, 960)
+    replace_midi_clip_notes(project, later.id, [{"start_ticks": 0, "duration_ticks": 480, "pitch": 67, "velocity": 96}])
+    later.controller_curves["vibrato"] = [MidiControlPoint(tick=0, value=127)]
+    mixed_specs = ai_instrument_vibrato_override_parts(project, track)[0]["notes"]
+    assert len(mixed_specs) == 3
+    assert "vibrato" not in mixed_specs[0]
+    assert "vibrato" not in mixed_specs[1]
+    assert mixed_specs[2]["vibrato"] == pytest.approx(1.0)
+    track.midi_clips = [clip for clip in track.midi_clips if clip.id != later.id]
+
+    class _Loc:
+        def __init__(self, frame):
+            self.frame = frame
+        def __setitem__(self, key, value):
+            row_index, column = key
+            self.frame.rows[row_index][column] = value
+
+    class FakeFrame:
+        def __init__(self, rows):
+            self.rows = rows
+            self.loc = _Loc(self)
+        def iterrows(self):
+            return iter(enumerate(self.rows))
+
+    frame = FakeFrame([
+        {"pitch": 0, "vibrato": 0.4},
+        {"pitch": 69, "vibrato": 0.4},
+        {"pitch": 0, "vibrato": 0.4},
+        {"pitch": 72, "vibrato": 0.4},
+    ])
+    stats = apply_vibrato_overrides(frame, [{"vibrato": 0.0}, {"vibrato": 1.0}])
+    assert stats == {"note_rows": 2, "override_specs": 2, "applied": 2}
+    assert frame.rows[1]["vibrato"] == 0.0
+    assert frame.rows[3]["vibrato"] == 1.0
+    assert frame.rows[0]["vibrato"] == 0.4
+
+    # A sibling Python next to the upstream launcher selects OpenACE's custom
+    # driver and receives the durable vibrato sidecar. The fake Python copies it
+    # before the engine's temporary render directory is removed.
+    fake = _fake_midi_ddsp(tmp_path)
+    copied = tmp_path / "copied_overrides.json"
+    invocation = tmp_path / "driver_invocation.log"
+    python = tmp_path / "python"
+    python.write_text(f"""#!/home/ubuntu/repos/OpenACE/.venv/bin/python
+import json, shutil, sys
+from pathlib import Path
+import numpy as np
+import soundfile as sf
+args=sys.argv
+Path({str(invocation)!r}).write_text('\\n'.join(args), encoding='utf-8')
+overrides=Path(args[args.index('--expression_overrides')+1])
+shutil.copyfile(overrides, {str(copied)!r})
+out=Path(args[args.index('--output_dir')+1])/'instrument'
+out.mkdir(parents=True,exist_ok=True)
+t=np.arange(16000,dtype=np.float32)/16000.0
+sf.write(str(out/'mix.wav'),(np.sin(2*np.pi*220*t)*0.1).astype(np.float32),16000)
+""", encoding="utf-8")
+    python.chmod(python.stat().st_mode | stat.S_IXUSR)
+    stored_clip.controller_curves["vibrato"] = [MidiControlPoint(tick=0, value=127)]
+    engine = MidiDDSPEngine(str(fake))
+    engine.render_track(project, track, tmp_path / "vibrato.wav")
+    payload = json.loads(copied.read_text(encoding="utf-8"))
+    assert invocation.read_text(encoding="utf-8").splitlines()[1].endswith("midi_ddsp_render.py")
+    assert payload["parts"][0]["notes"]
+    assert all(note["vibrato"] == pytest.approx(1.0) for note in payload["parts"][0]["notes"])

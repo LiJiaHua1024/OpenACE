@@ -10,7 +10,7 @@ from openace.core.models import MidiClip, MidiControlPoint, MidiNote, Project, T
 
 def normalize_controller_key(key: str) -> str:
     key = str(key or "").strip()
-    if key == "pitch_bend":
+    if key in {"pitch_bend", "vibrato"}:
         return key
     if key.startswith("cc") and key[2:].isdigit() and 0 <= int(key[2:]) <= 127:
         return f"cc{int(key[2:])}"
@@ -81,6 +81,13 @@ def slice_controller_curves(curves: Dict[str, List[MidiControlPoint]], start_tic
         if points:
             sliced[key] = points
     return sliced
+
+
+def strip_ai_instrument_expression_data(clip: MidiClip) -> None:
+    """Remove AI-only performance data when a clip becomes General MIDI."""
+    for note in clip.notes:
+        note.articulation = "smart"
+    clip.controller_curves.pop("vibrato", None)
 
 
 def coerce_controller_points(raw_points: Iterable[Dict[str, Any] | MidiControlPoint]) -> List[MidiControlPoint]:
@@ -308,7 +315,7 @@ def paste_midi_clip(project: Project, clip_id: str, target_track_id: str, start_
     """Paste a MIDI clip onto a MIDI/AI-instrument track with fresh ids.
 
     Returns `(clip, type_conversion)`. OpenACE's clip model currently carries no
-    proprietary lyric payload. Instrument articulations are stripped when converting
+    proprietary lyric payload. Instrument articulations/expression controls are stripped when converting
     to General MIDI, matching ACE's documented type-specific payload loss; vocal-clip
     conversion remains absent.
     """
@@ -317,8 +324,7 @@ def paste_midi_clip(project: Project, clip_id: str, target_track_id: str, start_
     duplicate = clone_midi_clip_for_insert(source, start_ticks)
     type_conversion = source_track.type != target.type
     if type_conversion and target.type == TrackType.MIDI:
-        for note in duplicate.notes:
-            note.articulation = "smart"
+        strip_ai_instrument_expression_data(duplicate)
     target.midi_clips.append(duplicate)
     target.midi_clips.sort(key=lambda item: (item.start_ticks, item.id))
     project.touch()
@@ -330,7 +336,7 @@ def move_midi_clip(project: Project, clip_id: str, target_track_id: str, start_t
 
     This is the documented ACE type-conversion path: moving a MIDI clip onto a
     different MIDI-capable track type changes how the track interprets it. OpenACE
-    strips instrument articulations when converting to a General MIDI track because
+    strips instrument articulations/expression controls when converting to a General MIDI track because
     ACE documents type-specific payload loss; vocal-clip conversion remains absent.
     """
     start_ticks = int(start_ticks)
@@ -340,8 +346,7 @@ def move_midi_clip(project: Project, clip_id: str, target_track_id: str, start_t
     target = require_midi_track(project, target_track_id)
     type_conversion = source_track.type != target.type
     if type_conversion and target.type == TrackType.MIDI:
-        for note in clip.notes:
-            note.articulation = "smart"
+        strip_ai_instrument_expression_data(clip)
     if source_track.id != target.id:
         source_track.midi_clips = [item for item in source_track.midi_clips if item.id != clip.id]
         target.midi_clips.append(clip)

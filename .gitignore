@@ -19,3 +19,4 @@ artifacts/local_gpu/
 *.wav
 *.mp4
 .DS_Store
+engines/midi-ddsp-venv/

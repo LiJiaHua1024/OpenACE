@@ -6,6 +6,7 @@ missing; rendering fails with explicit setup guidance instead.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ from pathlib import Path
 import soundfile as sf
 
 from openace.core.audio import read_audio, write_wav
-from openace.core.instruments import AI_INSTRUMENTS, ai_instrument_note_lanes, validate_instrument_name
+from openace.core.instruments import AI_INSTRUMENTS, ai_instrument_note_lanes, ai_instrument_performance_segments, ai_instrument_vibrato_override_parts, validate_instrument_name
 from openace.core.models import Project, Track, TrackType
 from openace.engines.base import EngineUnavailable
 from openace.engines.processes import CancellationToken, run_cancellable
@@ -62,17 +63,27 @@ class MidiDDSPEngine:
         with tempfile.TemporaryDirectory(prefix="openace-midi-ddsp-", dir=output_path.parent) as temporary:
             work = Path(temporary)
             midi_path = work / "instrument.mid"
+            overrides_path = work / "expression_overrides.json"
+            vibrato_parts = ai_instrument_vibrato_override_parts(project, track)
+            overrides_path.write_text(json.dumps({"version": 1, "parts": vibrato_parts}, indent=2), encoding="utf-8")
+            performance = ai_instrument_performance_segments(project, track)
             solo_project = project.model_copy(deep=True)
             lane_tracks = []
             for lane_index, lane in enumerate(lanes):
-                lane_keys = {(event["clip_id"], event["note_index"]) for event in lane}
                 lane_track = track.model_copy(deep=True)
+                lane_track.type = TrackType.MIDI
                 lane_track.name = f"{track.name} — voice lane {lane_index + 1}"
                 lane_track.midi_channel = None
                 lane_track.midi_program = int(AI_INSTRUMENTS[instrument]["program"])
                 lane_clips = []
                 for clip in lane_track.midi_clips:
-                    clip.notes = [note for note_index, note in enumerate(clip.notes) if (clip.id, note_index) in lane_keys]
+                    performed_notes = []
+                    for event in lane:
+                        if event["clip_id"] != clip.id:
+                            continue
+                        performed_notes.extend(performance.get((clip.id, event["note_index"]), []))
+                    clip.notes = sorted(performed_notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
+                    clip.controller_curves = {}
                     if clip.notes:
                         lane_clips.append(clip)
                 lane_track.midi_clips = lane_clips
@@ -81,11 +92,40 @@ class MidiDDSPEngine:
             solo_project.tracks = lane_tracks
             export_midi(solo_project, midi_path)
             render_dir = work / "rendered"
-            command = [
-                str(self.executable),
-                "--midi_path", str(midi_path),
-                "--output_dir", str(render_dir),
-            ]
+            driver_path = Path(__file__).with_name("midi_ddsp_render.py")
+            executable_path = Path(str(self.executable))
+            sibling_python = executable_path.with_name("python")
+            use_expression_driver = (
+                executable_path.name == "midi_ddsp_synthesize"
+                and sibling_python.exists()
+                and driver_path.exists()
+            )
+            requires_expression_driver = any(
+                "vibrato" in note
+                for part in vibrato_parts
+                for note in part.get("notes", [])
+            )
+            if use_expression_driver:
+                command = [
+                    str(sibling_python),
+                    str(driver_path),
+                    "--midi_path", str(midi_path),
+                    "--output_dir", str(render_dir),
+                    "--expression_overrides", str(overrides_path),
+                ]
+            elif requires_expression_driver:
+                raise EngineUnavailable(
+                    "AI-instrument vibrato expression requires OpenACE's custom MIDI-DDSP driver; "
+                    "install with scripts/setup_midi_ddsp.sh or use a midi_ddsp_synthesize launcher "
+                    "with the MIDI-DDSP environment python beside it. The upstream stock CLI ignores "
+                    "pitchbend/CC/expression data, so OpenACE will not silently render this control away."
+                )
+            else:
+                command = [
+                    str(self.executable),
+                    "--midi_path", str(midi_path),
+                    "--output_dir", str(render_dir),
+                ]
             env = os.environ.copy()
             env.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
             if progress:

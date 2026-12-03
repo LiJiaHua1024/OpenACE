@@ -5,7 +5,7 @@ ACE Studio's proprietary AI instruments and must not be presented as such.
 """
 from __future__ import annotations
 
-from openace.core.midi_clips import visible_midi_notes
+from openace.core.midi_clips import control_value_at, visible_midi_notes
 from openace.core.models import MidiNote, Project, Track, TrackType
 
 AI_INSTRUMENTS = {
@@ -181,6 +181,46 @@ def ai_instrument_performance_segments(project: Project, track: Track) -> dict[t
                     "velocity": velocity,
                 })]
     return output
+
+
+def ai_instrument_vibrato_override_parts(project: Project, track: Track) -> list[dict]:
+    """Build lane-ordered neural vibrato overrides for the custom MIDI-DDSP driver.
+
+    The upstream stock CLI only reads notes. OpenACE therefore passes this JSON sidecar
+    to its own driver, which replaces the expression generator's per-note vibrato
+    conditioning only when the clip has an explicit vibrato lane. Absent lanes preserve
+    upstream-generated vibrato; explicit zero means no vibrato.
+    """
+    if track.type != TrackType.AI_INSTRUMENT:
+        return []
+    clips = {clip.id: clip for clip in track.midi_clips}
+    performance = ai_instrument_performance_segments(project, track)
+    parts: list[dict] = []
+    for lane_index, lane in enumerate(ai_instrument_note_lanes(project, track)):
+        if not lane:
+            continue
+        notes: list[dict] = []
+        for event in lane:
+            clip = clips[event["clip_id"]]
+            points = (clip.controller_curves or {}).get("vibrato") or []
+            source = clip.notes[event["note_index"]]
+            local_onset = max(0, source.start_ticks)
+            vibrato = max(0.0, min(1.0, control_value_at(points, local_onset, "vibrato") / 127.0)) if points else None
+            key = (clip.id, event["note_index"])
+            for segment in performance.get(key, []):
+                absolute_start = clip.start_ticks + segment.start_ticks
+                absolute_end = clip.start_ticks + segment.end_ticks
+                spec = {
+                    "pitch": segment.pitch,
+                    "start_seconds": project.ticks_to_seconds(absolute_start),
+                    "end_seconds": project.ticks_to_seconds(absolute_end),
+                }
+                if vibrato is not None:
+                    spec["vibrato"] = vibrato
+                notes.append(spec)
+        notes.sort(key=lambda item: (item["start_seconds"], item["pitch"]))
+        parts.append({"part_index": lane_index, "notes": notes})
+    return parts
 
 
 def create_ai_instrument_track(project: Project, instrument_name: str, name: str | None = None) -> Track:

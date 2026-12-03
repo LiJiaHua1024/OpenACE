@@ -1803,8 +1803,8 @@ export default function ArrangementView(props: Props) {
               if (clipIndex >= 0) {
                 // Moving a MIDI clip onto another MIDI-capable track type is ACE's documented
                 // type-conversion path. General MIDI cannot truthfully consume the bounded
-                // AI-instrument articulation performance subset, so conversion strips it.
-                if (targetTrack.type === 'midi' && sourceTrack.type !== targetTrack.type) clip.notes.forEach(note => { note.articulation = 'smart' })
+                // AI-instrument articulation/expression performance subset, so conversion strips them.
+                if (targetTrack.type === 'midi' && sourceTrack.type !== targetTrack.type) { clip.notes.forEach(note => { note.articulation = 'smart' }); delete clip.controller_curves?.vibrato }
                 sourceTrack.midi_clips.splice(clipIndex, 1)
                 targetTrack.midi_clips ||= []
                 targetTrack.midi_clips.push(clip)
