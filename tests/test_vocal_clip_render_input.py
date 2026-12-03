@@ -1,6 +1,7 @@
 import pytest
 
 from openace.core.models import Breath, EnvelopePoint, Note, Project, TempoPoint, Track, VocalClip
+from openace.core.expression import envelope_value
 from openace.core.vocal_rendering import (
     ClipLocalRenderUnsupported,
     build_vocal_clip_render_input,
@@ -52,9 +53,10 @@ def test_clip_local_input_localizes_only_owned_and_in_span_automation_and_breath
     track.automation.air = [EnvelopePoint(ticks=720, value=0.7)]
     track.breaths = [Breath(start_ticks=480, duration_ticks=120), Breath(start_ticks=1440, duration_ticks=120)]
     spec = build_vocal_clip_render_input(project, track, clip)
-    assert [point.ticks for point in spec.track.automation.dynamic] == [0, 480]
-    assert [point.value for point in spec.track.automation.dynamic] == [0.2, 0.8]
-    assert [point.ticks for point in spec.track.automation.air] == [240]
+    assert [point.ticks for point in spec.track.automation.dynamic] == [0, 480, 960]
+    assert [point.value for point in spec.track.automation.dynamic] == [0.2, 0.8, 0.8]
+    assert [point.ticks for point in spec.track.automation.air] == [0, 240, 960]
+    assert [point.value for point in spec.track.automation.air] == [0.7, 0.7, 0.7]
     assert [breath.start_ticks for breath in spec.track.breaths] == [0]
 
 
@@ -71,14 +73,112 @@ def test_clip_local_input_rejects_curved_tempo_cross_boundary_legacy_automation_
         build_vocal_clip_render_input(project, track, clip)
 
     project, track, clip = make_clip_track(480)
-    track.automation.dynamic = [EnvelopePoint(ticks=0, value=0.3)]
-    with pytest.raises(ClipLocalRenderUnsupported, match="legacy track-level"):
+    track.automation.dynamic = [
+        EnvelopePoint(ticks=0, value=0.2, curve="linear"),
+        EnvelopePoint(ticks=960, value=0.8, curve="linear"),
+    ]
+    spec = build_vocal_clip_render_input(project, track, clip)
+    assert [(point.ticks, point.value, point.curve) for point in spec.track.automation.dynamic] == [
+        (0, pytest.approx(0.5), "linear"),
+        (480, pytest.approx(0.8), "linear"),
+        (960, pytest.approx(0.8), "linear"),
+    ]
+    for local_tick in [0, 120, 240, 479, 480, 720, 959]:
+        assert envelope_value(spec.track.automation.dynamic, local_tick) == pytest.approx(
+            envelope_value(track.automation.dynamic, 480 + local_tick), abs=1e-9
+        )
+
+    project, track, clip = make_clip_track(480)
+    track.automation.dynamic = [
+        EnvelopePoint(ticks=0, value=0.2, curve="step"),
+        EnvelopePoint(ticks=960, value=0.8, curve="linear"),
+    ]
+    spec = build_vocal_clip_render_input(project, track, clip)
+    assert spec.track.automation.dynamic[0].curve == "step"
+    for local_tick in [0, 479, 480, 720, 959]:
+        assert envelope_value(spec.track.automation.dynamic, local_tick) == pytest.approx(
+            envelope_value(track.automation.dynamic, 480 + local_tick), abs=1e-9
+        )
+
+    project, track, clip = make_clip_track(480)
+    track.automation.dynamic = [EnvelopePoint(ticks=0, value=0.3), EnvelopePoint(ticks=0, value=0.4)]
+    with pytest.raises(ClipLocalRenderUnsupported, match="duplicate same-tick"):
         build_vocal_clip_render_input(project, track, clip)
 
     project, track, clip = make_clip_track(480)
     track.notes[0].lyric = "-"
     with pytest.raises(ClipLocalRenderUnsupported, match="melisma continuation"):
         build_vocal_clip_render_input(project, track, clip)
+
+
+def test_clip_start_clip_automation_overrides_carried_legacy_boundary_value():
+    project, track, clip = make_clip_track(480)
+    track.automation.dynamic = [
+        EnvelopePoint(ticks=0, value=0.2, curve="linear"),
+        EnvelopePoint(ticks=1920, value=0.8, curve="linear"),
+    ]
+    clip.automation.dynamic = [EnvelopePoint(ticks=480, value=0.9, curve="linear")]
+    spec = build_vocal_clip_render_input(project, track, clip)
+    assert [point.ticks for point in spec.track.automation.dynamic] == [0, 960]
+    assert spec.track.automation.dynamic[0].value == pytest.approx(0.9)
+    assert spec.track.automation.dynamic[1].value == pytest.approx(5 / 6)
+    assert envelope_value(spec.track.automation.dynamic, 0) == pytest.approx(0.9)
+    assert envelope_value(spec.track.automation.dynamic, 480) == pytest.approx((0.9 + 5 / 6) / 2)
+
+
+def test_cross_boundary_envelope_matches_combined_effective_values_on_boundary_grid_and_random_ticks():
+    import random
+
+    rng = random.Random(32701)
+    for case in range(12):
+        project, track, clip = make_clip_track(480)
+        curve = "step" if case % 3 == 1 else "linear"
+        legacy_ticks = sorted(rng.sample(range(0, 1920), 5))
+        track.automation.dynamic = [
+            EnvelopePoint(ticks=tick, value=rng.random(), curve=curve if index % 2 == 0 else "linear")
+            for index, tick in enumerate(legacy_ticks)
+        ]
+        clip.automation.dynamic = [
+            EnvelopePoint(ticks=480 + rng.randrange(0, 960), value=rng.random(), curve=curve)
+            for _ in range(3)
+        ]
+        spec = build_vocal_clip_render_input(project, track, clip)
+        combined = sorted(
+            [*track.automation.dynamic, *clip.automation.dynamic],
+            key=lambda point: point.ticks,
+        )
+        probes = {0, 1, 479, 480, 959}
+        probes.update(rng.randrange(0, 960) for _ in range(40))
+        for local_tick in sorted(probes):
+            assert envelope_value(spec.track.automation.dynamic, local_tick) == pytest.approx(
+                envelope_value(combined, 480 + local_tick), abs=1e-9
+            ), (case, local_tick)
+
+
+def test_cross_type_same_tick_ordering_is_preserved_in_localized_envelopes():
+    project, track, clip = make_clip_track(480)
+    track.automation.dynamic = [
+        EnvelopePoint(ticks=0, value=0.1),
+        EnvelopePoint(ticks=480, value=0.2),
+        EnvelopePoint(ticks=960, value=0.4),
+        EnvelopePoint(ticks=1440, value=0.8),
+    ]
+    clip.automation.dynamic = [
+        EnvelopePoint(ticks=480, value=0.9),
+        EnvelopePoint(ticks=960, value=0.7),
+    ]
+    spec = build_vocal_clip_render_input(project, track, clip)
+    assert [(point.ticks, point.value) for point in spec.track.automation.dynamic[:4]] == [
+        (0, 0.2),
+        (0, 0.9),
+        (480, 0.4),
+        (480, 0.7),
+    ]
+    combined = sorted([*track.automation.dynamic, *clip.automation.dynamic], key=lambda point: point.ticks)
+    for local_tick in [0, 1, 479, 480, 481, 959]:
+        assert envelope_value(spec.track.automation.dynamic, local_tick) == pytest.approx(
+            envelope_value(combined, 480 + local_tick), abs=1e-9
+        )
 
 
 def test_clip_render_plan_covers_active_clips_and_rejects_orphans():

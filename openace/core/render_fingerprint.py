@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from openace.core.models import Project, Track
@@ -13,7 +14,11 @@ FNV_PRIME = 0x100000001B3
 def _number(value: float) -> str:
     if value == 0:
         return "0"
-    text = f"{value:.9f}".rstrip("0").rstrip(".")
+    # ECMAScript toFixed(9) rounds exact decimal ties away from zero in the
+    # JavaScript engines used by the workstation. Python's formatting uses
+    # round-half-even instead, so quantize explicitly against the exact binary float.
+    quantized = Decimal.from_float(float(value)).quantize(Decimal("0.000000001"), rounding=ROUND_HALF_UP)
+    text = format(quantized, "f").rstrip("0").rstrip(".")
     return text if text not in {"", "-0"} else "0"
 
 
@@ -69,8 +74,11 @@ def vocal_render_input_hash(project: Project, track: Track) -> str:
     for lane_points in automation.values():
         if isinstance(lane_points, list):
             for point in lane_points:
-                if isinstance(point, dict) and point.get("voiced") is None:
-                    point.pop("voiced", None)
+                if isinstance(point, dict):
+                    if point.get("voiced") is None:
+                        point.pop("voiced", None)
+                    if point.get("absolute_pitch") is None:
+                        point.pop("absolute_pitch", None)
     payload = {
         "automation": automation,
         "breaths": breaths,

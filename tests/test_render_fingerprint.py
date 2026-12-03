@@ -60,3 +60,7 @@ def test_voiceless_pitch_metadata_changes_hash_but_null_matches_legacy():
     voiceless = legacy.model_copy(deep=True)
     voiceless.automation.pitch_cents = [EnvelopePoint(ticks=0, value=0.0, voiced=False)]
     assert vocal_render_input_hash(project, voiceless) != legacy_hash
+
+
+def test_canonical_number_ties_match_javascript_to_fixed():
+    assert canonical_json({"positive": 117.7001953125, "negative": -117.7001953125}) == '{"negative":-117.700195313,"positive":117.700195313}'

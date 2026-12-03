@@ -1,9 +1,10 @@
 """Clip-local vocal render input construction.
 
-The clip-local renderer intentionally supports a bounded exact subset: step and
-unshaped linear tempo maps, self-contained clip automation, and no cross-clip
-melisma dependency. Unsupported inputs fall back to the legacy whole-track render
-rather than silently changing acoustic meaning.
+The clip-local renderer intentionally supports a bounded exact subset: step,
+plain-linear, and exactly representable integer-piece shaped tempo maps; combined
+legacy/clip Vocal Control envelopes localized with exact boundary anchors; and no
+cross-clip melisma dependency. Unsupported inputs fall back to the legacy
+whole-track render rather than silently changing acoustic meaning.
 """
 from __future__ import annotations
 
@@ -20,8 +21,10 @@ import soundfile as sf
 from openace.core.audio import read_audio
 from openace.core.render_fingerprint import canonical_json
 
+from openace.core.expression import envelope_value
 from openace.core.models import (
     CLIP_VOCAL_CONTROL_LANES,
+    EnvelopePoint,
     Project,
     TempoPoint,
     Track,
@@ -112,6 +115,37 @@ def _translated_tempo_map(project: Project, offset_ticks: int) -> tuple[float, l
     return project.bpm_at(offset_ticks), translated
 
 
+def _localized_envelope_segment(points: list[EnvelopePoint], start: int, end: int) -> list[EnvelopePoint]:
+    """Extract the exact effective envelope segment sounding inside one clip shell."""
+    if not points:
+        return []
+    ordered = sorted(points, key=lambda point: point.ticks)
+    localized: list[EnvelopePoint] = []
+    if not any(int(point.ticks) == start for point in ordered):
+        value = envelope_value(ordered, start)
+        if start < int(ordered[0].ticks):
+            curve = "step"
+        elif start >= int(ordered[-1].ticks):
+            curve = "linear"
+        else:
+            curve = "linear"
+            for left, right in zip(ordered, ordered[1:]):
+                if int(left.ticks) <= start < int(right.ticks):
+                    curve = left.curve
+                    break
+        localized.append(EnvelopePoint(ticks=0, value=value, curve=curve))
+    for point in ordered:
+        if start <= int(point.ticks) < end:
+            copy = point.model_copy(deep=True)
+            copy.ticks = int(copy.ticks) - start
+            localized.append(copy)
+    # The end point itself is outside the owned shell, but it is still the right
+    # interpolation vertex for every time inside the shell. Without it a linear
+    # envelope whose endpoints surround the clip would incorrectly flatten.
+    localized.append(EnvelopePoint(ticks=max(1, end - start), value=envelope_value(ordered, end), curve="linear"))
+    return localized
+
+
 def build_vocal_clip_render_input(project: Project, track: Track, clip: VocalClip) -> VocalClipRenderSpec:
     """Build an exact clip-local project/track render input or fail loudly.
 
@@ -139,21 +173,22 @@ def build_vocal_clip_render_input(project: Project, track: Track, clip: VocalCli
 
     automation = VocalAutomation()
     for lane in CLIP_VOCAL_CONTROL_LANES:
-        legacy_points = list(getattr(track.automation, lane))
-        if any(not start <= int(point.ticks) < end for point in legacy_points):
-            raise ClipLocalRenderUnsupported(
-                "legacy track-level Vocal Control points cross clip boundaries; whole-track rendering is required"
-            )
         clip_points = [
             point
             for point in getattr(clip.automation, lane)
             if start <= int(point.ticks) < end
         ]
-        localized = []
-        for point in sorted([*legacy_points, *clip_points], key=lambda item: item.ticks):
-            copy = point.model_copy(deep=True)
-            copy.ticks = int(copy.ticks) - start
-            localized.append(copy)
+        legacy_points = list(getattr(track.automation, lane))
+        legacy_ticks = [int(point.ticks) for point in sorted(legacy_points, key=lambda point: point.ticks)]
+        if len(set(legacy_ticks)) != len(legacy_ticks):
+            raise ClipLocalRenderUnsupported(
+                "legacy track-level Vocal Control has duplicate same-tick points; whole-track rendering is required"
+            )
+        combined_points = [
+            point.model_copy(deep=True)
+            for point in [*legacy_points, *clip_points]
+        ]
+        localized = _localized_envelope_segment(combined_points, start, end)
         setattr(automation, lane, localized)
 
     local_track = track.model_copy(deep=True)

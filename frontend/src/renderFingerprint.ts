@@ -73,6 +73,7 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
     automation[key] = (automation[key] || []).map((point: any) => {
       const copy = { ...point }
       if (copy.voiced == null) delete copy.voiced
+      if (copy.absolute_pitch == null) delete copy.absolute_pitch
       return copy
     })
   }
@@ -130,6 +131,50 @@ function expandedExactTempoMap(points: FingerprintTempoPoint[]): FingerprintTemp
 }
 
 
+function envelopeValue(points: any[], ticks: number): number {
+  const ordered = [...points].sort((a, b) => Number(a.ticks) - Number(b.ticks))
+  if (!ordered.length) return 0.5
+  if (ticks <= Number(ordered[0].ticks)) return Number(ordered[0].value)
+  if (ticks >= Number(ordered[ordered.length - 1].ticks)) return Number(ordered[ordered.length - 1].value)
+  for (let index = 0; index < ordered.length - 1; index += 1) {
+    const left = ordered[index]
+    const right = ordered[index + 1]
+    if (Number(left.ticks) <= ticks && ticks <= Number(right.ticks)) {
+      if ((left.curve || 'linear') === 'step') return Number(ticks >= Number(right.ticks) ? right.value : left.value)
+      const span = Math.max(1e-9, Number(right.ticks) - Number(left.ticks))
+      const ratio = (ticks - Number(left.ticks)) / span
+      return Number(left.value) + (Number(right.value) - Number(left.value)) * ratio
+    }
+  }
+  return Number(ordered[ordered.length - 1].value)
+}
+
+function localizedEnvelopeSegment(points: any[], start: number, end: number): any[] {
+  const ordered = [...points].sort((a, b) => Number(a.ticks) - Number(b.ticks))
+  if (!ordered.length) return []
+  const localized: any[] = []
+  if (!ordered.some(point => Math.trunc(Number(point.ticks)) === start)) {
+    let curve = 'linear'
+    if (start < Number(ordered[0].ticks)) curve = 'step'
+    else if (start < Number(ordered[ordered.length - 1].ticks)) {
+      for (let index = 0; index < ordered.length - 1; index += 1) {
+        if (Number(ordered[index].ticks) <= start && start < Number(ordered[index + 1].ticks)) {
+          curve = ordered[index].curve || 'linear'
+          break
+        }
+      }
+    }
+    localized.push({ ticks: 0, value: envelopeValue(ordered, start), curve })
+  }
+  for (const point of ordered) {
+    const tick = Math.trunc(Number(point.ticks))
+    if (tick >= start && tick < end) localized.push({ ...point, ticks: tick - start })
+  }
+  localized.push({ ticks: Math.max(1, end - start), value: envelopeValue(ordered, end), curve: 'linear' })
+  return localized
+}
+
+
 export function vocalClipRenderInputHash(project: Project, track: Track, clip: VocalClip): string | null {
   if (clip.disabled) return null
   const members = [...track.notes]
@@ -146,12 +191,14 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
   const automation: any = { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] }
   for (const lane of lanes) {
     const legacyPoints = [...(((track.automation as any) || {})[lane] || [])]
-    if (legacyPoints.some((point: any) => !(Number(point.ticks) >= start && Number(point.ticks) < end))) return null
-    const clipPoints = [...((((clip.automation as any) || {})[lane]) || [])]
+    const legacyTicks = legacyPoints.map((point: any) => Math.trunc(Number(point.ticks)))
+    if (new Set(legacyTicks).size !== legacyTicks.length) return null
+    const rawClipPoints = [...((((clip.automation as any) || {})[lane]) || [])]
       .filter((point: any) => Number(point.ticks) >= start && Number(point.ticks) < end)
-    automation[lane] = [...legacyPoints, ...clipPoints]
-      .sort((a: any, b: any) => Number(a.ticks) - Number(b.ticks))
-      .map((point: any) => ({ ...point, ticks: Math.trunc(Number(point.ticks) - start) }))
+    automation[lane] = localizedEnvelopeSegment([
+      ...legacyPoints.map((point: any) => ({ ...point })),
+      ...rawClipPoints.map((point: any) => ({ ...point })),
+    ], start, end)
   }
   const localTrack: Track = {
     ...track,

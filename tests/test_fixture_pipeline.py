@@ -1209,4 +1209,7 @@ def test_vocal_clip_local_automation_migration_and_render_input(monkeypatch, tmp
     job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
     result = asyncio.run(service.run_vocal_render(job.id))
     assert result.status == RenderJobStatus.COMPLETED
-    assert captured == [[(120, 100), (2000, 300)]]
+    assert len(captured) == 1
+    assert captured[0][:2] == [(0, 100.0), (120, 100.0)]
+    assert captured[0][2][0] == 480
+    assert captured[0][2][1] == pytest.approx(100.0 + (300.0 - 100.0) * 360.0 / 1880.0)
