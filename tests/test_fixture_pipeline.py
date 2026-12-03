@@ -1375,3 +1375,70 @@ def test_trailing_outside_shell_breath_extends_assembled_output(monkeypatch, tmp
     assert len(audio) / out_sr >= 0.745
     overlay = audio[int(0.54 * out_sr):int(0.70 * out_sr), 0]
     assert float(np.sqrt(np.mean(overlay ** 2))) > 0.004
+
+
+def test_inactive_disabled_clip_breath_does_not_falsely_report_donor_failure(monkeypatch, tmp_path):
+    from openace.core.models import VocalClip
+
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    sr = 24000
+    reference = np.zeros(sr * 2, dtype=np.float32)
+    rng = np.random.default_rng(33)
+    reference[int(0.15 * sr):int(0.75 * sr)] = rng.normal(0.0, 0.08, int(0.60 * sr)).astype(np.float32)
+    reference_path = tmp_path / "inactive-breath-reference.wav"
+    sf.write(reference_path, reference, sr)
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("fixture-inactive-breath-message")
+    track = project.tracks[0]
+    active_clip = VocalClip(start_ticks=0, duration_ticks=480, name="active")
+    disabled_clip = VocalClip(start_ticks=960, duration_ticks=480, name="disabled", disabled=True)
+    track.vocal_clips = [active_clip, disabled_clip]
+    active = track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
+    inactive = track.add_note(Note(start_ticks=960, duration_ticks=480, pitch=64, lyric="呀"))
+    active.clip_id = active_clip.id
+    inactive.clip_id = disabled_clip.id
+    track.breaths = [Breath(start_ticks=1000, duration_ticks=240, intensity=1.0)]
+    track.reference_voice_path = str(reference_path)
+    store.save(project)
+
+    service = RenderService(store, tmp_path / "renders")
+    job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    result = asyncio.run(service.run_vocal_render(job.id))
+    assert result.status == RenderJobStatus.COMPLETED
+    assert "donor unavailable" not in result.message
+    assert "out-of-range/too-short" not in result.message
+    assert result.message.startswith("completed")
+    assert store.get(project.id).tracks[0].vocal_render_mode == "clip_local"
+
+
+def test_donor_available_too_short_breath_reports_skip_not_donor_failure(monkeypatch, tmp_path):
+    from openace.core.models import VocalClip
+
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    sr = 24000
+    reference = np.zeros(sr * 2, dtype=np.float32)
+    rng = np.random.default_rng(34)
+    reference[int(0.15 * sr):int(0.75 * sr)] = rng.normal(0.0, 0.08, int(0.60 * sr)).astype(np.float32)
+    reference_path = tmp_path / "short-breath-reference.wav"
+    sf.write(reference_path, reference, sr)
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("fixture-short-breath-message")
+    track = project.tracks[0]
+    clip = VocalClip(start_ticks=0, duration_ticks=480, name="active")
+    track.vocal_clips = [clip]
+    note = track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
+    note.clip_id = clip.id
+    track.breaths = [Breath(start_ticks=480, duration_ticks=1, intensity=1.0)]
+    track.reference_voice_path = str(reference_path)
+    store.save(project)
+
+    service = RenderService(store, tmp_path / "renders")
+    job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    result = asyncio.run(service.run_vocal_render(job.id))
+    assert result.status == RenderJobStatus.COMPLETED
+    assert "breath events out-of-range/too-short" in result.message
+    assert "donor unavailable" not in result.message
+    diagnostic_text = Path(result.diagnostic_path).read_bytes()
+    assert diagnostic_text

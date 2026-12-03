@@ -14,7 +14,7 @@ import soundfile as sf
 
 from openace.core.audio import read_audio
 from openace.core.audio_editing import auto_analyze_clip_on_placement
-from openace.core.breath import apply_breath_events, load_reference_audio
+from openace.core.breath import BreathProcessingResult, apply_breath_events, load_reference_audio
 from openace.core.diagnostics import extract_f0, rendered_vocal_acoustic_metrics, write_acoustic_metrics, write_diagnostic, write_f0_json
 from openace.core.expression import apply_air_envelope, apply_dynamic_envelope, apply_energy_envelope, apply_falsetto_envelope, apply_note_velocity, apply_tension_envelope
 from openace.core.models import AudioClip, Project, RenderJob, RenderJobStatus, RenderMode, TimedLyric, Track, TrackType
@@ -701,7 +701,7 @@ class RenderService:
         wav.parent.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(sf.write, str(wav), mixed, sr, subtype="PCM_24")
 
-    async def _postprocess_vocal_audio(self, project: Project, track: Track, audio: np.ndarray, sample_rate: int, wav: Path) -> tuple[np.ndarray, list[str], int]:
+    async def _postprocess_vocal_audio(self, project: Project, track: Track, audio: np.ndarray, sample_rate: int, wav: Path) -> tuple[np.ndarray, list[str], BreathProcessingResult]:
         """Apply truthful post-render vocal performance processing to one audio file."""
         reference_audio, reference_sr = await asyncio.to_thread(load_reference_audio, track.reference_voice_path)
         audio, breath_result = await asyncio.to_thread(
@@ -733,7 +733,7 @@ class RenderService:
         ]
         if applied_lanes or breath_result.applied:
             await asyncio.to_thread(sf.write, str(wav), audio, sample_rate, subtype="PCM_24")
-        return audio, applied_lanes, int(breath_result.applied)
+        return audio, applied_lanes, breath_result
 
     def _assemble_vocal_clip_timeline(self, project: Project, entries: list[tuple[str, int, Path, str]], wav: Path) -> int:
         """Mix independently rendered clip files at their arrangement positions."""
@@ -803,17 +803,25 @@ class RenderService:
         cache_dir: Path,
         outdir: Path,
         progress,
-    ) -> tuple[Path, bool, list[str], int]:
+    ) -> tuple[Path, bool, list[str], int, int, bool]:
         """Render one clip-local input or reuse its content-addressed postprocessed cache."""
         cache_dir.mkdir(parents=True, exist_ok=True)
         reference_token = self._vocal_reference_cache_token(spec.track)
-        cache_key = hashlib.sha256(f"vocal-clip-v1:{self.vocal_engine_name}:{spec.fingerprint}:{reference_token}".encode("utf-8")).hexdigest()[:32]
-        cache_path = cache_dir / f"vocal-clip-v1-{cache_key}.wav"
-        metadata_path = cache_dir / f"vocal-clip-v1-{cache_key}.json"
+        cache_key = hashlib.sha256(f"vocal-clip-v2:{self.vocal_engine_name}:{spec.fingerprint}:{reference_token}".encode("utf-8")).hexdigest()[:32]
+        cache_path = cache_dir / f"vocal-clip-v2-{cache_key}.wav"
+        metadata_path = cache_dir / f"vocal-clip-v2-{cache_key}.json"
         if cache_path.exists() and metadata_path.exists():
             try:
                 metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-                return cache_path, True, list(metadata.get("applied_lanes") or []), int(metadata.get("breath_applied") or 0)
+                breath_applied_count = int(metadata.get("breath_applied") or 0)
+                return (
+                    cache_path,
+                    True,
+                    list(metadata.get("applied_lanes") or []),
+                    breath_applied_count,
+                    int(metadata.get("breath_skipped") or 0),
+                    bool(metadata.get("breath_donor_available") or breath_applied_count),
+                )
             except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
                 pass
         temporary_render = outdir / f"vocal_clip_{spec.clip.id}_{spec.fingerprint[:10]}.wav"
@@ -829,7 +837,7 @@ class RenderService:
         audio, sample_rate = await asyncio.to_thread(read_audio, temporary_render)
         if progress:
             progress(0.86, "applying expression and breath post-processing")
-        audio, applied_lanes, breath_applied = await self._postprocess_vocal_audio(
+        audio, applied_lanes, breath_result = await self._postprocess_vocal_audio(
             spec.project,
             spec.track,
             audio,
@@ -839,11 +847,17 @@ class RenderService:
         temporary_cache = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
         await asyncio.to_thread(shutil.copyfile, temporary_render, temporary_cache)
         await asyncio.to_thread(os.replace, temporary_cache, cache_path)
-        metadata = {"applied_lanes": applied_lanes, "breath_applied": breath_applied}
+        breath_applied_count = int(breath_result.applied)
+        metadata = {
+            "applied_lanes": applied_lanes,
+            "breath_applied": breath_applied_count,
+            "breath_skipped": len(breath_result.skipped),
+            "breath_donor_available": bool(breath_result.donor_source),
+        }
         temporary_metadata = metadata_path.with_name(f".{metadata_path.name}.{os.getpid()}.tmp")
         temporary_metadata.write_text(json.dumps(metadata, sort_keys=True), encoding="utf-8")
         os.replace(temporary_metadata, metadata_path)
-        return cache_path, False, applied_lanes, breath_applied
+        return cache_path, False, applied_lanes, breath_applied_count, len(breath_result.skipped), bool(breath_result.donor_source)
 
     async def run_vocal_render(self, job_id: str) -> RenderJob:
         job = self.jobs[job_id]
@@ -930,6 +944,8 @@ class RenderService:
 
             applied_lanes: list[str] = []
             breath_applied = 0
+            breath_skipped = 0
+            breath_donor_available = False
             clip_entries: list[tuple[str, int, Path, str]] = []
             cache_hits = 0
             if clip_specs is not None:
@@ -945,7 +961,7 @@ class RenderService:
                     def clip_progress(progress: float, message: str, *, clip_index=index + 1, base_progress=base, progress_span=span) -> None:
                         outer_progress(base_progress + max(0.0, min(1.0, progress)) * progress_span, f"vocal clip {clip_index}/{total}: {message}")
 
-                    path, cache_hit, clip_lanes, clip_breaths = await self._render_vocal_clip_cached(
+                    path, cache_hit, clip_lanes, clip_breaths, clip_breaths_skipped, clip_breath_donor = await self._render_vocal_clip_cached(
                         job_id,
                         spec,
                         cache_dir,
@@ -955,6 +971,8 @@ class RenderService:
                     cache_hits += 1 if cache_hit else 0
                     applied_lane_names.update(clip_lanes)
                     breath_applied += clip_breaths
+                    breath_skipped += clip_breaths_skipped
+                    breath_donor_available = breath_donor_available or clip_breath_donor
                     clip_entries.append((spec.clip.id, int(spec.clip.start_ticks), path, spec.fingerprint))
                 lane_order = ("Velocity", "Dynamic", "Air", "Energy", "Tension", "Falsetto")
                 applied_lanes = [name for name in lane_order if name in applied_lane_names]
@@ -989,19 +1007,24 @@ class RenderService:
                     if outside_breath_result.applied:
                         await asyncio.to_thread(sf.write, str(wav), audio, sample_rate, subtype="PCM_24")
                     breath_applied += int(outside_breath_result.applied)
+                    breath_skipped += len(outside_breath_result.skipped)
+                    breath_donor_available = breath_donor_available or bool(outside_breath_result.donor_source)
             else:
                 self._report_job_progress(job_id, 0.06, f"whole-track vocal render fallback: {clip_fallback_reason}")
                 await self._render_vocal_source(job_id, project, render_track, wav)
                 self.raise_if_cancelled(job_id)
                 audio, sr = await asyncio.to_thread(read_audio, wav)
                 self._report_job_progress(job_id, 0.84, "applying expression and breath post-processing")
-                audio, applied_lanes, breath_applied = await self._postprocess_vocal_audio(
+                audio, applied_lanes, whole_breath_result = await self._postprocess_vocal_audio(
                     project,
                     render_track,
                     audio,
                     sr,
                     wav,
                 )
+                breath_applied = int(whole_breath_result.applied)
+                breath_skipped = len(whole_breath_result.skipped)
+                breath_donor_available = bool(whole_breath_result.donor_source)
 
             self.raise_if_cancelled(job_id)
             audio, sr = await asyncio.to_thread(read_audio, wav)
@@ -1036,8 +1059,13 @@ class RenderService:
                 provenance += f" + Whole-track vocal rendering fallback: {clip_fallback_reason}"
             if breath_applied:
                 provenance += " + Breath events real donor-noise overlays (post-render DSP, not neural conditioning)"
+                if breath_skipped:
+                    provenance += f"; {breath_skipped} out-of-range/too-short breath event(s) skipped"
             elif render_track.breaths:
-                provenance += " + Breath events requested but no real donor noise was available; no synthetic noise inserted"
+                if breath_donor_available:
+                    provenance += " + Breath events requested but all were out-of-range or too short; no synthetic noise inserted"
+                else:
+                    provenance += " + Breath events requested but no real donor noise was available; no synthetic noise inserted"
             if "Velocity" in applied_lanes:
                 provenance += " + Note velocity post-render gain (not neural articulation conditioning)"
             if "Dynamic" in applied_lanes:
@@ -1084,15 +1112,20 @@ class RenderService:
             job.status = RenderJobStatus.COMPLETED
             job.progress = 1.0
             if applied_lanes and breath_applied:
-                job.message = f"completed with {'/'.join(applied_lanes)} post-processing and {breath_applied} breath overlay(s)"
+                job.message = f"completed with {'/'.join(applied_lanes)} post-processing and {breath_applied} real-donor breath overlay(s)"
             elif applied_lanes:
                 job.message = f"completed with {'/'.join(applied_lanes)} post-processing"
             elif breath_applied:
                 job.message = f"completed with {breath_applied} real-donor breath overlay(s)"
-            elif track.breaths:
-                job.message = "completed; breath donor unavailable, no synthetic noise inserted"
             else:
                 job.message = "completed"
+            if not breath_applied and render_track.breaths:
+                if breath_donor_available:
+                    job.message += "; breath events out-of-range/too-short, no synthetic noise inserted"
+                else:
+                    job.message += "; breath donor unavailable, no synthetic noise inserted"
+            if breath_applied and breath_skipped:
+                job.message += f"; {breath_skipped} out-of-range/too-short breath event(s) skipped"
             if clip_specs is not None and (len(clip_specs) > 1 or cache_hits):
                 job.message += f"; clip-local {len(clip_specs)} clip(s), {cache_hits} cache reuse(s)"
             job.finished_at = time.time()
