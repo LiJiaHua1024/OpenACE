@@ -1345,7 +1345,7 @@ export default function MixerPanel(props: Props) {
               />
               <span>R</span>
             </div>
-            {track.type !== 'vocal' && props.onAudioInputChange && (
+            {(track.type === 'audio' || track.type === 'accompaniment') && props.onAudioInputChange && (
               <label className="mixer-input-row audio-input" title="Audio input device and hardware channel. Auto uses the browser/device mix; numeric channels are validated at capture because browsers cannot enumerate interface channels before opening input." onClick={event => event.stopPropagation()}>
                 <span>Input</span>
                 <select
@@ -1373,7 +1373,7 @@ export default function MixerPanel(props: Props) {
                 />
               </label>
             )}
-            {track.type === 'vocal' && (
+            {(track.type === 'vocal' || track.type === 'midi' || track.type === 'ai_instrument') && (
               <div className="mixer-input-row midi-input" title="MIDI input source for recording — All inputs/channels preserves the compatible default" onClick={event => event.stopPropagation()}>
                 <span>Input</span>
                 <select
@@ -1400,34 +1400,36 @@ export default function MixerPanel(props: Props) {
                   <option value="">All ch</option>
                   {Array.from({ length: 16 }, (_, index) => <option key={index} value={index}>Ch {index + 1}</option>)}
                 </select>
-                <select
-                  className="mixer-midi-mode"
-                  aria-label={`${track.name} MIDI input mode`}
-                  title="MIDI input mode. OpenACE interprets Monophonic as last-note-priority live monitoring; recorded vocal clips remain monophonic either way because exact ACE live-overlap semantics are undocumented."
-                  value={track.midi_input_mode || 'monophonic'}
-                  onChange={event => props.onPatchTrack(track.id, { midi_input_mode: event.target.value as 'monophonic' | 'polyphonic' })}
-                >
-                  <option value="monophonic">Mono</option>
-                  <option value="polyphonic">Poly</option>
-                </select>
+                {track.type === 'vocal' && (
+                  <select
+                    className="mixer-midi-mode"
+                    aria-label={`${track.name} MIDI input mode`}
+                    title="Vocal MIDI input mode. OpenACE interprets Monophonic as last-note-priority live monitoring; recorded vocal clips remain monophonic either way because exact ACE live-overlap semantics are undocumented."
+                    value={track.midi_input_mode || 'monophonic'}
+                    onChange={event => props.onPatchTrack(track.id, { midi_input_mode: event.target.value as 'monophonic' | 'polyphonic' })}
+                  >
+                    <option value="monophonic">Mono</option>
+                    <option value="polyphonic">Poly</option>
+                  </select>
+                )}
               </div>
             )}
             <div className="mixer-buttons" onClick={event => event.stopPropagation()}>
               <button className={track.mute ? 'toggle active' : 'toggle'} title="Mute" onClick={() => props.onPatchTrack(track.id, { mute: !track.mute })}>M</button>
               <button className={track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => props.onSoloTrack(track.id, event.ctrlKey || event.metaKey)}>S</button>
               <button className={fxTarget?.kind === 'track' && fxTarget.trackId === track.id ? 'toggle active' : 'toggle'} title="Track insert effects" onClick={() => setFxTarget(fxTarget?.kind === 'track' && fxTarget.trackId === track.id ? null : { kind: 'track', trackId: track.id })}>FX{(track.effects || []).length ? ` ${(track.effects || []).length}` : ''}</button>
-              {track.type !== 'vocal' && props.onInputMonitorToggle && (
+              {(track.type === 'audio' || track.type === 'accompaniment') && props.onInputMonitorToggle && (
                 <button
                   className={props.inputMonitorActive?.(track.id) ? 'toggle active monitor' : 'toggle monitor'}
                   title="Input monitoring — off by default; enable only with headphones to avoid feedback"
                   onClick={() => props.onInputMonitorToggle!(track.id)}
                 >In</button>
               )}
-              {track.type === 'vocal' && (
+              {(track.type === 'vocal' || track.type === 'midi' || track.type === 'ai_instrument') && (
                 <button
                   className={track.midi_monitor_enabled !== false ? 'toggle active monitor midi-monitor' : 'toggle monitor midi-monitor'}
                   aria-label={`${track.name} MIDI monitor`}
-                  title="MIDI monitor switch — on by default. OpenACE uses a transparent simple synthesized audition tone because ACE does not document the exact vocal monitoring sound."
+                  title="MIDI monitor switch — on by default for MIDI-capable tracks. OpenACE uses a transparent simple synthesized audition tone because ACE does not document exact source monitoring timbres."
                   onClick={() => props.onPatchTrack(track.id, { midi_monitor_enabled: track.midi_monitor_enabled === false })}
                 ><svg className="headphone-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10V8a5 5 0 0 1 10 0v2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><rect x="2" y="9" width="3" height="5" rx="1" fill="currentColor"/><rect x="11" y="9" width="3" height="5" rx="1" fill="currentColor"/></svg></button>
               )}

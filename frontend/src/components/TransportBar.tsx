@@ -515,11 +515,11 @@ export default function TransportBar(props: Props) {
 
   function toggleRecording() {
     if (recordBusy || recordChoiceOpen) return
-    if (!recording && !preCounting && !props.midiRecording && props.recordingTrackEmpty && props.armedTrackId) {
+    if (!recording && !preCounting && !props.midiRecording && props.recordingTrackEmpty && props.armedTrackId && props.recordingTrackType !== 'midi' && props.recordingTrackType !== 'ai_instrument') {
       setRecordChoiceOpen(true)
       return
     }
-    if (props.recordingTrackType === 'vocal') {
+    if (props.recordingTrackType === 'vocal' || props.recordingTrackType === 'midi' || props.recordingTrackType === 'ai_instrument') {
       if (preCounting) {
         stopRecordingAndPlayback()
         return
@@ -735,7 +735,7 @@ export default function TransportBar(props: Props) {
         <button className={props.loopEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} data-short="Lp" title="Loop playback" onClick={props.onLoopToggle}>Loop</button>
         <button className={props.followPlayback ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} data-short="Flw" title="Follow playhead during playback" onClick={props.onFollowToggle}>Follow</button>
         <button className={props.metronomeEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} data-short="Met" title="Metronome clicks during playback" onClick={props.onMetronomeToggle}>Metro</button>
-        <button className={`icon-button record-toggle ${anyRecording ? 'active' : ''}`} disabled={recordBusy} title={recordError || (anyRecording ? `Stop recording and playback — R/Space` : props.recordingTrackType === 'vocal' ? 'Record MIDI at the playhead — R' : 'Record microphone audio at the playhead — R')} onClick={toggleRecording}>{recordBusy ? 'Saving…' : props.midiRecording ? '● MIDI' : preCounting ? `● Count ${countInBeat || '…'}` : recording ? `● ${recordElapsed.toFixed(1)}s` : '● Rec'}</button>
+        <button className={`icon-button record-toggle ${anyRecording ? 'active' : ''}`} disabled={recordBusy} title={recordError || (anyRecording ? `Stop recording and playback — R/Space` : (props.recordingTrackType === 'vocal' || props.recordingTrackType === 'midi' || props.recordingTrackType === 'ai_instrument') ? 'Record MIDI at the playhead — R' : 'Record microphone audio at the playhead — R')} onClick={toggleRecording}>{recordBusy ? 'Saving…' : props.midiRecording ? '● MIDI' : preCounting ? `● Count ${countInBeat || '…'}` : recording ? `● ${recordElapsed.toFixed(1)}s` : '● Rec'}</button>
         <button className={`icon-button record-prefs-toggle ${recordPrefsOpen ? 'active' : ''}`} title="Recording preferences — pre-count and latency compensation" onClick={() => setRecordPrefsOpen(open => !open)}>Rec⚙</button>
         {recordPrefsOpen && (
           <>

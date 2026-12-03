@@ -16,7 +16,7 @@ import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
-import type { ArrangementScoreSelection, AudioClip, EffectInstance, LoudnessReading, Note, Project, RenderJob, TimelineState, Track } from './types'
+import type { ArrangementScoreSelection, AudioClip, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, TimelineState, Track } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { videoTrack } from './video'
@@ -28,6 +28,32 @@ function clone<T>(value: T): T {
 
 function emptyVocalAutomationLanes() {
   return { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] }
+}
+
+function isMidiCapableTrack(track: Track | null | undefined) {
+  return track?.type === 'vocal' || track?.type === 'midi' || track?.type === 'ai_instrument'
+}
+
+function isAudioInputTrack(track: Track | null | undefined) {
+  return track?.type === 'audio' || track?.type === 'accompaniment'
+}
+
+function recordedInstrumentMidiNotes(events: { pitch: number; velocity: number; startTicks: number; endTicks: number }[], originTicks: number): MidiNote[] {
+  return events
+    .map(event => ({ ...event, startTicks: Math.round(event.startTicks), endTicks: Math.round(event.endTicks) }))
+    .filter(event => event.endTicks > event.startTicks)
+    .sort((a, b) => a.startTicks - b.startTicks || a.pitch - b.pitch)
+    .map(event => {
+      const startTicks = Math.max(0, event.startTicks - originTicks)
+      const endTicks = Math.max(startTicks + 1, event.endTicks - originTicks)
+      return {
+        id: `midinote_${crypto.randomUUID().slice(0, 12)}`,
+        start_ticks: startTicks,
+        duration_ticks: Math.max(1, endTicks - startTicks),
+        pitch: event.pitch,
+        velocity: event.velocity,
+      }
+    })
 }
 
 function vocalClipIdForRecordedNotes(track: Track, notes: Note[]): { kind: 'merge' | 'new' | 'take'; reason?: 'notes' | 'clip-boundary'; clipId?: string; startTicks?: number; endTicks?: number } {
@@ -1280,7 +1306,7 @@ export default function App() {
       return
     }
     const track = projectRef.current?.tracks.find(item => item.id === trackId)
-    if (!track || track.type === 'vocal') {
+    if (!isAudioInputTrack(track)) {
       setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: 'Input monitoring is only available on audio/accompaniment tracks' } }))
       return
     }
@@ -1387,7 +1413,7 @@ export default function App() {
   useEffect(() => {
     const activeIds = Object.entries(inputMonitorStates).filter(([, state]) => state.active).map(([trackId]) => trackId)
     for (const trackId of activeIds) {
-      if (!project?.tracks.some(track => track.id === trackId && track.type !== 'vocal')) stopInputMonitor(trackId)
+      if (!project?.tracks.some(track => track.id === trackId && isAudioInputTrack(track))) stopInputMonitor(trackId)
     }
   }, [project?.id, project?.tracks, inputMonitorStates, stopInputMonitor])
 
@@ -1517,14 +1543,14 @@ export default function App() {
     const session = midiSessionRef.current
     if (session) {
       const sessionTrack = current.tracks.find(track => track.id === session.trackId)
-      return sessionTrack?.type === 'vocal' ? sessionTrack : undefined
+      return isMidiCapableTrack(sessionTrack) ? sessionTrack : undefined
     }
     const preferredId = firstSelectedTrackIdRef.current || selectedTrackIdRef.current
     if (preferredId) {
       const preferred = current.tracks.find(track => track.id === preferredId)
-      return preferred?.type === 'vocal' ? preferred : undefined
+      return isMidiCapableTrack(preferred) ? preferred : undefined
     }
-    return current.tracks.find(track => track.type === 'vocal')
+    return current.tracks.find(track => isMidiCapableTrack(track))
   }
 
   function midiMonitorAudible(project: Project, track: Track): boolean {
@@ -1558,9 +1584,9 @@ export default function App() {
   function monitorMidiNoteOn(pitch: number, velocity: number, sourceInputId: string | null) {
     const project = projectRef.current
     const track = midiMonitorTargetTrack()
-    if (!project || !track || track.type !== 'vocal' || track.midi_monitor_enabled === false) return
+    if (!project || !track || !isMidiCapableTrack(track) || track.midi_monitor_enabled === false) return
     const key = `${track.id}:${pitch}`
-    if ((track.midi_input_mode || 'monophonic') !== 'polyphonic') {
+    if (track.type === 'vocal' && (track.midi_input_mode || 'monophonic') !== 'polyphonic') {
       for (const [otherKey, other] of Array.from(midiMonitorNotesRef.current.entries())) {
         if (other.trackId === track.id && other.pitch !== pitch) stopMonitoredMidiNote(otherKey)
       }
@@ -1624,14 +1650,14 @@ export default function App() {
     const monoStopKeys = new Set<string>()
     if (current) {
       for (const track of current.tracks) {
-        if ((track.midi_input_mode || 'monophonic') === 'polyphonic') continue
+        if (track.type !== 'vocal' || (track.midi_input_mode || 'monophonic') === 'polyphonic') continue
         const active = entries.filter(([, note]) => note.trackId === track.id).sort((a, b) => a[1].startedAt - b[1].startedAt)
         for (const [key] of active.slice(0, -1)) monoStopKeys.add(key)
       }
     }
     for (const [key, note] of entries) {
       const track = current?.tracks.find(item => item.id === note.trackId)
-      if (!current || !track || track.type !== 'vocal' || track.midi_monitor_enabled === false || monoStopKeys.has(key)) {
+      if (!current || !track || !isMidiCapableTrack(track) || track.midi_monitor_enabled === false || monoStopKeys.has(key)) {
         stopMonitoredMidiNote(key, false)
         continue
       }
@@ -1719,6 +1745,31 @@ export default function App() {
     updateProject(next => {
       const track = next.tracks.find(item => item.id === session.trackId)
       if (!track) return
+      if (track.type === 'midi' || track.type === 'ai_instrument') {
+        const startTicks = Math.max(0, Math.round(Math.min(...events.map(event => event.startTicks))))
+        const endTicks = Math.max(startTicks + 1, Math.round(Math.max(...events.map(event => event.endTicks))))
+        const containingEmptyClip = (track.midi_clips || [])
+          .filter(clip => !clip.disabled && !(clip.notes || []).length && clip.start_ticks <= startTicks && endTicks <= clip.start_ticks + clip.duration_ticks)
+          .pop()
+        if (containingEmptyClip) {
+          containingEmptyClip.notes = [...(containingEmptyClip.notes || []), ...recordedInstrumentMidiNotes(events, containingEmptyClip.start_ticks)]
+            .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+          return
+        }
+        track.midi_clips = [...(track.midi_clips || []), {
+          id: `midiclip_${crypto.randomUUID().slice(0, 12)}`,
+          name: track.type === 'ai_instrument' ? 'Instrument Clip' : 'MIDI Clip',
+          start_ticks: startTicks,
+          duration_ticks: Math.max(1, endTicks - startTicks),
+          notes: recordedInstrumentMidiNotes(events, startTicks),
+          controller_curves: {},
+          disabled: false,
+          color: null,
+          fade_in_ticks: 0,
+          fade_out_ticks: 0,
+        }].sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+        return
+      }
       const clipPlan = vocalClipIdForRecordedNotes(track, notes)
       if (clipPlan.kind !== 'take') {
         let clipId = clipPlan.clipId || ''
@@ -1772,8 +1823,8 @@ export default function App() {
     const targetTrack = trackIdOverride
       ? projectRef.current?.tracks.find(track => track.id === trackIdOverride)
       : recordingArmTrack
-    if (!targetTrack || targetTrack.type !== 'vocal') {
-      setError('Select a vocal track to record MIDI')
+    if (!isMidiCapableTrack(targetTrack)) {
+      setError('Select a vocal, AI instrument, or instrument MIDI track to record MIDI')
       return
     }
     midiSessionRef.current = {
@@ -3156,12 +3207,12 @@ export default function App() {
         onImportAudio={handleImportAudio}
         importingAudio={importingAudio}
         armedTrackId={recordingArmTrack?.id}
-        recordingTrackEmpty={Boolean(recordingArmTrack && !recordingArmTrack.notes.length && !recordingArmTrack.clips.length)}
+        recordingTrackEmpty={Boolean(recordingArmTrack && !recordingArmTrack.notes.length && !recordingArmTrack.clips.length && !(recordingArmTrack.midi_clips || []).length)}
         onRecordingMode={prepareRecordingMode}
-        recordingTrackId={recordingArmTrack?.type !== 'vocal' ? recordingArmTrack?.id : undefined}
+        recordingTrackId={isAudioInputTrack(recordingArmTrack) ? recordingArmTrack?.id : undefined}
         recordingTrackType={recordingArmTrack?.type}
-        recordingInputDeviceId={recordingArmTrack?.type !== 'vocal' ? audioInputForTrack(recordingArmTrack?.id) : ''}
-        recordingInputChannel={recordingArmTrack?.type !== 'vocal' ? audioInputChannelForTrack(recordingArmTrack?.id) : 0}
+        recordingInputDeviceId={isAudioInputTrack(recordingArmTrack) ? audioInputForTrack(recordingArmTrack?.id) : ''}
+        recordingInputChannel={isAudioInputTrack(recordingArmTrack) ? audioInputChannelForTrack(recordingArmTrack?.id) : 0}
         onAudioInputRefresh={() => void refreshAudioInputDevices()}
         midiRecording={midiRecording}
         onMidiRecordToggle={toggleMidiRecording}
