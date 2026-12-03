@@ -395,7 +395,7 @@ class AudioClip(BaseModel):
         return optional_hex_color(value)
 
 
-MidiArticulation = Literal["smart", "general", "legato", "pizzicato", "tremolo", "mute"]
+MidiArticulation = Literal["smart", "general", "legato", "glissando", "pizzicato", "tremolo", "scoop", "arp-fall", "mute"]
 
 
 class MidiNote(BaseModel):

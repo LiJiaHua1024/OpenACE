@@ -81,7 +81,7 @@ def test_ai_instrument_articulation_browser_slice(tmp_path):
             network_failures = []
             page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
             page.on("requestfailed", lambda request: network_failures.append(request.url))
-            page.goto(f"{base}/?task321={int(time.time() * 1000)}", wait_until="networkidle")
+            page.goto(f"{base}/?task336={int(time.time() * 1000)}", wait_until="networkidle")
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             assert page.locator('select[aria-label="Articulation"]').count() == 1
             select = page.locator('select[aria-label="Articulation"]')
@@ -117,7 +117,29 @@ def test_ai_instrument_articulation_browser_slice(tmp_path):
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             state = httpx.get(f"{base}/api/projects/{project_id}").json()
             assert state["tracks"][0]["midi_clips"][0]["notes"][0]["articulation"] == "pizzicato"
-            assert "articulation transforms" in page.locator(".midi-editor-truth").inner_text()
+            assert "stepped articulation transforms" in page.locator(".midi-editor-truth").inner_text()
+
+            # The expanded bounded subset is user-visible and persists through the same
+            # durable project path. Scoop is deterministic even for the first lane note;
+            # backend/MIDI-export tests cover context-dependent glissando and arp-fall.
+            option_labels = page.locator('select[aria-label="Articulation"] option').all_text_contents()
+            assert any("Glissando" in item for item in option_labels)
+            assert any("Scoop" in item for item in option_labels)
+            assert any("Arp-fall" in item for item in option_labels)
+            box = canvas.bounding_box()
+            assert box
+            page.mouse.click(box["x"] + 82, box["y"] + 320)
+            page.wait_for_timeout(250)
+            select = page.locator('select[aria-label="Articulation"]')
+            assert not select.is_disabled()
+            select.select_option("scoop")
+            page.wait_for_timeout(550)
+            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            assert state["tracks"][0]["midi_clips"][0]["notes"][0]["articulation"] == "scoop"
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector(".general-midi-editor", timeout=5000)
+            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            assert state["tracks"][0]["midi_clips"][0]["notes"][0]["articulation"] == "scoop"
 
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_articulation_editor.png"), full_page=True)

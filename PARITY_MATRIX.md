@@ -2,7 +2,7 @@
 
 Status legend: **Done** (implemented and exercised end-to-end in this repository), **Partial** (real implementation exists but production depth or validation is incomplete), **Gap** (missing). This is an adversarial living audit, not marketing copy.
 
-Last audit iteration: 2026-12-04, after Voice Library local search/filter/likes/recent slice.
+Last audit iteration: 2026-12-04, after bounded instrument pitch-effect articulation depth.
 
 ## P0 — synthesis cores and acoustic invariants
 
@@ -730,4 +730,9 @@ Implemented the next truthful Voice Library surface using only metadata OpenACE 
 Validation: focused backend `tests/test_voice_library.py` and production-browser `tests/test_voice_library_canvas_e2e.py` passed explicit exit0; TypeScript and production build passed. Independent visible production-browser/backend/file/CLI/MCP QC verified truthful search/filter combinations, likes persistence across reload and backend restart, exact recent ordering and invalid-action exclusion, stale-voice pruning, info accuracy, placement/header/inspector/Unison/render regressions, unknown-voice 404s, state atomicity, narrow layout, and final console/network health. QC found and retested two real defects: initial controls/cards left only 13px of the first card visible, and compact provenance copy promised full info that was missing. After compact layout and full-license fixes, final independent QC reported no remaining defects. Evidence: `artifacts/e2e_screenshots/task335_voice_library_qc/`; recordings under `/home/ubuntu/screencasts/task335-*` on the validation VM.
 
 Truth boundary: likes/recent/search/filter state is local-only OpenACE usage metadata. ACE proprietary singer catalogs, cloud/account synchronization, license/avatar management, unavailable timbre/genre/key-range/gender/age attributes, exact proprietary tab layout, and cloned/community/blended voice sources remain absent rather than faked.
+## Task336 — bounded instrument pitch-effect articulation depth
+
+Expanded the truthful AI-instrument articulation subset with ACE-documented Glissando, Scoop, and Arp-fall while keeping the open-model boundary explicit. Because upstream MIDI-DDSP consumes integer MIDI notes and ignores pitchbend/continuous neural articulation conditioning, these are deterministic chromatic stepped-performance input approximations: glissando steps from the previous monophonic lane-note pitch into the written target, scoop steps up from up to two semitones below, and arp-fall sustains then steps down up to three semitones in a rapid tail. Transforms are time-capped, preserve total duration/non-overlap, and fall back neutral on first-note or too-short cases rather than inventing continuous pitchbend support. Growl, Split-tones, continuous neural slide internals, Smart analysis, and ACE proprietary DSP remain absent/unfaked.
+
+Validation: focused backend tests passed explicit exit0 for exact pitch sequences/durations/monophony/export/short-note fallback plus prior invalid-articulation and conversion regressions. Production-browser articulation test passed explicit exit0 for visible options, scoop assignment/reload persistence, undo/copy semantics, truth copy, screenshots, narrow layout, and clean console/network; TypeScript/build passed. Independent visible production-browser/backend QC found no remaining defects; evidence is recorded under `artifacts/e2e_screenshots/task336_articulation_depth_qc/`, with recording `/home/ubuntu/screencasts/task336-articulation-depth-qc/task336-articulation-depth-qc-edited.mp4` on the validation VM. Final full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with explicit exit0.
 

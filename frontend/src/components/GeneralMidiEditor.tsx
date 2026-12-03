@@ -770,7 +770,7 @@ export default function GeneralMidiEditor(props: Props) {
           if (props.track.type === 'ai_instrument' && articulation !== 'smart' && articulation !== 'general' && x2 - x1 >= 34) {
             ctx.fillStyle = '#081120'
             ctx.font = '8px Inter'
-            const label = { legato: 'Leg', pizzicato: 'Piz', tremolo: 'Tre', mute: 'Mut' }[articulation] || ''
+            const label = { legato: 'Leg', glissando: 'Gli', pizzicato: 'Piz', tremolo: 'Tre', scoop: 'Sco', 'arp-fall': 'Arp', mute: 'Mut' }[articulation] || ''
             if (label) ctx.fillText(label, Math.max(KEY_WIDTH, x1) + 4, y + rowHeight - 3)
           }
         }
@@ -1508,8 +1508,11 @@ export default function GeneralMidiEditor(props: Props) {
             <option value="smart">Smart / neutral</option>
             <option value="general">General</option>
             <option value="legato">Legato</option>
+            <option value="glissando">Glissando (stepped)</option>
             <option value="pizzicato">Pizzicato</option>
             <option value="tremolo">Tremolo</option>
+            <option value="scoop">Scoop (stepped)</option>
+            <option value="arp-fall">Arp-fall (stepped)</option>
             <option value="mute">Mute</option>
           </select>
         )}
@@ -1523,7 +1526,7 @@ export default function GeneralMidiEditor(props: Props) {
         {clip && <button title="Split clip at playhead" onClick={splitClipAtPlayhead}>Split</button>}
         {clip && <button title="Duplicate clip immediately after its end" onClick={duplicateClip}>Duplicate</button>}
         {clip && <button title="Delete this clip" onClick={() => props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false)}>Delete clip</button>}
-        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlaps render as independent monophonic voice lanes · ' : ''}MIDI-DDSP open render · articulation transforms + vibrato via custom driver · stock fallback fails if vibrato is authored · no ACE parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
+        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlaps render as independent monophonic voice lanes · ' : ''}MIDI-DDSP open render · bounded stepped articulation transforms + vibrato via custom driver · no Growl/Split-tones/ACE parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
       </div>
       <div className="general-midi-canvas-wrap">
         <AuditionKeyToggle enabled={auditionEnabled} onToggle={toggleAudition} />

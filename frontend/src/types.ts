@@ -85,7 +85,7 @@ export interface AudioClip {
   updated_by_job_id?: string | null
 }
 
-export type MidiArticulation = 'smart' | 'general' | 'legato' | 'pizzicato' | 'tremolo' | 'mute'
+export type MidiArticulation = 'smart' | 'general' | 'legato' | 'glissando' | 'pizzicato' | 'tremolo' | 'scoop' | 'arp-fall' | 'mute'
 
 export interface MidiNote {
   id: string

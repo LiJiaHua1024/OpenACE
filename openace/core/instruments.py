@@ -105,9 +105,11 @@ def ai_instrument_performance_segments(project: Project, track: Track) -> dict[t
     MIDI-DDSP accepts only a MIDI performance, not ACE-style neural articulation
     conditioning. OpenACE therefore implements a documented deterministic subset as
     performance transformations: legato connects within a clip, pizzicato shortens
-    decay, tremolo re-articulates at 8Hz, and mute lowers velocity/shortens slightly.
-    Smart/general remain the unchanged upstream-neutral performance rather than a
-    fake intelligent articulation model.
+    decay, tremolo re-articulates at 8Hz, mute lowers velocity/shortens slightly,
+    and glissando/scoop/arp-fall become bounded chromatic stepped-note
+    approximations. Smart/general remain the unchanged upstream-neutral performance
+    rather than a fake intelligent articulation model. Growl and Split-tones remain
+    absent because MIDI-DDSP has no truthful equivalent.
     """
     if track.type != TrackType.AI_INSTRUMENT:
         return {}
@@ -116,6 +118,57 @@ def ai_instrument_performance_segments(project: Project, track: Track) -> dict[t
 
     def local_tick_at_seconds(clip_start_ticks: int, seconds: float) -> int:
         return int(round(project.seconds_to_ticks_float(seconds) - clip_start_ticks))
+
+    def append_stepped_piece(pieces: list[MidiNote], source: MidiNote, pitch: int, start: int, end: int, clip_start_ticks: int, start_seconds: float, end_seconds: float) -> None:
+        """Append one monotone stepped-performance piece without overlapping the prior piece."""
+        piece_start = max(start, local_tick_at_seconds(clip_start_ticks, start_seconds))
+        piece_end = min(end, local_tick_at_seconds(clip_start_ticks, end_seconds))
+        if pieces:
+            piece_start = max(piece_start, pieces[-1].end_ticks)
+        piece_start = min(piece_start, end)
+        piece_end = min(piece_end, end)
+        if piece_end <= piece_start:
+            return
+        pitch = max(0, min(127, int(pitch)))
+        if pieces and pieces[-1].pitch == pitch and pieces[-1].end_ticks == piece_start:
+            pieces[-1].duration_ticks = piece_end - pieces[-1].start_ticks
+            return
+        pieces.append(source.model_copy(update={
+            "start_ticks": piece_start,
+            "duration_ticks": piece_end - piece_start,
+            "pitch": pitch,
+        }))
+
+    def onset_stepped_segments(source: MidiNote, start: int, end: int, clip_start_ticks: int, start_seconds: float, end_seconds: float, step_pitches: list[int], transition_cap_seconds: float) -> list[MidiNote] | None:
+        """Build a deterministic chromatic-onset approximation ending on the written pitch."""
+        duration_seconds = end_seconds - start_seconds
+        transition_seconds = min(transition_cap_seconds, duration_seconds * 0.45)
+        if not step_pitches or duration_seconds < 0.12 or transition_seconds < 0.045:
+            return None
+        pieces: list[MidiNote] = []
+        count = len(step_pitches)
+        for index, pitch in enumerate(step_pitches):
+            piece_start_seconds = start_seconds + transition_seconds * index / count
+            piece_end_seconds = start_seconds + transition_seconds * (index + 1) / count
+            append_stepped_piece(pieces, source, pitch, start, end, clip_start_ticks, piece_start_seconds, piece_end_seconds)
+        append_stepped_piece(pieces, source, source.pitch, start, end, clip_start_ticks, start_seconds + transition_seconds, end_seconds)
+        return pieces if len(pieces) > 1 else None
+
+    def tail_stepped_segments(source: MidiNote, start: int, end: int, clip_start_ticks: int, start_seconds: float, end_seconds: float, step_pitches: list[int], tail_cap_seconds: float) -> list[MidiNote] | None:
+        """Build a deterministic descending-tail approximation after sustaining the written pitch."""
+        duration_seconds = end_seconds - start_seconds
+        tail_seconds = min(tail_cap_seconds, duration_seconds * 0.35)
+        if not step_pitches or duration_seconds < 0.22 or tail_seconds < 0.075:
+            return None
+        pieces: list[MidiNote] = []
+        tail_start_seconds = end_seconds - tail_seconds
+        append_stepped_piece(pieces, source, source.pitch, start, end, clip_start_ticks, start_seconds, tail_start_seconds)
+        count = len(step_pitches)
+        for index, pitch in enumerate(step_pitches):
+            piece_start_seconds = tail_start_seconds + tail_seconds * index / count
+            piece_end_seconds = tail_start_seconds + tail_seconds * (index + 1) / count
+            append_stepped_piece(pieces, source, pitch, start, end, clip_start_ticks, piece_start_seconds, piece_end_seconds)
+        return pieces if len(pieces) > 1 else None
 
     for lane in ai_instrument_note_lanes(project, track):
         for lane_index, event in enumerate(lane):
@@ -133,6 +186,7 @@ def ai_instrument_performance_segments(project: Project, track: Track) -> dict[t
             start_seconds = project.ticks_to_seconds(absolute_start)
             end_seconds = project.ticks_to_seconds(absolute_end)
 
+            stepped_segments: list[MidiNote] | None = None
             if articulation == "legato" and lane_index + 1 < len(lane):
                 following = lane[lane_index + 1]
                 if following["clip_id"] == clip.id:
@@ -140,6 +194,30 @@ def ai_instrument_performance_segments(project: Project, track: Track) -> dict[t
                     end = max(end, min(int(clip.duration_ticks), following_start))
                     absolute_end = clip.start_ticks + end
                     end_seconds = project.ticks_to_seconds(absolute_end)
+            elif articulation == "glissando" and lane_index > 0:
+                previous_event = lane[lane_index - 1]
+                previous_pitch = clips[previous_event["clip_id"]].notes[previous_event["note_index"]].pitch
+                pitch_delta = source.pitch - previous_pitch
+                if pitch_delta:
+                    direction = 1 if pitch_delta > 0 else -1
+                    # ACE does not publish its neural continuous-slide internals. This is
+                    # deliberately a bounded chromatic input approximation because the
+                    # upstream MIDI-DDSP CLI consumes integer notes and ignores pitchbend.
+                    step_pitches = [previous_pitch + direction * step for step in range(abs(pitch_delta))]
+                    stepped_segments = onset_stepped_segments(source, start, end, clip.start_ticks, start_seconds, end_seconds, step_pitches, 0.28)
+            elif articulation == "scoop":
+                lower = max(0, source.pitch - 2)
+                step_pitches = []
+                for pitch in range(lower, source.pitch):
+                    if pitch not in step_pitches:
+                        step_pitches.append(pitch)
+                stepped_segments = onset_stepped_segments(source, start, end, clip.start_ticks, start_seconds, end_seconds, step_pitches, 0.18)
+            elif articulation == "arp-fall":
+                step_pitches = []
+                for pitch in range(source.pitch - 1, max(-1, source.pitch - 4), -1):
+                    if pitch >= 0 and pitch not in step_pitches:
+                        step_pitches.append(pitch)
+                stepped_segments = tail_stepped_segments(source, start, end, clip.start_ticks, start_seconds, end_seconds, step_pitches, 0.22)
             elif articulation == "pizzicato":
                 duration_seconds = max(0.0, end_seconds - start_seconds)
                 if duration_seconds > 0.04:
@@ -155,7 +233,9 @@ def ai_instrument_performance_segments(project: Project, track: Track) -> dict[t
                     end_seconds = project.ticks_to_seconds(absolute_end)
                 velocity = max(18, min(127, int(round(velocity * 0.46))))
 
-            if articulation == "tremolo" and end_seconds - start_seconds >= 0.18:
+            if stepped_segments is not None:
+                output[(clip.id, event["note_index"])] = [segment.model_copy(update={"velocity": velocity}) for segment in stepped_segments]
+            elif articulation == "tremolo" and end_seconds - start_seconds >= 0.18:
                 segments: list[MidiNote] = []
                 step_seconds = 0.125
                 duty = 0.68

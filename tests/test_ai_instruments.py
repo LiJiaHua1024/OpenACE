@@ -326,6 +326,62 @@ def test_bounded_ai_instrument_articulations_transform_exported_performance(tmp_
         MidiNote(start_ticks=0, duration_ticks=480, pitch=60, articulation="growl")
 
 
+def test_pitch_effect_articulations_are_bounded_stepped_transformations(tmp_path):
+    import mido
+    from openace.core.instruments import ai_instrument_performance_segments
+
+    project, track = _project_with_instrument()
+    clip = track.midi_clips[0]
+    clip.duration_ticks = 3840
+    replace_midi_clip_notes(project, clip.id, [
+        {"start_ticks": 0, "duration_ticks": 960, "pitch": 60, "velocity": 100, "articulation": "general"},
+        {"start_ticks": 960, "duration_ticks": 960, "pitch": 63, "velocity": 100, "articulation": "glissando"},
+        {"start_ticks": 1920, "duration_ticks": 960, "pitch": 64, "velocity": 100, "articulation": "scoop"},
+        {"start_ticks": 2880, "duration_ticks": 960, "pitch": 65, "velocity": 100, "articulation": "arp-fall"},
+    ])
+    segments = ai_instrument_performance_segments(project, track)
+
+    glissando = segments[(clip.id, 1)]
+    assert [note.pitch for note in glissando] == [60, 61, 62, 63]
+    assert sum(note.duration_ticks for note in glissando) == 960
+    assert all(left.end_ticks <= right.start_ticks for left, right in zip(glissando, glissando[1:]))
+    assert glissando[-1].duration_ticks > glissando[0].duration_ticks * 4
+
+    scoop = segments[(clip.id, 2)]
+    assert [note.pitch for note in scoop] == [62, 63, 64]
+    assert sum(note.duration_ticks for note in scoop) == 960
+    assert scoop[-1].duration_ticks > scoop[0].duration_ticks * 4
+
+    arp_fall = segments[(clip.id, 3)]
+    assert [note.pitch for note in arp_fall] == [65, 64, 63, 62]
+    assert sum(note.duration_ticks for note in arp_fall) == 960
+    assert arp_fall[0].duration_ticks > arp_fall[-1].duration_ticks * 8
+
+    # Notes too short for a truthful stepped onset remain neutral rather than being
+    # chopped into meaningless zero-length MIDI noise.
+    replace_midi_clip_notes(project, clip.id, [
+        {"start_ticks": 0, "duration_ticks": 96, "pitch": 64, "velocity": 100, "articulation": "scoop"},
+    ])
+    short = ai_instrument_performance_segments(project, track)[(clip.id, 0)]
+    assert len(short) == 1
+    assert short[0].pitch == 64
+    assert short[0].duration_ticks == 96
+
+    replace_midi_clip_notes(project, clip.id, [
+        {"start_ticks": 0, "duration_ticks": 960, "pitch": 60, "velocity": 100, "articulation": "general"},
+        {"start_ticks": 960, "duration_ticks": 960, "pitch": 63, "velocity": 100, "articulation": "glissando"},
+        {"start_ticks": 1920, "duration_ticks": 960, "pitch": 64, "velocity": 100, "articulation": "scoop"},
+        {"start_ticks": 2880, "duration_ticks": 960, "pitch": 65, "velocity": 100, "articulation": "arp-fall"},
+    ])
+    out = export_midi(project, tmp_path / "pitch-effect-articulations.mid")
+    exported = next(item for item in mido.MidiFile(str(out)).tracks if any(getattr(msg, "name", "") == "Solo violin" for msg in item))
+    note_ons = [msg.note for msg in exported if msg.type == "note_on" and msg.velocity > 0]
+    for pitch in (61, 62, 63, 64, 65):
+        assert pitch in note_ons
+    assert note_ons.count(62) >= 2  # glissando step and arp-fall tail step
+    assert note_ons.count(63) >= 3  # written glissando target, scoop step, arp-fall tail
+
+
 def test_project_put_rejects_invalid_articulation_with_controlled_422(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     import openace.server.app as app_module
