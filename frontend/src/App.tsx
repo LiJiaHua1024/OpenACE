@@ -705,6 +705,11 @@ function undoSemanticSignature(project: Project): string {
         for (const marker of (clip as any).warp_markers || []) if (typeof marker.target_ticks === 'number') marker.target_seconds = 0
       }
     }
+    for (const clip of (track as any).vocal_clips || []) {
+      delete (clip as any).render_path
+      delete (clip as any).render_fingerprint
+      ;(clip as any).render_revision = 0
+    }
     for (const breath of (track as any).breaths || []) {
       if ((breath as any).intensity === undefined) (breath as any).intensity = 1
       if ((breath as any).timbre === undefined) (breath as any).timbre = 'natural'

@@ -493,6 +493,9 @@ class VocalClip(BaseModel):
     duration_ticks: int = Field(gt=0)
     disabled: bool = False
     color: Optional[str] = None
+    render_path: Optional[str] = None
+    render_revision: int = 0
+    render_fingerprint: Optional[str] = None
     # Vocal Control points owned by this durable clip. Ticks are absolute arrangement
     # ticks for compatibility with the existing track-global editor/render model.
     automation: VocalAutomation = Field(default_factory=VocalAutomation)
