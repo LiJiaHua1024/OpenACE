@@ -259,3 +259,75 @@ def test_instrument_render_service_adopts_fresh_output_and_api_truthfully_report
     bad = client.post(f"/api/projects/{project.id}/ai-instrument-tracks", json={"instrument_name": "ace proprietary violin"})
     assert bad.status_code == 422
     monkeypatch.setattr(app_module, "render_service", original_service)
+
+
+def test_bounded_ai_instrument_articulations_transform_exported_performance(tmp_path):
+    import mido
+    from openace.core.instruments import ai_instrument_performance_segments
+    from openace.core.midi_clips import create_midi_track, move_midi_clip
+    from openace.core.models import MidiNote
+
+    project, track = _project_with_instrument()
+    clip = track.midi_clips[0]
+    clip.duration_ticks = 3840
+    replace_midi_clip_notes(project, clip.id, [
+        {"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "velocity": 100, "articulation": "legato"},
+        {"start_ticks": 960, "duration_ticks": 960, "pitch": 62, "velocity": 100, "articulation": "pizzicato"},
+        {"start_ticks": 1920, "duration_ticks": 960, "pitch": 64, "velocity": 100, "articulation": "tremolo"},
+        {"start_ticks": 2880, "duration_ticks": 960, "pitch": 65, "velocity": 100, "articulation": "mute"},
+    ])
+    segments = ai_instrument_performance_segments(project, track)
+    assert len(segments[(clip.id, 0)]) == 1
+    assert segments[(clip.id, 0)][0].duration_ticks == 960
+    assert 180 <= segments[(clip.id, 1)][0].duration_ticks <= 225
+    assert len(segments[(clip.id, 2)]) == 8
+    assert max(note.duration_ticks for note in segments[(clip.id, 2)]) < 110
+    assert segments[(clip.id, 3)][0].velocity == 46
+    assert segments[(clip.id, 3)][0].duration_ticks < 960
+
+    out = export_midi(project, tmp_path / "articulated.mid")
+    mid = mido.MidiFile(str(out))
+    exported = next(item for item in mid.tracks if any(getattr(msg, "name", "") == "Solo violin" for msg in item))
+    absolute = []
+    tick = 0
+    for message in exported:
+        tick += message.time
+        if message.type in {"note_on", "note_off"}:
+            absolute.append((tick, message.type, message.note, message.velocity))
+    tremolo_ons = [item for item in absolute if item[1] == "note_on" and item[2] == 64 and item[3] > 0]
+    assert len(tremolo_ons) == 8
+    mute_on = next(item for item in absolute if item[1] == "note_on" and item[2] == 65 and item[3] > 0)
+    assert mute_on[3] == 46
+    pizzicato_on = next(item for item in absolute if item[1] == "note_on" and item[2] == 62 and item[3] > 0)
+    pizzicato_off = next(item for item in absolute if item[0] >= pizzicato_on[0] and item[2] == 62 and (item[1] == "note_off" or item[3] == 0))
+    assert 180 <= pizzicato_off[0] - pizzicato_on[0] <= 225
+
+    midi_track = create_midi_track(project, "General MIDI")
+    moved, converted = move_midi_clip(project, clip.id, midi_track.id, clip.start_ticks)
+    assert converted
+    assert all(note.articulation == "smart" for note in moved.notes)
+    with pytest.raises(ValueError):
+        MidiNote(start_ticks=0, duration_ticks=480, pitch=60, articulation="growl")
+
+
+def test_project_put_rejects_invalid_articulation_with_controlled_422(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import openace.server.app as app_module
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Invalid articulation validation")
+    stored = store.get(project.id)
+    track = create_ai_instrument_track(stored, "violin", "Solo violin")
+    clip = create_midi_clip(stored, track.id, 0, 960)
+    replace_midi_clip_notes(stored, clip.id, [{"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "velocity": 100}])
+    store.save(stored)
+    monkeypatch.setattr(app_module, "store", store)
+    client = TestClient(app_module.app)
+    payload = client.get(f"/api/projects/{project.id}").json()
+    ai_payload = next(item for item in payload["tracks"] if item["type"] == "ai_instrument")
+    ai_payload["midi_clips"][0]["notes"][0]["articulation"] = "growl"
+    response = client.put(f"/api/projects/{project.id}", json=payload)
+    assert response.status_code == 422
+    assert "articulation" in str(response.json()["detail"])
+    unchanged = client.get(f"/api/projects/{project.id}").json()
+    assert next(item for item in unchanged["tracks"] if item["type"] == "ai_instrument")["midi_clips"][0]["notes"][0]["articulation"] == "smart"

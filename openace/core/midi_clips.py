@@ -277,7 +277,7 @@ def duplicate_midi_clip(project: Project, clip_id: str) -> MidiClip:
     duplicate.id = new_id("midiclip")
     duplicate.start_ticks = clip.end_ticks
     duplicate.notes = [
-        MidiNote(id=new_id("midinote"), start_ticks=note.start_ticks, duration_ticks=note.duration_ticks, pitch=note.pitch, velocity=note.velocity)
+        note.model_copy(update={"id": new_id("midinote")})
         for note in duplicate.notes
     ]
     duplicate.controller_curves = clone_controller_curves(duplicate.controller_curves)
@@ -295,7 +295,7 @@ def clone_midi_clip_for_insert(clip: MidiClip, start_ticks: int) -> MidiClip:
     duplicate.id = new_id("midiclip")
     duplicate.start_ticks = start_ticks
     duplicate.notes = [
-        MidiNote(id=new_id("midinote"), start_ticks=note.start_ticks, duration_ticks=note.duration_ticks, pitch=note.pitch, velocity=note.velocity)
+        note.model_copy(update={"id": new_id("midinote")})
         for note in duplicate.notes
     ]
     duplicate.controller_curves = clone_controller_curves(duplicate.controller_curves)
@@ -308,16 +308,21 @@ def paste_midi_clip(project: Project, clip_id: str, target_track_id: str, start_
     """Paste a MIDI clip onto a MIDI/AI-instrument track with fresh ids.
 
     Returns `(clip, type_conversion)`. OpenACE's clip model currently carries no
-    proprietary lyric/articulation payload, so cross-type MIDI/AI-instrument
-    conversion has no hidden fields to strip; vocal-clip conversion remains absent.
+    proprietary lyric payload. Instrument articulations are stripped when converting
+    to General MIDI, matching ACE's documented type-specific payload loss; vocal-clip
+    conversion remains absent.
     """
     source_track, source = find_midi_clip(project, clip_id)
     target = require_midi_track(project, target_track_id)
     duplicate = clone_midi_clip_for_insert(source, start_ticks)
+    type_conversion = source_track.type != target.type
+    if type_conversion and target.type == TrackType.MIDI:
+        for note in duplicate.notes:
+            note.articulation = "smart"
     target.midi_clips.append(duplicate)
     target.midi_clips.sort(key=lambda item: (item.start_ticks, item.id))
     project.touch()
-    return duplicate, source_track.type != target.type
+    return duplicate, type_conversion
 
 
 def move_midi_clip(project: Project, clip_id: str, target_track_id: str, start_ticks: int) -> tuple[MidiClip, bool]:
@@ -325,14 +330,18 @@ def move_midi_clip(project: Project, clip_id: str, target_track_id: str, start_t
 
     This is the documented ACE type-conversion path: moving a MIDI clip onto a
     different MIDI-capable track type changes how the track interprets it. OpenACE
-    currently stores only generic MIDI notes/fades on these clips, so no hidden
-    lyric/articulation payload exists to strip; vocal-clip conversion remains absent.
+    strips instrument articulations when converting to a General MIDI track because
+    ACE documents type-specific payload loss; vocal-clip conversion remains absent.
     """
     start_ticks = int(start_ticks)
     if start_ticks < 0:
         raise ValueError("MIDI clip move start must be non-negative")
     source_track, clip = find_midi_clip(project, clip_id)
     target = require_midi_track(project, target_track_id)
+    type_conversion = source_track.type != target.type
+    if type_conversion and target.type == TrackType.MIDI:
+        for note in clip.notes:
+            note.articulation = "smart"
     if source_track.id != target.id:
         source_track.midi_clips = [item for item in source_track.midi_clips if item.id != clip.id]
         target.midi_clips.append(clip)
@@ -340,7 +349,7 @@ def move_midi_clip(project: Project, clip_id: str, target_track_id: str, start_t
     target.midi_clips.sort(key=lambda item: (item.start_ticks, item.id))
     source_track.midi_clips.sort(key=lambda item: (item.start_ticks, item.id))
     project.touch()
-    return clip, source_track.type != target.type
+    return clip, type_conversion
 
 
 def place_imported_midi_project(project: Project, imported: Project, target_track_id: Optional[str] = None, start_ticks: int = 0) -> Dict[str, Any]:
@@ -442,23 +451,18 @@ def split_midi_clip(project: Project, clip_id: str, split_ticks: int) -> tuple[M
     for note in original_notes:
         note_end = note.end_ticks
         if note.start_ticks < left_duration:
-            left_notes.append(MidiNote(
-                id=new_id("midinote"),
-                start_ticks=note.start_ticks,
-                duration_ticks=min(note_end, left_duration) - note.start_ticks,
-                pitch=note.pitch,
-                velocity=note.velocity,
-            ))
+            left_notes.append(note.model_copy(update={
+                "id": new_id("midinote"),
+                "duration_ticks": min(note_end, left_duration) - note.start_ticks,
+            }))
         if note_end > left_duration:
             right_start = max(0, note.start_ticks - left_duration)
             right_end = note_end - left_duration
-            right_notes.append(MidiNote(
-                id=new_id("midinote"),
-                start_ticks=right_start,
-                duration_ticks=right_end - right_start,
-                pitch=note.pitch,
-                velocity=note.velocity,
-            ))
+            right_notes.append(note.model_copy(update={
+                "id": new_id("midinote"),
+                "start_ticks": right_start,
+                "duration_ticks": right_end - right_start,
+            }))
     original_clip = clip.model_copy(deep=True)
     right = clip.model_copy(deep=True)
     right.id = new_id("midiclip")
@@ -512,5 +516,5 @@ def visible_midi_notes(clip: MidiClip) -> List[MidiNote]:
         start = max(0, note.start_ticks)
         end = min(int(clip.duration_ticks), note.end_ticks)
         if end > start:
-            visible.append(MidiNote(id=note.id, start_ticks=start, duration_ticks=end - start, pitch=note.pitch, velocity=note.velocity))
+            visible.append(note.model_copy(update={"start_ticks": start, "duration_ticks": end - start}))
     return visible

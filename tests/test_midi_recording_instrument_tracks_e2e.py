@@ -72,7 +72,7 @@ def midi_clip(clip_id, start, duration, notes=None, name="MIDI Clip"):
 
 
 def midi_note(note_id, start, duration, pitch=60):
-    return {"id": note_id, "start_ticks": start, "duration_ticks": duration, "pitch": pitch, "velocity": 90}
+    return {"id": note_id, "start_ticks": start, "duration_ticks": duration, "pitch": pitch, "velocity": 90, "articulation": "smart"}
 
 
 def ensure_virtual_keyboard(page):

@@ -8,6 +8,7 @@ from mido.midifiles.meta import meta_charset
 
 from openace.core.expression import envelope_value
 from openace.core.models import Project, Track, TrackType
+from openace.core.instruments import ai_instrument_performance_segments
 from openace.core.midi_clips import visible_midi_notes
 from openace.core.pitch import note_expression_cents
 from openace.core.timing import stepped_tempo_events
@@ -92,6 +93,7 @@ def export_midi(project: Project, output_path: Path) -> Path:
             # tracks carry the explicit open MIDI-DDSP/URMP program instead.
             program = track.midi_program if track.midi_program is not None else 0
             events.append((0, 0, mido.Message("program_change", channel=channel, program=program, time=0)))
+            performance_segments = ai_instrument_performance_segments(project, track) if track.type == TrackType.AI_INSTRUMENT else {}
             for clip in sorted(track.midi_clips, key=lambda item: (item.start_ticks, item.id)):
                 if clip.disabled:
                     continue
@@ -104,7 +106,12 @@ def export_midi(project: Project, output_path: Path) -> Path:
                             events.append((absolute, 2, mido.Message("pitchwheel", channel=channel, pitch=point.value, time=0)))
                         elif key.startswith("cc"):
                             events.append((absolute, 2, mido.Message("control_change", channel=channel, control=int(key[2:]), value=point.value, time=0)))
-                for note in visible_midi_notes(clip):
+                if performance_segments:
+                    performed_notes = [note for note_index, _source in enumerate(clip.notes) for note in performance_segments.get((clip.id, note_index), [])]
+                    performed_notes.sort(key=lambda item: (item.start_ticks, item.pitch, item.id))
+                else:
+                    performed_notes = visible_midi_notes(clip)
+                for note in performed_notes:
                     absolute_start = clip.start_ticks + note.start_ticks
                     absolute_end = clip.start_ticks + note.end_ticks
                     events.append((absolute_start, 3, mido.Message("note_on", channel=channel, note=note.pitch, velocity=note.velocity, time=0)))

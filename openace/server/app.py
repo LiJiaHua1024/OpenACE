@@ -16,7 +16,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
@@ -782,7 +782,11 @@ def update_project(project_id: str, payload: Dict[str, Any]):
     # Validate the complete project graph before saving. This endpoint is used by the
     # workstation for undoable high-level operations; atomic note endpoints below are
     # preferred for editing.
-    project = Project.model_validate(payload)
+    try:
+        project = Project.model_validate(payload)
+    except ValidationError as exc:
+        detail = [{"loc": list(error.get("loc", ())), "msg": error.get("msg", "invalid value"), "type": error.get("type", "value_error")} for error in exc.errors(include_url=False)]
+        raise HTTPException(422, detail) from exc
     if project.id != project_id:
         raise HTTPException(400, "project id mismatch")
     validate_project_editing_invariants(project)

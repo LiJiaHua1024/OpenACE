@@ -395,11 +395,15 @@ class AudioClip(BaseModel):
         return optional_hex_color(value)
 
 
+MidiArticulation = Literal["smart", "general", "legato", "pizzicato", "tremolo", "mute"]
+
+
 class MidiNote(BaseModel):
     """A General MIDI note stored in clip-local ticks.
 
-    Unlike vocal Note, this deliberately carries no lyrics/phonemes/vocal expression:
-    ACE documents General MIDI clips as containing MIDI notes only.
+    Unlike vocal Note, this deliberately carries no lyrics/phonemes/vocal expression.
+    AI-instrument tracks may use the bounded OpenACE articulation subset; General MIDI
+    conversion resets it because ACE documents instrument-specific payload loss.
     """
 
     id: str = Field(default_factory=lambda: new_id("midinote"))
@@ -407,6 +411,7 @@ class MidiNote(BaseModel):
     duration_ticks: int = Field(gt=0)
     pitch: int = Field(ge=0, le=127)
     velocity: int = Field(default=90, ge=1, le=127)
+    articulation: MidiArticulation = "smart"
 
     @property
     def end_ticks(self) -> int:

@@ -1802,8 +1802,9 @@ export default function ArrangementView(props: Props) {
               const clipIndex = sourceTrack.midi_clips.findIndex(item => item.id === clip.id)
               if (clipIndex >= 0) {
                 // Moving a MIDI clip onto another MIDI-capable track type is ACE's documented
-                // type-conversion path. OpenACE MIDI clips carry only generic notes/fades today,
-                // so there is no hidden lyric/articulation payload to strip.
+                // type-conversion path. General MIDI cannot truthfully consume the bounded
+                // AI-instrument articulation performance subset, so conversion strips it.
+                if (targetTrack.type === 'midi' && sourceTrack.type !== targetTrack.type) clip.notes.forEach(note => { note.articulation = 'smart' })
                 sourceTrack.midi_clips.splice(clipIndex, 1)
                 targetTrack.midi_clips ||= []
                 targetTrack.midi_clips.push(clip)

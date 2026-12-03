@@ -115,12 +115,11 @@ def slice_project_score_range(project: Project, start_ticks: int, end_ticks: int
                     note_end = min(local_end, note.end_ticks)
                     if note_end <= note_start:
                         continue
-                    piece.notes.append(MidiNote(
-                        start_ticks=note_start - local_start,
-                        duration_ticks=note_end - note_start,
-                        pitch=note.pitch,
-                        velocity=note.velocity,
-                    ))
+                    piece.notes.append(note.model_copy(update={
+                        "id": new_id("midinote"),
+                        "start_ticks": note_start - local_start,
+                        "duration_ticks": note_end - note_start,
+                    }))
                 piece.controller_curves = slice_controller_curves(clip.controller_curves, local_start, local_end)
                 piece.fade_in_ticks = 0
                 piece.fade_out_ticks = 0

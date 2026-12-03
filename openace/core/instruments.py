@@ -6,7 +6,7 @@ ACE Studio's proprietary AI instruments and must not be presented as such.
 from __future__ import annotations
 
 from openace.core.midi_clips import visible_midi_notes
-from openace.core.models import Project, Track, TrackType
+from openace.core.models import MidiNote, Project, Track, TrackType
 
 AI_INSTRUMENTS = {
     "violin": {"program": 40, "category": "Strings"},
@@ -97,6 +97,90 @@ def ai_instrument_note_lanes(project: Project, track: Track) -> list[list[dict]]
             lanes.append([event])
             lane_ends.append(event["end"])
     return lanes
+
+
+def ai_instrument_performance_segments(project: Project, track: Track) -> dict[tuple[str, int], list[MidiNote]]:
+    """Return clip-local performed note segments for the bounded articulation subset.
+
+    MIDI-DDSP accepts only a MIDI performance, not ACE-style neural articulation
+    conditioning. OpenACE therefore implements a documented deterministic subset as
+    performance transformations: legato connects within a clip, pizzicato shortens
+    decay, tremolo re-articulates at 8Hz, and mute lowers velocity/shortens slightly.
+    Smart/general remain the unchanged upstream-neutral performance rather than a
+    fake intelligent articulation model.
+    """
+    if track.type != TrackType.AI_INSTRUMENT:
+        return {}
+    clips = {clip.id: clip for clip in track.midi_clips}
+    output: dict[tuple[str, int], list[MidiNote]] = {}
+
+    def local_tick_at_seconds(clip_start_ticks: int, seconds: float) -> int:
+        return int(round(project.seconds_to_ticks_float(seconds) - clip_start_ticks))
+
+    for lane in ai_instrument_note_lanes(project, track):
+        for lane_index, event in enumerate(lane):
+            clip = clips[event["clip_id"]]
+            source = clip.notes[event["note_index"]]
+            start = max(0, source.start_ticks)
+            original_end = min(int(clip.duration_ticks), source.end_ticks)
+            if original_end <= start:
+                continue
+            end = original_end
+            velocity = source.velocity
+            articulation = source.articulation or "smart"
+            absolute_start = clip.start_ticks + start
+            absolute_end = clip.start_ticks + end
+            start_seconds = project.ticks_to_seconds(absolute_start)
+            end_seconds = project.ticks_to_seconds(absolute_end)
+
+            if articulation == "legato" and lane_index + 1 < len(lane):
+                following = lane[lane_index + 1]
+                if following["clip_id"] == clip.id:
+                    following_start = max(0, clip.notes[following["note_index"]].start_ticks)
+                    end = max(end, min(int(clip.duration_ticks), following_start))
+                    absolute_end = clip.start_ticks + end
+                    end_seconds = project.ticks_to_seconds(absolute_end)
+            elif articulation == "pizzicato":
+                duration_seconds = max(0.0, end_seconds - start_seconds)
+                if duration_seconds > 0.04:
+                    shortened = min(duration_seconds, max(0.04, min(0.22, duration_seconds * 0.38)))
+                    end = max(start + 1, local_tick_at_seconds(clip.start_ticks, start_seconds + shortened))
+                    absolute_end = clip.start_ticks + end
+                    end_seconds = project.ticks_to_seconds(absolute_end)
+            elif articulation == "mute":
+                duration_seconds = max(0.0, end_seconds - start_seconds)
+                if duration_seconds > 0.04:
+                    end = max(start + 1, local_tick_at_seconds(clip.start_ticks, start_seconds + duration_seconds * 0.82))
+                    absolute_end = clip.start_ticks + end
+                    end_seconds = project.ticks_to_seconds(absolute_end)
+                velocity = max(18, min(127, int(round(velocity * 0.46))))
+
+            if articulation == "tremolo" and end_seconds - start_seconds >= 0.18:
+                segments: list[MidiNote] = []
+                step_seconds = 0.125
+                duty = 0.68
+                position = start_seconds
+                while position < end_seconds - 0.025:
+                    segment_end = min(end_seconds, position + step_seconds)
+                    audible_end = min(segment_end, position + step_seconds * duty)
+                    segment_start_ticks = max(start, local_tick_at_seconds(clip.start_ticks, position))
+                    segment_end_ticks = max(segment_start_ticks + 1, local_tick_at_seconds(clip.start_ticks, audible_end))
+                    segment_end_ticks = min(end, segment_end_ticks)
+                    if segment_end_ticks > segment_start_ticks:
+                        segments.append(source.model_copy(update={
+                            "start_ticks": segment_start_ticks,
+                            "duration_ticks": segment_end_ticks - segment_start_ticks,
+                            "velocity": velocity,
+                        }))
+                    position = segment_end
+                output[(clip.id, event["note_index"])] = segments or [source.model_copy(update={"start_ticks": start, "duration_ticks": end - start, "velocity": velocity})]
+            else:
+                output[(clip.id, event["note_index"])] = [source.model_copy(update={
+                    "start_ticks": start,
+                    "duration_ticks": max(1, end - start),
+                    "velocity": velocity,
+                })]
+    return output
 
 
 def create_ai_instrument_track(project: Project, instrument_name: str, name: str | None = None) -> Track:

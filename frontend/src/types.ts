@@ -85,12 +85,15 @@ export interface AudioClip {
   updated_by_job_id?: string | null
 }
 
+export type MidiArticulation = 'smart' | 'general' | 'legato' | 'pizzicato' | 'tremolo' | 'mute'
+
 export interface MidiNote {
   id: string
   start_ticks: number
   duration_ticks: number
   pitch: number
   velocity: number
+  articulation?: MidiArticulation
 }
 
 export interface MidiControlPoint {

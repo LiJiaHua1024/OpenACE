@@ -94,13 +94,11 @@ def _midi_notes_in_range(notes: Iterable[MidiNote], start: int, end: int, *, fre
         overlap_end = min(int(note.start_ticks) + int(note.duration_ticks), end)
         if overlap_end <= overlap_start:
             continue
-        result.append(MidiNote(
-            id=new_id("midinote") if fresh_ids else note.id,
-            start_ticks=overlap_start - start,
-            duration_ticks=overlap_end - overlap_start,
-            pitch=note.pitch,
-            velocity=note.velocity,
-        ))
+        result.append(note.model_copy(update={
+            "id": new_id("midinote") if fresh_ids else note.id,
+            "start_ticks": overlap_start - start,
+            "duration_ticks": overlap_end - overlap_start,
+        }))
     return result
 
 

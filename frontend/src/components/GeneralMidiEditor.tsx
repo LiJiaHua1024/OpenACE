@@ -152,7 +152,7 @@ export default function GeneralMidiEditor(props: Props) {
   const controlMarqueeRef = useRef<ControlMarqueeState | null>(null)
   const noteMarqueeRef = useRef<NoteMarqueeState | null>(null)
   const controlClipboardRef = useRef<{ key: string; points: ControlClipboardItem[]; spanTicks: number } | null>(null)
-  const noteClipboardRef = useRef<{ notes: { start: number; duration: number; pitch: number; velocity: number }[]; spanTicks: number } | null>(null)
+  const noteClipboardRef = useRef<{ notes: { start: number; duration: number; pitch: number; velocity: number; articulation?: MidiNote['articulation'] }[]; spanTicks: number } | null>(null)
   const clipboardFocusRef = useRef<'note' | 'controller' | null>(null)
   const [controlMarquee, setControlMarquee] = useState<ControlMarqueeState | null>(null)
   const [noteMarquee, setNoteMarquee] = useState<NoteMarqueeState | null>(null)
@@ -435,7 +435,7 @@ export default function GeneralMidiEditor(props: Props) {
     const minimum = Math.min(...selected.map(note => note.start_ticks))
     const maximum = Math.max(...selected.map(note => note.start_ticks + note.duration_ticks))
     noteClipboardRef.current = {
-      notes: selected.map(note => ({ start: note.start_ticks - minimum, duration: note.duration_ticks, pitch: note.pitch, velocity: note.velocity })),
+      notes: selected.map(note => ({ start: note.start_ticks - minimum, duration: note.duration_ticks, pitch: note.pitch, velocity: note.velocity, articulation: note.articulation || 'smart' })),
       spanTicks: maximum - minimum,
     }
     clipboardFocusRef.current = 'note'
@@ -464,6 +464,7 @@ export default function GeneralMidiEditor(props: Props) {
       duration_ticks: note.duration,
       pitch: note.pitch,
       velocity: note.velocity,
+      articulation: note.articulation || 'smart',
     }))
     mutateClip(mutable => {
       mutable.notes.push(...pasted)
@@ -495,6 +496,7 @@ export default function GeneralMidiEditor(props: Props) {
       duration_ticks: note.duration_ticks,
       pitch: note.pitch,
       velocity: note.velocity,
+      articulation: note.articulation || 'smart',
     }))
     mutateClip(mutable => {
       mutable.notes.push(...copies)
@@ -511,6 +513,17 @@ export default function GeneralMidiEditor(props: Props) {
     setSelectedNoteIds([])
     return true
   }
+
+  function setSelectedArticulation(articulation: NonNullable<MidiNote['articulation']>) {
+    if (!clip || !selectedNoteIds.length) return
+    const ids = new Set(selectedNoteIds)
+    mutateClip(mutable => {
+      mutable.notes.forEach(note => { if (ids.has(note.id)) note.articulation = articulation })
+    }, false, `articulation:${[...ids].sort().join(',')}:${articulation}`)
+  }
+
+  const selectedArticulations = [...new Set(selectedNotes().map(note => note.articulation || 'smart'))]
+  const selectedArticulation = selectedArticulations.length === 1 ? selectedArticulations[0] : (selectedArticulations.length ? 'mixed' : 'smart')
 
   function moveSelectedNotesBy(deltaTicks: number, pitchDelta: number) {
     const selected = selectedNotes()
@@ -746,6 +759,13 @@ export default function GeneralMidiEditor(props: Props) {
           ctx.stroke()
           ctx.fillStyle = '#07101ed8'
           ctx.fillRect(x2 - 3, y + 2, 3, rowHeight - 4)
+          const articulation = note.articulation || 'smart'
+          if (props.track.type === 'ai_instrument' && articulation !== 'smart' && articulation !== 'general' && x2 - x1 >= 34) {
+            ctx.fillStyle = '#081120'
+            ctx.font = '8px Inter'
+            const label = { legato: 'Leg', pizzicato: 'Piz', tremolo: 'Tre', mute: 'Mut' }[articulation] || ''
+            if (label) ctx.fillText(label, Math.max(KEY_WIDTH, x1) + 4, y + rowHeight - 3)
+          }
         }
         if (velocityLaneIndex >= 0 && Number.isFinite(y)) {
           const bounds = laneBounds(velocityLaneIndex, height)
@@ -1449,6 +1469,24 @@ export default function GeneralMidiEditor(props: Props) {
         {clip && laneKey !== 'velocity' && <button title="Copy selected controller anchors (Ctrl/⌘+C)" disabled={!selectedControlIds.length} onClick={() => copySelectedControlPoints()}>Copy anchors</button>}
         {clip && laneKey !== 'velocity' && <button title={controllerPasteProblem() || 'Paste copied anchors at the playhead, replacing existing anchors in the pasted span (Ctrl/⌘+V)'} disabled={Boolean(controllerPasteProblem())} onClick={() => pasteCopiedControlPoints()}>Paste anchors</button>}
         {clip && laneKey !== 'velocity' && <button title="Delete selected controller anchors" disabled={!selectedControlIds.length} onClick={() => deleteSelectedControlPoints()}>Delete anchors</button>}
+        {clip && props.track.type === 'ai_instrument' && (
+          <select
+            className="articulation-select"
+            aria-label="Articulation"
+            title="Assign articulation to selected notes. OpenACE truthfully renders this bounded subset as deterministic MIDI-DDSP performance transformations; Smart is the unchanged upstream-neutral default, not a fake intelligent model."
+            disabled={!selectedNoteIds.length}
+            value={selectedArticulation}
+            onChange={event => setSelectedArticulation(event.target.value as NonNullable<MidiNote['articulation']>)}
+          >
+            {selectedArticulation === 'mixed' && <option value="mixed" disabled>Mixed articulations</option>}
+            <option value="smart">Smart / neutral</option>
+            <option value="general">General</option>
+            <option value="legato">Legato</option>
+            <option value="pizzicato">Pizzicato</option>
+            <option value="tremolo">Tremolo</option>
+            <option value="mute">Mute</option>
+          </select>
+        )}
         {!clip && <button className="primary" onClick={() => props.onCreateClip(props.track.id, props.playheadTicks)}>Create clip at playhead</button>}
         {clip && <input aria-label="MIDI clip name" value={clip.name} onChange={event => mutateClip(mutable => { mutable.name = event.target.value }, false)} />}
         {clip && <button onClick={() => mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)}>{clip.disabled ? 'Enable' : 'Disable'}</button>}
@@ -1459,7 +1497,7 @@ export default function GeneralMidiEditor(props: Props) {
         {clip && <button title="Split clip at playhead" onClick={splitClipAtPlayhead}>Split</button>}
         {clip && <button title="Duplicate clip immediately after its end" onClick={duplicateClip}>Duplicate</button>}
         {clip && <button title="Delete this clip" onClick={() => props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false)}>Delete clip</button>}
-        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlaps render as independent monophonic voice lanes · ' : ''}MIDI-DDSP open render · no ACE proprietary parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
+        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlaps render as independent monophonic voice lanes · ' : ''}MIDI-DDSP open render · bounded deterministic articulation performance approximation · no ACE proprietary parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
       </div>
       <div className="general-midi-canvas-wrap">
         <AuditionKeyToggle enabled={auditionEnabled} onToggle={toggleAudition} />

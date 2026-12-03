@@ -2,7 +2,7 @@
 
 Status legend: **Done** (implemented and exercised end-to-end in this repository), **Partial** (real implementation exists but production depth or validation is incomplete), **Gap** (missing). This is an adversarial living audit, not marketing copy.
 
-Last audit iteration: 2026-12-03, after the overlapping Clip Editor ownership slice.
+Last audit iteration: 2026-12-03, after the bounded instrument articulation foundation slice.
 
 ## P0 — synthesis cores and acoustic invariants
 
@@ -110,6 +110,10 @@ Last audit iteration: 2026-12-03, after the overlapping Clip Editor ownership sl
 6. **Language coverage**: Cantonese is now validated end-to-end; Japanese remains unavailable because the current SoulX phone set has no Japanese inventory and must not be faked.
 
 - Per-note language inheritance/override is implemented for Mandarin/English/Cantonese phoneme routing; upstream SoulX global score-language metadata remains an explicit limitation.
+## Iteration 321 — bounded instrument articulation foundation
+
+Implemented the first truthful instrument-clip articulation slice without pretending MIDI-DDSP accepts ACE-style neural articulation conditions. AI-instrument notes now persist a bounded catalog (`smart`, `general`, `legato`, `pizzicato`, `tremolo`, `mute`) through project schema, clip split/copy/partial-range/score-range propagation, duplicate/paste, arrangement/backend type conversion, undo, reload, and controlled HTTP validation. The AI-only General MIDI editor exposes the documented toolbar-style articulation dropdown and truthful canvas labels, while General MIDI hides the control and conversion strips articulations to neutral. Because upstream MIDI-DDSP accepts only MIDI files, export/render realizes the bounded subset as deterministic performance transformations: legato extends into the next same-lane clip note, pizzicato shortens decay, tremolo re-articulates at 8Hz, and mute lowers velocity/shortens slightly; `smart`/`general` remain neutral rather than fake intelligence. This is an explicit open-backend approximation, not ACE Smart articulation, Glissando/Growl/Scoop/Arp-fall, Split-tones/Expression Controls, proprietary articulation DSP, or timbre parity.
+
 ## Iteration 230 — virtual MIDI keyboard recording
 
 Implemented documented ACE computer-keyboard MIDI input semantics in the transport. `/` toggles the virtual keyboard; A/S/D/F/G/H/J/K/L are white keys, W/E/T/Y/U are black keys around C4, Z/X shift octave, and C/V decrease/increase velocity by 10 with persistent visible state. Plain `R` on a selected vocal track starts MIDI recording at the current playhead and starts playback, while `R` or Space stops recording and playback together. Key press/release timing is captured through the nonlinear project tempo map, exact integer-tick monophonic overlap trimming prevents invalid overlaps, overlapping blank takes remain blank rather than receiving fake `-` lyrics, and recordings colliding with existing vocal notes are preserved on an explicit new MIDI-take track. Web MIDI inputs are listened to whenever MIDI recording is armed or the computer keyboard is active, although no physical hardware was available in the browser QA environment. No input monitoring is falsely claimed.
