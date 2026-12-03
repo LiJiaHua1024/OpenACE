@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import openace.server.app as app_module
 
 from openace.core.audio import read_audio
-from openace.core.models import Breath, Note, RenderMode, TempoPoint, Track, VocalClip
+from openace.core.models import Breath, Note, RenderJobStatus, RenderMode, TempoPoint, Track, VocalClip
 from openace.core.project_store import ProjectStore
 from openace.exporters.master import export_master_wav
 from openace.server.render_service import RenderService
@@ -357,3 +357,79 @@ def test_rendered_f0_uses_independent_mix_without_assembled_render(monkeypatch, 
     store.save(edited)
     response = client.get(f"/api/projects/{project_id}/tracks/{track_id}/rendered-f0")
     assert response.status_code == 409
+
+
+@pytest.mark.parametrize("corruption", ["missing", "bad-header", "bad-payload", "missing-sidecar"])
+def test_independent_mix_job_source_rebuilds_missing_or_corrupt_cache(monkeypatch, tmp_path, corruption):
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path)
+    job = service.create_job(project_id, RenderMode.VOCAL2BGM, track_id, caption="backing")
+    path = Path(job.source_audio)
+    assert "vocal_independent_mixes" in str(path)
+    original_bytes = path.read_bytes()
+    if corruption == "bad-header":
+        path.write_bytes(b"corrupt-cache")
+    elif corruption == "bad-payload":
+        mutated = bytearray(original_bytes)
+        mutated[-16] ^= 0xFF
+        path.write_bytes(bytes(mutated))
+    elif corruption == "missing-sidecar":
+        Path(str(path) + ".sha256").unlink()
+    else:
+        path.unlink()
+
+    calls = []
+
+    async def fake_music_generation(*args):
+        calls.append(args)
+        return job
+
+    monkeypatch.setattr(service, "run_music_generation", fake_music_generation)
+    asyncio.run(service.recovery_coro(job))
+    assert calls and calls[0][1] == str(path)
+    assert path.read_bytes() == original_bytes
+    assert Path(str(path) + ".sha256").read_text(encoding="utf-8").strip()
+
+
+def test_independent_mix_job_source_refuses_changed_input_substitution(monkeypatch, tmp_path):
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path)
+    job = service.create_job(project_id, RenderMode.VOCAL2BGM, track_id, caption="backing")
+    path = Path(job.source_audio)
+    path.unlink()
+
+    edited = store.get(project_id)
+    edited.tracks[0].notes[-1].pitch += 1
+    store.save(edited)
+
+    async def fake_music_generation(*args):
+        raise AssertionError("changed input must not be substituted")
+
+    monkeypatch.setattr(service, "run_music_generation", fake_music_generation)
+    with pytest.raises(ValueError, match="recreate the generation job"):
+        asyncio.run(service.recovery_coro(job))
+    assert not path.exists()
+
+
+def test_restart_recovery_rebuilds_payload_corrupted_independent_mix(monkeypatch, tmp_path):
+    store, service, project_id, track_id, first_id, second_id, result = rendered_two_clip_state(monkeypatch, tmp_path)
+    job = service.create_job(project_id, RenderMode.VOCAL2BGM, track_id, caption="backing")
+    path = Path(job.source_audio)
+    original_bytes = path.read_bytes()
+    mutated = bytearray(original_bytes)
+    mutated[-16] ^= 0xFF
+    path.write_bytes(bytes(mutated))
+    service.jobs[job.id].status = RenderJobStatus.RUNNING
+    service._publish_job(service.jobs[job.id])
+
+    recovered_service = RenderService(store, tmp_path / "renders")
+    recovered = recovered_service.recover_interrupted_jobs()
+    assert [item.id for item in recovered] == [job.id]
+    calls = []
+
+    async def fake_music_generation(*args):
+        calls.append(args)
+        return recovered[0]
+
+    monkeypatch.setattr(recovered_service, "run_music_generation", fake_music_generation)
+    asyncio.run(recovered_service.recovery_coro(recovered[0]))
+    assert calls and calls[0][1] == str(path)
+    assert path.read_bytes() == original_bytes

@@ -23,7 +23,7 @@ from openace.core.instruments import AI_INSTRUMENTS
 from openace.core.project_store import ProjectStore
 from openace.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
 from openace.core.unison import mix_unison_layers, validate_unison
-from openace.core.vocal_rendering import ClipLocalRenderUnsupported, VocalClipRenderSpec, breaths_outside_clip_render_spans, build_independent_vocal_mix, build_vocal_clip_render_plan
+from openace.core.vocal_rendering import ClipLocalRenderUnsupported, VocalClipRenderSpec, breaths_outside_clip_render_spans, build_independent_vocal_mix, build_vocal_clip_render_plan, audio_cache_file_valid
 from openace.engines.acestep import ACEStepEngine, normalize_complete_track_classes, normalize_extract_track_name, normalize_instrument_track_name
 from openace.engines.base import EngineUnavailable
 from openace.engines.fixture import FixtureMusicEngine, FixtureVocalEngine, fixture_enabled, fixture_separate_stems
@@ -351,10 +351,49 @@ class RenderService:
             self._persist_jobs()
         return recovered
 
+    def _is_independent_mix_source(self, job: RenderJob) -> bool:
+        """Whether a job input is a content-addressed independent vocal mix cache."""
+        if not job.source_audio or not job.track_id:
+            return False
+        path = Path(job.source_audio)
+        expected_dir = self.render_root / job.project_id / "vocal_independent_mixes"
+        try:
+            return path.name.startswith("independent-vocal-mix-") and path.parent.resolve() == expected_dir.resolve()
+        except OSError:
+            return False
+
+    @staticmethod
+    def _audio_file_is_readable(path: Path) -> bool:
+        """Return whether a checksummed independent-mix cache remains intact."""
+        return audio_cache_file_valid(path)
+
+    def _restore_independent_mix_source(self, job: RenderJob) -> None:
+        """Rebuild a missing/corrupt independent mix only if the exact cache identity is unchanged."""
+        if not self._is_independent_mix_source(job):
+            return
+        original = Path(job.source_audio or "")
+        if original.exists() and self._audio_file_is_readable(original):
+            return
+        try:
+            project = self.store.get(job.project_id)
+            track = project.track(job.track_id or "")
+        except KeyError as exc:
+            raise ValueError("independent vocal mix cache is missing/corrupt and its source project or track no longer exists") from exc
+        try:
+            rebuilt = build_independent_vocal_mix(project, track, self.render_root / job.project_id / "vocal_independent_mixes")
+        except Exception as exc:
+            raise ValueError(f"independent vocal mix cache is missing/corrupt and cannot be rebuilt: {exc}") from exc
+        if rebuilt is None or rebuilt.name != original.name or rebuilt.parent.resolve() != original.parent.resolve():
+            raise ValueError("independent vocal mix cache is missing/corrupt and current clip inputs cannot rebuild the original job input unchanged; recreate the generation job")
+        if not self._audio_file_is_readable(rebuilt):
+            raise ValueError("rebuilt independent vocal mix cache is unreadable")
+        job.source_audio = str(rebuilt)
+
     def recovery_coro(self, job: RenderJob):
         if job.mode == RenderMode.SVS_SCORE:
             return self.run_vocal_render(job.id)
         if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER}:
+            self._restore_independent_mix_source(job)
             return self.run_music_generation(
                 job.id,
                 job.source_audio,

@@ -343,6 +343,20 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def audio_cache_file_valid(path: Path) -> bool:
+    """Validate a soundfile cache against its atomic SHA-256 sidecar."""
+    checksum_path = Path(str(path) + ".sha256")
+    if not path.exists() or not checksum_path.exists():
+        return False
+    try:
+        info = sf.info(str(path))
+        if info.frames <= 0 or info.samplerate <= 0:
+            return False
+        return _file_sha256(path) == checksum_path.read_text(encoding="utf-8").strip()
+    except Exception:
+        return False
+
+
 def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path) -> Path | None:
     """Materialize a content-addressed arrangement-timeline mix of fresh vocal clips."""
     sources = independent_vocal_clip_render_sources(project, track)
@@ -376,8 +390,12 @@ def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path)
     digest = hashlib.sha256(canonical_json(key_payload).encode("utf-8")).hexdigest()[:24]
     cache_dir.mkdir(parents=True, exist_ok=True)
     output = cache_dir / f"independent-vocal-mix-{digest}.wav"
+    checksum_output = Path(str(output) + ".sha256")
     if output.exists():
-        return output
+        if audio_cache_file_valid(output):
+            return output
+        output.unlink(missing_ok=True)
+        checksum_output.unlink(missing_ok=True)
     prepared = []
     channels = 1
     length = 1
@@ -406,9 +424,16 @@ def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path)
     if peak > 0.98:
         mixed *= 0.98 / peak
     temporary = cache_dir / f".{output.stem}.{uuid.uuid4().hex}.tmp.wav"
+    temporary_checksum = None
     try:
         sf.write(str(temporary), mixed, sample_rate, subtype="PCM_24")
         os.replace(temporary, output)
+        checksum = _file_sha256(output)
+        temporary_checksum = Path(str(checksum_output) + f".{uuid.uuid4().hex}.tmp")
+        temporary_checksum.write_text(checksum, encoding="utf-8")
+        os.replace(temporary_checksum, checksum_output)
     finally:
         temporary.unlink(missing_ok=True)
+        if temporary_checksum is not None:
+            temporary_checksum.unlink(missing_ok=True)
     return output
