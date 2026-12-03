@@ -1499,7 +1499,7 @@ export default function GeneralMidiEditor(props: Props) {
           <select
             className="articulation-select"
             aria-label="Articulation"
-            title="Assign articulation to selected notes. OpenACE truthfully renders this bounded subset as deterministic MIDI-DDSP performance transformations; Smart is the unchanged upstream-neutral default, not a fake intelligent model."
+            title="Assign articulation to selected notes. OpenACE renders glissando/scoop as bounded continuous q_pitch contours through its custom MIDI-DDSP driver, keeps arp-fall as a stepped note series, uses deterministic performance transforms for the other bounded subset, and fails loudly if the custom driver cannot honor continuous pitch. Smart is unchanged upstream-neutral default, not fake intelligence."
             disabled={!selectedNoteIds.length}
             value={selectedArticulation}
             onChange={event => setSelectedArticulation(event.target.value as NonNullable<MidiNote['articulation']>)}
@@ -1508,10 +1508,10 @@ export default function GeneralMidiEditor(props: Props) {
             <option value="smart">Smart / neutral</option>
             <option value="general">General</option>
             <option value="legato">Legato</option>
-            <option value="glissando">Glissando (stepped)</option>
+            <option value="glissando">Glissando</option>
             <option value="pizzicato">Pizzicato</option>
             <option value="tremolo">Tremolo</option>
-            <option value="scoop">Scoop (stepped)</option>
+            <option value="scoop">Scoop</option>
             <option value="arp-fall">Arp-fall (stepped)</option>
             <option value="mute">Mute</option>
           </select>
@@ -1526,7 +1526,7 @@ export default function GeneralMidiEditor(props: Props) {
         {clip && <button title="Split clip at playhead" onClick={splitClipAtPlayhead}>Split</button>}
         {clip && <button title="Duplicate clip immediately after its end" onClick={duplicateClip}>Duplicate</button>}
         {clip && <button title="Delete this clip" onClick={() => props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false)}>Delete clip</button>}
-        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlaps render as independent monophonic voice lanes · ' : ''}MIDI-DDSP open render · bounded stepped articulation transforms + vibrato via custom driver · no Growl/Split-tones/ACE parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
+        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlaps render as independent monophonic voice lanes · ' : ''}MIDI-DDSP open render · continuous glissando/scoop + per-note vibrato via custom driver · stepped arp-fall input transform · no Growl/Split-tones/ACE parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
       </div>
       <div className="general-midi-canvas-wrap">
         <AuditionKeyToggle enabled={auditionEnabled} onToggle={toggleAudition} />

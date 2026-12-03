@@ -99,7 +99,7 @@ def ai_instrument_note_lanes(project: Project, track: Track) -> list[list[dict]]
     return lanes
 
 
-def ai_instrument_performance_segments(project: Project, track: Track) -> dict[tuple[str, int], list[MidiNote]]:
+def ai_instrument_performance_segments(project: Project, track: Track, continuous_pitch_effects: bool = False) -> dict[tuple[str, int], list[MidiNote]]:
     """Return clip-local performed note segments for the bounded articulation subset.
 
     MIDI-DDSP accepts only a MIDI performance, not ACE-style neural articulation
@@ -107,9 +107,13 @@ def ai_instrument_performance_segments(project: Project, track: Track) -> dict[t
     performance transformations: legato connects within a clip, pizzicato shortens
     decay, tremolo re-articulates at 8Hz, mute lowers velocity/shortens slightly,
     and glissando/scoop/arp-fall become bounded chromatic stepped-note
-    approximations. Smart/general remain the unchanged upstream-neutral performance
-    rather than a fake intelligent articulation model. Growl and Split-tones remain
-    absent because MIDI-DDSP has no truthful equivalent.
+    approximations for portable MIDI. When ``continuous_pitch_effects`` is true,
+    glissando/scoop remain single written notes because OpenACE's custom
+    MIDI-DDSP driver can apply continuous q_pitch contours; arp-fall remains
+    stepped because ACE describes it as a rapid series of notes. Smart/general
+    remain the unchanged upstream-neutral performance rather than a fake
+    intelligent articulation model. Growl and Split-tones remain absent because
+    MIDI-DDSP has no truthful equivalent.
     """
     if track.type != TrackType.AI_INSTRUMENT:
         return {}
@@ -194,7 +198,7 @@ def ai_instrument_performance_segments(project: Project, track: Track) -> dict[t
                     end = max(end, min(int(clip.duration_ticks), following_start))
                     absolute_end = clip.start_ticks + end
                     end_seconds = project.ticks_to_seconds(absolute_end)
-            elif articulation == "glissando" and lane_index > 0:
+            elif articulation == "glissando" and lane_index > 0 and not continuous_pitch_effects:
                 previous_event = lane[lane_index - 1]
                 previous_pitch = clips[previous_event["clip_id"]].notes[previous_event["note_index"]].pitch
                 pitch_delta = source.pitch - previous_pitch
@@ -205,7 +209,7 @@ def ai_instrument_performance_segments(project: Project, track: Track) -> dict[t
                     # upstream MIDI-DDSP CLI consumes integer notes and ignores pitchbend.
                     step_pitches = [previous_pitch + direction * step for step in range(abs(pitch_delta))]
                     stepped_segments = onset_stepped_segments(source, start, end, clip.start_ticks, start_seconds, end_seconds, step_pitches, 0.28)
-            elif articulation == "scoop":
+            elif articulation == "scoop" and not continuous_pitch_effects:
                 lower = max(0, source.pitch - 2)
                 step_pitches = []
                 for pitch in range(lower, source.pitch):
@@ -263,30 +267,66 @@ def ai_instrument_performance_segments(project: Project, track: Track) -> dict[t
     return output
 
 
-def ai_instrument_vibrato_override_parts(project: Project, track: Track) -> list[dict]:
+def articulation_is_single_continuous_segment(segment: MidiNote, start: int, end: int, pitch: int) -> bool:
+    """Whether one render segment still represents the complete visible pitch-effect note."""
+    return segment.start_ticks == start and segment.end_ticks == end and segment.pitch == pitch
+
+
+def ai_instrument_vibrato_override_parts(project: Project, track: Track, continuous_pitch_effects: bool = False) -> list[dict]:
     """Build lane-ordered neural vibrato overrides for the custom MIDI-DDSP driver.
 
     The upstream stock CLI only reads notes. OpenACE therefore passes this JSON sidecar
     to its own driver, which replaces the expression generator's per-note vibrato
     conditioning only when the clip has an explicit vibrato lane. Absent lanes preserve
-    upstream-generated vibrato; explicit zero means no vibrato.
+    upstream-generated vibrato; explicit zero means no vibrato. When requested,
+    the same sidecar carries bounded continuous q_pitch contours for glissando
+    and scoop; arp-fall intentionally remains a stepped series of notes.
     """
     if track.type != TrackType.AI_INSTRUMENT:
         return []
     clips = {clip.id: clip for clip in track.midi_clips}
-    performance = ai_instrument_performance_segments(project, track)
+    performance = ai_instrument_performance_segments(project, track, continuous_pitch_effects=continuous_pitch_effects)
     parts: list[dict] = []
     for lane_index, lane in enumerate(ai_instrument_note_lanes(project, track)):
         if not lane:
             continue
         notes: list[dict] = []
-        for event in lane:
+        for event_index, event in enumerate(lane):
             clip = clips[event["clip_id"]]
             points = (clip.controller_curves or {}).get("vibrato") or []
             source = clip.notes[event["note_index"]]
             local_onset = max(0, source.start_ticks)
             vibrato = max(0.0, min(1.0, control_value_at(points, local_onset, "vibrato") / 127.0)) if points else None
             key = (clip.id, event["note_index"])
+            continuous_spec = None
+            local_start = max(0, source.start_ticks)
+            local_end = min(int(clip.duration_ticks), source.end_ticks)
+            if continuous_pitch_effects:
+                start_seconds = project.ticks_to_seconds(clip.start_ticks + local_start)
+                end_seconds = project.ticks_to_seconds(clip.start_ticks + local_end)
+                duration_seconds = end_seconds - start_seconds
+                articulation = source.articulation or "smart"
+                if articulation == "glissando" and event_index > 0:
+                    previous_event = lane[event_index - 1]
+                    previous_pitch = clips[previous_event["clip_id"]].notes[previous_event["note_index"]].pitch
+                    transition_seconds = min(0.28, duration_seconds * 0.45)
+                    if source.pitch != previous_pitch and duration_seconds >= 0.12 and transition_seconds >= 0.045:
+                        continuous_spec = {
+                            "kind": "glissando",
+                            "from_pitch": previous_pitch,
+                            "to_pitch": source.pitch,
+                            "transition_seconds": transition_seconds,
+                        }
+                elif articulation == "scoop":
+                    from_pitch = max(0, source.pitch - 2)
+                    transition_seconds = min(0.18, duration_seconds * 0.45)
+                    if from_pitch < source.pitch and duration_seconds >= 0.12 and transition_seconds >= 0.045:
+                        continuous_spec = {
+                            "kind": "scoop",
+                            "from_pitch": from_pitch,
+                            "to_pitch": source.pitch,
+                            "transition_seconds": transition_seconds,
+                        }
             for segment in performance.get(key, []):
                 absolute_start = clip.start_ticks + segment.start_ticks
                 absolute_end = clip.start_ticks + segment.end_ticks
@@ -297,6 +337,8 @@ def ai_instrument_vibrato_override_parts(project: Project, track: Track) -> list
                 }
                 if vibrato is not None:
                     spec["vibrato"] = vibrato
+                if continuous_spec is not None and articulation_is_single_continuous_segment(segment, local_start, local_end, source.pitch):
+                    spec["continuous_pitch"] = continuous_spec
                 notes.append(spec)
         notes.sort(key=lambda item: (item["start_seconds"], item["pitch"]))
         parts.append({"part_index": lane_index, "notes": notes})

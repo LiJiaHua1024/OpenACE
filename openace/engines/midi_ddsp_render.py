@@ -39,6 +39,73 @@ def apply_vibrato_overrides(conditioning_df: Any, note_specs: list[dict[str, Any
     return {"note_rows": len(rows), "override_specs": len(note_specs), "applied": applied}
 
 
+def continuous_pitch_curve(frame_count: int, spec: dict[str, Any], frame_rate: int = FRAME_RATE) -> Any:
+    """Return a bounded linear MIDI-pitch contour for one rendered note row.
+
+    The contour is continuous in MIDI pitch space. It is an explicit OpenACE
+    interpretation of ACE's documented glissando/scoop behavior, not a claim
+    about ACE's unpublished neural internals.
+    """
+    import numpy as np
+
+    frame_count = max(0, int(frame_count))
+    if not frame_count:
+        return np.zeros((0,), dtype=np.float32)
+    target = max(0.0, min(127.0, float(spec.get("to_pitch", 0.0))))
+    start = max(0.0, min(127.0, float(spec.get("from_pitch", target))))
+    if frame_count == 1:
+        return np.array([target], dtype=np.float32)
+    raw_transition_frames = int(round(float(spec.get("transition_seconds", 0.0)) * frame_rate))
+    if raw_transition_frames <= 0:
+        return np.full((frame_count,), target, dtype=np.float32)
+    transition_frames = max(2, min(frame_count, raw_transition_frames))
+    curve = np.full((frame_count,), target, dtype=np.float32)
+    curve[:transition_frames] = np.linspace(start, target, transition_frames, dtype=np.float32)
+    curve[-1] = target
+    return curve
+
+
+def apply_continuous_pitch_overrides(q_pitch: Any, conditioning_df: Any, note_specs: list[dict[str, Any]], frame_rate: int = FRAME_RATE) -> tuple[Any, dict[str, Any]]:
+    """Replace per-frame q_pitch rows for specs carrying continuous pitch contours."""
+    import numpy as np
+
+    rows = [(index, row) for index, row in conditioning_df.iterrows() if int(row["pitch"]) != 0]
+    output = np.array(q_pitch, copy=True)
+    contours = []
+    for row_number, ((row_index, row), spec) in enumerate(zip(rows, note_specs)):
+        contour_spec = spec.get("continuous_pitch")
+        if not isinstance(contour_spec, dict):
+            continue
+        onset = max(0, int(row["onset"]))
+        offset = min(int(row["offset"]), output.shape[1] - 1)
+        if offset < onset:
+            continue
+        frame_count = offset - onset + 1
+        curve = continuous_pitch_curve(frame_count, contour_spec, frame_rate=frame_rate)
+        if len(curve) != frame_count:
+            continue
+        output[0, onset:offset + 1, 0] = curve
+        target = float(contour_spec.get("to_pitch", row["pitch"]))
+        contours.append({
+            "row": row_number,
+            "row_index": int(row_index) if isinstance(row_index, int) else str(row_index),
+            "kind": str(contour_spec.get("kind", "continuous")),
+            "frames": frame_count,
+            "transition_frames": max(2, min(frame_count, int(round(float(contour_spec.get("transition_seconds", 0.0)) * frame_rate)))) if float(contour_spec.get("transition_seconds", 0.0)) > 0 else 0,
+            "from_pitch": float(contour_spec.get("from_pitch", target)),
+            "to_pitch": target,
+            "first_pitch": float(curve[0]),
+            "final_pitch": float(curve[-1]),
+            "max_abs_deviation": float(np.max(np.abs(curve - target))) if frame_count else 0.0,
+        })
+    return output, {
+        "note_rows": len(rows),
+        "override_specs": len(note_specs),
+        "applied": len(contours),
+        "contours": contours,
+    }
+
+
 def synthesize_with_expression_overrides(
     midi_file: str,
     output_dir: str,
@@ -60,8 +127,13 @@ def synthesize_with_expression_overrides(
     )
     from midi_ddsp.midi_ddsp_synthesize import load_pretrained_model
     from midi_ddsp.utils.audio_io import save_wav
-    from midi_ddsp.utils.inference_utils import ensure_same_length, expression_generator_output_to_conditioning_df
-    from midi_ddsp.utils.midi_synthesis_utils import batch_conditioning_df_to_audio, note_list_to_sequence
+    from midi_ddsp.utils.inference_utils import (
+        conditioning_df_to_dict,
+        conditioning_df_to_midi_features,
+        ensure_same_length,
+        expression_generator_output_to_conditioning_df,
+    )
+    from midi_ddsp.utils.midi_synthesis_utils import note_list_to_sequence
 
     with open(expression_override_path, encoding="utf-8") as handle:
         expression_payload = json.load(handle)
@@ -82,7 +154,8 @@ def synthesize_with_expression_overrides(
     conditioning_df_all = []
     part_synth_by_model = []
     midi_audio_all = {}
-    override_report: dict[str, Any] = {"parts": {}, "warnings": []}
+    override_report: dict[str, Any] = {"parts": {}, "continuous_pitch": {}, "warnings": []}
+    midi_features_all = []
 
     for part_number, instrument in enumerate(midi_data.instruments):
         midi_program = instrument.program
@@ -109,16 +182,29 @@ def synthesize_with_expression_overrides(
             override_report["warnings"].append(
                 f"part {part_number}: {stats['note_rows']} rendered notes but {stats['override_specs']} override specs"
             )
+        base_features = conditioning_df_to_midi_features(conditioning_df)
+        q_pitch, continuous_stats = apply_continuous_pitch_overrides(base_features[0], conditioning_df, part_overrides)
+        midi_features_all.append((q_pitch, q_pitch, q_pitch, base_features[3], base_features[4]))
+        override_report["continuous_pitch"][str(part_number)] = continuous_stats
         conditioning_df_all.append(conditioning_df)
         part_synth_by_model.append(part_number)
 
     if not conditioning_df_all:
         raise RuntimeError("MIDI contains no synthesizable MIDI-DDSP instrument notes")
 
-    midi_audio, _midi_control_params, _midi_synth_params = batch_conditioning_df_to_audio(
-        synthesis_generator,
-        conditioning_df_all,
-        instrument_id_all,
+    conditioning_dict_all = [conditioning_df_to_dict(conditioning_df) for conditioning_df in conditioning_df_all]
+    conditioning_dict = {}
+    for key in conditioning_dict_all[0].keys():
+        conditioning_dict[key] = tf.concat(ensure_same_length([item[key] for item in conditioning_dict_all]), 0)
+    midi_features_concat = []
+    for feature_index in range(len(midi_features_all[0])):
+        midi_features_concat.append(tf.concat(ensure_same_length([item[feature_index] for item in midi_features_all]), 0))
+    midi_features = tuple(midi_features_concat)
+    instrument_id_batch = tf.concat(instrument_id_all, 0)
+    midi_audio, _midi_control_params, _midi_synth_params = synthesis_generator.gen_audio_from_cond_dict(
+        conditioning_dict,
+        midi_features,
+        instrument_id=instrument_id_batch,
         display_progressbar=False,
     )
     for index in range(midi_audio.shape[0]):
@@ -144,6 +230,10 @@ def synthesize_with_expression_overrides(
         json.dump(override_report, handle, indent=2, sort_keys=True)
     with open(os.path.join(piece_output_dir, "conditioning_dfs.pickle"), "wb") as handle:
         pickle.dump(conditioning_df_all, handle)
+    if os.environ.get("OPENACE_MIDI_DDSP_SAVE_CONTROL_PARAMS") == "1":
+        control_params_serializable = [item.numpy() if hasattr(item, "numpy") else item for item in _midi_control_params]
+        with open(os.path.join(piece_output_dir, "midi_control_params.pickle"), "wb") as handle:
+            pickle.dump(control_params_serializable, handle)
 
 
 def main() -> None:

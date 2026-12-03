@@ -373,6 +373,18 @@ def test_pitch_effect_articulations_are_bounded_stepped_transformations(tmp_path
         {"start_ticks": 1920, "duration_ticks": 960, "pitch": 64, "velocity": 100, "articulation": "scoop"},
         {"start_ticks": 2880, "duration_ticks": 960, "pitch": 65, "velocity": 100, "articulation": "arp-fall"},
     ])
+    continuous_segments = ai_instrument_performance_segments(project, track, continuous_pitch_effects=True)
+    assert [(note.pitch, note.start_ticks, note.duration_ticks) for note in continuous_segments[(clip.id, 1)]] == [(63, 960, 960)]
+    assert [(note.pitch, note.start_ticks, note.duration_ticks) for note in continuous_segments[(clip.id, 2)]] == [(64, 1920, 960)]
+    assert [note.pitch for note in continuous_segments[(clip.id, 3)]] == [65, 64, 63, 62]
+
+    from openace.core.instruments import ai_instrument_vibrato_override_parts
+    override_notes = ai_instrument_vibrato_override_parts(project, track, continuous_pitch_effects=True)[0]["notes"]
+    continuous_specs = [note.get("continuous_pitch") for note in override_notes]
+    assert continuous_specs[1] == {"kind": "glissando", "from_pitch": 60, "to_pitch": 63, "transition_seconds": pytest.approx(0.28)}
+    assert continuous_specs[2] == {"kind": "scoop", "from_pitch": 62, "to_pitch": 64, "transition_seconds": pytest.approx(0.18)}
+    assert all(spec is None for spec in continuous_specs[3:])
+
     out = export_midi(project, tmp_path / "pitch-effect-articulations.mid")
     exported = next(item for item in mido.MidiFile(str(out)).tracks if any(getattr(msg, "name", "") == "Solo violin" for msg in item))
     note_ons = [msg.note for msg in exported if msg.type == "note_on" and msg.velocity > 0]
@@ -413,6 +425,53 @@ def test_stock_midi_ddsp_fallback_fails_loudly_for_authored_vibrato(tmp_path):
     engine = MidiDDSPEngine(str(_fake_midi_ddsp(tmp_path)))
     with pytest.raises(EngineUnavailable, match="stock CLI ignores"):
         engine.render_track(project, track, tmp_path / "vibrato-stock.wav")
+
+
+def test_stock_midi_ddsp_fallback_fails_loudly_for_continuous_pitch(tmp_path):
+    project, track = _project_with_instrument()
+    clip = track.midi_clips[0]
+    clip.notes[0].articulation = "general"
+    clip.notes[1].articulation = "glissando"
+    engine = MidiDDSPEngine(str(_fake_midi_ddsp(tmp_path)))
+    with pytest.raises(EngineUnavailable, match="continuous pitch expression"):
+        engine.render_track(project, track, tmp_path / "continuous-stock.wav")
+
+
+def test_continuous_pitch_curve_and_q_pitch_row_mapping():
+    import numpy as np
+
+    from openace.engines.midi_ddsp_render import apply_continuous_pitch_overrides, continuous_pitch_curve
+
+    curve = continuous_pitch_curve(31, {"from_pitch": 60, "to_pitch": 63, "transition_seconds": 0.04}, frame_rate=250)
+    assert len(curve) == 31
+    assert curve[0] == pytest.approx(60.0)
+    assert curve[-1] == pytest.approx(63.0)
+    assert curve[9] == pytest.approx(63.0)
+    assert curve[4] < 63.0
+    assert np.all(np.diff(curve) >= -1e-6)
+
+    class FakeFrame:
+        def __init__(self, rows):
+            self.rows = rows
+        def iterrows(self):
+            return iter(enumerate(self.rows))
+
+    frame = FakeFrame([
+        {"pitch": 0, "onset": 0, "offset": 10},
+        {"pitch": 63, "onset": 10, "offset": 40},
+        {"pitch": 0, "onset": 40, "offset": 50},
+    ])
+    q_pitch = np.zeros((1, 50, 1), dtype=np.float32)
+    q_pitch[0, 10:41, 0] = 63
+    overridden, stats = apply_continuous_pitch_overrides(q_pitch, frame, [{"continuous_pitch": {"kind": "glissando", "from_pitch": 60, "to_pitch": 63, "transition_seconds": 0.04}}])
+    assert stats["note_rows"] == 1
+    assert stats["applied"] == 1
+    assert overridden[0, 10, 0] == pytest.approx(60.0)
+    assert overridden[0, 40, 0] == pytest.approx(63.0)
+    assert overridden[0, 19, 0] == pytest.approx(63.0)
+    assert overridden[0, 15, 0] < 63.0
+    assert overridden[0, 9, 0] == 0
+    assert overridden[0, 41, 0] == 0
 
 
 def test_vibrato_expression_schema_override_payload_and_driver_row_mapping(tmp_path):
@@ -505,9 +564,15 @@ sf.write(str(out/'mix.wav'),(np.sin(2*np.pi*220*t)*0.1).astype(np.float32),16000
 """, encoding="utf-8")
     python.chmod(python.stat().st_mode | stat.S_IXUSR)
     stored_clip.controller_curves["vibrato"] = [MidiControlPoint(tick=0, value=127)]
+    stored_clip.notes[0].articulation = "general"
+    stored_clip.notes[1].articulation = "glissando"
     engine = MidiDDSPEngine(str(fake))
     engine.render_track(project, track, tmp_path / "vibrato.wav")
     payload = json.loads(copied.read_text(encoding="utf-8"))
     assert invocation.read_text(encoding="utf-8").splitlines()[1].endswith("midi_ddsp_render.py")
     assert payload["parts"][0]["notes"]
     assert all(note["vibrato"] == pytest.approx(1.0) for note in payload["parts"][0]["notes"])
+    assert "continuous_pitch" not in payload["parts"][0]["notes"][0]
+    assert payload["parts"][0]["notes"][1]["continuous_pitch"]["kind"] == "glissando"
+    assert payload["parts"][0]["notes"][1]["continuous_pitch"]["from_pitch"] == 69
+    assert payload["parts"][0]["notes"][1]["continuous_pitch"]["to_pitch"] == 72

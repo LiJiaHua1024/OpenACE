@@ -117,15 +117,15 @@ def test_ai_instrument_articulation_browser_slice(tmp_path):
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             state = httpx.get(f"{base}/api/projects/{project_id}").json()
             assert state["tracks"][0]["midi_clips"][0]["notes"][0]["articulation"] == "pizzicato"
-            assert "stepped articulation transforms" in page.locator(".midi-editor-truth").inner_text()
+            assert "continuous glissando/scoop" in page.locator(".midi-editor-truth").inner_text()
 
             # The expanded bounded subset is user-visible and persists through the same
             # durable project path. Scoop is deterministic even for the first lane note;
             # backend/MIDI-export tests cover context-dependent glissando and arp-fall.
             option_labels = page.locator('select[aria-label="Articulation"] option').all_text_contents()
-            assert any("Glissando" in item for item in option_labels)
-            assert any("Scoop" in item for item in option_labels)
-            assert any("Arp-fall" in item for item in option_labels)
+            assert any(item == "Glissando" for item in option_labels)
+            assert any(item == "Scoop" for item in option_labels)
+            assert any("Arp-fall (stepped)" in item for item in option_labels)
             box = canvas.bounding_box()
             assert box
             page.mouse.click(box["x"] + 82, box["y"] + 320)
