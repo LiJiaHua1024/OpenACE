@@ -58,6 +58,14 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
         state = httpx.get(f"{base}/api/projects/{project['id']}").json()
         vocal_clips = state["tracks"][0]["vocal_clips"]
         assert len(vocal_clips) == 3
+        # A 480-tick curved span has fractional public 64-piece boundaries. The
+        # clip-local renderer must scale local tick units rather than falling back.
+        state["tempo_map"] = [
+            {"ticks": 0, "bpm": 120, "curve": "step"},
+            {"ticks": 480, "bpm": 150, "curve": "linear", "curve_mid_bpm": 90},
+        ]
+        response = httpx.put(f"{base}/api/projects/{project['id']}", json=state)
+        assert response.status_code == 200, response.text
 
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])

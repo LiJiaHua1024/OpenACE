@@ -69,9 +69,11 @@ def test_clip_local_input_rejects_curved_tempo_cross_boundary_legacy_automation_
     assert all(point.curve_mid_bpm is None for point in spec.project.tempo_map)
 
     project, track, clip = make_clip_track(480)
-    project.tempo_map = [TempoPoint(ticks=480, bpm=60, curve="linear", curve_mid_bpm=90)]
-    with pytest.raises(ClipLocalRenderUnsupported, match="curved tempo"):
-        build_vocal_clip_render_input(project, track, clip)
+    project.tempo_map = [TempoPoint(ticks=1440, bpm=60, curve="linear", curve_mid_bpm=90)]
+    spec = build_vocal_clip_render_input(project, track, clip)
+    assert spec.project.ppq == project.ppq * 64
+    assert [(note.start_ticks, note.duration_ticks) for note in spec.track.notes] == [(0, 480 * 64), (480 * 64, 480 * 64)]
+    assert all(point.curve_mid_bpm is None for point in spec.project.tempo_map)
 
     project, track, clip = make_clip_track(480)
     track.automation.dynamic = [

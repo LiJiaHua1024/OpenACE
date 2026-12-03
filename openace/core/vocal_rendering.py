@@ -1,7 +1,8 @@
 """Clip-local vocal render input construction.
 
 The clip-local renderer intentionally supports a bounded exact subset: step,
-plain-linear, and exactly representable integer-piece shaped tempo maps; combined
+plain-linear, and shaped tempo maps (using scaled local tick units when the public
+64-piece curved boundaries would otherwise fall on fractional ticks); combined
 legacy/clip Vocal Control envelopes localized with exact boundary anchors; and
 explicit symbolic continuation carry-in for clips beginning with melisma. Breath
 markers outside rendered clip shells are post-render donor-noise overlays rather
@@ -61,53 +62,77 @@ def _clip_members(track: Track, clip: VocalClip):
     )
 
 
-def _expanded_exact_tempo_map(project: Project) -> list[TempoPoint]:
-    """Expand shaped curves into the exact public 64-piece linear approximation.
+def _curved_tempo_tick_scale(project: Project, offset_ticks: int) -> int:
+    """Return the local tick-unit scale needed for exact curved-piece boundaries.
 
-    The schema stores tempo points at integer ticks. A curved segment can therefore
-    be represented exactly only when every one of its 64 public piece boundaries is
-    an integer tick; otherwise whole-track rendering remains the truthful fallback.
+    The public shaped curve is a 64-piece linear approximation. Multiplying both
+    tick positions and PPQ by 64 leaves all times unchanged while making every
+    fractional piece boundary an integer in the self-contained local project.
+    Curves ending at or before the clip start do not need rescaling because the
+    local initial BPM already carries their boundary value.
     """
+    points = project.normalized_tempo_map()
+    for previous, point in zip(points, points[1:]):
+        if point.curve == "linear" and point.curve_mid_bpm is not None and int(point.ticks) > int(offset_ticks):
+            span = int(point.ticks) - int(previous.ticks)
+            if span > 0 and span % 64:
+                return 64
+    return 1
+
+
+def _expanded_exact_tempo_map(project: Project, tick_scale: int = 1, offset_ticks: int = 0) -> list[TempoPoint]:
+    """Expand shaped curves into the exact public 64-piece linear approximation."""
     points = project.normalized_tempo_map()
     expanded: list[TempoPoint] = [points[0].model_copy(deep=True)]
     for original_previous, point in zip(points, points[1:]):
-        if point.curve == "linear" and point.curve_mid_bpm is not None:
-            span = int(point.ticks) - int(original_previous.ticks)
+        if point.curve == "linear" and point.curve_mid_bpm is not None and int(point.ticks) <= int(offset_ticks):
+            copy = point.model_copy(deep=True)
+            copy.ticks = int(copy.ticks) * tick_scale
+            expanded.append(copy)
+        elif point.curve == "linear" and point.curve_mid_bpm is not None:
+            scaled_start = int(original_previous.ticks) * tick_scale
+            scaled_end = int(point.ticks) * tick_scale
+            span = scaled_end - scaled_start
             pieces = 64
             if span <= 0 or span % pieces:
                 raise ClipLocalRenderUnsupported(
-                    "shaped curved tempo transition boundaries do not align exactly to integer ticks; whole-track rendering is required"
+                    "shaped curved tempo transition boundaries cannot be represented exactly in local tick units; whole-track rendering is required"
                 )
             for index in range(1, pieces):
                 ratio = index / pieces
                 expanded.append(
                     TempoPoint(
-                        ticks=int(original_previous.ticks + span * index // pieces),
+                        ticks=int(scaled_start + span * index // pieces),
                         bpm=float(Decimal.from_float(Project._raw_curve_bpm_at(original_previous.bpm, point.bpm, ratio, point.curve_mid_bpm)).quantize(Decimal("0.000000001"), rounding=ROUND_HALF_UP)),
                         curve="linear",
                         curve_mid_bpm=None,
                     )
                 )
             expanded.append(
-                TempoPoint(ticks=int(point.ticks), bpm=point.bpm, curve="linear", curve_mid_bpm=None)
+                TempoPoint(ticks=scaled_end, bpm=point.bpm, curve="linear", curve_mid_bpm=None)
             )
         else:
-            expanded.append(point.model_copy(deep=True))
+            copy = point.model_copy(deep=True)
+            copy.ticks = int(copy.ticks) * tick_scale
+            expanded.append(copy)
     return expanded
 
 
-def _translated_tempo_map(project: Project, offset_ticks: int) -> tuple[float, list[TempoPoint]]:
+def _translated_tempo_map(project: Project, offset_ticks: int) -> tuple[float, list[TempoPoint], int]:
     """Translate global tempo automation so a clip start becomes local tick zero.
 
-    Step/plain-linear segments translate directly. Supported shaped curves are first
-    expanded into their exact public piecewise-linear representation; the inserted
-    local anchor then lies on the same linear piece and later endpoints keep the
-    same slope in tick space.
+    Step/plain-linear segments translate directly. Shaped curves are expanded into
+    their exact public piecewise-linear representation; when necessary the local
+    project uses 64× tick units (with 64× PPQ) so fractional public piece
+    boundaries remain exact integer positions rather than forcing whole-track
+    rendering.
     """
-    points = _expanded_exact_tempo_map(project)
+    tick_scale = _curved_tempo_tick_scale(project, offset_ticks)
+    points = _expanded_exact_tempo_map(project, tick_scale, offset_ticks)
+    scaled_offset = int(offset_ticks) * tick_scale
     translated: list[TempoPoint] = []
     for point in points[1:]:
-        local_tick = int(point.ticks) - int(offset_ticks)
+        local_tick = int(point.ticks) - scaled_offset
         if local_tick <= 0:
             continue
         translated.append(
@@ -118,7 +143,7 @@ def _translated_tempo_map(project: Project, offset_ticks: int) -> tuple[float, l
                 curve_mid_bpm=point.curve_mid_bpm,
             )
         )
-    return project.bpm_at(offset_ticks), translated
+    return project.bpm_at(offset_ticks), translated, tick_scale
 
 
 def _localized_envelope_segment(points: list[EnvelopePoint], start: int, end: int) -> list[EnvelopePoint]:
@@ -204,7 +229,7 @@ def build_vocal_clip_render_input(project: Project, track: Track, clip: VocalCli
     if any(note.start_ticks < start or note.end_ticks > end for note in members):
         raise ClipLocalRenderUnsupported("vocal clip member notes escape the clip shell")
 
-    bpm, tempo_points = _translated_tempo_map(project, start)
+    bpm, tempo_points, tempo_tick_scale = _translated_tempo_map(project, start)
 
     automation = VocalAutomation()
     for lane in CLIP_VOCAL_CONTROL_LANES:
@@ -224,19 +249,24 @@ def build_vocal_clip_render_input(project: Project, track: Track, clip: VocalCli
             for point in [*legacy_points, *clip_points]
         ]
         localized = _localized_envelope_segment(combined_points, start, end)
+        if tempo_tick_scale != 1:
+            for point in localized:
+                point.ticks = int(point.ticks) * tempo_tick_scale
         setattr(automation, lane, localized)
 
     local_track = track.model_copy(deep=True)
     local_track.notes = []
     for note in members:
         copy = note.model_copy(deep=True)
-        copy.start_ticks = int(copy.start_ticks) - start
+        copy.start_ticks = (int(copy.start_ticks) - start) * tempo_tick_scale
+        copy.duration_ticks = int(copy.duration_ticks) * tempo_tick_scale
         local_track.notes.append(copy)
     local_track.breaths = []
     for breath in track.breaths:
         if start <= int(breath.start_ticks) < end:
             copy = breath.model_copy(deep=True)
-            copy.start_ticks = int(copy.start_ticks) - start
+            copy.start_ticks = (int(copy.start_ticks) - start) * tempo_tick_scale
+            copy.duration_ticks = int(copy.duration_ticks) * tempo_tick_scale
             local_track.breaths.append(copy)
     local_track.automation = automation
     local_track.vocal_clips = []
@@ -248,6 +278,7 @@ def build_vocal_clip_render_input(project: Project, track: Track, clip: VocalCli
     local_project.chord_track.clips = []
     local_project.video_track.clip = None
     local_project.bpm = bpm
+    local_project.ppq = int(local_project.ppq) * tempo_tick_scale
     local_project.tempo_map = tempo_points
 
     continuation_seed = _continuation_seed_for_clip(track, members)

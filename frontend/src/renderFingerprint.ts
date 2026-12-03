@@ -105,26 +105,42 @@ function rawCurveBpmAt(startBpm: number, endBpm: number, ratio: number, curveMid
   return Math.min(360, Math.max(1, curved))
 }
 
-function expandedExactTempoMap(points: FingerprintTempoPoint[]): FingerprintTempoPoint[] | null {
-  const expanded: FingerprintTempoPoint[] = [{ ...points[0] }]
+function curvedTempoTickScale(points: FingerprintTempoPoint[], offsetTicks: number): number {
   for (let index = 1; index < points.length; index += 1) {
     const previous = points[index - 1]
     const point = points[index]
-    if (point.curve === 'linear' && point.curve_mid_bpm != null) {
+    if (point.curve === 'linear' && point.curve_mid_bpm != null && Math.trunc(point.ticks) > Math.trunc(offsetTicks)) {
       const span = Math.trunc(point.ticks) - Math.trunc(previous.ticks)
+      if (span > 0 && span % 64 !== 0) return 64
+    }
+  }
+  return 1
+}
+
+function expandedExactTempoMap(points: FingerprintTempoPoint[], tickScale = 1, offsetTicks = 0): FingerprintTempoPoint[] | null {
+  const expanded: FingerprintTempoPoint[] = [{ ...points[0], ticks: Math.trunc(points[0].ticks) * tickScale }]
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1]
+    const point = points[index]
+    if (point.curve === 'linear' && point.curve_mid_bpm != null && Math.trunc(point.ticks) <= Math.trunc(offsetTicks)) {
+      expanded.push({ ...point, ticks: Math.trunc(point.ticks) * tickScale })
+    } else if (point.curve === 'linear' && point.curve_mid_bpm != null) {
+      const scaledStart = Math.trunc(previous.ticks) * tickScale
+      const scaledEnd = Math.trunc(point.ticks) * tickScale
+      const span = scaledEnd - scaledStart
       const pieces = 64
       if (span <= 0 || span % pieces !== 0) return null
       for (let piece = 1; piece < pieces; piece += 1) {
         expanded.push({
-          ticks: Math.trunc(previous.ticks + span * piece / pieces),
+          ticks: Math.trunc(scaledStart + span * piece / pieces),
           bpm: Number(rawCurveBpmAt(previous.bpm, point.bpm, piece / pieces, point.curve_mid_bpm).toFixed(9)),
           curve: 'linear',
           curve_mid_bpm: null,
         })
       }
-      expanded.push({ ...point, curve: 'linear', curve_mid_bpm: null })
+      expanded.push({ ...point, ticks: scaledEnd, curve: 'linear', curve_mid_bpm: null })
     } else {
-      expanded.push({ ...point })
+      expanded.push({ ...point, ticks: Math.trunc(point.ticks) * tickScale })
     }
   }
   return expanded
@@ -211,7 +227,9 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
   const start = Math.trunc(clip.start_ticks)
   const end = start + Math.trunc(clip.duration_ticks)
   if (members.some(note => note.start_ticks < start || note.start_ticks + note.duration_ticks > end)) return null
-  const exactTempoPoints = expandedExactTempoMap(normalizedTempoMap(project))
+  const normalizedTempoPoints = normalizedTempoMap(project)
+  const tempoTickScale = curvedTempoTickScale(normalizedTempoPoints, start)
+  const exactTempoPoints = expandedExactTempoMap(normalizedTempoPoints, tempoTickScale, start)
   if (!exactTempoPoints) return null
   const tempoPoints = exactTempoPoints
   const lanes = ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy']
@@ -225,14 +243,14 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
     automation[lane] = localizedEnvelopeSegment([
       ...legacyPoints.map((point: any) => ({ ...point })),
       ...rawClipPoints.map((point: any) => ({ ...point })),
-    ], start, end)
+    ], start, end).map((point: any) => ({ ...point, ticks: Math.trunc(Number(point.ticks)) * tempoTickScale }))
   }
   const localTrack: Track = {
     ...track,
-    notes: members.map(note => ({ ...note, start_ticks: Math.trunc(note.start_ticks - start) })),
+    notes: members.map(note => ({ ...note, start_ticks: Math.trunc(note.start_ticks - start) * tempoTickScale, duration_ticks: Math.trunc(note.duration_ticks) * tempoTickScale })),
     breaths: [...((track as any).breaths || [])]
       .filter((breath: any) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end)
-      .map((breath: any) => ({ ...breath, start_ticks: Math.trunc(Number(breath.start_ticks) - start) })),
+      .map((breath: any) => ({ ...breath, start_ticks: Math.trunc(Number(breath.start_ticks) - start) * tempoTickScale, duration_ticks: Math.trunc(Number(breath.duration_ticks)) * tempoTickScale })),
     automation,
     vocal_clips: [],
     clips: [],
@@ -241,8 +259,9 @@ export function vocalClipRenderInputHash(project: Project, track: Track, clip: V
   const localProject: Project = {
     ...project,
     bpm: bpmAt(project, start),
+    ppq: Math.trunc(project.ppq) * tempoTickScale,
     tempo_map: tempoPoints.slice(1)
-      .map(point => ({ ...point, ticks: Math.trunc(point.ticks) - start }))
+      .map(point => ({ ...point, ticks: Math.trunc(point.ticks) - start * tempoTickScale }))
       .filter(point => point.ticks > 0),
     tracks: [localTrack],
   }
