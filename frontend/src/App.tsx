@@ -25,6 +25,37 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
 }
 
+
+function emptyVocalAutomationLanes() {
+  return { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] }
+}
+
+function vocalClipIdForRecordedNotes(track: Track, notes: Note[]): { kind: 'merge' | 'new' | 'take'; reason?: 'notes' | 'clip-boundary'; clipId?: string; startTicks?: number; endTicks?: number } {
+  const startTicks = Math.min(...notes.map(note => note.start_ticks))
+  const endTicks = Math.max(...notes.map(note => note.start_ticks + note.duration_ticks))
+  const overlapsExistingNotes = notes.some(note => track.notes.some(existing =>
+    note.start_ticks < existing.start_ticks + existing.duration_ticks && note.start_ticks + note.duration_ticks > existing.start_ticks
+  ))
+  const clips = track.vocal_clips || []
+  const intersectsClip = clips.some(clip => startTicks < clip.start_ticks + clip.duration_ticks && endTicks > clip.start_ticks)
+  const containingEnabledClip = clips.filter(clip => !clip.disabled && clip.start_ticks <= startTicks && endTicks <= clip.start_ticks + clip.duration_ticks).pop()
+  if (!overlapsExistingNotes && containingEnabledClip) return { kind: 'merge', clipId: containingEnabledClip.id }
+  if (overlapsExistingNotes || intersectsClip) return { kind: 'take', reason: overlapsExistingNotes ? 'notes' : 'clip-boundary', startTicks, endTicks }
+  return { kind: 'new', startTicks, endTicks }
+}
+
+function newRecordedVocalClip(startTicks: number, endTicks: number) {
+  return {
+    id: `vocalclip_${crypto.randomUUID().slice(0, 12)}`,
+    name: 'Vocal Clip',
+    start_ticks: Math.max(0, Math.round(startTicks)),
+    duration_ticks: Math.max(1, Math.round(endTicks - startTicks)),
+    disabled: false,
+    color: null,
+    automation: emptyVocalAutomationLanes(),
+  }
+}
+
 const decodedPlaybackBuffers = new Map<string, Promise<AudioBuffer>>()
 let sharedPlaybackContext: AudioContext | null = null
 let sharedDecodeContext: OfflineAudioContext | null = null
@@ -1680,18 +1711,30 @@ export default function App() {
         : 'MIDI recording captured no notes')
       return
     }
+    const sourceTrack = current.tracks.find(track => track.id === session.trackId)
+    const overlappedExistingNotes = notes.some(note => sourceTrack?.notes.some(existing =>
+      note.start_ticks < existing.start_ticks + existing.duration_ticks && note.start_ticks + note.duration_ticks > existing.start_ticks
+    ))
     let usedTakeTrack = false
     updateProject(next => {
       const track = next.tracks.find(item => item.id === session.trackId)
       if (!track) return
-      const overlapsExisting = notes.some(note => track.notes.some(existing => note.start_ticks < existing.start_ticks + existing.duration_ticks && note.start_ticks + note.duration_ticks > existing.start_ticks))
-      if (!overlapsExisting) {
+      const clipPlan = vocalClipIdForRecordedNotes(track, notes)
+      if (clipPlan.kind !== 'take') {
+        let clipId = clipPlan.clipId || ''
+        if (clipPlan.kind === 'new') {
+          const clip = newRecordedVocalClip(clipPlan.startTicks || 0, clipPlan.endTicks || 1)
+          clipId = clip.id
+          track.vocal_clips = [...(track.vocal_clips || []), clip].sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+        }
+        notes.forEach(note => { note.clip_id = clipId || null })
         track.notes.push(...notes)
         track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
         return
       }
       usedTakeTrack = true
-      const emptyAutomation = { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] }
+      const takeClip = newRecordedVocalClip(clipPlan.startTicks || 0, clipPlan.endTicks || 1)
+      notes.forEach(note => { note.clip_id = takeClip.id })
       next.tracks.push({
         id: `track_${crypto.randomUUID().slice(0, 12)}`,
         name: `${track.name} MIDI take`,
@@ -1704,7 +1747,8 @@ export default function App() {
         language: track.language,
         notes,
         clips: [],
-        automation: emptyAutomation,
+        vocal_clips: [takeClip],
+        automation: emptyVocalAutomationLanes(),
         breaths: [],
         mute: false,
         solo: false,
@@ -1713,8 +1757,11 @@ export default function App() {
         render_revision: 0,
       })
     }, false)
-    if (usedTakeTrack) setError('Recorded MIDI overlapped existing notes, so the take was preserved on a new vocal track')
-    else setError('')
+    if (usedTakeTrack) {
+      setError(overlappedExistingNotes
+        ? 'Recorded MIDI overlapped existing notes, so the take was preserved on a new vocal track'
+        : 'Recorded MIDI crossed an existing vocal clip boundary, so the take was preserved on a new vocal track')
+    } else setError('')
   }
 
   function toggleMidiRecording(trackIdOverride?: string, punchRange?: { startTicks: number; endTicks: number }) {
