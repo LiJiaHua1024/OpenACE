@@ -676,7 +676,7 @@ def cmd_video_compose(args) -> None:
 
 def cmd_repaint(args) -> None:
     store, service = services()
-    job = service.create_job(args.project, RenderMode.REPAINT, args.track, source_audio=args.source_audio, caption=args.caption, start_s=args.start, end_s=args.end, clip_id=args.clip_id)
+    job = service.create_job(args.project, RenderMode.REPAINT, args.track, source_audio=args.source_audio, caption=args.caption, lyrics=args.lyrics, start_s=args.start, end_s=args.end, clip_id=args.clip_id, repaint_strength=args.repaint_strength)
     result = asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption, args.start, args.end))
     notify_web(store.get(args.project))
     emit(result.model_dump(mode="json"))
@@ -1797,6 +1797,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--end", type=float, required=True)
     p.add_argument("--clip-id", default=None, help="exact arrangement clip id when several clips use the same source")
     p.add_argument("--caption", default="")
+    p.add_argument("--lyrics", default="", help="optional target lyrics for repaint conditioning; blank keeps the existing instrumental behavior")
+    p.add_argument("--repaint-strength", type=float, default=None, help="ACE-Step balanced repaint consistency: 0 aggressive, 1 conservative")
     p.set_defaults(func=cmd_repaint)
 
     p = sub.add_parser("separate")

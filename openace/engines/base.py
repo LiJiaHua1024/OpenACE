@@ -31,5 +31,5 @@ class MusicEngine(Protocol):
     def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, cancellation=None, progress=None) -> Path:
         raise NotImplementedError
 
-    def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str) -> Path:
+    def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation=None, progress=None) -> Path:
         ...

@@ -3198,6 +3198,14 @@ Validation: TypeScript and production build passed explicit exit0. Focused produ
 
 
 
+## Task357 — truthful repaint consistency and lyric conditioning
+
+- Repaint jobs now persist optional target lyrics and balanced-mode `repaint_strength` through UI/FastAPI/CLI/MCP. Blank lyrics preserve upstream instrumental behavior; nonempty lyrics set `instrumental:false`. The consistency slider maps directly to upstream `0=aggressive/1=conservative`; wrong-mode API fields, invalid/nonfinite strengths, and over-4096-character lyrics reject loudly.
+- Focused backend/static/CLI tests passed explicit rc0 for exact job metadata, measurable aggressive-vs-conservative fixture output, invalid inputs, wrong-mode 422 nonmutation, and CLI propagation. TypeScript/build passed explicit rc0. Production-browser `tests/test_repaint_conditioning_e2e.py` passed explicit rc0 for exact Alt-drag/source mapping, 25% consistency, lyrics, selected-span nonzero output, layout, and clean console. Evidence: `artifacts/e2e_screenshots/repaint_conditioning_qa/`.
+- Independent QC verified exact upstream payload instrumentation, trim/fade/gain preservation, blank/default regression, CLI/MCP/recovery/boundary behavior, narrow layout, and clean health. It found wrong-mode cover fields silently discarded plus stale matrix wording. Endpoint validation forwarding fixed the defect; delta QC reported **no defects** for exact wrong-mode 422s and correct repaint/cover/vocal2bgm/layer/text2music/SVC regressions.
+- Truth boundary: direct repaint conditioning only; not full ACE Music Enhancer automatic analysis, all-audio selection mixdown, toolbar/session/download/cloud workflow, or proprietary parity.
+- Final clean full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -o addopts='' -q` completed with explicit rc0 after implementation freeze: `660 passed, 1 skipped, 18 warnings in 1112.58s (0:18:32)`. Unrelated artifact mutations were restored before commit.
+
 ## Task356 — bounded Add a Layer time-selection workflow
 
 - Added a bounded `Add a Layer` Render panel subsection and optional arrangement `start_s/end_s` selection to instrument-layer FastAPI/CLI/MCP jobs. Valid selections inside one unwarped arrangement source clip map exactly into source-file seconds, determine `lego` duration, and place the isolated output at the selection start using position-aware tick conversion.

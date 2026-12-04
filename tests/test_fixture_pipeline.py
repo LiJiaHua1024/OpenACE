@@ -377,6 +377,16 @@ def test_extracted_stem_inherits_rebased_bpm_beats_but_not_warp(tmp_path, monkey
     assert generated.warp_source is None
 
 
+
+def test_acestep_repaint_conditioning_contract():
+    source = Path("openace/engines/acestep.py").read_text()
+    repaint_fn = source.split("def repaint", 1)[1].split("def text_to_music", 1)[0]
+    assert '"task_type": "repaint"' in repaint_fn
+    assert '"repaint_mode": "balanced"' in repaint_fn
+    assert '"repaint_strength": round(strength, 3)' in repaint_fn
+    assert '"instrumental": not bool(lyric_text)' in repaint_fn
+    assert '"lyrics": lyric_text or "[Instrumental]"' in repaint_fn
+
 def test_acestep_cover_contract():
     source = Path("openace/engines/acestep.py").read_text()
     cover_fn = source.split("def cover_generate", 1)[1].split("def repaint", 1)[0]
@@ -699,10 +709,87 @@ def test_repaint_requires_intersecting_arrangement_clip_and_honors_explicit_clip
     assert job.source_end_s == pytest.approx(0.75)
 
 
+
+def test_repaint_lyrics_and_consistency_are_persistent_engine_inputs(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("repaint-conditioning")
+    source = tmp_path / "repaint-source.wav"
+    sf.write(str(source), np.zeros(24000 * 2, dtype=np.float32), 24000)
+    accompaniment = project.add_track(Track(name="BGM", type=TrackType.ACCOMPANIMENT))
+    accompaniment.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=1920))
+    store.save(project)
+
+    service = RenderService(store, tmp_path / "renders")
+    recorder = RecordingMusicEngine()
+    service.music_engine = recorder
+    job = service.create_job(
+        project.id,
+        RenderMode.REPAINT,
+        source_audio=str(source),
+        caption="brighter cinematic repaint",
+        lyrics="carry the light home",
+        start_s=0.25,
+        end_s=0.75,
+        repaint_strength=0.25,
+    )
+    assert job.lyrics == "carry the light home"
+    assert job.repaint_strength == pytest.approx(0.25)
+
+    conservative = service.create_job(project.id, RenderMode.REPAINT, source_audio=str(source), start_s=0.25, end_s=0.75, repaint_strength=1.0)
+    result = asyncio.run(service.run_music_generation(job.id, str(source), "brighter cinematic repaint", 0.25, 0.75))
+    assert result.status == "completed"
+    assert recorder.repaint_calls[0] == {"lyrics": "carry the light home", "strength": 0.25, "start": 0.25, "end": 0.75}
+    output, sr = sf.read(result.output_path)
+    assert np.max(np.abs(output[int(0.3 * sr):int(0.7 * sr)])) > 0.05
+
+    conservative_result = asyncio.run(service.run_music_generation(conservative.id, str(source), "", 0.25, 0.75))
+    conservative_output, _ = sf.read(conservative_result.output_path)
+    assert np.max(np.abs(conservative_output)) == 0
+
+    with pytest.raises(ValueError, match="repaint strength must be between"):
+        service.create_job(project.id, RenderMode.REPAINT, source_audio=str(source), start_s=0.0, end_s=0.5, repaint_strength=1.01)
+    with pytest.raises(ValueError, match="repaint strength must be between"):
+        service.create_job(project.id, RenderMode.REPAINT, source_audio=str(source), start_s=0.0, end_s=0.5, repaint_strength=float("nan"))
+    with pytest.raises(ValueError, match="at most 4096 characters"):
+        service.create_job(project.id, RenderMode.REPAINT, source_audio=str(source), start_s=0.0, end_s=0.5, lyrics="x" * 4097)
+    with pytest.raises(ValueError, match="repaint_strength applies only"):
+        service.create_job(project.id, RenderMode.COVER, source_audio=str(source), caption="cover", repaint_strength=0.5)
+    with pytest.raises(ValueError, match="lyrics apply only"):
+        service.create_job(project.id, RenderMode.COVER, source_audio=str(source), caption="cover", lyrics="unsupported here")
+
+    cli_project = store.create("repaint-conditioning-cli")
+    cli_track = cli_project.add_track(Track(name="CLI BGM", type=TrackType.ACCOMPANIMENT))
+    cli_track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=1920))
+    store.save(cli_project)
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    cli = subprocess.run(
+        [
+            sys.executable, "-m", "openace.cli", "repaint", cli_project.id, str(source),
+            "--start", "0.5", "--end", "1.0", "--caption", "focused repaint",
+            "--lyrics", "small lyric", "--repaint-strength", "0.75",
+        ],
+        cwd=Path(__file__).resolve().parent.parent,
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert cli.returncode == 0, cli.stderr + cli.stdout
+    cli_job = json.loads(cli.stdout)
+    assert cli_job["lyrics"] == "small lyric"
+    assert cli_job["repaint_strength"] == pytest.approx(0.75)
+    assert cli_job["source_start_s"] == pytest.approx(0.5)
+    assert cli_job["source_end_s"] == pytest.approx(1.0)
+
+
 class RecordingMusicEngine(FixtureMusicEngine):
     def __init__(self):
         self.vocal_calls = []
         self.layer_calls = []
+        self.repaint_calls = []
 
     def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation=None, progress=None, track_classes=None) -> Path:
         self.vocal_calls.append({"source": Path(vocal_audio), "duration": duration, "bpm": bpm, "track_classes": list(track_classes or [])})
@@ -711,6 +798,10 @@ class RecordingMusicEngine(FixtureMusicEngine):
     def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, cancellation=None, progress=None) -> Path:
         self.layer_calls.append({"source": Path(source_audio), "track": track_name, "duration": duration, "bpm": bpm})
         return super().instrument_layer(source_audio, output_path, track_name, caption, duration, bpm, cancellation=cancellation, progress=progress)
+
+    def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation=None, progress=None) -> Path:
+        self.repaint_calls.append({"lyrics": lyrics, "strength": repaint_strength, "start": start_s, "end": end_s})
+        return super().repaint(source_audio, output_path, start_s, end_s, caption, lyrics, repaint_strength, cancellation=cancellation, progress=progress)
 
 
 def test_instrument_layer_generates_isolated_project_aligned_track(tmp_path, monkeypatch):

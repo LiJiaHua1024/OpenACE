@@ -109,6 +109,18 @@ def test_stale_autosave_merges_repaint_output_without_losing_user_clip_edits(tmp
     assert merged["updated_by_job_id"] == "job_repaint"
 
 
+
+def test_wrong_mode_repaint_conditioning_fields_return_422(tmp_path, monkeypatch):
+    client, store, service = make_client(tmp_path, monkeypatch)
+    project = store.create("wrong-mode repaint conditioning")
+
+    for payload in ({"repaint_strength": 0.5}, {"lyrics": "wrong mode"}):
+        before = len(service.jobs)
+        response = client.post(f"/api/projects/{project.id}/render/cover", json={"caption": "target style", **payload})
+        assert response.status_code == 422, response.text
+        assert ("repaint_strength applies only" in response.json()["detail"]) or ("lyrics apply only" in response.json()["detail"])
+        assert len(service.jobs) == before
+
 def test_vocal2bgm_input_validation_returns_actionable_422(tmp_path, monkeypatch):
     client, store, _ = make_client(tmp_path, monkeypatch)
     project = store.create("vocal2bgm validation")

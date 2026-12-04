@@ -1210,6 +1210,7 @@ class RenderJob(BaseModel):
     music_track_classes: List[str] = Field(default_factory=list)
     music_track: str = ""
     cover_strength: Optional[float] = None
+    repaint_strength: Optional[float] = None
     pitch_shift: int = 0
     auto_shift: bool = False
 

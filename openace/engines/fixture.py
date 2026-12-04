@@ -212,7 +212,7 @@ class FixtureMusicEngine:
         if progress: progress(0.82, "writing fixture cover output")
         return write_fixture_wav(output_path, np.asarray(audio, dtype=np.float32), sr)
 
-    def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, cancellation=None, progress=None) -> Path:
+    def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation=None, progress=None) -> Path:
         require_fixture_enabled()
         data, sr = sf.read(str(source_audio), always_2d=False)
         audio = np.asarray(data, dtype=np.float32)
@@ -221,8 +221,11 @@ class FixtureMusicEngine:
         start = int(start_s * sr)
         end = len(audio) if end_s < 0 else min(len(audio), int(end_s * sr))
         if end > start:
+            strength = max(0.0, min(1.0, float(repaint_strength)))
+            lyric_shift = (sum((index + 1) * ord(char) for index, char in enumerate((lyrics or "")[:64])) % 37) if lyrics else 0
             t = np.arange(end - start) / sr
-            audio[start:end] = 0.12 * np.sin(2 * np.pi * 220 * t)
+            replacement = 0.12 * np.sin(2 * np.pi * (220 + lyric_shift) * t)
+            audio[start:end] = audio[start:end] * strength + replacement * (1.0 - strength)
         if progress: progress(0.82, "writing fixture repaint output")
         return write_fixture_wav(output_path, audio, sr)
 

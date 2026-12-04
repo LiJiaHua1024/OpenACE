@@ -2157,3 +2157,8 @@ button.track-voice-entry { border: 0; padding: 0; cursor: pointer; font: inherit
 .latency-estimate-error { color: #ff9b91 !important; }
 
 .add-layer-panel { margin: 8px 0; padding: 8px; border: 1px solid #2f4550; border-radius: 6px; background: #111b20; }
+
+.repaint-conditioning-grid { grid-template-columns: 1fr; gap: 7px; }
+.repaint-consistency-slider { width: 100%; accent-color: #58a6ff; }
+.repaint-lyrics-input { width: 100%; resize: vertical; min-height: 42px; background: #0c1317; color: #eaf4ff; border: 1px solid #2f4550; border-radius: 4px; padding: 6px; box-sizing: border-box; }
+.hint-inline { color: #9fc9df; font-size: 11px; margin-left: 5px; }

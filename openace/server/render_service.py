@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import os
 import shutil
 import time
@@ -547,6 +548,7 @@ class RenderService:
         music_track_classes: Optional[List[str]] = None,
         music_track: Optional[str] = None,
         cover_strength: Optional[float] = None,
+        repaint_strength: Optional[float] = None,
     ) -> RenderJob:
         source_start_s = None
         source_end_s = None
@@ -561,9 +563,12 @@ class RenderService:
             raise ValueError("choose either automatic SVC key matching or a nonzero manual pitch shift, not both")
         if cover_strength is not None and mode != RenderMode.COVER:
             raise ValueError("cover_strength applies only to ACE-Step cover jobs")
-        if lyrics and mode != RenderMode.TEXT2MUSIC:
-            raise ValueError("lyrics apply only to ACE-Step text2music jobs")
+        if repaint_strength is not None and mode != RenderMode.REPAINT:
+            raise ValueError("repaint_strength applies only to ACE-Step repaint jobs")
+        if lyrics and mode not in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT}:
+            raise ValueError("lyrics apply only to ACE-Step text2music or repaint jobs")
         normalized_cover_strength = None
+        normalized_repaint_strength = None
         if mode == RenderMode.COVER:
             if not caption.strip():
                 raise ValueError("ACE-Step cover requires a non-empty target-style caption")
@@ -571,6 +576,12 @@ class RenderService:
             if not 0.0 <= normalized_cover_strength <= 1.0:
                 raise ValueError("ACE-Step cover strength must be between 0.0 and 1.0")
         normalized_music_tracks: List[str] = []
+        if mode == RenderMode.REPAINT:
+            normalized_repaint_strength = 0.5 if repaint_strength is None else float(repaint_strength)
+            if not math.isfinite(normalized_repaint_strength) or not 0.0 <= normalized_repaint_strength <= 1.0:
+                raise ValueError("ACE-Step repaint strength must be between 0.0 and 1.0")
+            if len(lyrics or "") > 4096:
+                raise ValueError("ACE-Step repaint lyrics must be at most 4096 characters")
         if music_track_classes is not None and mode != RenderMode.VOCAL2BGM:
             raise ValueError("music_track_classes apply only to Vocal2BGM complete jobs")
         if music_track is not None and mode not in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
@@ -682,7 +693,7 @@ class RenderService:
             source_audio=source_audio,
             reference_voice=reference_voice,
             caption=caption,
-            lyrics=lyrics if mode == RenderMode.TEXT2MUSIC else "",
+            lyrics=lyrics if mode in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT} else "",
             start_s=start_s,
             end_s=end_s,
             clip_id=clip_id,
@@ -693,6 +704,7 @@ class RenderService:
             music_track_classes=normalized_music_tracks,
             music_track=normalized_music_track,
             cover_strength=normalized_cover_strength,
+            repaint_strength=normalized_repaint_strength,
             pitch_shift=pitch_shift if mode == RenderMode.SVC else 0,
             auto_shift=bool(auto_shift) if mode == RenderMode.SVC else False,
         )
@@ -1349,7 +1361,7 @@ class RenderService:
                     raise ValueError("repaint requires source_audio")
                 engine_start_s = job.source_start_s if job.source_start_s is not None else start_s
                 engine_end_s = job.source_end_s if job.source_end_s is not None else end_s
-                await asyncio.to_thread(self.music_engine.repaint, Path(source_audio), wav, engine_start_s, engine_end_s, caption, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                await asyncio.to_thread(self.music_engine.repaint, Path(source_audio), wav, engine_start_s, engine_end_s, caption, job.lyrics, float(job.repaint_strength if job.repaint_strength is not None else 0.5), cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 self.raise_if_cancelled(job_id)
             elif job.mode == RenderMode.TEXT2MUSIC:
                 duration_seconds = float(job.duration_seconds or 0.0)

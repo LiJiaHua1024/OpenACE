@@ -78,6 +78,8 @@ const KARAOKE_SCENE_TEMPLATES = [
 export default function RenderPanel(props: Props) {
   const sourceAudio = props.sourceAudio
   const [caption, setCaption] = useState('lush modern pop accompaniment, tight drums, warm bass, cinematic polish')
+  const [repaintLyrics, setRepaintLyrics] = useState('')
+  const [repaintConsistency, setRepaintConsistency] = useState(0.5)
   const repaintStart = props.repaintRange.start
   const repaintEnd = props.repaintRange.end
   const [busy, setBusy] = useState<string | null>(null)
@@ -1340,8 +1342,16 @@ export default function RenderPanel(props: Props) {
           <label>Start<input type="number" min="0" step="0.1" value={Number(repaintStart.toFixed(2))} onChange={e => props.onRepaintRange({ start: Number(e.target.value), end: repaintEnd })} /></label>
           <label>End<input type="number" min="0" step="0.1" value={Number(repaintEnd.toFixed(2))} onChange={e => props.onRepaintRange({ start: repaintStart, end: Number(e.target.value) })} /></label>
         </div>
-        <button disabled={!repaintClip || repaintEnd <= repaintStart || busy === 'repaint'} className="wide-action secondary" title={repaintClip ? `Repaint ${repaintClip.label || repaintClip.path.split('/').pop()} using source-file timing` : 'Draw a region overlapping an accompaniment clip'} onClick={() => repaintClip && run('repaint', () => api.repaint(props.project.id, repaintClip.path, repaintStart, repaintEnd, caption, repaintClip.id))}>Repaint selection</button>
-        {repaintClip && <div className="hint repaint-target">target: {repaintClip.label || repaintClip.path.split('/').pop()}</div>}
+        <div className="repaint-grid repaint-conditioning-grid">
+          <label>Consistency with selection <span className="hint-inline">{Math.round(repaintConsistency * 100)}%</span>
+            <input className="repaint-consistency-slider" type="range" min="0" max="1" step="0.05" value={repaintConsistency} onChange={event => setRepaintConsistency(Number(event.target.value))} title="Direct ACE-Step balanced repaint strength: 1 is conservative/close to the selection, 0 is aggressive" />
+          </label>
+          <label>Target lyrics (optional)
+            <textarea className="repaint-lyrics-input" rows={2} maxLength={4096} value={repaintLyrics} onChange={event => setRepaintLyrics(event.target.value)} placeholder="blank keeps instrumental repaint" />
+          </label>
+        </div>
+        <button disabled={!repaintClip || repaintEnd <= repaintStart || busy === 'repaint'} className="wide-action secondary repaint-selection-button" title={repaintClip ? `Repaint ${repaintClip.label || repaintClip.path.split('/').pop()} using source-file timing, target lyrics, and balanced consistency strength` : 'Draw a region overlapping an accompaniment clip'} onClick={() => repaintClip && run('repaint', () => api.repaint(props.project.id, repaintClip.path, repaintStart, repaintEnd, caption, repaintClip.id, { lyrics: repaintLyrics, repaintStrength: repaintConsistency }))}>Repaint selection</button>
+        {repaintClip && <div className="hint repaint-target">target: {repaintClip.label || repaintClip.path.split('/').pop()} · strength {repaintConsistency.toFixed(2)}{repaintLyrics.trim() ? ' · lyric-guided' : ' · instrumental'}</div>}
         <button disabled={!sourceAudio || busy === 'separate'} className="wide-action secondary" onClick={() => run('separate', () => api.separate(props.project.id, sourceAudio, vocal2bgmClip?.id))}>{busy === 'separate' ? 'Separating…' : 'Separate vocal/instrumental'}</button>
         <div className="svc-transpose-row">
           <label className="field-label">SVC key/transposition

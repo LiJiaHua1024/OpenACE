@@ -240,11 +240,15 @@ class ACEStepEngine:
             progress,
         )
 
-    def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+    def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
         if not source_audio.exists():
             raise FileNotFoundError(source_audio)
         if end_s != -1 and end_s <= start_s:
             raise ValueError("repaint end must be greater than start")
+        strength = float(repaint_strength)
+        if not 0.0 <= strength <= 1.0:
+            raise ValueError("repaint strength must be between 0.0 and 1.0")
+        lyric_text = (lyrics or "").strip()
         return self._run_generation(
             {
                 "task_type": "repaint",
@@ -252,9 +256,11 @@ class ACEStepEngine:
                 "repainting_start": round(start_s, 3),
                 "repainting_end": round(end_s, 3),
                 "chunk_mask_mode": "explicit",
+                "repaint_mode": "balanced",
+                "repaint_strength": round(strength, 3),
                 "caption": caption or "seamlessly regenerate the selected region in the same musical style",
-                "instrumental": True,
-                "lyrics": "[Instrumental]",
+                "instrumental": not bool(lyric_text),
+                "lyrics": lyric_text or "[Instrumental]",
             },
             output_path,
             cancellation,
