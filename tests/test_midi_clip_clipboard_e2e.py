@@ -65,9 +65,25 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
+            # Malformed persisted clipboard data must be ignored defensively rather
+            # than breaking arrangement startup. The valid copy below overwrites it.
+            page.evaluate("""() => localStorage.setItem('openace-arrangement-clipboard-v1', JSON.stringify({
+              version: 1,
+              audio: [null],
+              midi: [{ sourceTrackId: 'bad', sourceTrackType: 'midi', clip: {}, relativeStart: 0 }],
+              vocalRange: [{ sourceTrackId: 'bad', notes: [], rangeRelativeStart: 0 }],
+              vocalWhole: { sourceTrackId: 'bad', payload: { clip: { duration_ticks: 480 }, breaths: [{}] } },
+            }))""")
+            page.reload(wait_until="networkidle")
             page.wait_for_timeout(900)
             box = page.locator(".arrangement-view canvas").bounding_box()
             assert box
+            page.mouse.click(box["x"] + 344, box["y"] + 41, button="right")
+            paste_button = page.get_by_role("button", name="Paste copied part at cursor")
+            assert paste_button.is_disabled()
+            assert "copy an arrangement clip" in (paste_button.get_attribute("title") or "")
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(150)
 
             # Moving the clip from the General MIDI row to the AI-instrument row is
             # ACE's documented type-conversion path and must preserve clip identity.
@@ -95,6 +111,19 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             page.mouse.click(box["x"] + 150, box["y"] + 75, button="right")
             page.get_by_role("button", name="Copy MIDI clip").click()
             page.wait_for_timeout(120)
+            stored = page.evaluate("() => JSON.parse(localStorage.getItem('openace-arrangement-clipboard-v1') || '{}')")
+            assert stored["version"] == 1
+            assert len(stored["midi"]) == 1
+            assert stored["midi"][0]["clip"]["notes"][0]["pitch"] == 60
+
+            # This is truthful browser-local clipboard persistence: reloading the
+            # page clears React refs, but the copied arrangement part remains
+            # pasteable from localStorage. OpenACE does not claim OS clipboard sync.
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector(".arrangement-view canvas", timeout=5000)
+            page.wait_for_timeout(700)
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
             page.mouse.click(box["x"] + 344, box["y"] + 41, button="right")
             page.get_by_role("button", name="Paste copied part at cursor").click()
             page.wait_for_timeout(650)

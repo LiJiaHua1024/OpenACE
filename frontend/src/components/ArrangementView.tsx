@@ -78,6 +78,190 @@ function vocalClipViews(track: Track, ppq: number) {
 const CLIP_COLORS = ['#7c5cff', '#2fb996', '#e6a23c', '#e45c7a', '#46a3ff', '#9b7e46']
 const ACESTEP_STEM_TRACKS = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 
+const ARRANGEMENT_CLIPBOARD_STORAGE_KEY = 'openace-arrangement-clipboard-v1'
+
+type ArrangementClipboardSnapshot = {
+  audio: { trackId: string; clip: AudioClip; relativeStart: number }[]
+  midi: { sourceTrackId: string; sourceTrackType: string; clip: MidiClip; relativeStart: number }[]
+  vocalRange: { sourceTrackId: string; notes: Note[]; rangeRelativeStart?: number }[]
+  vocalWhole: { sourceTrackId: string; payload: any } | null
+}
+
+function isClipboardObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function finiteClipboardNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function validClipboardTimedLyric(value: unknown) {
+  return isClipboardObject(value)
+    && typeof value.text === 'string'
+    && finiteClipboardNumber(value.start) && value.start >= 0
+    && finiteClipboardNumber(value.end) && value.end > value.start
+}
+
+function validClipboardWarpMarker(value: unknown) {
+  return isClipboardObject(value)
+    && finiteClipboardNumber(value.source_seconds)
+    && finiteClipboardNumber(value.target_seconds)
+}
+
+function validClipboardAudioClip(value: unknown) {
+  if (!isClipboardObject(value) || typeof value.path !== 'string' || !value.path) return false
+  if (!finiteClipboardNumber(value.start_ticks) || value.start_ticks < 0) return false
+  if (value.duration_ticks !== undefined && value.duration_ticks !== null && (!finiteClipboardNumber(value.duration_ticks) || value.duration_ticks <= 0)) return false
+  for (const key of ['offset_ticks', 'fade_in_ticks', 'fade_out_ticks']) {
+    if (value[key] !== undefined && (!finiteClipboardNumber(value[key]) || value[key] < 0)) return false
+  }
+  if (value.transcribed_lyrics !== undefined && (!Array.isArray(value.transcribed_lyrics) || !value.transcribed_lyrics.every(validClipboardTimedLyric))) return false
+  for (const key of ['beat_times', 'downbeat_times']) {
+    if (value[key] !== undefined && (!Array.isArray(value[key]) || !value[key].every(finiteClipboardNumber))) return false
+  }
+  if (value.processing_history !== undefined && (!Array.isArray(value.processing_history) || !value.processing_history.every(isClipboardObject))) return false
+  if (value.warp_markers !== undefined && (!Array.isArray(value.warp_markers) || !value.warp_markers.every(validClipboardWarpMarker))) return false
+  if (value.warp_source !== undefined && value.warp_source !== null && !isClipboardObject(value.warp_source)) return false
+  return true
+}
+
+function clipboardIntegerInRange(value: unknown, low: number, high: number): value is number {
+  return Number.isInteger(value) && typeof value === 'number' && value >= low && value <= high
+}
+
+function validClipboardMidiNote(value: unknown) {
+  return isClipboardObject(value)
+    && finiteClipboardNumber(value.start_ticks) && value.start_ticks >= 0
+    && finiteClipboardNumber(value.duration_ticks) && value.duration_ticks > 0
+    && clipboardIntegerInRange(value.pitch, 0, 127)
+    && (value.velocity === undefined || clipboardIntegerInRange(value.velocity, 1, 127))
+    && (value.articulation === undefined || ['smart', 'general', 'legato', 'glissando', 'pizzicato', 'tremolo', 'scoop', 'arp-fall', 'mute'].includes(String(value.articulation)))
+}
+
+function validClipboardControllerPoint(value: unknown) {
+  return isClipboardObject(value)
+    && finiteClipboardNumber(value.tick) && value.tick >= 0
+    && Number.isInteger(value.value)
+}
+
+function validClipboardMidiClip(value: unknown) {
+  if (!isClipboardObject(value)) return false
+  if (!finiteClipboardNumber(value.start_ticks) || value.start_ticks < 0) return false
+  if (!finiteClipboardNumber(value.duration_ticks) || value.duration_ticks <= 0) return false
+  if (!Array.isArray(value.notes) || !value.notes.every(validClipboardMidiNote)) return false
+  if (value.controller_curves !== undefined) {
+    if (!isClipboardObject(value.controller_curves)) return false
+    for (const [key, points] of Object.entries(value.controller_curves)) {
+      if (!Array.isArray(points) || !points.every(validClipboardControllerPoint)) return false
+      const pitchBend = key === 'pitch_bend'
+      const expression = ['vibrato', 'brightness', 'volume', 'attack'].includes(key)
+      const cc = /^cc(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])$/.test(key)
+      if (!pitchBend && !expression && !cc) return false
+      for (const point of points as unknown[]) {
+        const pointValue = (point as { value?: number }).value
+        if (!Number.isInteger(pointValue) || (pitchBend ? pointValue < -8192 || pointValue > 8191 : pointValue < 0 || pointValue > 127)) return false
+      }
+    }
+  }
+  return true
+}
+
+function validClipboardPhoneme(value: unknown) {
+  return isClipboardObject(value)
+    && typeof value.symbol === 'string'
+    && (value.start_ms === undefined || finiteClipboardNumber(value.start_ms))
+    && (value.duration_ms === undefined || finiteClipboardNumber(value.duration_ms))
+    && (value.is_vowel === undefined || typeof value.is_vowel === 'boolean')
+    && (value.locked === undefined || typeof value.locked === 'boolean')
+}
+
+function validClipboardPitchPoint(value: unknown) {
+  return isClipboardObject(value)
+    && finiteClipboardNumber(value.offset_ms)
+    && finiteClipboardNumber(value.cents)
+}
+
+function validClipboardVibrato(value: unknown) {
+  if (value === undefined || value === null) return true
+  if (!isClipboardObject(value)) return false
+  return ['start_ratio', 'depth_cents', 'frequency_hz', 'phase', 'attack_ratio', 'release_ratio'].every(key => (
+    value[key] === undefined || finiteClipboardNumber(value[key])
+  ))
+}
+
+function validClipboardVocalNote(value: unknown) {
+  return isClipboardObject(value)
+    && finiteClipboardNumber(value.start_ticks) && value.start_ticks >= 0
+    && finiteClipboardNumber(value.duration_ticks) && value.duration_ticks > 0
+    && clipboardIntegerInRange(value.pitch, 0, 127)
+    && (value.lyric === undefined || typeof value.lyric === 'string')
+    && (value.velocity === undefined || Number.isInteger(value.velocity))
+    && (value.phonemes === undefined || (Array.isArray(value.phonemes) && value.phonemes.every(validClipboardPhoneme)))
+    && (value.pitch_curve === undefined || (Array.isArray(value.pitch_curve) && value.pitch_curve.every(validClipboardPitchPoint)))
+    && validClipboardVibrato(value.vibrato)
+    && (value.techniques === undefined || (Array.isArray(value.techniques) && value.techniques.every(item => typeof item === 'string')))
+}
+
+function validClipboardBreath(value: unknown) {
+  return isClipboardObject(value)
+    && finiteClipboardNumber(value.start_ticks) && value.start_ticks >= 0
+    && (value.duration_ticks === undefined || (finiteClipboardNumber(value.duration_ticks) && value.duration_ticks > 0))
+    && (value.intensity === undefined || (finiteClipboardNumber(value.intensity) && value.intensity >= 0 && value.intensity <= 2))
+    && (value.timbre === undefined || value.timbre === 'soft' || value.timbre === 'natural' || value.timbre === 'strong')
+}
+
+function validClipboardEnvelopePoint(value: unknown) {
+  return isClipboardObject(value)
+    && finiteClipboardNumber(value.ticks) && value.ticks >= 0
+    && finiteClipboardNumber(value.value)
+    && (value.curve === undefined || typeof value.curve === 'string')
+}
+
+function validClipboardWholeVocalAutomation(value: unknown) {
+  if (value === undefined) return true
+  if (!isClipboardObject(value)) return false
+  return ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy'].every(lane => (
+    value[lane] === undefined || (Array.isArray(value[lane]) && value[lane].every(validClipboardEnvelopePoint))
+  ))
+}
+
+function validClipboardWholeVocalPayload(value: unknown) {
+  if (!isClipboardObject(value) || !isClipboardObject(value.clip)) return false
+  if (!finiteClipboardNumber(value.clip.duration_ticks) || value.clip.duration_ticks <= 0) return false
+  if (!validClipboardWholeVocalAutomation(value.clip.automation)) return false
+  if (value.notes !== undefined && (!Array.isArray(value.notes) || !value.notes.every(validClipboardVocalNote))) return false
+  if (value.breaths !== undefined && (!Array.isArray(value.breaths) || !value.breaths.every(validClipboardBreath))) return false
+  return true
+}
+
+function loadArrangementClipboard(): ArrangementClipboardSnapshot {
+  const empty: ArrangementClipboardSnapshot = { audio: [], midi: [], vocalRange: [], vocalWhole: null }
+  try {
+    const raw = localStorage.getItem(ARRANGEMENT_CLIPBOARD_STORAGE_KEY)
+    if (!raw) return empty
+    const parsed = JSON.parse(raw)
+    if (!parsed || parsed.version !== 1) return empty
+    return {
+      audio: Array.isArray(parsed.audio) ? parsed.audio.filter((item: unknown) => (
+        isClipboardObject(item) && typeof item.trackId === 'string' && validClipboardAudioClip(item.clip) && finiteClipboardNumber(item.relativeStart)
+      )) as ArrangementClipboardSnapshot['audio'] : [],
+      midi: Array.isArray(parsed.midi) ? parsed.midi.filter((item: unknown) => (
+        isClipboardObject(item) && typeof item.sourceTrackId === 'string' && typeof item.sourceTrackType === 'string'
+        && validClipboardMidiClip(item.clip) && finiteClipboardNumber(item.relativeStart)
+      )) as ArrangementClipboardSnapshot['midi'] : [],
+      vocalRange: Array.isArray(parsed.vocalRange) ? parsed.vocalRange.filter((item: unknown) => (
+        isClipboardObject(item) && typeof item.sourceTrackId === 'string' && Array.isArray(item.notes) && item.notes.length > 0 && item.notes.every(validClipboardVocalNote)
+        && (item.rangeRelativeStart === undefined || finiteClipboardNumber(item.rangeRelativeStart))
+      )) as ArrangementClipboardSnapshot['vocalRange'] : [],
+      vocalWhole: isClipboardObject(parsed.vocalWhole) && typeof parsed.vocalWhole.sourceTrackId === 'string' && validClipboardWholeVocalPayload(parsed.vocalWhole.payload)
+        ? parsed.vocalWhole as ArrangementClipboardSnapshot['vocalWhole']
+        : null,
+    }
+  } catch {
+    return empty
+  }
+}
+
 interface Props {
   project: Project
   selectedTrackId?: string
@@ -254,13 +438,28 @@ export default function ArrangementView(props: Props) {
   const stretchInputRef = useRef<HTMLInputElement | null>(null)
   const bpmInputRef = useRef<HTMLInputElement | null>(null)
   const mediaDropLeaveTimer = useRef<number | null>(null)
-  const clipClipboardRef = useRef<{ trackId: string; clip: AudioClip; relativeStart: number }[]>([])
-  const vocalRangeClipboardRef = useRef<{ sourceTrackId: string; notes: Note[]; rangeRelativeStart?: number }[]>([])
-  const vocalWholeClipClipboardRef = useRef<{ sourceTrackId: string; payload: any } | null>(null)
-  const midiClipClipboardRef = useRef<{ sourceTrackId: string; sourceTrackType: string; clip: MidiClip; relativeStart: number }[]>([])
+  const [initialArrangementClipboard] = useState(loadArrangementClipboard)
+  const clipClipboardRef = useRef(initialArrangementClipboard.audio)
+  const vocalRangeClipboardRef = useRef(initialArrangementClipboard.vocalRange)
+  const vocalWholeClipClipboardRef = useRef(initialArrangementClipboard.vocalWhole)
+  const midiClipClipboardRef = useRef(initialArrangementClipboard.midi)
   const midiImportInputRef = useRef<HTMLInputElement | null>(null)
   const midiImportTargetRef = useRef<{ trackId: string; ticks: number } | null>(null)
   const [, setClipClipboardVersion] = useState(0)
+
+  function persistArrangementClipboard() {
+    try {
+      localStorage.setItem(ARRANGEMENT_CLIPBOARD_STORAGE_KEY, JSON.stringify({
+        version: 1,
+        audio: clipClipboardRef.current,
+        midi: midiClipClipboardRef.current,
+        vocalRange: vocalRangeClipboardRef.current,
+        vocalWhole: vocalWholeClipClipboardRef.current,
+      }))
+    } catch {
+      // Clipboard persistence is progressive enhancement; copying remains memory-local if storage is unavailable.
+    }
+  }
   const waveformCache = useRef(new Map<string, Promise<WaveformData>>())
   const audioContextRef = useRef<AudioContext | null>(null)
   const ppq = props.project.ppq
@@ -2099,6 +2298,7 @@ export default function ArrangementView(props: Props) {
     clipClipboardRef.current = []
     vocalRangeClipboardRef.current = []
     vocalWholeClipClipboardRef.current = null
+    persistArrangementClipboard()
     setClipClipboardVersion(version => version + 1)
     setMenu(null)
   }
@@ -2501,6 +2701,7 @@ export default function ArrangementView(props: Props) {
       vocalRangeClipboardRef.current = []
       clipClipboardRef.current = []
       midiClipClipboardRef.current = []
+      persistArrangementClipboard()
       setClipClipboardVersion(version => version + 1)
       setClipToolError('')
       setMenu(null)
@@ -2751,6 +2952,8 @@ export default function ArrangementView(props: Props) {
     clipClipboardRef.current = audioItems
     midiClipClipboardRef.current = midiItems
     vocalRangeClipboardRef.current = vocalItems
+    vocalWholeClipClipboardRef.current = null
+    persistArrangementClipboard()
     setClipClipboardVersion(version => version + 1)
     setMenu(null)
   }
@@ -2849,6 +3052,7 @@ export default function ArrangementView(props: Props) {
     midiClipClipboardRef.current = []
     vocalRangeClipboardRef.current = []
     vocalWholeClipClipboardRef.current = null
+    persistArrangementClipboard()
     setClipClipboardVersion(version => version + 1)
     setMenu(null)
   }
