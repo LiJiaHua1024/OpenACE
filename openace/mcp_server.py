@@ -28,6 +28,7 @@ from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.core.score_range import slice_project_score_range
+from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.importers.audio import project_from_audio
@@ -422,6 +423,27 @@ def import_midi_clips_tool(project_id: str, path: str, track_id: str = "", start
     return dumps({
         "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
+
+
+def import_vocal_midi_into_project(project_id: str, path: str, track_id: str = "", start_ticks: int = 0, split_polyphony: bool = False) -> str:
+    """Import a MIDI file as vocal score tracks into an existing project.
+
+    With split_polyphony=true, overlapping channel content is split into deterministic
+    monophonic melody tracks using OpenACE's documented lowest-free chronological lane
+    interpretation. File tick zero maps to start_ticks and destination tempo remains authoritative.
+    """
+    project = store.get(project_id)
+    imported = import_midi(Path(path), title=Path(path).stem, split_polyphony=split_polyphony)
+    result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks)
+    store.save(project); notify_web(project)
+    return dumps({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
         "ppq_scaled": result["ppq_scaled"],
         "tempo_map_imported": result["tempo_map_imported"],
     })
@@ -1478,6 +1500,7 @@ def build_mcp_server():
     mcp.tool()(assign_voice)
     mcp.tool()(import_audio_project)
     mcp.tool()(import_midi_project)
+    mcp.tool()(import_vocal_midi_into_project)
     mcp.tool()(import_musicxml_project)
     mcp.tool()(import_ufdata_project)
     return mcp

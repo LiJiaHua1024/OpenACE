@@ -9,7 +9,26 @@ from mido.midifiles.meta import meta_charset
 from openace.core.models import EnvelopePoint, MidiClip, MidiControlPoint, MidiNote, Note, Project, TempoPoint, Track, TrackType
 
 
-def import_midi(path: Path, title: str | None = None, general_midi: bool = False) -> Project:
+class UnsupportedMidiLyricLanguageError(ValueError):
+    """MIDI lyrics require a language outside the supported SoulX phone inventory."""
+
+
+def _language_for_lyrics(text: str) -> str:
+    """Infer the supported vocal language for MIDI lyric text."""
+    if any("\u3040" <= char <= "\u30ff" for char in text):
+        raise UnsupportedMidiLyricLanguageError("Japanese MIDI lyrics are unsupported because the current SoulX phone inventory has no Japanese phones")
+    has_cjk = any("\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" for char in text)
+    has_latin = any(("A" <= char <= "Z") or ("a" <= char <= "z") for char in text)
+    if has_cjk and has_latin:
+        return "mixed"
+    if has_cjk:
+        return "zh"
+    if has_latin:
+        return "en"
+    return "zh"
+
+
+def import_midi(path: Path, title: str | None = None, general_midi: bool = False, split_polyphony: bool = False) -> Project:
     with meta_charset("utf-8"):
         mid = mido.MidiFile(str(path), charset="utf-8")
     project = Project(title=title or path.stem, ppq=mid.ticks_per_beat or 480)
@@ -92,6 +111,40 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
                 )
                 project.add_track(imported_track)
                 continue
+            lyric_text = "".join(str(note.lyric or "") for note in ordered_notes)
+            track_language = _language_for_lyrics(lyric_text) if lyric_text.strip() else "zh"
+            for note in ordered_notes:
+                if note.lyric.strip() and note.lyric.strip() != "-":
+                    note.language = _language_for_lyrics(note.lyric)
+            if split_polyphony:
+                # ACE documents Ctrl/⌘-drag split-polyphony import but not its voice allocation.
+                # OpenACE uses deterministic lowest-free chronological lanes: the first layer
+                # receives the earliest/lowest simultaneous note, and each later note joins the
+                # first layer whose previous note has ended.
+                layers: list[list[Note]] = []
+                layer_ends: list[int] = []
+                for note in ordered_notes:
+                    for layer_index, layer_end in enumerate(layer_ends):
+                        if note.start_ticks >= layer_end:
+                            layers[layer_index].append(note)
+                            layer_ends[layer_index] = note.end_ticks
+                            break
+                    else:
+                        layers.append([note])
+                        layer_ends.append(note.end_ticks)
+                for layer_index, layer_notes in enumerate(layers):
+                    layer_name = name if len(layers) == 1 else f"{name} voice {layer_index + 1}"
+                    imported_track = Track(
+                        name=layer_name,
+                        notes=layer_notes,
+                        language=track_language,
+                        midi_channel=channel,
+                        midi_program=data["program"],
+                    )
+                    imported_track.automation.pitch_cents.extend(point.model_copy(deep=True) for point in data.get("pitch_cents", []))
+                    imported_track.automation.pitch_cents.sort(key=lambda point: point.ticks)
+                    project.add_track(imported_track)
+                continue
             overlapped_ids: set[str] = set()
             latest_end = -1
             for note in ordered_notes:
@@ -104,14 +157,20 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
                 if note.start_ticks + note.duration_ticks > following.start_ticks:
                     note.duration_ticks = max(0, following.start_ticks - note.start_ticks)
             ordered_notes = [note for note in ordered_notes if note.duration_ticks > 0]
+            has_sung_antecedent = False
             for note in ordered_notes:
-                if note.id in overlapped_ids:
+                if note.id in overlapped_ids and has_sung_antecedent:
                     # ACE represents overlapped imported pitches as melismatic continuations
                     # rather than independent simultaneous syllables on a monophonic vocal track.
                     note.lyric = "-"
+                    note.language = None
+                lyric = note.lyric.strip()
+                if lyric and lyric != "-":
+                    has_sung_antecedent = True
             imported_track = Track(
                 name=name,
                 notes=ordered_notes,
+                language=track_language,
                 midi_channel=channel,
                 midi_program=data["program"],
             )

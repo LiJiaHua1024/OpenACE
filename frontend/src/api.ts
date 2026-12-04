@@ -117,6 +117,14 @@ export const api = {
     if (trackId) body.append('track_id', trackId)
     return request<{ project: Project; clips: import('./types').MidiClip[]; tracks: Track[]; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-midi-clips`, { method: 'POST', body })
   },
+  importVocalMidi: (projectId: string, file: File, startTicks: number, trackId?: string, splitPolyphony = false) => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+    if (trackId) body.append('track_id', trackId)
+    if (splitPolyphony) body.append('split_polyphony', 'true')
+    return request<{ project: Project; tracks: Track[]; track_results: any[]; vocal_tracks_imported: number; vocal_notes_imported: number; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-vocal-midi`, { method: 'POST', body })
+  },
   importVideoTrack: (projectId: string, file: File, startTicks: number) => {
     const body = new FormData()
     body.append('file', file)

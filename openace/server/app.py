@@ -36,6 +36,7 @@ from openace.core.media_library import delete_smart_collection, load_smart_colle
 from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.vocal_rendering import build_independent_vocal_mix
+from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
@@ -50,7 +51,7 @@ from openace.exporters.ufdata import export_ufdata
 from openace.exporters.ustx import export_ustx
 from openace.exporters.vpr import export_vpr
 from openace.importers.audio import project_from_audio
-from openace.importers.midi import import_midi
+from openace.importers.midi import UnsupportedMidiLyricLanguageError, import_midi
 from openace.importers.musicxml import import_musicxml
 from openace.importers.ufdata import import_ufdata
 from openace.importers.ustx import import_ustx
@@ -1455,6 +1456,51 @@ async def import_midi_clips_endpoint(
         "project": project.model_dump(mode="json"),
         "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
+
+
+@app.post("/api/projects/{project_id}/import-vocal-midi")
+async def import_vocal_midi_endpoint(
+    project_id: str,
+    file: UploadFile = File(...),
+    track_id: str = Form(""),
+    start_ticks: int = Form(0),
+    split_polyphony: bool = Form(False),
+):
+    project = get_project(project_id)
+    filename = file.filename or "input.mid"
+    suffix = Path(filename).suffix.lower()
+    if suffix not in {".mid", ".midi"}:
+        raise HTTPException(status_code=400, detail="vocal MIDI drag import requires a .mid or .midi file")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        try:
+            imported = import_midi(tmp_path, title=Path(filename).stem, split_polyphony=split_polyphony)
+        except UnsupportedMidiLyricLanguageError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (EOFError, OSError, TypeError, ValueError) as exc:
+            raise HTTPException(422, f"invalid MIDI file: {exc}") from exc
+        result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except HTTPException:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
         "ppq_scaled": result["ppq_scaled"],
         "tempo_map_imported": result["tempo_map_imported"],
     }

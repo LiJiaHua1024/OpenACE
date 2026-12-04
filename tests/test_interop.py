@@ -69,7 +69,7 @@ def test_midi_import_splits_channels_without_note_collisions(tmp_path):
 
 
 
-def test_midi_import_turns_overlapped_notes_into_monophonic_melisma(tmp_path):
+def test_midi_import_keeps_lyricless_overlapped_notes_valid(tmp_path):
     path = tmp_path / "overlap.mid"
     mid = mido.MidiFile(ticks_per_beat=480)
     mt = mido.MidiTrack()
@@ -82,9 +82,12 @@ def test_midi_import_turns_overlapped_notes_into_monophonic_melisma(tmp_path):
     mid.save(str(path))
 
     notes = import_midi(path).tracks[0].notes
+    # Overlaps are only converted to melisma when an earlier sung lyric can
+    # truthfully supply the sustained vowel; a lyricless overlap must remain a
+    # blank syllable rather than entering phoneme-invalid "-" state.
     assert [(note.start_ticks, note.duration_ticks, note.pitch, note.lyric) for note in notes] == [
         (0, 240, 60, ""),
-        (240, 480, 62, "-"),
+        (240, 480, 62, ""),
     ]
     assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(notes, notes[1:]))
 

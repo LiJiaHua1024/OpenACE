@@ -4045,8 +4045,57 @@ export default function ArrangementView(props: Props) {
     return true
   }
 
+  function externalMidiFiles(event: React.DragEvent): File[] {
+    return Array.from(event.dataTransfer.files || []).filter(file => /\.(mid|midi)$/i.test(file.name))
+  }
+
+  function externalFileDragMayIncludeMidi(event: React.DragEvent): boolean {
+    if (!event.dataTransfer.types.includes('Files')) return false
+    const items = Array.from(event.dataTransfer.items || []).filter(item => item.kind === 'file')
+    if (!items.length) return true
+    return items.some(item => item.kind === 'file')
+  }
+
+  async function handleExternalMidiDrop(event: React.DragEvent): Promise<boolean> {
+    const files = Array.from(event.dataTransfer.files || [])
+    if (!files.length) return false
+    event.preventDefault()
+    const midiFiles = externalMidiFiles(event)
+    if (!midiFiles.length) {
+      setClipToolError('Only .mid/.midi external score drag import is currently supported on the arrangement canvas')
+      return true
+    }
+    if (midiFiles.length > 1 || files.length > 1) {
+      setClipToolError('Multi-file arrangement drag import is not implemented yet; drop one MIDI file at a time')
+      return true
+    }
+    const pos = mediaDropPosition(event)
+    const file = midiFiles[0]
+    const splitPolyphony = event.ctrlKey || event.metaKey
+    setClipProcessing('midi-drag-import')
+    setClipToolError('')
+    props.beginTransaction()
+    try {
+      // Persist in-flight local edits first so the server transaction sees the same
+      // arrangement truth; the imported voices themselves remain one atomic backend operation.
+      await api.saveProject(props.project)
+      const response = await api.importVocalMidi(props.project.id, file, pos.ticks, pos.track?.id, splitPolyphony)
+      props.updateProject(project => {
+        project.tracks = response.project.tracks
+      }, true)
+      props.onSelect(response.tracks[0]?.id || pos.track?.id || '')
+      setMenu(null)
+    } catch (error) {
+      setClipToolError(arrangementErrorDetail(error))
+    } finally {
+      props.endTransaction()
+      setClipProcessing('')
+    }
+    return true
+  }
+
   function onMediaDragOver(event: React.DragEvent) {
-    if (!event.dataTransfer.types.includes('application/x-openace-media') && !event.dataTransfer.types.includes('application/x-openace-voice')) return
+    if (!event.dataTransfer.types.includes('application/x-openace-media') && !event.dataTransfer.types.includes('application/x-openace-voice') && !externalFileDragMayIncludeMidi(event)) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
     const pos = mediaDropPosition(event)
@@ -4070,6 +4119,14 @@ export default function ArrangementView(props: Props) {
 
   async function onMediaDrop(event: React.DragEvent) {
     if (handleVoiceDrop(event)) {
+      if (mediaDropLeaveTimer.current !== null) {
+        window.clearTimeout(mediaDropLeaveTimer.current)
+        mediaDropLeaveTimer.current = null
+      }
+      setMediaDropTarget(null)
+      return
+    }
+    if (await handleExternalMidiDrop(event)) {
       if (mediaDropLeaveTimer.current !== null) {
         window.clearTimeout(mediaDropLeaveTimer.current)
         mediaDropLeaveTimer.current = null
