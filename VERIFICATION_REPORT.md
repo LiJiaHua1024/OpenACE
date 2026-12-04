@@ -3198,6 +3198,15 @@ Validation: TypeScript and production build passed explicit exit0. Focused produ
 
 
 
+## Task347 — mixed and instrumental MusicXML arrangement placement
+
+- Added unified atomic arrangement placement for vocal-only, instrumental-only, and mixed score-partwise `.musicxml/.xml/.mxl` files. Vocal parts preserve merged ties/language/phoneme validity in durable clips; instrumental parts preserve MIDI notes/controllers and PPQ scaling as General MIDI clips. Newly created MIDI tracks preserve zero-based program/channel metadata; targeted merges keep the destination lane identity because OpenACE MIDI clips do not own program/channel metadata. Destination tempo remains authoritative.
+- Truthful target semantics are explicit: vocal targets receive vocal parts, instrumental-only files may merge onto MIDI/AI-instrument lanes, mixed files may target vocal lanes or empty canvas, and mixed drops onto MIDI/AI-instrument lanes fail loudly. Targetless/new-track ordering is vocal-before-instrumental as a documented OpenACE interpretation because ACE does not document exact cross-type ordering.
+- Canonical atoms are FastAPI `/api/projects/{id}/import-musicxml`, CLI `import-musicxml-into-project`, and MCP `import_musicxml_into_project`; legacy vocal-named API/CLI/MCP atoms remain compatibility aliases. Results expose both `instrumental_parts_imported` (source parts) and `instrumental_tracks_imported` (touched destination tracks after merging).
+- Focused backend/API/CLI/MCP tests plus production-browser regression passed explicit rc0 (7 tests total). TypeScript and production frontend build passed explicit rc0. Browser evidence covers exact mixed placement, instrumental merge behavior, atomic errors/collisions, undo/redo/reload, narrow layout, and clean console/network.
+- Independent visible production-browser QC verified exact mixed ordering/content, instrumental-only MIDI and AI-instrument targets, compressed endpoint behavior, CLI/MCP atoms, MIDI/Ufdata regressions, collision atomicity, and final health. Initial QC found vocal-only documentation/count ambiguity; canonical naming/count distinction was implemented; residual README/test-evidence issues were fixed, and final confirmation QC reported **no defects**. Evidence/recordings: `artifacts/e2e_screenshots/mixed_musicxml_drag_qa/` and `artifacts/e2e_screenshots/task347_mixed_musicxml_qc/`.
+- Final full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` completed with captured explicit exit code 0 after implementation; unrelated artifact mutations were restored before commit, and this documentation-only validation record was then completed.
+
 ## Task346 — bounded arrangement Ufdata vocal drag import
 
 - Added single-file `.ufdata` arrangement drag placement through FastAPI/CLI/MCP. File zero, multi-track ordering, notes/lyrics/phonemes, durable clip membership, destination-tempo authority, and relative/absolute stepped pitch automation are preserved.

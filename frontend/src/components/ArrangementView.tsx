@@ -4082,7 +4082,7 @@ export default function ArrangementView(props: Props) {
       // arrangement truth; the imported voices themselves remain one atomic backend operation.
       await api.saveProject(props.project)
       const response = isMusicXml
-        ? await api.importVocalMusicXml(props.project.id, file, pos.ticks, pos.track?.id)
+        ? await api.importMusicXml(props.project.id, file, pos.ticks, pos.track?.id)
         : isUfdata
           ? await api.importVocalUfdata(props.project.id, file, pos.ticks, pos.track?.id)
           : await api.importVocalMidi(props.project.id, file, pos.ticks, pos.track?.id, splitPolyphony)

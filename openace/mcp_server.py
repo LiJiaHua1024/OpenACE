@@ -28,7 +28,8 @@ from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.core.score_range import slice_project_score_range
-from openace.core.vocal_imports import place_imported_vocal_midi_project, require_vocal_score_only
+from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.musicxml_imports import place_imported_musicxml_project
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.importers.audio import project_from_audio
@@ -449,27 +450,39 @@ def import_vocal_midi_into_project(project_id: str, path: str, track_id: str = "
     })
 
 
-def import_vocal_musicxml_into_project(project_id: str, path: str, track_id: str = "", start_ticks: int = 0) -> str:
-    """Import a vocal-only MusicXML file into an existing project at an arrangement position.
+def import_musicxml_into_project(project_id: str, path: str, track_id: str = "", start_ticks: int = 0) -> str:
+    """Import vocal and instrumental MusicXML parts into a project at an arrangement position.
 
-    This bounded arrangement placement accepts .musicxml/.xml/.mxl files whose pitched
-    score parts are lyric-bearing vocal parts. Instrumental or mixed files fail loudly
-    rather than silently dropping MIDI content. File tick zero maps to start_ticks and
-    destination tempo remains authoritative.
+    This bounded arrangement placement accepts .musicxml/.xml/.mxl files. Vocal parts
+    become durable vocal clips and instrumental parts become General MIDI clips. Vocal
+    targets receive the first vocal part; instrumental-only files may merge onto one
+    MIDI/AI-instrument target; mixed files may target vocal lanes or empty canvas, while
+    mixed drops onto MIDI-capable targets fail loudly. Otherwise new tracks are appended
+    vocal-first because ACE does not document exact cross-type ordering. File tick zero
+    maps to start_ticks and destination tempo remains authoritative. In the result,
+    instrumental_parts_imported counts source instrumental parts, while
+    instrumental_tracks_imported counts touched destination tracks after any merge.
     """
     project = store.get(project_id)
     imported = import_musicxml(Path(path), title=Path(path).stem)
-    require_vocal_score_only(imported, "MusicXML")
-    result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks, source_format="MusicXML")
+    result = place_imported_musicxml_project(project, imported, track_id or None, start_ticks)
     store.save(project); notify_web(project)
     return dumps({
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
         "track_results": result["track_results"],
         "vocal_tracks_imported": result["vocal_tracks_imported"],
         "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
         "ppq_scaled": result["ppq_scaled"],
         "tempo_map_imported": result["tempo_map_imported"],
     })
+
+
+def import_vocal_musicxml_into_project(project_id: str, path: str, track_id: str = "", start_ticks: int = 0) -> str:
+    """Backward-compatible alias for import_musicxml_into_project."""
+    return import_musicxml_into_project(project_id, path, track_id, start_ticks)
 
 
 def edit_instrument_unison(project_id: str, operation: str, track_id: str, enabled: Optional[bool] = None, offset_ms: Optional[float] = None, spread: Optional[float] = None, instrument_name: str = "", layer_id: str = "", gain: float = 1.0, patch: Optional[dict] = None, direction: int = 1) -> str:
@@ -1546,6 +1559,7 @@ def build_mcp_server():
     mcp.tool()(import_audio_project)
     mcp.tool()(import_midi_project)
     mcp.tool()(import_vocal_midi_into_project)
+    mcp.tool()(import_musicxml_into_project)
     mcp.tool()(import_vocal_musicxml_into_project)
     mcp.tool()(import_vocal_ufdata_into_project)
     mcp.tool()(import_musicxml_project)

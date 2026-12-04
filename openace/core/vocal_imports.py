@@ -82,20 +82,6 @@ def _expand_new_import_clip(destination: Track, clip_id: str | None, desired_sta
     destination.vocal_clips.sort(key=lambda item: (item.start_ticks, item.id))
 
 
-def require_vocal_score_only(imported: Project, source_format: str) -> None:
-    """Reject imported scores whose instrumental content arrangement placement cannot represent."""
-    instrumental = [
-        track.name
-        for track in imported.tracks
-        if track.type != TrackType.VOCAL and any(clip.notes for clip in track.midi_clips)
-    ]
-    if instrumental:
-        names = ", ".join(instrumental)
-        raise ValueError(
-            f"arrangement {source_format} vocal-score import currently supports lyric-bearing vocal parts only; "
-            f"instrumental/mixed score placement is not implemented yet (instrumental parts: {names})"
-        )
-
 
 def place_imported_vocal_midi_project(
     project: Project,
