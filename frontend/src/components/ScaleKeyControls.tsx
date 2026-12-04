@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { SCALE_ROOT_NAMES } from '../scales'
+import { SCALE_ROOT_NAMES, SCALE_TYPES, scaleTypeLabel } from '../scales'
 
 interface Props {
   enabled: boolean
@@ -29,7 +29,7 @@ export default function ScaleKeyControls(props: Props) {
     return () => window.removeEventListener('pointerdown', close)
   }, [open])
 
-  const label = props.mode === 'chord' ? 'Chord' : `${SCALE_ROOT_NAMES[props.root] || 'C'} ${props.scaleType === 'minor' ? 'Minor' : 'Major'}`
+  const label = props.mode === 'chord' ? 'Chord' : `${SCALE_ROOT_NAMES[props.root] || 'C'} ${scaleTypeLabel(props.scaleType)}`
   return (
     <div className="scale-key-controls" ref={rootRef}>
       <button type="button" aria-label="Scale background" className={props.enabled ? 'scale-key-toggle active' : 'scale-key-toggle'} title="Toggle scale/chord background highlighting" onClick={props.onToggleEnabled}>{label}</button>
@@ -51,8 +51,7 @@ export default function ScaleKeyControls(props: Props) {
               </label>
               <label>Scale
                 <select aria-label="Scale type" value={props.scaleType} onChange={event => props.onScaleTypeChange(event.target.value)}>
-                  <option value="major">Major</option>
-                  <option value="minor">Natural minor</option>
+                  {SCALE_TYPES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
                 </select>
               </label>
             </>

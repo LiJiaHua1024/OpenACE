@@ -7,7 +7,7 @@ import { zoomTimelineAt } from '../timelineZoom'
 import { hasFreshIndependentVocalRender, vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 import { vocalAutomationTarget } from '../vocalAutomation'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
-import { SCALE_ROOT_NAMES, scalePitchClasses } from '../scales'
+import { SCALE_ROOT_NAMES, scalePitchClasses, validScaleType } from '../scales'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import AuditionKeyToggle from './AuditionKeyToggle'
@@ -311,7 +311,7 @@ export default function PianoRoll(props: Props) {
   const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('openace_scale_mode') === 'chord' ? 'chord' : 'scale')
   const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('openace_scale_background') === 'on')
   const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('openace_scale_root') || 0))))
-  const [scaleType, setScaleType] = useState(() => window.localStorage.getItem('openace_scale_type') === 'minor' ? 'minor' : 'major')
+  const [scaleType, setScaleType] = useState(() => validScaleType(window.localStorage.getItem('openace_scale_type')))
   const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('openace_scale_fold') === 'on')
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
   const newlyCreatedNoteIdRef = useRef<string | null>(null)

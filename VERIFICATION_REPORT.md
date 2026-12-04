@@ -3198,6 +3198,14 @@ Validation: TypeScript and production build passed explicit exit0. Focused produ
 
 
 
+## Task363 — bounded common-scale catalog expansion
+
+Implemented a truthful shared 12-type OpenACE common-scale catalog in `frontend/src/scales.ts`: Major, Natural minor (legacy `minor` key preserved), Harmonic minor, ascending Melodic minor, Major/Minor pentatonic, Minor blues, Dorian, Phrygian, Lydian, Mixolydian, and Locrian. `ScaleKeyControls` now derives labels/options from the shared catalog, both editor families sanitize unknown stored scale types to Major, and scale highlighting plus Fold compression share `scalePitchClasses` rather than diverging.
+
+Validation: TypeScript and production build passed explicit rc0. New production-browser `tests/test_scale_catalog_e2e.py` passed explicit rc0 for exact A harmonic-minor General MIDI row treatment (A/G# highlighted, G unchanged), dynamic option labels, persistence/reload, and C Lydian vocal rows (F# highlighted, F unchanged). Combined with legacy `tests/test_scale_chord_background_e2e.py`, focused scale regressions passed explicit rc0 (5/5). Independent visible-browser QC reported **no implementation defect** after testing every scale type on the real canvas against independent pitch-class expectations, legacy `minor` compatibility, unknown-type fallback, shared highlight/fold source, C Locrian fold compression, and clean console/page health. Evidence/recording: `artifacts/e2e_screenshots/scale_catalog_qa/` including `task363_scale_catalog_qc.mp4`. Exact final full validation: `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -o addopts='' -q` finished explicit rc0 with `670 passed, 1 skipped, 18 warnings in 1173.19s (0:19:33)`.
+
+Truth boundary: explicit bounded OpenACE common-scale catalog only. ACE Studio's exact/full proprietary scale catalog, proprietary folding microbehavior, and exact visual microstructure remain undocumented/unclaimed. Invalid stored localStorage values are runtime-sanitized but not rewritten in place.
+
 ## Task362 — persistent vocal automation clipboard
 
 Implemented browser-local plus best-effort system clipboard persistence for vocal automation range copy/paste. The versioned `openace-vocal-automation-clipboard` payload preserves exact lane/span/delta-tick/value/curve data and pitch `voiced` flags; valid external payloads take precedence, unrelated text or permission failure falls back internally, malformed marked payloads and lane mismatches are loud no-ops, and paste controls remain available for external-only clipboard data. Hover-scoped Ctrl/⌘+C and real ClipboardEvent Ctrl/⌘+V avoid cross-editor interference. Piano-roll note paste was corrected from global keydown suppression to ClipboardEvent handling: unrelated/internal fallback is hover-scoped, while valid or malformed OpenACE-note-marked payloads remain pasteable after keyboard-centric cross-track selection so legacy cross-vocal-track Ctrl/⌘+V is not broken.
