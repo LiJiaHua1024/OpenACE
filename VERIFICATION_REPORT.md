@@ -3198,6 +3198,14 @@ Validation: TypeScript and production build passed explicit exit0. Focused produ
 
 
 
+## Task352 — truthful Chord Track harmonic-vocabulary depth
+
+- Added a bounded OpenACE common-harmony chord-quality extension (`major6`, `minor6`, `half_diminished7`, `diminished7`, `dominant7sus4`, `add9`, `minor_add9`, `dominant9`, `major9`, `minor9`) across backend/frontend definitions, labels, voicings, validation, playback/export, fold/background, and API/CLI/MCP atoms.
+- Truth boundary: ACE docs only exemplify Major/minor/7th and do not publish a complete proprietary catalog or voicing internals; this is explicit OpenACE vocabulary, not claimed exact ACE parity.
+- Focused backend tests passed rc0 for exact pitch classes/labels/root and slash voicings/render. TypeScript and production build passed rc0. Production-browser regression passed rc0 for exact dropdown order, Cm9/A# edit/persistence/reload, playback scheduling, narrow layout, and clean console. Evidence: `artifacts/e2e_screenshots/extended_chord_quality_qa/`.
+- Independent visible-browser plus shell/API/CLI/MCP QC reported **no defects** after verifying all new/legacy definitions, exact Cm9 fold rows, quality-differentiating renders/exports, invalid-quality rejection, existing regressions, layout, and console/network health. Evidence/recordings: `artifacts/e2e_screenshots/task352_chord_quality_qc/`.
+- Final full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -o addopts='' -q` completed after implementation and browser validation with captured explicit exit 0: `654 passed, 1 skipped` in 1057.71s.
+
 ## Task351 — mixed score/audio arrangement batch import
 
 - Added canonical mixed empty-canvas batch import through `/api/projects/{id}/import-arrangement-files`, CLI `import-arrangement-files`, and MCP `import_arrangement_files_into_project`. Mixed batches require at least one supported score and one supported audio file, preserve original heterogeneous drop order/file-zero, use existing score placement plus durable measured audio clips, and clean copied media atomically on failure.

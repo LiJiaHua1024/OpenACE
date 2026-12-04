@@ -1,0 +1,109 @@
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from openace.core.project_store import ProjectStore
+
+ROOT = Path(__file__).resolve().parent.parent
+ARTIFACTS = ROOT / "artifacts/e2e_screenshots/extended_chord_quality_qa"
+EXPECTED = [
+    "major", "minor", "dominant7", "major7", "minor7", "diminished", "augmented", "sus2", "sus4",
+    "major6", "minor6", "half_diminished7", "diminished7", "dominant7sus4", "add9", "minor_add9",
+    "dominant9", "major9", "minor9",
+]
+
+
+def wait_health(base: str):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+                return
+        except Exception:
+            time.sleep(0.1)
+    raise RuntimeError("server did not start")
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    data = tmp_path / "data"
+    store = ProjectStore(data / "projects")
+    project = store.create("Extended Chord QA")
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8829"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8829"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.add_init_script("""
+              window.__openaceStarts = []
+              const original = AudioBufferSourceNode.prototype.start
+              AudioBufferSourceNode.prototype.start = function(when = 0, offset = 0, duration) {
+                window.__openaceStarts.push({ when, offset, duration, now: this.context.currentTime, length: this.buffer?.length || 0 })
+                return original.call(this, when, offset, duration)
+              }
+            """)
+            page.goto(base + "/?qa=extended-chords", wait_until="networkidle")
+            page.wait_for_selector(".chord-lane canvas")
+            box = page.locator(".chord-lane canvas").bounding_box()
+            assert box
+            page.mouse.dblclick(box["x"] + 190, box["y"] + 30)
+            page.wait_for_selector(".chord-editor-panel", timeout=5000)
+
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                if saved.get("chord_track", {}).get("clips"):
+                    break
+                time.sleep(0.12)
+            assert saved.get("chord_track", {}).get("clips"), "chord clip did not persist before editing"
+            options = page.locator('select[aria-label="Chord quality"] option').evaluate_all("items => items.map(item => item.value)")
+            assert options == EXPECTED
+            page.locator('select[aria-label="Chord quality"]').select_option("minor9")
+            page.locator('select[aria-label="Chord bass"]').select_option("10")
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                chord = sorted(saved["chord_track"]["clips"][0]["chords"], key=lambda item: item["start_ticks"])[0]
+                if chord["quality"] == "minor9" and chord["bass_pc"] == 10:
+                    break
+                time.sleep(0.12)
+            assert chord["quality"] == "minor9" and chord["bass_pc"] == 10
+            assert "Cm9/A#" in page.locator(".chord-editor-title").inner_text()
+
+            page.keyboard.press(" ")
+            page.wait_for_timeout(550)
+            starts = page.evaluate("() => window.__openaceStarts")
+            assert any(item["length"] > 100000 for item in starts), starts
+            page.keyboard.press(" ")
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector(".chord-lane canvas")
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            chord = sorted(saved["chord_track"]["clips"][0]["chords"], key=lambda item: item["start_ticks"])[0]
+            assert chord["quality"] == "minor9" and chord["bass_pc"] == 10
+
+            page.set_viewport_size({"width": 760, "height": 900})
+            page.wait_for_timeout(350)
+            assert page.locator(".chord-lane").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+            ARTIFACTS.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(ARTIFACTS / "01_extended_chord_quality.png"), full_page=True)
+            assert errors == []
+            browser.close()
+    finally:
+        server.kill()
+        server.wait(timeout=5)

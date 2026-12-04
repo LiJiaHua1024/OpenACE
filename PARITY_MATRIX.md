@@ -2,7 +2,7 @@
 
 Status legend: **Done** (implemented and exercised end-to-end in this repository), **Partial** (real implementation exists but production depth or validation is incomplete), **Gap** (missing). This is an adversarial living audit, not marketing copy.
 
-Last audit iteration: 2026-12-04, after mixed score/audio arrangement batch validation.
+Last audit iteration: 2026-12-04, after extended Chord Track harmonic-vocabulary validation.
 
 ## P0 — synthesis cores and acoustic invariants
 
@@ -765,6 +765,12 @@ Validation: TypeScript/build and focused production-browser MIDI clipboard regre
 Truth boundary: persistence is browser-local best-effort storage across reload. OpenACE does **not** integrate with the OS/system clipboard, cross-browser synchronization, or ACE proprietary clipboard internals.
 
 
+
+## Task352 — truthful Chord Track harmonic-vocabulary depth
+
+Deepened the existing Chord Track without pretending undocumented ACE proprietary parity. Public ACE documentation only exemplifies Major/minor/7th and does not publish a complete chord-quality catalog. OpenACE therefore keeps the original bounded qualities and adds a clearly labeled common-harmony extension: `major6`, `minor6`, `half_diminished7`, `diminished7`, `dominant7sus4`, `add9`, `minor_add9`, `dominant9`, `major9`, and `minor9`. Backend and frontend interval maps are kept exactly in parity; labels, root-position voicings, slash-bass compact voicings, validation, playback/export rendering, chord backgrounds, folding, API/CLI/MCP editing, undo/redo, and reload persistence all consume the same definitions. Exact ACE proprietary voicings, instrument internals, and complete quality catalog remain unclaimed.
+
+Validation: focused `tests/test_chord_track.py` rc0 with exact pitch-class/label/voicing/render coverage; TypeScript/build rc0; production browser `tests/test_extended_chord_quality_e2e.py` rc0 for exact dropdown order, Cm9/A# editing/persistence/reload, playback source scheduling, narrow layout, and clean console. Independent visible-browser plus shell/API/CLI/MCP QC reported **no defects** after verifying all new and legacy quality definitions, C6/Cdim7/Cm9/A# editing, undo/redo/reload, exact Cm9 fold pitch classes, playback scheduling, quality-differentiating backend/CLI WAV export, invalid-quality loud rejection, narrow layout, and clean network/console. Evidence/recordings: `artifacts/e2e_screenshots/extended_chord_quality_qa/` and `artifacts/e2e_screenshots/task352_chord_quality_qc/`. Final full-suite result is recorded in `VERIFICATION_REPORT.md`.
 
 ## Task351 — mixed score/audio arrangement batch import
 

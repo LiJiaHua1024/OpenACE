@@ -136,3 +136,32 @@ def test_chord_track_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     response = client.delete(f"/api/projects/{project.id}/chord-track/clips/{duplicate['id']}")
     assert response.status_code == 200, response.text
     assert all(item.id != duplicate["id"] for item in store.get(project.id).chord_track.clips)
+
+
+def test_extended_common_harmony_qualities_are_exact_and_renderable():
+    project = Project(title="Extended chords")
+    clip = create_default_chord_clip(project, 0)
+    chord = clip.chords[0]
+    cases = {
+        "major6": ([0, 4, 7, 9], "C6", [48, 52, 55, 57]),
+        "minor6": ([0, 3, 7, 9], "Cm6", [48, 51, 55, 57]),
+        "half_diminished7": ([0, 3, 6, 10], "Cm7♭5", [48, 51, 54, 58]),
+        "diminished7": ([0, 3, 6, 9], "Cdim7", [48, 51, 54, 57]),
+        "dominant7sus4": ([0, 5, 7, 10], "C7sus4", [48, 53, 55, 58]),
+        "add9": ([0, 2, 4, 7], "Cadd9", [48, 52, 55, 62]),
+        "minor_add9": ([0, 2, 3, 7], "Cmadd9", [48, 51, 55, 62]),
+        "dominant9": ([0, 2, 4, 7, 10], "C9", [48, 52, 55, 58, 62]),
+        "major9": ([0, 2, 4, 7, 11], "Cmaj9", [48, 52, 55, 59, 62]),
+        "minor9": ([0, 2, 3, 7, 10], "Cm9", [48, 51, 55, 58, 62]),
+    }
+    for quality, (pcs, label, voicing) in cases.items():
+        update_chord_event(project, clip.id, chord.id, root=0, quality=quality, bass_pc=None)
+        assert chord_pitch_classes(chord) == pcs
+        assert chord_label(chord) == label
+        assert chord_voicing(chord) == voicing
+    update_chord_event(project, clip.id, chord.id, quality="minor9", bass_pc=10)
+    assert chord_label(chord) == "Cm9/A#"
+    assert chord_voicing(chord)[0] == 46
+    assert len(chord_voicing(chord)) == len(chord_pitch_classes(chord)) + 1
+    audio = render_chord_track_audio(project, 12000)
+    assert audio.size and float(np.max(np.abs(audio))) > 0.1

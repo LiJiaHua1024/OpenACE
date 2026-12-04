@@ -23,6 +23,19 @@ CHORD_QUALITIES = {
     "augmented": [0, 4, 8],
     "sus2": [0, 2, 7],
     "sus4": [0, 5, 7],
+    # Common-harmony OpenACE extension. ACE documentation examples do not publish
+    # a complete proprietary quality catalog, so these additions are truthful local
+    # vocabulary rather than claimed exact ACE parity.
+    "major6": [0, 4, 7, 9],
+    "minor6": [0, 3, 7, 9],
+    "half_diminished7": [0, 3, 6, 10],
+    "diminished7": [0, 3, 6, 9],
+    "dominant7sus4": [0, 5, 7, 10],
+    "add9": [0, 4, 7, 14],
+    "minor_add9": [0, 3, 7, 14],
+    "dominant9": [0, 4, 7, 10, 14],
+    "major9": [0, 4, 7, 11, 14],
+    "minor9": [0, 3, 7, 10, 14],
 }
 DEFAULT_PROGRESSION = [(0, "major"), (9, "minor"), (5, "major"), (7, "major")]
 ROOT_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
@@ -39,6 +52,9 @@ def chord_label(chord: ChordEvent) -> str:
     suffix = {
         "major": "", "minor": "m", "dominant7": "7", "major7": "maj7", "minor7": "m7",
         "diminished": "dim", "augmented": "aug", "sus2": "sus2", "sus4": "sus4",
+        "major6": "6", "minor6": "m6", "half_diminished7": "m7♭5", "diminished7": "dim7",
+        "dominant7sus4": "7sus4", "add9": "add9", "minor_add9": "madd9",
+        "dominant9": "9", "major9": "maj9", "minor9": "m9",
     }.get(chord.quality, chord.quality)
     label = f"{ROOT_NAMES[chord.root]}{suffix}"
     if chord.bass_pc is not None and chord.bass_pc != chord.root:
