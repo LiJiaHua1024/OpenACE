@@ -2325,7 +2325,7 @@ async def render_vocal(project_id: str, request: RenderRequest):
         raise HTTPException(400, "track_id is required")
     get_project(project_id)
     try:
-        job = render_service.create_job(project_id, RenderMode.SVS_SCORE, request.track_id, lyrics=request.lyrics, repaint_strength=request.repaint_strength)
+        job = render_service.create_job(project_id, RenderMode.SVS_SCORE, request.track_id, lyrics=request.lyrics, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
@@ -2338,7 +2338,7 @@ async def render_instrument(project_id: str, request: RenderRequest):
         raise HTTPException(400, "track_id is required")
     get_project(project_id)
     try:
-        job = render_service.create_job(project_id, RenderMode.INSTRUMENT_RENDER, request.track_id, lyrics=request.lyrics, repaint_strength=request.repaint_strength)
+        job = render_service.create_job(project_id, RenderMode.INSTRUMENT_RENDER, request.track_id, lyrics=request.lyrics, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
@@ -2349,7 +2349,7 @@ async def render_instrument(project_id: str, request: RenderRequest):
 async def render_vocal2bgm(project_id: str, request: RenderRequest):
     get_project(project_id)
     try:
-        job = render_service.create_job(project_id, RenderMode.VOCAL2BGM, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, music_track_classes=request.music_track_classes, repaint_strength=request.repaint_strength)
+        job = render_service.create_job(project_id, RenderMode.VOCAL2BGM, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, music_track_classes=request.music_track_classes, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
@@ -2360,7 +2360,7 @@ async def render_vocal2bgm(project_id: str, request: RenderRequest):
 async def render_instrument_layer(project_id: str, request: RenderRequest):
     get_project(project_id)
     try:
-        job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, start_s=request.start_s, end_s=request.end_s, clip_id=request.clip_id, music_track=request.music_track, repaint_strength=request.repaint_strength)
+        job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, start_s=request.start_s, end_s=request.end_s, clip_id=request.clip_id, music_track=request.music_track, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
@@ -2371,7 +2371,7 @@ async def render_instrument_layer(project_id: str, request: RenderRequest):
 async def render_extract_stem(project_id: str, request: RenderRequest):
     get_project(project_id)
     try:
-        job = render_service.create_job(project_id, RenderMode.EXTRACT_STEM, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, music_track=request.music_track, repaint_strength=request.repaint_strength)
+        job = render_service.create_job(project_id, RenderMode.EXTRACT_STEM, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, music_track=request.music_track, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
@@ -2389,6 +2389,21 @@ async def render_cover(project_id: str, request: RenderRequest):
     return job.model_dump(mode="json")
 
 
+@app.post("/api/projects/{project_id}/render/music-enhance")
+async def render_music_enhance(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    if request.start_s is None or request.end_s is None:
+        raise HTTPException(422, "music enhancement requires start_s and end_s")
+    if request.repaint_strength is not None:
+        raise HTTPException(422, "repaint_strength applies only to ACE-Step repaint jobs")
+    try:
+        job = await render_service.create_music_enhancement_job_async(project_id, float(request.start_s), float(request.end_s), request.caption, request.lyrics, request.cover_strength)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
 @app.post("/api/projects/{project_id}/render/text2music")
 async def render_text2music(project_id: str, request: RenderRequest):
     get_project(project_id)
@@ -2400,6 +2415,7 @@ async def render_text2music(project_id: str, request: RenderRequest):
             lyrics=request.lyrics,
             duration_seconds=request.duration_seconds,
             arrangement_start_ticks=request.arrangement_start_ticks,
+            cover_strength=request.cover_strength,
             repaint_strength=request.repaint_strength,
         )
     except ValueError as exc:
@@ -2412,7 +2428,7 @@ async def render_text2music(project_id: str, request: RenderRequest):
 async def render_repaint(project_id: str, request: RenderRequest):
     get_project(project_id)
     try:
-        job = render_service.create_job(project_id, RenderMode.REPAINT, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, start_s=request.start_s, end_s=request.end_s, clip_id=request.clip_id, repaint_strength=request.repaint_strength)
+        job = render_service.create_job(project_id, RenderMode.REPAINT, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, start_s=request.start_s, end_s=request.end_s, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
@@ -2423,7 +2439,7 @@ async def render_repaint(project_id: str, request: RenderRequest):
 async def render_separation(project_id: str, request: RenderRequest):
     get_project(project_id)
     try:
-        job = render_service.create_job(project_id, RenderMode.SEPARATE, request.track_id, source_audio=request.source_audio, lyrics=request.lyrics, clip_id=request.clip_id, repaint_strength=request.repaint_strength)
+        job = render_service.create_job(project_id, RenderMode.SEPARATE, request.track_id, source_audio=request.source_audio, lyrics=request.lyrics, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)
@@ -2434,7 +2450,7 @@ async def render_separation(project_id: str, request: RenderRequest):
 async def render_svc(project_id: str, request: RenderRequest):
     get_project(project_id)
     try:
-        job = render_service.create_job(project_id, RenderMode.SVC, request.track_id, source_audio=request.source_audio, reference_voice=request.reference_voice, lyrics=request.lyrics, clip_id=request.clip_id, pitch_shift=request.pitch_shift, auto_shift=request.auto_shift, repaint_strength=request.repaint_strength)
+        job = render_service.create_job(project_id, RenderMode.SVC, request.track_id, source_audio=request.source_audio, reference_voice=request.reference_voice, lyrics=request.lyrics, clip_id=request.clip_id, pitch_shift=request.pitch_shift, auto_shift=request.auto_shift, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)

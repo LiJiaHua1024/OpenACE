@@ -2162,3 +2162,7 @@ button.track-voice-entry { border: 0; padding: 0; cursor: pointer; font: inherit
 .repaint-consistency-slider { width: 100%; accent-color: #58a6ff; }
 .repaint-lyrics-input { width: 100%; resize: vertical; min-height: 42px; background: #0c1317; color: #eaf4ff; border: 1px solid #2f4550; border-radius: 4px; padding: 6px; box-sizing: border-box; }
 .hint-inline { color: #9fc9df; font-size: 11px; margin-left: 5px; }
+
+.enhance-style-input, .enhance-lyrics-input { width: 100%; resize: vertical; min-height: 38px; background: #0c1317; color: #eaf4ff; border: 1px solid #2f4550; border-radius: 4px; padding: 6px; box-sizing: border-box; }
+.enhance-consistency-slider { width: 100%; accent-color: #d88cff; }
+.music-enhancer-panel { border-color: #5a3f68; }

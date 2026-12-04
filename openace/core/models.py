@@ -49,6 +49,7 @@ class RenderMode(str, Enum):
     INSTRUMENT_RENDER = "instrument_render"
     EXTRACT_STEM = "extract_stem"
     COVER = "cover"
+    MUSIC_ENHANCE = "music_enhance"
 
 
 class Phoneme(BaseModel):

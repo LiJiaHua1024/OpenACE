@@ -605,7 +605,8 @@ def _slice_timeline_mix(samples: np.ndarray, sample_rate: int, range_seconds: Op
     return samples[start:end]
 
 
-def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48000, start_ticks: Optional[int] = None, end_ticks: Optional[int] = None) -> Path:
+def _project_master_mix(project: Project, sample_rate: int) -> np.ndarray:
+    """Render the pre-mastering project mix including master effects."""
     buffers: List[Tuple[np.ndarray, int]] = []
     for track in audible_tracks(project):
         buffers.extend(_track_audio_buffers(project, track, sample_rate))
@@ -617,7 +618,25 @@ def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48
         if len(chord_audio):
             buffers.append((chord_audio * project.chord_track.volume, sample_rate))
     mixed = mix_tracks(buffers, sample_rate=sample_rate)
-    mixed = apply_effect_chain(mixed, sample_rate, project.master_effects)
+    return apply_effect_chain(mixed, sample_rate, project.master_effects)
+
+
+
+def render_master_range_input(project: Project, output_path: Path, start_ticks: int, end_ticks: int, sample_rate: int = 48000) -> Path:
+    """Write a non-loudness-normalized exact master-range mixture for use as model input."""
+    mixed = _project_master_mix(project, sample_rate)
+    mixed = _slice_timeline_mix(mixed, sample_rate, _validated_export_range_seconds(project, start_ticks, end_ticks))
+    mixed = mixed * project_master_volume(project)
+    if not len(mixed) or not np.isfinite(mixed).all() or float(np.max(np.abs(mixed))) <= 1e-7:
+        raise ValueError("music enhancement selection contains no audible audio")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    write_wav(output_path, mixed, sample_rate, normalize=False)
+    return output_path
+
+
+
+def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48000, start_ticks: Optional[int] = None, end_ticks: Optional[int] = None) -> Path:
+    mixed = _project_master_mix(project, sample_rate)
     mixed = _slice_timeline_mix(mixed, sample_rate, _validated_export_range_seconds(project, start_ticks, end_ticks))
     write_standards_compliant_master(mixed, output_path, sample_rate)
     master_volume = project_master_volume(project)

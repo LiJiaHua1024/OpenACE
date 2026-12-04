@@ -114,12 +114,68 @@ def test_wrong_mode_repaint_conditioning_fields_return_422(tmp_path, monkeypatch
     client, store, service = make_client(tmp_path, monkeypatch)
     project = store.create("wrong-mode repaint conditioning")
 
-    for payload in ({"repaint_strength": 0.5}, {"lyrics": "wrong mode"}):
+    cases = [
+        ("/render/cover", {"caption": "target style", "repaint_strength": 0.5}, "repaint_strength applies only"),
+        ("/render/svc", {"source_audio": "source.wav", "reference_voice": "reference.wav", "lyrics": "wrong mode"}, "lyrics apply only"),
+        ("/render/svc", {"source_audio": "source.wav", "reference_voice": "reference.wav", "cover_strength": 0.5}, "cover_strength applies only"),
+        ("/render/text2music", {"caption": "target style", "duration_seconds": 2.0, "cover_strength": 0.5}, "cover_strength applies only"),
+    ]
+    for route, payload, message in cases:
         before = len(service.jobs)
-        response = client.post(f"/api/projects/{project.id}/render/cover", json={"caption": "target style", **payload})
+        response = client.post(f"/api/projects/{project.id}{route}", json=payload)
         assert response.status_code == 422, response.text
-        assert ("repaint_strength applies only" in response.json()["detail"]) or ("lyrics apply only" in response.json()["detail"])
+        assert message in response.json()["detail"]
         assert len(service.jobs) == before
+
+
+def test_music_enhance_endpoint_validation_and_nonfinite_consistency(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    client, store, service = make_client(tmp_path, monkeypatch)
+    project = store.create("music enhancer api validation")
+    source = tmp_path / "api-source.wav"
+    sr = 48000
+    t = np.arange(sr) / sr
+    sf.write(str(source), (0.2 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), sr)
+    track = project.add_track(Track(name="Source", type=TrackType.ACCOMPANIMENT))
+    track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=960))
+    store.save(project)
+
+    invalid_payloads = [
+        ({"start_s": 0.0, "caption": "style"}, "requires start_s and end_s"),
+        ({"start_s": 0.2, "end_s": 0.1, "caption": "style"}, "end must be greater"),
+        ({"start_s": 0.0, "end_s": 0.5, "caption": " "}, "non-empty target-style caption"),
+        ({"start_s": 0.0, "end_s": 0.5, "caption": "style", "cover_strength": 1.2}, "consistency must be between"),
+        ({"start_s": 0.0, "end_s": 0.5, "caption": "style", "lyrics": "x" * 4097}, "at most 4096"),
+    ]
+    for payload, message in invalid_payloads:
+        before = len(service.jobs)
+        response = client.post(f"/api/projects/{project.id}/render/music-enhance", json=payload)
+        assert response.status_code == 422, response.text
+        assert message in response.json()["detail"]
+        assert len(service.jobs) == before
+
+    before = len(service.jobs)
+    response = client.post(
+        f"/api/projects/{project.id}/render/music-enhance",
+        json={"start_s": 0.0, "end_s": 0.5, "caption": "style", "repaint_strength": 0.5},
+    )
+    assert response.status_code == 422, response.text
+    assert "repaint_strength applies only" in response.json()["detail"]
+    assert len(service.jobs) == before
+    assert not (tmp_path / "renders" / project.id / "music_enhance_inputs").exists()
+
+    response = client.post(
+        f"/api/projects/{project.id}/render/repaint",
+        json={"source_audio": str(source), "start_s": 0.0, "end_s": 0.5, "caption": "style", "cover_strength": 0.5},
+    )
+    assert response.status_code == 422, response.text
+    assert "cover_strength applies only" in response.json()["detail"]
+    assert len(service.jobs) == before
+
+    empty = store.create("music enhancer empty")
+    response = client.post(f"/api/projects/{empty.id}/render/music-enhance", json={"start_s": 0.0, "end_s": 0.5, "caption": "style"})
+    assert response.status_code == 422, response.text
+    assert "no audible audio" in response.json()["detail"]
 
 def test_vocal2bgm_input_validation_returns_actionable_422(tmp_path, monkeypatch):
     client, store, _ = make_client(tmp_path, monkeypatch)

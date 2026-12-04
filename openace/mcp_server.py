@@ -750,9 +750,9 @@ async def extract_stem(project_id: str, music_track: str, source_audio: str = ""
     return dumps(result.model_dump(mode="json"))
 
 
-async def cover_generate(project_id: str, source_audio: str = "", caption: str = "faithful musical cover", cover_strength: float = 1.0, track_id: str = "", clip_id: str = "") -> str:
+async def cover_generate(project_id: str, source_audio: str = "", caption: str = "faithful musical cover", cover_strength: float = 1.0, track_id: str = "", clip_id: str = "", lyrics: str = "") -> str:
     """Generate a full-length ACE-Step cover from project or uploaded source audio."""
-    job = render_service.create_job(project_id, RenderMode.COVER, track_id or None, source_audio=source_audio or None, caption=caption, clip_id=clip_id or None, cover_strength=cover_strength)
+    job = render_service.create_job(project_id, RenderMode.COVER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, clip_id=clip_id or None, cover_strength=cover_strength)
     result = await render_service.run_music_generation(job.id, source_audio, caption)
     notify_web(store.get(project_id))
     return dumps(result.model_dump(mode="json"))
@@ -792,6 +792,14 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
     result = await render_service.run_music_generation(job.id, None, prepared["caption"])
     notify_web(store.get(project_id))
     return dumps({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
+
+
+async def music_enhance(project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: Optional[float] = None) -> str:
+    """Enhance the exact audible master inside an arrangement selection with ACE-Step cover conditioning."""
+    job = await render_service.create_music_enhancement_job_async(project_id, start_s, end_s, caption, lyrics, consistency)
+    result = await render_service.run_music_generation(job.id, job.source_audio, caption, start_s, end_s)
+    notify_web(store.get(project_id))
+    return dumps(result.model_dump(mode="json"))
 
 
 async def repaint(project_id: str, source_audio: str, start_s: float, end_s: float, caption: str = "", clip_id: str = "", lyrics: str = "", repaint_strength: Optional[float] = None) -> str:
@@ -1630,6 +1638,7 @@ def build_mcp_server():
     mcp.tool()(cover_generate)
     mcp.tool()(text2music)
     mcp.tool()(video_compose_music)
+    mcp.tool()(music_enhance)
     mcp.tool()(repaint)
     mcp.tool()(svc_convert)
     mcp.tool()(cancel_render_job)

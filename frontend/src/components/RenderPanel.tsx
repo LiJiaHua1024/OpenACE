@@ -80,6 +80,9 @@ export default function RenderPanel(props: Props) {
   const [caption, setCaption] = useState('lush modern pop accompaniment, tight drums, warm bass, cinematic polish')
   const [repaintLyrics, setRepaintLyrics] = useState('')
   const [repaintConsistency, setRepaintConsistency] = useState(0.5)
+  const [enhanceCaption, setEnhanceCaption] = useState('orchestral cinematic enhancement preserving the source structure')
+  const [enhanceLyrics, setEnhanceLyrics] = useState('')
+  const [enhanceConsistency, setEnhanceConsistency] = useState(1.0)
   const repaintStart = props.repaintRange.start
   const repaintEnd = props.repaintRange.end
   const [busy, setBusy] = useState<string | null>(null)
@@ -1352,6 +1355,26 @@ export default function RenderPanel(props: Props) {
         </div>
         <button disabled={!repaintClip || repaintEnd <= repaintStart || busy === 'repaint'} className="wide-action secondary repaint-selection-button" title={repaintClip ? `Repaint ${repaintClip.label || repaintClip.path.split('/').pop()} using source-file timing, target lyrics, and balanced consistency strength` : 'Draw a region overlapping an accompaniment clip'} onClick={() => repaintClip && run('repaint', () => api.repaint(props.project.id, repaintClip.path, repaintStart, repaintEnd, caption, repaintClip.id, { lyrics: repaintLyrics, repaintStrength: repaintConsistency }))}>Repaint selection</button>
         {repaintClip && <div className="hint repaint-target">target: {repaintClip.label || repaintClip.path.split('/').pop()} · strength {repaintConsistency.toFixed(2)}{repaintLyrics.trim() ? ' · lyric-guided' : ' · instrumental'}</div>}
+        <div className="add-layer-panel music-enhancer-panel">
+          <div className="inspire-me-title">Music Enhancer <span>bounded local cover slice</span></div>
+          <div className="hint">Uses the exact audible project master inside the Alt-drag selection. No automatic analysis or cloud session behavior is claimed.</div>
+          <label className="field-label">Style
+            <textarea className="enhance-style-input" rows={2} value={enhanceCaption} onChange={event => setEnhanceCaption(event.target.value)} />
+          </label>
+          <label className="field-label">Lyrics (optional)
+            <textarea className="enhance-lyrics-input" rows={2} maxLength={4096} value={enhanceLyrics} onChange={event => setEnhanceLyrics(event.target.value)} placeholder="blank keeps instrumental enhancement" />
+          </label>
+          <label className="field-label">Consistency with selection <span className="hint-inline">{Math.round(enhanceConsistency * 100)}%</span>
+            <input className="enhance-consistency-slider" type="range" min="0" max="1" step="0.05" value={enhanceConsistency} onChange={event => setEnhanceConsistency(Number(event.target.value))} title="Mapped to ACE-Step cover noise/melody retention: 1 is closest to the selection, 0 allows the strongest transformation" />
+          </label>
+          <button
+            disabled={!layerTimeSelection || !enhanceCaption.trim() || busy === 'music-enhance'}
+            className="wide-action secondary music-enhance-button"
+            title="Render all audible project audio inside the time selection as model input, transform it with real ACE-Step cover conditioning, and place the enhanced result at the selection start"
+            onClick={() => layerTimeSelection && run('music-enhance', () => api.musicEnhance(props.project.id, layerTimeSelection, enhanceCaption, enhanceLyrics, enhanceConsistency))}
+          >Enhance time selection</button>
+          {layerTimeSelection && <div className="hint enhance-selection-source">enhance selection: {layerTimeSelection.startS.toFixed(2)}–{layerTimeSelection.endS.toFixed(2)}s · all audible audio</div>}
+        </div>
         <button disabled={!sourceAudio || busy === 'separate'} className="wide-action secondary" onClick={() => run('separate', () => api.separate(props.project.id, sourceAudio, vocal2bgmClip?.id))}>{busy === 'separate' ? 'Separating…' : 'Separate vocal/instrumental'}</button>
         <div className="svc-transpose-row">
           <label className="field-label">SVC key/transposition

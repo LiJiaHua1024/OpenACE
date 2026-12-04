@@ -29,6 +29,7 @@ from openace.engines.acestep import ACEStepEngine, normalize_complete_track_clas
 from openace.engines.base import EngineUnavailable
 from openace.engines.fixture import FixtureMusicEngine, FixtureVocalEngine, fixture_enabled, fixture_separate_stems
 from openace.engines.midi_ddsp import MidiDDSPEngine
+from openace.exporters.master import render_master_range_input
 from openace.engines.processes import CancellationToken, JobCancelled
 from openace.engines.separation import DemucsStemSeparator
 from openace.engines.soulx import SoulXSingerEngine
@@ -315,7 +316,7 @@ class RenderService:
             return bool(job.source_audio and job.reference_voice)
         if job.mode == RenderMode.SEPARATE:
             return bool(job.source_audio)
-        if job.mode == RenderMode.COVER:
+        if job.mode in {RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
             return bool(job.source_audio) and bool(job.caption.strip()) and job.cover_strength is not None
         if job.mode == RenderMode.TEXT2MUSIC:
             return bool(job.caption.strip()) and job.duration_seconds is not None and job.arrangement_start_ticks is not None
@@ -393,7 +394,7 @@ class RenderService:
     def recovery_coro(self, job: RenderJob):
         if job.mode == RenderMode.SVS_SCORE:
             return self.run_vocal_render(job.id)
-        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER}:
+        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
             self._restore_independent_mix_source(job)
             return self.run_music_generation(
                 job.id,
@@ -561,20 +562,22 @@ class RenderService:
             raise ValueError("SVC pitch_shift must be between -24 and +24 semitones")
         if auto_shift and pitch_shift != 0:
             raise ValueError("choose either automatic SVC key matching or a nonzero manual pitch shift, not both")
-        if cover_strength is not None and mode != RenderMode.COVER:
-            raise ValueError("cover_strength applies only to ACE-Step cover jobs")
+        if cover_strength is not None and mode not in {RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
+            raise ValueError("cover_strength applies only to ACE-Step cover or music-enhancement jobs")
         if repaint_strength is not None and mode != RenderMode.REPAINT:
             raise ValueError("repaint_strength applies only to ACE-Step repaint jobs")
-        if lyrics and mode not in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT}:
-            raise ValueError("lyrics apply only to ACE-Step text2music or repaint jobs")
+        if lyrics and mode not in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT, RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
+            raise ValueError("lyrics apply only to ACE-Step text2music, cover, music-enhancement, or repaint jobs")
         normalized_cover_strength = None
         normalized_repaint_strength = None
-        if mode == RenderMode.COVER:
+        if mode in {RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
             if not caption.strip():
                 raise ValueError("ACE-Step cover requires a non-empty target-style caption")
             normalized_cover_strength = 1.0 if cover_strength is None else float(cover_strength)
             if not 0.0 <= normalized_cover_strength <= 1.0:
                 raise ValueError("ACE-Step cover strength must be between 0.0 and 1.0")
+            if len(lyrics or "") > 4096:
+                raise ValueError("ACE-Step cover lyrics must be at most 4096 characters")
         normalized_music_tracks: List[str] = []
         if mode == RenderMode.REPAINT:
             normalized_repaint_strength = 0.5 if repaint_strength is None else float(repaint_strength)
@@ -659,6 +662,17 @@ class RenderService:
                 source_audio,
                 clip_id,
             )
+        elif mode == RenderMode.MUSIC_ENHANCE:
+            project = self.store.get(project_id)
+            if not source_audio:
+                raise ValueError("music enhancement requires a prepared selection mixture")
+            if start_s is None or end_s is None or float(end_s) <= float(start_s):
+                raise ValueError("music enhancement requires an arrangement selection with end greater than start")
+            arrangement_start_ticks = max(0, int(requested_arrangement_start_ticks if requested_arrangement_start_ticks is not None else project.seconds_to_ticks(float(start_s))))
+            source_start_s = 0.0
+            info = sf.info(str(source_audio))
+            source_end_s = info.frames / float(info.samplerate)
+            clip_id = None
         elif mode == RenderMode.TEXT2MUSIC:
             self.store.get(project_id)
             if not caption.strip():
@@ -693,7 +707,7 @@ class RenderService:
             source_audio=source_audio,
             reference_voice=reference_voice,
             caption=caption,
-            lyrics=lyrics if mode in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT} else "",
+            lyrics=lyrics if mode in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT, RenderMode.COVER, RenderMode.MUSIC_ENHANCE} else "",
             start_s=start_s,
             end_s=end_s,
             clip_id=clip_id,
@@ -1324,6 +1338,60 @@ class RenderService:
         event_bus.publish("project_updated", {"project_id": job.project_id})
         return job
 
+    def _validate_music_enhancement_request(self, start_s: float, end_s: float, caption: str, lyrics: str, consistency: Optional[float]) -> None:
+        """Validate enhancement inputs before writing any durable mixture."""
+        if not math.isfinite(float(start_s)) or not math.isfinite(float(end_s)):
+            raise ValueError("music enhancement selection start and end must be finite seconds")
+        if start_s < 0:
+            raise ValueError("music enhancement selection start must be nonnegative")
+        if end_s <= start_s:
+            raise ValueError("music enhancement selection end must be greater than start")
+        if not caption.strip():
+            raise ValueError("music enhancement requires a non-empty target-style caption")
+        if consistency is not None and (not math.isfinite(float(consistency)) or not 0.0 <= float(consistency) <= 1.0):
+            raise ValueError("music enhancement consistency must be between 0.0 and 1.0")
+        if len(lyrics or "") > 4096:
+            raise ValueError("music enhancement lyrics must be at most 4096 characters")
+
+    def prepare_music_enhancement_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: Optional[float] = None) -> tuple[Path, int]:
+        """Render and validate an exact immutable master-selection mixture."""
+        self._validate_music_enhancement_request(start_s, end_s, caption, lyrics, consistency)
+        project = self.store.get(project_id)
+        start_ticks = project.seconds_to_ticks(float(start_s))
+        end_ticks = project.seconds_to_ticks(float(end_s))
+        token = hashlib.sha256(f"{project_id}:{time.time_ns()}".encode()).hexdigest()[:16]
+        mixture = self.render_root / project_id / "music_enhance_inputs" / f"{token}.wav"
+        render_master_range_input(project, mixture, start_ticks, end_ticks)
+        return mixture, start_ticks
+
+    def _create_music_enhancement_job_from_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str, consistency: Optional[float], mixture: Path, start_ticks: int) -> RenderJob:
+        """Create a durable enhancement job for an already rendered mixture."""
+        try:
+            return self.create_job(
+                project_id,
+                RenderMode.MUSIC_ENHANCE,
+                source_audio=str(mixture),
+                caption=caption,
+                lyrics=lyrics,
+                start_s=float(start_s),
+                end_s=float(end_s),
+                arrangement_start_ticks=start_ticks,
+                cover_strength=consistency,
+            )
+        except Exception:
+            mixture.unlink(missing_ok=True)
+            raise
+
+    def create_music_enhancement_job(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: Optional[float] = None) -> RenderJob:
+        """Prepare an exact master-selection mixture and create its durable enhancement job."""
+        mixture, start_ticks = self.prepare_music_enhancement_input(project_id, start_s, end_s, caption, lyrics, consistency)
+        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks)
+
+    async def create_music_enhancement_job_async(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: Optional[float] = None) -> RenderJob:
+        """Prepare mixture off the event loop, then create its durable enhancement job."""
+        mixture, start_ticks = await asyncio.to_thread(self.prepare_music_enhancement_input, project_id, start_s, end_s, caption, lyrics, consistency)
+        return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks)
+
     async def run_music_generation(self, job_id: str, source_audio: Optional[str], caption: str, start_s: float = 0.0, end_s: float = -1.0) -> RenderJob:
         job = self.jobs[job_id]
         job.status = RenderJobStatus.RUNNING
@@ -1379,8 +1447,19 @@ class RenderService:
                     job.source_start_s,
                     job.source_end_s,
                 )
-                if job.mode == RenderMode.COVER:
-                    await asyncio.to_thread(self.music_engine.cover_generate, engine_source, wav, caption, float(job.cover_strength if job.cover_strength is not None else 1.0), cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                if job.mode in {RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
+                    strength = float(job.cover_strength if job.cover_strength is not None else 1.0)
+                    await asyncio.to_thread(
+                        self.music_engine.cover_generate,
+                        engine_source,
+                        wav,
+                        caption,
+                        cover_strength=1.0 if job.mode == RenderMode.MUSIC_ENHANCE else strength,
+                        lyrics=job.lyrics,
+                        cover_noise_strength=strength if job.mode == RenderMode.MUSIC_ENHANCE else 0.0,
+                        cancellation=self.cancellation_token(job_id),
+                        progress=self._progress_callback(job_id),
+                    )
                 elif job.mode == RenderMode.INSTRUMENT_LAYER:
                     await asyncio.to_thread(self.music_engine.instrument_layer, engine_source, wav, job.music_track, caption, source_duration_s, project.bpm, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 elif job.mode == RenderMode.EXTRACT_STEM:
@@ -1418,6 +1497,10 @@ class RenderService:
             elif job.mode == RenderMode.COVER:
                 accompaniment = completion_project.add_track(
                     Track(name="ACE-Step Cover", type=TrackType.AUDIO, color="#e0699f", created_by_job_id=job.id)
+                )
+            elif job.mode == RenderMode.MUSIC_ENHANCE:
+                accompaniment = completion_project.add_track(
+                    Track(name="Music Enhancer", type=TrackType.AUDIO, color="#d88cff", created_by_job_id=job.id)
                 )
             elif job.mode == RenderMode.EXTRACT_STEM:
                 stem_name = job.music_track.replace("_", " ").title()
@@ -1465,6 +1548,8 @@ class RenderService:
                         clip_label = job.music_track.replace("_", " ").title() + " stem"
                     elif job.mode == RenderMode.COVER:
                         clip_label = "ACE-Step cover"
+                    elif job.mode == RenderMode.MUSIC_ENHANCE:
+                        clip_label = "Enhanced selection"
                     else:
                         clip_label = "Vocal2BGM"
                     generated_clip = AudioClip(

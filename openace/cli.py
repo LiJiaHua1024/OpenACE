@@ -637,7 +637,7 @@ def cmd_extract_stem(args) -> None:
 
 def cmd_cover(args) -> None:
     store, service = services()
-    job = service.create_job(args.project, RenderMode.COVER, args.track, source_audio=args.source_audio, caption=args.caption, clip_id=args.clip_id, cover_strength=args.cover_strength)
+    job = service.create_job(args.project, RenderMode.COVER, args.track, source_audio=args.source_audio, caption=args.caption, lyrics=args.lyrics, clip_id=args.clip_id, cover_strength=args.cover_strength)
     result = asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption))
     notify_web(store.get(args.project))
     emit(result.model_dump(mode="json"))
@@ -672,6 +672,14 @@ def cmd_video_compose(args) -> None:
     result = asyncio.run(service.run_music_generation(job.id, None, prepared["caption"]))
     notify_web(store.get(args.project))
     emit({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
+
+
+def cmd_music_enhance(args) -> None:
+    store, service = services()
+    job = service.create_music_enhancement_job(args.project, args.start, args.end, args.caption, args.lyrics, args.consistency)
+    result = asyncio.run(service.run_music_generation(job.id, job.source_audio, args.caption, args.start, args.end))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
 
 
 def cmd_repaint(args) -> None:
@@ -1771,6 +1779,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--source-audio", default=None)
     p.add_argument("--caption", required=True, help="target cover style")
     p.add_argument("--cover-strength", type=float, default=1.0, help="source influence strength 0.0-1.0")
+    p.add_argument("--lyrics", default="", help="optional target lyrics for cover conditioning; blank remains instrumental")
     p.set_defaults(func=cmd_cover)
 
     p = sub.add_parser("text2music")
@@ -1788,6 +1797,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session-title", default="", help="title when creating a new session")
     p.add_argument("--use-loop", action="store_true", help="score the saved loop/time range instead of the full video")
     p.set_defaults(func=cmd_video_compose)
+
+    p = sub.add_parser("music-enhance")
+    p.add_argument("project")
+    p.add_argument("--start", type=float, required=True)
+    p.add_argument("--end", type=float, required=True)
+    p.add_argument("--caption", required=True, help="editable target style for the enhanced selection")
+    p.add_argument("--lyrics", default="", help="optional target lyrics; blank remains instrumental")
+    p.add_argument("--consistency", type=float, default=None, help="consistency with selection mapped to ACE-Step cover strength, 0-1")
+    p.set_defaults(func=cmd_music_enhance)
 
     p = sub.add_parser("repaint")
     p.add_argument("project")

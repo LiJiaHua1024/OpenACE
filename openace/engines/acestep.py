@@ -219,12 +219,16 @@ class ACEStepEngine:
         )
 
 
-    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, lyrics: str = "", cover_noise_strength: float = 0.0, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
         if not source_audio.exists():
             raise FileNotFoundError(source_audio)
         strength = float(cover_strength)
         if not 0.0 <= strength <= 1.0:
             raise ValueError("ACE-Step cover strength must be between 0.0 and 1.0")
+        noise_strength = float(cover_noise_strength)
+        if not 0.0 <= noise_strength <= 1.0:
+            raise ValueError("ACE-Step cover noise strength must be between 0.0 and 1.0")
+        lyric_text = (lyrics or "").strip()
         return self._run_generation(
             {
                 # Cover returns a full-length transformed performance/song, not an
@@ -233,7 +237,11 @@ class ACEStepEngine:
                 "src_audio": str(source_audio),
                 "caption": caption or "faithful musical cover preserving the source structure",
                 "audio_cover_strength": round(strength, 3),
-                "lyrics": "",
+                # Melody/noise retention is the upstream knob whose documented
+                # high end means closest to the source audio.
+                "cover_noise_strength": round(noise_strength, 3),
+                "instrumental": not bool(lyric_text),
+                "lyrics": lyric_text or "[Instrumental]",
             },
             output_path,
             cancellation,

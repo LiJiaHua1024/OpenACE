@@ -202,13 +202,16 @@ class FixtureMusicEngine:
         return write_fixture_wav(output_path, np.asarray(audio, dtype=np.float32), sr)
 
 
-    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, cancellation=None, progress=None) -> Path:
+    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, lyrics: str = "", cover_noise_strength: float = 0.0, cancellation=None, progress=None) -> Path:
         require_fixture_enabled()
         data, sr = sf.read(str(source_audio), always_2d=True)
         mono = np.mean(data, axis=1).astype(np.float32)
         t = np.arange(len(mono)) / sr
-        texture = 0.035 * np.sign(np.sin(2 * np.pi * 330 * t)) * (1.0 - float(cover_strength) * 0.5)
-        audio = mono * (0.35 + 0.55 * float(cover_strength)) + texture.astype(np.float32)
+        lyric_shift = (sum((index + 1) * ord(char) for index, char in enumerate((lyrics or "")[:64])) % 29) if lyrics else 0
+        noise_strength = max(0.0, min(1.0, float(cover_noise_strength)))
+        texture = 0.035 * np.sign(np.sin(2 * np.pi * (330 + lyric_shift) * t)) * (1.0 - float(cover_strength) * 0.5) * (1.0 - noise_strength)
+        retention = min(1.0, 0.35 + 0.55 * float(cover_strength) + 0.1 * noise_strength)
+        audio = mono * retention + texture.astype(np.float32)
         if progress: progress(0.82, "writing fixture cover output")
         return write_fixture_wav(output_path, np.asarray(audio, dtype=np.float32), sr)
 

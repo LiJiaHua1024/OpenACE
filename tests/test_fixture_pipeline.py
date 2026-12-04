@@ -10,10 +10,11 @@ import pytest
 import soundfile as sf
 
 from openace.core.audio import read_audio
-from openace.core.models import AudioClip, Breath, EnvelopePoint, Note, RenderJob, RenderJobStatus, RenderMode, Track, TrackType
+from openace.core.models import AudioClip, Breath, EffectInstance, EnvelopePoint, EQ3Band, EQ3Settings, Note, Project, RenderJob, RenderJobStatus, RenderMode, Track, TrackType
 from openace.core.project_store import ProjectStore
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.engines.fixture import FixtureMusicEngine, FixtureVocalEngine
+from openace.exporters.master import render_master_range_input
 from openace.server.render_service import RenderService
 
 
@@ -392,7 +393,21 @@ def test_acestep_cover_contract():
     cover_fn = source.split("def cover_generate", 1)[1].split("def repaint", 1)[0]
     assert '"task_type": "cover"' in cover_fn
     assert '"audio_cover_strength": round(strength, 3)' in cover_fn
+    assert '"cover_noise_strength": round(noise_strength, 3)' in cover_fn
+    assert '"instrumental": not bool(lyric_text)' in cover_fn
+    assert '"lyrics": lyric_text or "[Instrumental]"' in cover_fn
     assert '"src_audio": str(source_audio)' in cover_fn
+
+
+def test_mcp_cover_and_music_enhance_conditioning_contract():
+    import inspect
+
+    import openace.mcp_server as mcp_module
+
+    cover_parameters = inspect.signature(mcp_module.cover_generate).parameters
+    assert "lyrics" in cover_parameters
+    enhance_parameters = inspect.signature(mcp_module.music_enhance).parameters
+    assert {"start_s", "end_s", "caption", "lyrics", "consistency"}.issubset(set(enhance_parameters))
 
 
 def test_cover_generates_full_length_aligned_lane(tmp_path, monkeypatch):
@@ -756,7 +771,7 @@ def test_repaint_lyrics_and_consistency_are_persistent_engine_inputs(tmp_path, m
     with pytest.raises(ValueError, match="repaint_strength applies only"):
         service.create_job(project.id, RenderMode.COVER, source_audio=str(source), caption="cover", repaint_strength=0.5)
     with pytest.raises(ValueError, match="lyrics apply only"):
-        service.create_job(project.id, RenderMode.COVER, source_audio=str(source), caption="cover", lyrics="unsupported here")
+        service.create_job(project.id, RenderMode.SVC, source_audio=str(source), reference_voice="reference.wav", lyrics="unsupported here")
 
     cli_project = store.create("repaint-conditioning-cli")
     cli_track = cli_project.add_track(Track(name="CLI BGM", type=TrackType.ACCOMPANIMENT))
@@ -790,6 +805,7 @@ class RecordingMusicEngine(FixtureMusicEngine):
         self.vocal_calls = []
         self.layer_calls = []
         self.repaint_calls = []
+        self.cover_calls = []
 
     def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation=None, progress=None, track_classes=None) -> Path:
         self.vocal_calls.append({"source": Path(vocal_audio), "duration": duration, "bpm": bpm, "track_classes": list(track_classes or [])})
@@ -802,6 +818,10 @@ class RecordingMusicEngine(FixtureMusicEngine):
     def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation=None, progress=None) -> Path:
         self.repaint_calls.append({"lyrics": lyrics, "strength": repaint_strength, "start": start_s, "end": end_s})
         return super().repaint(source_audio, output_path, start_s, end_s, caption, lyrics, repaint_strength, cancellation=cancellation, progress=progress)
+
+    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, lyrics: str = "", cover_noise_strength: float = 0.0, cancellation=None, progress=None) -> Path:
+        self.cover_calls.append({"lyrics": lyrics, "strength": cover_strength, "noise_strength": cover_noise_strength, "caption": caption})
+        return super().cover_generate(source_audio, output_path, caption, cover_strength, lyrics, cover_noise_strength, cancellation=cancellation, progress=progress)
 
 
 def test_instrument_layer_generates_isolated_project_aligned_track(tmp_path, monkeypatch):
@@ -930,6 +950,173 @@ def test_time_selection_instrument_layer_maps_source_and_arrangement_position(tm
     cli_layer = next(clip for track in cli_project.tracks for clip in track.clips if clip.created_by_job_id == cli_job["id"])
     assert cli_layer.start_ticks == 1200
     assert cli_layer.duration_ticks == 480
+
+
+
+def test_music_enhancement_master_range_input_is_exact_without_loudness_normalization(tmp_path):
+    source = tmp_path / "master-source.wav"
+    sr = 48000
+    t = np.arange(sr * 3) / sr
+    samples = (0.2 * np.sin(2 * np.pi * 1000 * t)).astype(np.float32)
+    sf.write(str(source), samples, sr)
+
+    project = Project(title="exact master input", ppq=480)
+    track = project.add_track(Track(name="Exact", type=TrackType.ACCOMPANIMENT, volume=0.8))
+    track.clips.append(AudioClip(path=str(source), start_ticks=480, duration_ticks=1440, offset_ticks=240))
+    muted = project.add_track(Track(name="Muted", type=TrackType.ACCOMPANIMENT, volume=2.0, mute=True))
+    loud = tmp_path / "loud.wav"
+    sf.write(str(loud), np.ones(sr, dtype=np.float32), sr)
+    muted.clips.append(AudioClip(path=str(loud), start_ticks=0, duration_ticks=1920))
+    project.metadata["master_volume"] = 0.5
+
+    output = tmp_path / "range.wav"
+    render_master_range_input(project, output, 720, 1200, sample_rate=sr)
+    rendered, rendered_sr = sf.read(output, always_2d=True)
+    assert rendered_sr == sr
+    assert len(rendered) == sr // 2
+    source_segment = samples[int(0.5 * sr):int(1.0 * sr)]
+    expected = source_segment * 0.8 * 0.5 * (0.5 ** 0.5)
+    np.testing.assert_allclose(rendered[:, 0], expected, atol=2e-4)
+    np.testing.assert_allclose(rendered[:, 1], expected, atol=2e-4)
+    assert np.max(np.abs(rendered)) < 0.07
+
+    hot_source = tmp_path / "hot-source.wav"
+    sf.write(str(hot_source), (0.8 * np.sin(2 * np.pi * 1000 * t)).astype(np.float32), sr)
+    hot_project = Project(title="hot master input", ppq=480)
+    for name in ("Hot A", "Hot B"):
+        hot_track = hot_project.add_track(Track(name=name, type=TrackType.ACCOMPANIMENT, volume=1.0))
+        hot_track.clips.append(AudioClip(path=str(hot_source), start_ticks=0, duration_ticks=1920))
+    hot_output = tmp_path / "hot-range.wav"
+    render_master_range_input(hot_project, hot_output, 0, 960, sample_rate=sr)
+    hot_audio, _ = sf.read(hot_output, always_2d=True)
+    assert float(np.max(np.abs(hot_audio))) <= 0.981
+    assert float(np.max(np.abs(hot_audio))) > 0.9
+
+    project.master_effects.append(EffectInstance(eq3=EQ3Settings(mid=EQ3Band(frequency_hz=1000, gain_db=-12.0, q=1.0))))
+    effected = tmp_path / "range-effected.wav"
+    render_master_range_input(project, effected, 720, 1200, sample_rate=sr)
+    effected_audio, _ = sf.read(effected, always_2d=True)
+    steady = slice(int(0.05 * sr), int(0.45 * sr))
+    assert float(np.sqrt(np.mean(effected_audio[steady] ** 2))) < float(np.sqrt(np.mean(rendered[steady] ** 2))) * 0.8
+
+
+def test_music_enhancement_master_selection_job_and_output(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("music-enhancer")
+    source = tmp_path / "enhancer-source.wav"
+    sr = 48000
+    t = np.arange(sr * 4) / sr
+    sf.write(str(source), (0.2 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), sr)
+    accompaniment = project.add_track(Track(name="Source", type=TrackType.ACCOMPANIMENT))
+    accompaniment.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=3840))
+    store.save(project)
+
+    service = RenderService(store, tmp_path / "renders")
+    recorder = RecordingMusicEngine()
+    service.music_engine = recorder
+    job = service.create_music_enhancement_job(
+        project.id,
+        1.0,
+        2.0,
+        "orchestral cinematic enhancement",
+        lyrics="shine through the night",
+        consistency=0.4,
+    )
+    assert job.mode == RenderMode.MUSIC_ENHANCE
+    assert job.arrangement_start_ticks == 960
+    assert job.source_start_s == pytest.approx(0.0)
+    assert job.source_end_s == pytest.approx(1.0)
+    assert job.cover_strength == pytest.approx(0.4)
+    assert job.lyrics == "shine through the night"
+    assert service._can_recover(job)
+    recovery = service.recovery_coro(job)
+    assert asyncio.iscoroutine(recovery)
+    recovery.close()
+    reloaded_service = RenderService(store, tmp_path / "renders")
+    reloaded_job = reloaded_service.jobs[job.id]
+    assert reloaded_job.mode == RenderMode.MUSIC_ENHANCE
+    assert reloaded_job.cover_strength == pytest.approx(0.4)
+    assert reloaded_job.lyrics == "shine through the night"
+    assert reloaded_service._can_recover(reloaded_job)
+    mixture, mixture_sr = sf.read(job.source_audio, always_2d=True)
+    assert mixture_sr == 48000
+    assert len(mixture) == 48000
+    assert np.max(np.abs(mixture)) > 0.1
+
+    result = asyncio.run(service.run_music_generation(job.id, job.source_audio, job.caption, 1.0, 2.0))
+    assert result.status == "completed"
+    assert recorder.cover_calls == [{"lyrics": "shine through the night", "strength": 1.0, "noise_strength": 0.4, "caption": "orchestral cinematic enhancement"}]
+    updated = store.get(project.id)
+    enhancer_track = next(track for track in updated.tracks if track.created_by_job_id == job.id)
+    assert enhancer_track.name == "Music Enhancer"
+    generated = enhancer_track.clips[0]
+    assert generated.start_ticks == 960
+    assert generated.duration_ticks == 960
+    assert generated.label == "Enhanced selection"
+    output, output_sr = sf.read(result.output_path)
+    assert output_sr == 48000
+    assert len(output) == 48000
+    assert np.max(np.abs(output)) > 0.01
+
+    low_consistency = service.create_music_enhancement_job(project.id, 1.0, 2.0, "orchestral cinematic enhancement", lyrics="shine through the night", consistency=0.0)
+    low_result = asyncio.run(service.run_music_generation(low_consistency.id, low_consistency.source_audio, low_consistency.caption, 1.0, 2.0))
+    low_audio, _ = sf.read(low_result.output_path)
+    mixture_mono = np.mean(mixture, axis=1)
+    output_mono = np.mean(output, axis=1) if output.ndim > 1 else output
+    low_mono = np.mean(low_audio, axis=1) if low_audio.ndim > 1 else low_audio
+    assert np.mean(np.abs(output_mono - mixture_mono)) < np.mean(np.abs(low_mono - mixture_mono))
+
+    zero_volume = store.create("zero-volume-enhancer")
+    zero_track = zero_volume.add_track(Track(name="Zero", type=TrackType.ACCOMPANIMENT))
+    zero_track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=3840))
+    zero_volume.metadata["master_volume"] = 0.0
+    store.save(zero_volume)
+    with pytest.raises(ValueError, match="no audible audio"):
+        service.create_music_enhancement_job(zero_volume.id, 1.0, 2.0, "style")
+    with pytest.raises(ValueError, match="finite seconds"):
+        service.create_music_enhancement_job(project.id, float("nan"), 2.0, "style")
+    with pytest.raises(ValueError, match="start must be nonnegative"):
+        service.create_music_enhancement_job(project.id, -0.5, 2.0, "style")
+
+    empty = store.create("empty-enhancer")
+    store.save(empty)
+    with pytest.raises(ValueError, match="no audible audio"):
+        service.create_music_enhancement_job(empty.id, 0.0, 1.0, "style")
+    with pytest.raises(ValueError, match="target-style caption"):
+        service.create_music_enhancement_job(project.id, 2.0, 3.0, " ")
+    with pytest.raises(ValueError, match="consistency must be between"):
+        service.create_music_enhancement_job(project.id, 2.0, 3.0, "style", consistency=1.2)
+    with pytest.raises(ValueError, match="at most 4096"):
+        service.create_music_enhancement_job(project.id, 2.0, 3.0, "style", lyrics="x" * 4097)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    cli = subprocess.run(
+        [
+            sys.executable, "-m", "openace.cli", "music-enhance", project.id,
+            "--start", "2.0", "--end", "2.5", "--caption", "brighter half second",
+            "--lyrics", "tiny enhancement lyric", "--consistency", "0.65",
+        ],
+        cwd=Path(__file__).resolve().parent.parent,
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert cli.returncode == 0, cli.stderr + cli.stdout
+    cli_job = json.loads(cli.stdout)
+    assert cli_job["mode"] == "music_enhance"
+    assert cli_job["arrangement_start_ticks"] == 1920
+    assert cli_job["source_end_s"] == pytest.approx(0.5)
+    assert cli_job["cover_strength"] == pytest.approx(0.65)
+    assert cli_job["lyrics"] == "tiny enhancement lyric"
+    cli_project = store.get(project.id)
+    cli_clip = next(clip for track in cli_project.tracks for clip in track.clips if clip.created_by_job_id == cli_job["id"])
+    assert cli_clip.start_ticks == 1920
+    assert cli_clip.duration_ticks == 480
+    assert cli_clip.label == "Enhanced selection"
 
 
 def test_vocal2bgm_uses_selected_vocal_render_and_measured_source_duration(tmp_path, monkeypatch):
@@ -1270,7 +1457,7 @@ def test_text2music_passes_optional_lyrics_and_labels_generated_song(tmp_path, m
     assert generated.start_ticks == 480
 
     with pytest.raises(ValueError, match="lyrics apply only"):
-        service.create_job(project.id, RenderMode.COVER, caption="x", lyrics="not valid", duration_seconds=2)
+        service.create_job(project.id, RenderMode.SVC, source_audio="source.wav", reference_voice="reference.wav", lyrics="not valid")
 
 
 def test_text2music_validation_and_recovery_contract(tmp_path, monkeypatch):
