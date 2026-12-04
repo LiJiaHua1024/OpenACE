@@ -4049,6 +4049,10 @@ export default function ArrangementView(props: Props) {
     return Array.from(event.dataTransfer.files || []).filter(file => /\.(mid|midi|musicxml|xml|mxl|ufdata)$/i.test(file.name))
   }
 
+  function externalAudioFiles(event: React.DragEvent): File[] {
+    return Array.from(event.dataTransfer.files || []).filter(file => /\.(wav|flac|ogg|mp3|m4a|aac|aiff|aif)$/i.test(file.name))
+  }
+
   function externalFileDragMayIncludeMidi(event: React.DragEvent): boolean {
     if (!event.dataTransfer.types.includes('Files')) return false
     const items = Array.from(event.dataTransfer.items || []).filter(item => item.kind === 'file')
@@ -4056,44 +4060,67 @@ export default function ArrangementView(props: Props) {
     return items.some(item => item.kind === 'file')
   }
 
-  async function handleExternalScoreDrop(event: React.DragEvent): Promise<boolean> {
+  async function handleExternalFileDrop(event: React.DragEvent): Promise<boolean> {
     const files = Array.from(event.dataTransfer.files || [])
     if (!files.length) return false
     event.preventDefault()
     const scoreFiles = externalScoreFiles(event)
-    if (!scoreFiles.length) {
-      setClipToolError('Only .mid/.midi/.musicxml/.xml/.mxl/.ufdata external score drag import is currently supported on the arrangement canvas')
+    const audioFiles = externalAudioFiles(event)
+    if (scoreFiles.length && audioFiles.length) {
+      setClipToolError('External file drag import does not support mixing audio files with score files in one drop')
       return true
     }
-    if (scoreFiles.length !== files.length) {
+    if (!scoreFiles.length && !audioFiles.length) {
+      setClipToolError('External arrangement drag supports .mid/.midi/.musicxml/.xml/.mxl/.ufdata score files and .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif audio files; .ape remains unsupported')
+      return true
+    }
+    if (scoreFiles.length && scoreFiles.length !== files.length) {
       setClipToolError('Score file drag import does not support mixing score files with other file types in one drop')
       return true
     }
-    const pos = mediaDropPosition(event)
-    const file = scoreFiles[0]
-    const isMusicXml = /\.(musicxml|xml|mxl)$/i.test(file.name)
-    const isUfdata = /\.ufdata$/i.test(file.name)
-    const wantsSplitPolyphony = event.ctrlKey || event.metaKey
-    const isBatch = scoreFiles.length > 1
-    const splitPolyphony = isBatch ? wantsSplitPolyphony : (!isMusicXml && !isUfdata && wantsSplitPolyphony)
-    if (isBatch && pos.track) {
-      setClipToolError('Multi-file score drag import currently requires an empty arrangement canvas; drop files individually onto an existing track')
+    if (audioFiles.length && audioFiles.length !== files.length) {
+      setClipToolError('Audio file drag import does not support mixing audio files with other file types in one drop')
       return true
     }
-    setClipProcessing('score-drag-import')
+    const pos = mediaDropPosition(event)
+    setClipProcessing(audioFiles.length ? 'audio-drag-import' : 'score-drag-import')
     setClipToolError('')
     props.beginTransaction()
     try {
       // Persist in-flight local edits first so the server transaction sees the same
-      // arrangement truth; the imported voices themselves remain one atomic backend operation.
+      // arrangement truth; imported files themselves remain one atomic backend operation.
       await api.saveProject(props.project)
-      const response = isBatch
-        ? await api.importScoreFiles(props.project.id, scoreFiles, pos.ticks, splitPolyphony)
-        : isMusicXml
-          ? await api.importMusicXml(props.project.id, file, pos.ticks, pos.track?.id)
-          : isUfdata
-            ? await api.importVocalUfdata(props.project.id, file, pos.ticks, pos.track?.id)
-            : await api.importVocalMidi(props.project.id, file, pos.ticks, pos.track?.id, splitPolyphony)
+      let response: { project: Project; tracks: Track[] }
+      if (audioFiles.length) {
+        const isBatch = audioFiles.length > 1
+        if (isBatch && pos.track) {
+          setClipToolError('Multi-file audio drag import currently requires an empty arrangement canvas; drop files individually onto an existing audio track')
+          return true
+        }
+        if (!isBatch && pos.track && pos.track.type !== 'audio' && pos.track.type !== 'accompaniment') {
+          setClipToolError('Audio files can only be dropped onto audio/accompaniment tracks or empty arrangement canvas')
+          return true
+        }
+        response = await api.importAudioFiles(props.project.id, audioFiles, pos.ticks, isBatch ? undefined : pos.track?.id)
+      } else {
+        const file = scoreFiles[0]
+        const isMusicXml = /\.(musicxml|xml|mxl)$/i.test(file.name)
+        const isUfdata = /\.ufdata$/i.test(file.name)
+        const wantsSplitPolyphony = event.ctrlKey || event.metaKey
+        const isBatch = scoreFiles.length > 1
+        const splitPolyphony = isBatch ? wantsSplitPolyphony : (!isMusicXml && !isUfdata && wantsSplitPolyphony)
+        if (isBatch && pos.track) {
+          setClipToolError('Multi-file score drag import currently requires an empty arrangement canvas; drop files individually onto an existing track')
+          return true
+        }
+        response = isBatch
+          ? await api.importScoreFiles(props.project.id, scoreFiles, pos.ticks, splitPolyphony)
+          : isMusicXml
+            ? await api.importMusicXml(props.project.id, file, pos.ticks, pos.track?.id)
+            : isUfdata
+              ? await api.importVocalUfdata(props.project.id, file, pos.ticks, pos.track?.id)
+              : await api.importVocalMidi(props.project.id, file, pos.ticks, pos.track?.id, splitPolyphony)
+      }
       props.updateProject(project => {
         project.tracks = response.project.tracks
       }, true)
@@ -4140,7 +4167,7 @@ export default function ArrangementView(props: Props) {
       setMediaDropTarget(null)
       return
     }
-    if (await handleExternalScoreDrop(event)) {
+    if (await handleExternalFileDrop(event)) {
       if (mediaDropLeaveTimer.current !== null) {
         window.clearTimeout(mediaDropLeaveTimer.current)
         mediaDropLeaveTimer.current = null
@@ -4157,7 +4184,7 @@ export default function ArrangementView(props: Props) {
       mediaDropLeaveTimer.current = null
     }
     setMediaDropTarget(null)
-    const targetTrack = pos.track && pos.track.type !== 'vocal' ? pos.track : undefined
+    const targetTrack = pos.track && (pos.track.type === 'audio' || pos.track.type === 'accompaniment') ? pos.track : undefined
     try {
       await api.placeMediaClip(props.project.id, mediaName, pos.ticks, targetTrack?.id)
     } catch {}

@@ -6,9 +6,8 @@ import math
 import time
 from typing import Any, Optional
 
-import soundfile as sf
-
 from .audio_editing import auto_analyze_long_clip_tempo
+from .audio_file_imports import probe_audio_file
 from .models import AudioClip, Project, Track, TrackType, new_id
 from .project_store import ProjectStore
 
@@ -233,8 +232,8 @@ def media_entry(path: Path) -> dict[str, Any]:
         "valid": False,
     }
     try:
-        info = sf.info(path)
-        entry.update(valid=bool(info.frames and info.samplerate > 0), duration_seconds=info.frames / info.samplerate if info.samplerate else 0.0, sample_rate=info.samplerate, channels=info.channels)
+        info = probe_audio_file(path, decode_exact=False)
+        entry.update(valid=True, duration_seconds=float(info["duration_seconds"]), sample_rate=int(info["sample_rate"]), channels=int(info["channels"]))
     except Exception as exc:
         entry["error"] = str(exc)
     organization = load_media_metadata(path.parent).get(path.name) or {}
@@ -267,16 +266,14 @@ def projects_using_media(store: ProjectStore, path: Path) -> list[str]:
 
 def place_media_clip(store: ProjectStore, project: Project, root: Path, media_name: str, start_ticks: int = 0, track_id: str | None = None):
     path = resolve_media(root, media_name)
-    info = sf.info(path)
-    if not info.frames or info.samplerate <= 0:
-        raise ValueError("audio file has no samples")
+    info = probe_audio_file(path)
     if track_id:
         track = project.track(track_id)
-        if track.type == TrackType.VOCAL:
-            raise ValueError("imported audio clips cannot be placed on vocal note tracks")
+        if track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+            raise ValueError("imported audio clips can only be placed on audio/accompaniment tracks")
     else:
         track = project.add_track(Track(name=f"Audio — {Path(media_entry(path)['name']).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
-    duration_ticks = project.seconds_to_ticks(info.frames / info.samplerate)
+    duration_ticks = project.seconds_to_ticks_from(max(0, int(start_ticks)), float(info["duration_seconds"]))
     clip = AudioClip(path=str(path), start_ticks=max(0, int(start_ticks)), duration_ticks=duration_ticks, label=Path(media_entry(path)["name"]).stem)
     auto_analyze_long_clip_tempo(project, clip)
     track.clips.append(clip)

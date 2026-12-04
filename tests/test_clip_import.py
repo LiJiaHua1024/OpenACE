@@ -77,3 +77,33 @@ def test_import_audio_clip_rejects_vocal_target_and_upload_names_are_unique(tmp_
         second = client.post("/api/upload", files={"file": ("same.wav", two, "audio/wav")})
     assert first.status_code == 200 and second.status_code == 200
     assert first.json()["path"] != second.json()["path"]
+
+
+def test_import_audio_clip_failed_target_does_not_leave_orphan_upload(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "UPLOADS", tmp_path / "uploads")
+    (tmp_path / "uploads").mkdir()
+    store = ProjectStore(tmp_path / "projects")
+    monkeypatch.setattr(app_module, "store", store)
+    project = store.create("Clip target cleanup")
+    source = tmp_path / "source.wav"
+    sf.write(source, np.zeros(2400, dtype=np.float32), 24000)
+    client = TestClient(app_module.app)
+
+    vocal_track = project.tracks[0]
+    with source.open("rb") as handle:
+        wrong_type = client.post(
+            f"/api/projects/{project.id}/clips/import",
+            data={"track_id": vocal_track.id},
+            files={"file": ("source.wav", handle, "audio/wav")},
+        )
+    assert wrong_type.status_code == 422
+    assert list((tmp_path / "uploads").iterdir()) == []
+
+    with source.open("rb") as handle:
+        missing = client.post(
+            f"/api/projects/{project.id}/clips/import",
+            data={"track_id": "missing-track"},
+            files={"file": ("source.wav", handle, "audio/wav")},
+        )
+    assert missing.status_code == 404
+    assert list((tmp_path / "uploads").iterdir()) == []

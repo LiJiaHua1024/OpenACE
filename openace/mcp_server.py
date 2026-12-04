@@ -31,6 +31,7 @@ from openace.core.score_range import slice_project_score_range
 from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.musicxml_imports import place_imported_musicxml_project
 from openace.core.score_batch_imports import place_imported_score_file_batch
+from openace.core.audio_file_imports import copy_audio_imports_to_uploads, place_imported_audio_file_batch
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.importers.audio import project_from_audio
@@ -191,6 +192,41 @@ def filter_media_by_smart_collection(collection_id: str) -> str:
     if collection is None:
         raise KeyError("smart collection not found")
     return dumps(filter_media_smart_collection(list_media(DATA / "uploads"), collection))
+
+
+def import_audio_files_into_project(project_id: str, paths: List[str], start_ticks: int = 0, track_id: str = "") -> str:
+    """Import one or more external audio files into a project arrangement.
+    A single file may target an audio/accompaniment lane; multi-file batches require an
+    empty-canvas drop and create one new audio track per file in order at the same
+    file-zero tick. Files are copied into the durable OpenACE media library, measured at
+    the actual arrangement position through the destination tempo map, and placed
+    atomically. Exact occupied-lane multi-file reuse/insertion remains undocumented.
+    """
+    project = store.get(project_id)
+    sources = []
+    for raw in paths:
+        path = Path(raw)
+        if not path.exists():
+            raise ValueError(f"audio file does not exist: {path}")
+        sources.append((path, path.name))
+    copied = []
+    try:
+        copied = copy_audio_imports_to_uploads(sources, DATA / "uploads")
+        result = place_imported_audio_file_batch(project, copied, track_id or None, start_ticks)
+    except Exception:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise
+    store.save(project)
+    notify_web(project)
+    for destination, _ in copied:
+        notify_media(core_media_entry(destination), "created")
+    return dumps({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+    })
 
 
 def place_media(project_id: str, media_name: str, start_ticks: int = 0, track_id: Optional[str] = None) -> str:
@@ -1603,6 +1639,7 @@ def build_mcp_server():
     mcp.tool()(import_vocal_musicxml_into_project)
     mcp.tool()(import_vocal_ufdata_into_project)
     mcp.tool()(import_score_files_into_project)
+    mcp.tool()(import_audio_files_into_project)
     mcp.tool()(import_musicxml_project)
     mcp.tool()(import_ufdata_project)
     return mcp

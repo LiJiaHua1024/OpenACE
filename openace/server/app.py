@@ -10,7 +10,6 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-import soundfile as sf
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -39,6 +38,7 @@ from openace.core.vocal_rendering import build_independent_vocal_mix
 from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.musicxml_imports import place_imported_musicxml_project
 from openace.core.score_batch_imports import place_imported_score_file_batch
+from openace.core.audio_file_imports import copy_audio_imports_to_uploads, place_imported_audio_file_batch, probe_audio_file, validate_audio_import_filename
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
@@ -2647,12 +2647,12 @@ def media_entry(path: Path) -> Dict[str, Any]:
         "valid": False,
     }
     try:
-        info = sf.info(path)
+        info = probe_audio_file(path, decode_exact=False)
         entry.update({
-            "valid": bool(info.frames and info.samplerate > 0),
-            "duration_seconds": info.frames / info.samplerate if info.samplerate else 0.0,
-            "sample_rate": info.samplerate,
-            "channels": info.channels,
+            "valid": True,
+            "duration_seconds": float(info["duration_seconds"]),
+            "sample_rate": int(info["sample_rate"]),
+            "channels": int(info["channels"]),
         })
     except Exception as exc:
         entry["error"] = str(exc)
@@ -2780,21 +2780,19 @@ def place_media_clip(project_id: str, request: PlaceMediaClipRequest):
     project = get_project(project_id)
     path = media_path_for(request.media_name)
     try:
-        info = sf.info(path)
-        if not info.frames or info.samplerate <= 0:
-            raise ValueError("audio file has no samples")
-    except Exception as exc:
-        raise HTTPException(422, f"invalid audio clip: {exc}") from exc
+        info = probe_audio_file(path)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     if request.track_id:
         try:
             track = project.track(request.track_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        if track.type == TrackType.VOCAL:
-            raise HTTPException(422, "imported audio clips cannot be placed on vocal note tracks; select an audio/accompaniment track or omit track_id")
+        if track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+            raise HTTPException(422, "imported audio clips can only be placed on audio/accompaniment tracks; select an audio/accompaniment track or omit track_id")
     else:
         track = project.add_track(Track(name=f"Audio — {Path(media_entry(path)['name']).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
-    duration_ticks = project.seconds_to_ticks(info.frames / info.samplerate)
+    duration_ticks = project.seconds_to_ticks_from(max(0, request.start_ticks), float(info["duration_seconds"]))
     clip = AudioClip(path=str(path), start_ticks=max(0, request.start_ticks), duration_ticks=duration_ticks, label=Path(media_entry(path)["name"]).stem)
     auto_analyze_long_clip_tempo(project, clip)
     track.clips.append(clip)
@@ -2931,31 +2929,76 @@ async def vocal_clip_to_midi(project_id: str, track_id: str, clip_id: str):
     return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "provenance": provenance}
 
 
+@app.post("/api/projects/{project_id}/import-audio-files")
+async def import_audio_files_endpoint(
+    project_id: str,
+    files: List[UploadFile] = File(...),
+    track_id: str = Form(""),
+    start_ticks: int = Form(0),
+):
+    project = get_project(project_id)
+    if not files:
+        raise HTTPException(400, "audio file import requires at least one audio file")
+    temporary: list[tuple[Path, str]] = []
+    copied: list[tuple[Path, str]] = []
+    try:
+        for upload in files:
+            safe = validate_audio_import_filename(upload.filename or "audio.wav")
+            suffix = Path(safe).suffix.lower()
+            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+            with tmp:
+                shutil.copyfileobj(upload.file, tmp)
+            temporary.append((Path(tmp.name), safe))
+        copied = copy_audio_imports_to_uploads(temporary, UPLOADS)
+        result = place_imported_audio_file_batch(project, copied, track_id or None, start_ticks)
+    except KeyError as exc:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        for temp_path, _ in temporary:
+            temp_path.unlink(missing_ok=True)
+
+    store.save(project)
+    publish_project(project)
+    for destination, _ in copied:
+        publish_media_library("created", media_entry(destination))
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+    }
+
+
 @app.post("/api/projects/{project_id}/clips/import")
 async def import_audio_clip(project_id: str, file: UploadFile = File(...), start_ticks: int = Form(0), track_id: Optional[str] = Form(None)):
     project = get_project(project_id)
     suffix = Path(file.filename or "clip.wav").suffix or ".wav"
     safe = Path(file.filename or "clip.wav").name
-    destination = UPLOADS / f"{new_id('clip')}_{safe}"
-    with destination.open("wb") as handle:
-        shutil.copyfileobj(file.file, handle)
-    try:
-        info = sf.info(destination)
-        if not info.frames or info.samplerate <= 0:
-            raise ValueError("audio file has no samples")
-    except Exception as exc:
-        destination.unlink(missing_ok=True)
-        raise HTTPException(422, f"invalid audio clip: {exc}") from exc
     if track_id:
         try:
             track = project.track(track_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        if track.type == TrackType.VOCAL:
-            raise HTTPException(422, "imported audio clips cannot be placed on vocal note tracks; select an audio/accompaniment track or omit track_id")
-    else:
+        if track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+            raise HTTPException(422, "imported audio clips can only be placed on audio/accompaniment tracks; select an audio/accompaniment track or omit track_id")
+    destination = UPLOADS / f"{new_id('clip')}_{safe}"
+    with destination.open("wb") as handle:
+        shutil.copyfileobj(file.file, handle)
+    try:
+        info = probe_audio_file(destination)
+    except ValueError as exc:
+        destination.unlink(missing_ok=True)
+        raise HTTPException(422, str(exc)) from exc
+    if not track_id:
         track = project.add_track(Track(name=f"Audio — {Path(safe).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
-    duration_ticks = project.seconds_to_ticks(info.frames / info.samplerate)
+    duration_ticks = project.seconds_to_ticks_from(max(0, start_ticks), float(info["duration_seconds"]))
     clip = AudioClip(path=str(destination), start_ticks=max(0, start_ticks), duration_ticks=duration_ticks, label=Path(safe).stem)
     auto_analyze_long_clip_tempo(project, clip)
     track.clips.append(clip)

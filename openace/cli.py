@@ -33,6 +33,7 @@ from openace.core.score_range import slice_project_score_range
 from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.musicxml_imports import place_imported_musicxml_project
 from openace.core.score_batch_imports import place_imported_score_file_batch
+from openace.core.audio_file_imports import copy_audio_imports_to_uploads, place_imported_audio_file_batch
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.master import export_compressed_master, export_lyrics_video_master, export_master_wav, export_stems_zip
 from openace.exporters.video import VideoExportSettings, export_project_video
@@ -913,6 +914,35 @@ def cmd_filter_media_smart_collection(args) -> None:
     emit(filter_media_smart_collection(list_media(DATA / "uploads"), collection))
 
 
+def cmd_import_audio_files(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    sources = []
+    for raw in args.paths:
+        path = Path(raw)
+        if not path.exists():
+            raise SystemExit(f"audio file does not exist: {path}")
+        sources.append((path, path.name))
+    copied = []
+    try:
+        copied = copy_audio_imports_to_uploads(sources, DATA / "uploads")
+        result = place_imported_audio_file_batch(project, copied, args.track_id or None, args.start_ticks)
+    except Exception:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise
+    store.save(project)
+    notify_web(project)
+    for destination, _ in copied:
+        notify_media(core_media_entry(destination), "created")
+    emit({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+    })
+
+
 def cmd_place_media_clip(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -1763,6 +1793,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("filter-media-smart-collection")
     p.add_argument("collection_id")
     p.set_defaults(func=cmd_filter_media_smart_collection)
+
+    p = sub.add_parser("import-audio-files")
+    p.add_argument("project")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--track-id")
+    p.set_defaults(func=cmd_import_audio_files)
 
     p = sub.add_parser("place-media-clip")
     p.add_argument("project")

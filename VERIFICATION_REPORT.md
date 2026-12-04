@@ -3198,6 +3198,15 @@ Validation: TypeScript and production build passed explicit exit0. Focused produ
 
 
 
+## Task349 — arrangement external audio drag import
+
+- Added external arrangement audio drag import for `.wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif` through FastAPI `/api/projects/{id}/import-audio-files`, CLI `import-audio-files`, and MCP `import_audio_files_into_project`. Single files may target audio/accompaniment lanes; multi-file empty-canvas batches create one new audio track per file atomically in drop order at the same file-zero tick.
+- Duration ticks now derive from the actual arrangement start through destination tempo maps in canonical import, legacy `/clips/import`, and `/media/clip`. Compressed AAC/M4A-like inputs use exact streaming ffmpeg PCM decode for import validation/duration; media listings use cheap ffprobe metadata rather than repeated full decodes.
+- Truth boundary: occupied-lane multi-file batches, mixed audio+score/other payloads, wrong-type lanes, malformed files, and `.ape` fail loudly. Exact ACE occupied sequential lane reuse/insertion internals and OS-level file-manager integration remain unclaimed.
+- Focused backend/API/CLI/MCP tests passed explicit rc0; TypeScript/production build passed rc0; production-browser `tests/test_audio_file_drag_e2e.py` passed rc0 for rejection boundaries, batch order/file-zero/duration, single merge, undo/redo/reload/layout/console health. Evidence: `artifacts/e2e_screenshots/audio_file_drag_qa/`.
+- Independent visible production-browser/API/CLI/MCP QC verified the supported-format matrix, exact compressed M4A decode/import/playback loudness, tempo-crossing durations, malformed/occupied/wrong-target cleanup, legacy endpoint behavior, score regressions, narrow layout, and clean successful-flow health. It initially found a legacy `/clips/import` orphan-upload leak; the fix was regression-tested and final delta QC reported **no defects**. Evidence/recordings: `artifacts/e2e_screenshots/task349_audio_drag_qc/`.
+- Final full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` passed with captured explicit rc=0 after independent delta QC.
+
 ## Task348 — bounded multi-file arrangement score drag import
 
 - Added atomic multi-file arrangement score placement for `.mid/.midi/.musicxml/.xml/.mxl/.ufdata` through FastAPI `/api/projects/{id}/import-score-files`, CLI `import-score-files`, and MCP `import_score_files_into_project`. Files import in drop order as independent groups at the same file-zero tick; MIDI/Ufdata use vocal durable-clip placement and MusicXML uses unified vocal+instrumental placement.

@@ -1,0 +1,158 @@
+import base64
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from openace.core.models import Project, TempoPoint, Track, TrackType
+from openace.core.project_store import ProjectStore
+from tests.test_audio_file_drag_import import write_wav
+
+ROOT = Path(__file__).resolve().parent.parent
+ARTIFACTS = ROOT / "artifacts/e2e_screenshots/audio_file_drag_qa"
+
+
+def wait_health(base: str):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+                return
+        except Exception:
+            time.sleep(0.1)
+    raise RuntimeError("server did not start")
+
+
+def drop_files_script():
+    return """({files, x, y}) => {
+      const decode = value => Uint8Array.from(atob(value), char => char.charCodeAt(0))
+      const transfer = new DataTransfer()
+      for (const item of files) transfer.items.add(new File([decode(item.b64)], item.name, { type: item.type }))
+      const canvas = document.querySelector('.arrangement-content')
+      const rect = canvas.getBoundingClientRect()
+      const init = { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: rect.left + x, clientY: rect.top + y }
+      canvas.dispatchEvent(new DragEvent('dragover', init))
+      canvas.dispatchEvent(new DragEvent('drop', init))
+    }"""
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    data = tmp_path / "data"
+    project = Project(title="Audio Drag QA", ppq=480)
+    project.tempo_map = [TempoPoint(ticks=960, bpm=60.0)]
+    project.add_track(Track(name="Existing Vocal", type=TrackType.VOCAL, language="en"))
+    store = ProjectStore(data / "projects")
+    store.save(project)
+    lead = write_wav(tmp_path / "lead.wav", 0.5, 220.0)
+    pad = write_wav(tmp_path / "pad.wav", 0.25, 330.0)
+    lead_b64 = base64.b64encode(lead.read_bytes()).decode("ascii")
+    pad_b64 = base64.b64encode(pad.read_bytes()).decode("ascii")
+    midi_b64 = base64.b64encode(b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x04\x00\xff\x2f\x00").decode("ascii")
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8826"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8826"
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(base + "/?qa=audio-file-drag", wait_until="networkidle")
+            page.wait_for_selector(".arrangement-view canvas", timeout=5000)
+            page.wait_for_timeout(700)
+
+            lead_files = [{"b64": lead_b64, "name": "lead.wav", "type": "audio/wav"}]
+            batch_files = lead_files + [{"b64": pad_b64, "name": "pad.wav", "type": "audio/wav"}]
+
+            # A single audio file on a vocal lane is a controlled no-op.
+            page.evaluate(drop_files_script(), {"files": lead_files, "x": 288, "y": 40})
+            page.wait_for_timeout(500)
+            assert "audio/accompaniment" in (page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''"))
+            assert len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 1
+
+            # Mixed audio+score payloads are rejected before any import request/mutation.
+            mixed_files = lead_files + [{"b64": midi_b64, "name": "melody.mid", "type": "audio/midi"}]
+            page.evaluate(drop_files_script(), {"files": mixed_files, "x": 288, "y": 140})
+            page.wait_for_timeout(500)
+            assert "mixing audio files with score files" in (page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''"))
+            assert len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 1
+
+            # Empty-canvas batch: two files become two ordered audio lanes at tick 960.
+            page.evaluate(drop_files_script(), {"files": batch_files, "x": 288, "y": 140})
+            deadline = time.time() + 7
+            while time.time() < deadline:
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                if len(saved["tracks"]) == 3:
+                    break
+                time.sleep(0.15)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            ui_error = page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''")
+            assert [track["name"] for track in saved["tracks"]] == ["Existing Vocal", "Audio — lead", "Audio — pad"], f"ui={ui_error!r} console={errors!r}"
+            imported = saved["tracks"][1:]
+            assert [track["clips"][0]["start_ticks"] for track in imported] == [960, 960]
+            assert [track["clips"][0]["duration_ticks"] for track in imported] == [240, 120]
+            assert all(Path(track["clips"][0]["path"]).exists() for track in imported)
+
+            # Occupied-lane multi-file drops are explicit controlled no-ops in this bounded slice.
+            before = httpx.get(f"{base}/api/projects/{project.id}").json()
+            page.evaluate(drop_files_script(), {"files": batch_files, "x": 288, "y": 75})
+            page.wait_for_timeout(500)
+            assert "empty arrangement canvas" in (page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''"))
+            assert httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"] == before["tracks"]
+
+            # A single file may merge onto the existing audio lane at its own snapped position.
+            page.evaluate(drop_files_script(), {"files": lead_files, "x": 344, "y": 75})
+            deadline = time.time() + 7
+            while time.time() < deadline:
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                if len(saved["tracks"][1]["clips"]) == 2:
+                    break
+                time.sleep(0.15)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert len(saved["tracks"]) == 3
+            assert [clip["start_ticks"] for clip in saved["tracks"][1]["clips"]] == [960, 1200]
+
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(700)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert len(saved["tracks"][1]["clips"]) == 1
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(800)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert len(saved["tracks"]) == 1
+
+            page.keyboard.press("Control+Shift+z")
+            page.wait_for_timeout(500)
+            page.keyboard.press("Control+Shift+z")
+            page.wait_for_timeout(900)
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(900)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert [track["name"] for track in saved["tracks"]] == ["Existing Vocal", "Audio — lead", "Audio — pad"]
+            assert len(saved["tracks"][1]["clips"]) == 2
+            assert page.locator(".arrangement-view").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+            ARTIFACTS.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(ARTIFACTS / "01_audio_file_drag_import.png"), full_page=True)
+            assert errors == []
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=2)
