@@ -3198,6 +3198,13 @@ Validation: TypeScript and production build passed explicit exit0. Focused produ
 
 
 
+## Task354 — missing ACE feature-family parity audit
+
+- Corrected the living parity map to include previously omitted ACE feature families: Add a Layer, Music Enhancer, Sound Generator, Speech Generator, Music Video, Creative Library samples/song templates, third-party instrument hosting, Cloud rendering, Local rendering/Turbo, and ACE Bridge 2.
+- Rows distinguish truthful existing local primitives (`lego`, cover/repaint, lyric video/Video Composer, local subprocess rendering) from missing proprietary/cloud/community/plugin surfaces without overclaiming parity. Sound/speech constraints are model-specific rather than blurred.
+- Static documentation QC initially found exact wording/placement/table defects; all were corrected. Delta QC reported **no defects**, including consistent table arity across all matrix sections and no duplicate scoped rows. No runtime/browser evidence was applicable because this task intentionally changed documentation only.
+- Final full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -o addopts='' -q` completed with captured explicit exit 0: `654 passed, 1 skipped` in 1039.73s.
+
 ## Task353 — documented chord bass keyboard picker
 
 - Added the documented Bass-button piano-keyboard inversion picker with correct 12-pitch-class piano geometry, selected-key highlighting, root pitch-class marking, synchronized exact bass dropdown, and real Root-position clear behavior. It edits existing validated `bass_pc` semantics; labels/voicings/render behavior are unchanged.
