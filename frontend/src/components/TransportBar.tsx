@@ -184,6 +184,36 @@ function startCountIn(project: Project, playheadTicks: number, bars: number, onB
   }
 }
 
+type LatencyEstimateInfo = {
+  totalMs: number
+  unclampedMs: number
+  clamped: boolean
+  inputMs: number
+  outputMs: number
+  outputSource: string
+  measuredAt: string
+  deviceId?: string
+}
+
+function readLatencyEstimateInfo(): LatencyEstimateInfo | null {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem('openace_record_latency_estimate') || 'null')
+    if (!parsed || !Number.isFinite(Number(parsed.totalMs)) || !Number.isFinite(Number(parsed.inputMs)) || !Number.isFinite(Number(parsed.outputMs))) return null
+    return {
+      totalMs: Number(parsed.totalMs),
+      unclampedMs: Number.isFinite(Number(parsed.unclampedMs)) ? Number(parsed.unclampedMs) : Number(parsed.inputMs) + Number(parsed.outputMs),
+      clamped: Boolean(parsed.clamped),
+      inputMs: Number(parsed.inputMs),
+      outputMs: Number(parsed.outputMs),
+      outputSource: String(parsed.outputSource || ''),
+      measuredAt: String(parsed.measuredAt || ''),
+      deviceId: parsed.deviceId ? String(parsed.deviceId) : undefined,
+    }
+  } catch {
+    return null
+  }
+}
+
 function formatTime(project: Project, ticks: number) {
   const seconds = ticksToSeconds(project, ticks)
   const m = Math.floor(seconds / 60)
@@ -214,6 +244,9 @@ export default function TransportBar(props: Props) {
     const value = Number(window.localStorage.getItem('openace_record_latency_comp_ms') || 0)
     return Number.isFinite(value) ? Math.max(0, Math.min(500, value)) : 0
   })
+  const [latencyEstimateBusy, setLatencyEstimateBusy] = useState(false)
+  const [latencyEstimateError, setLatencyEstimateError] = useState('')
+  const [latencyEstimate, setLatencyEstimate] = useState<LatencyEstimateInfo | null>(() => readLatencyEstimateInfo())
   const [autoPunchEnabled, setAutoPunchEnabled] = useState(() => window.localStorage.getItem('openace_record_auto_punch') === 'on')
   const recorderRef = useRef<MediaRecorder | null>(null)
   const recordStreamRef = useRef<MediaStream | null>(null)
@@ -291,6 +324,66 @@ export default function TransportBar(props: Props) {
       setRecordError(error?.message || String(error))
     } finally {
       setRecordBusy(false)
+    }
+  }
+
+  async function estimateRecordingLatency() {
+    setLatencyEstimateError('')
+    setRecordError('')
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setLatencyEstimateError('This browser does not expose microphone input for latency estimation')
+      return
+    }
+    setLatencyEstimateBusy(true)
+    let stream: MediaStream | null = null
+    let probeContext: AudioContext | null = null
+    try {
+      const requestedChannel = Math.max(0, Math.min(64, Math.round(props.recordingInputChannel || 0)))
+      const audioConstraints: MediaTrackConstraints = requestedChannel
+        ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: Math.max(2, requestedChannel) } }
+        : { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      if (props.recordingInputDeviceId) audioConstraints.deviceId = { exact: props.recordingInputDeviceId }
+      stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
+      props.onAudioInputRefresh?.()
+      const track = stream.getAudioTracks()[0]
+      const settings = track?.getSettings() || {}
+      const inputLatencySeconds = Number((settings as MediaTrackSettings & { latency?: number }).latency)
+      if (!Number.isFinite(inputLatencySeconds) || inputLatencySeconds < 0) {
+        throw new Error('This browser did not expose input-device latency; enter compensation manually or use an acoustic loopback measurement')
+      }
+      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
+      probeContext = new AudioContextClass() as AudioContext
+      const directOutputLatency = Number(probeContext.outputLatency)
+      const outputLatencySeconds = Number.isFinite(directOutputLatency) && directOutputLatency > 0
+        ? directOutputLatency
+        : Number(probeContext.baseLatency)
+      if (!Number.isFinite(outputLatencySeconds) || outputLatencySeconds < 0) {
+        throw new Error('This browser did not expose output latency; enter compensation manually or use an acoustic loopback measurement')
+      }
+      const inputMs = inputLatencySeconds * 1000
+      const outputMs = outputLatencySeconds * 1000
+      const unclampedMs = inputMs + outputMs
+      const totalMs = Math.max(0, Math.min(500, Math.round(unclampedMs)))
+      const info: LatencyEstimateInfo = {
+        totalMs,
+        unclampedMs,
+        clamped: totalMs !== Math.round(unclampedMs),
+        inputMs,
+        outputMs,
+        outputSource: Number.isFinite(directOutputLatency) && directOutputLatency > 0 ? 'AudioContext.outputLatency' : 'AudioContext.baseLatency fallback',
+        measuredAt: new Date().toISOString(),
+        deviceId: settings.deviceId ? String(settings.deviceId) : undefined,
+      }
+      setLatencyCompMs(totalMs)
+      setLatencyEstimate(info)
+      window.localStorage.setItem('openace_record_latency_comp_ms', String(totalMs))
+      window.localStorage.setItem('openace_record_latency_estimate', JSON.stringify(info))
+    } catch (error: any) {
+      setLatencyEstimateError(error?.message || String(error))
+    } finally {
+      stream?.getTracks().forEach(track => track.stop())
+      if (probeContext) void probeContext.close().catch(() => {})
+      setLatencyEstimateBusy(false)
     }
   }
 
@@ -787,7 +880,11 @@ export default function TransportBar(props: Props) {
                 />
                 <span>ms</span>
               </label>
+              <button className="latency-estimate-button" disabled={latencyEstimateBusy} onClick={() => void estimateRecordingLatency()}>{latencyEstimateBusy ? 'Estimating…' : 'Auto-estimate'}</button>
+              {latencyEstimate && <p className="latency-estimate-detail" aria-label="Recording latency estimate detail">Last browser estimate: {latencyEstimate.totalMs}ms {latencyEstimate.clamped ? `applied, clamped from ${latencyEstimate.unclampedMs.toFixed(1)}ms` : 'total'} ({latencyEstimate.inputMs.toFixed(1)}ms input + {latencyEstimate.outputMs.toFixed(1)}ms output via {latencyEstimate.outputSource}).</p>}
+              {latencyEstimateError && <p className="latency-estimate-error" role="alert">{latencyEstimateError}</p>}
               <p>Positive compensation trims that many milliseconds from the start of captured audio and shifts recorded MIDI notes earlier by the same amount, moving recorded transients/onsets earlier.</p>
+              <p>Auto-estimate is bounded to browser-reported input latency plus output/base latency for the currently selected input device; it is not an acoustic loopback measurement or ACE proprietary calibration.</p>
               <p>Pre-count plays forced clicks first, then recording and playback begin at the marker; ACE’s documentation does not specify pre-roll playback during count-in.</p>
               <p>Automatic punch uses the current loop range as punch locators, crops the real captured PCM to that range, and stops capture at punch-out while playback continues. This locator reuse is an explicit OpenACE interpretation because ACE does not document independent punch-marker internals.</p>
             </div>

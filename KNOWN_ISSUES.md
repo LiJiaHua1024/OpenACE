@@ -15,6 +15,8 @@
 
 ## Critical validation gaps
 
+- Recording latency Auto-estimate is intentionally bounded to browser-reported selected-input latency plus output/base latency. It is not an acoustic loopback measurement, cannot capture undocumented OS/driver or ACE proprietary calibration internals, and may be unavailable on browsers that do not expose media-track latency; those cases fail loudly without overwriting manual compensation.
+
 - Real GPU inference has not been run in this CPU-only cloud sandbox. `scripts/verify_local_gpu.py` is the required acceptance gate on a 12GB NVIDIA machine.
 - Real SoulX-Singer/ACE-Step output quality, exact preprocess artifacts, and ACE-Step repaint/complete semantics still need physical GPU logs and listening validation.
 

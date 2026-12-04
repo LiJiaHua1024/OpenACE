@@ -2123,3 +2123,18 @@ button.track-voice-entry { border: 0; padding: 0; cursor: pointer; font: inherit
 .inspire-me-title span { color: #68788c; font-weight: 400; margin-left: 5px; }
 .inspire-instrumental-check { display: inline-flex; align-items: center; gap: 5px; color: #9aa8bb; font-size: 10px; }
 .inspire-lyrics-input { width: 100%; box-sizing: border-box; resize: vertical; min-height: 56px; margin-top: 6px; border: 1px solid #303842; border-radius: 4px; background: #0c0f12; color: #dce7f2; padding: 6px; font: inherit; font-size: 11px; }
+
+.latency-estimate-button {
+  width: 100%;
+  margin-top: 6px;
+  border: 1px solid rgba(93, 179, 255, 0.45);
+  border-radius: 5px;
+  background: rgba(35, 87, 132, 0.48);
+  color: #d8efff;
+  padding: 5px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.latency-estimate-button:disabled { opacity: 0.65; cursor: wait; }
+.latency-estimate-detail { color: #9fc9df !important; }
+.latency-estimate-error { color: #ff9b91 !important; }

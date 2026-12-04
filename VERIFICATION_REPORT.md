@@ -3198,6 +3198,13 @@ Validation: TypeScript and production build passed explicit exit0. Focused produ
 
 
 
+## Task350 — bounded automatic recording latency estimation
+
+- Recording preferences now include Auto-estimate for latency compensation. The estimate uses browser-reported selected-input `MediaStreamTrack` latency plus `AudioContext.outputLatency`/`baseLatency` fallback, persists total and input/output breakdown, and feeds the same existing compensation consumed by audio PCM trimming and MIDI note timestamp shifting.
+- Truth boundary: this is a browser/device latency estimate, not an acoustic loopback measurement and not ACE proprietary calibration. Unsupported browsers/input devices fail loudly without overwriting manual compensation.
+- TypeScript and production build passed rc0. Production-browser regression passed rc0 for exact fake-device estimate/localStorage/breakdown, manual edit persistence across reload, unavailable-latency failure without overwrite, truthful copy, and clean console. Evidence: `artifacts/e2e_screenshots/recording_latency_estimate_qa/`.
+- Independent visible-browser QC verified exact fake-device estimates, selected-input constraints/device usage, outputLatency/baseLatency behavior, manual persistence, loud failure cleanup/non-overwrite, real audio/MIDI consumer effects, preference regressions, layout, and console/network health. It initially found a low-severity clamped-total presentation defect; after adding truthful `unclampedMs`/`clamped` metadata and copy, final delta QC reported **no defects**. Evidence/recordings: `artifacts/e2e_screenshots/task350_latency_qc/`. Final full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` passed with captured explicit rc=0 after independent delta QC.
+
 ## Task349 — arrangement external audio drag import
 
 - Added external arrangement audio drag import for `.wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif` through FastAPI `/api/projects/{id}/import-audio-files`, CLI `import-audio-files`, and MCP `import_audio_files_into_project`. Single files may target audio/accompaniment lanes; multi-file empty-canvas batches create one new audio track per file atomically in drop order at the same file-zero tick.
