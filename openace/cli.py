@@ -621,7 +621,7 @@ def cmd_vocal2bgm(args) -> None:
 
 def cmd_instrument_layer(args) -> None:
     store, service = services()
-    job = service.create_job(args.project, RenderMode.INSTRUMENT_LAYER, args.track, source_audio=args.source_audio, caption=args.caption, clip_id=args.clip_id, music_track=args.music_track)
+    job = service.create_job(args.project, RenderMode.INSTRUMENT_LAYER, args.track, source_audio=args.source_audio, caption=args.caption, start_s=args.start_s, end_s=args.end_s, clip_id=args.clip_id, music_track=args.music_track)
     result = asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption))
     notify_web(store.get(args.project))
     emit(result.model_dump(mode="json"))
@@ -1752,6 +1752,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--source-audio", default=None)
     p.add_argument("--music-track", required=True, help="non-vocal ACE-Step lego track, e.g. drums/bass/guitar/keyboard/strings/synth")
     p.add_argument("--caption", default="musically coherent instrument layer")
+    p.add_argument("--start-s", type=float, default=None, help="optional arrangement time-selection start in seconds; must lie inside the source clip")
+    p.add_argument("--end-s", type=float, default=None, help="optional arrangement time-selection end in seconds; output is placed at the selection start")
     p.set_defaults(func=cmd_instrument_layer)
 
     p = sub.add_parser("extract-stem")

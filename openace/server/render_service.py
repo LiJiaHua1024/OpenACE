@@ -607,6 +607,33 @@ class RenderService:
                 self.render_root / project_id / "vocal_independent_mixes",
             )
             normalized_music_track = normalize_instrument_track_name(music_track) if mode == RenderMode.INSTRUMENT_LAYER else (normalize_extract_track_name(music_track) if mode == RenderMode.EXTRACT_STEM else "")
+            selection_requested = end_s is not None and float(end_s) != -1.0
+            if mode == RenderMode.INSTRUMENT_LAYER and not selection_requested and start_s not in (None, 0, 0.0):
+                raise ValueError("instrument-layer time selection requires both start_s and end_s")
+            if selection_requested and mode != RenderMode.INSTRUMENT_LAYER:
+                raise ValueError("arrangement start/end selection currently applies only to instrument-layer generation or repaint")
+            if selection_requested:
+                if start_s is None:
+                    raise ValueError("instrument-layer time selection requires both start_s and end_s")
+                if float(end_s) <= float(start_s):
+                    raise ValueError("instrument-layer selection end must be greater than start")
+                if not clip_id:
+                    raise ValueError("time-selection instrument-layer generation requires source audio anchored to an arrangement clip")
+                _, source_clip = find_clip(project, clip_id)
+                if source_clip is None:
+                    raise ValueError("time-selection instrument-layer source clip not found")
+                clip_start_s, clip_end_s = clip_timeline_span_seconds(project, source_clip)
+                selection_start_s = float(start_s)
+                selection_end_s = float(end_s)
+                tolerance = 0.000001
+                if selection_start_s < clip_start_s - tolerance or selection_end_s > clip_end_s + tolerance:
+                    raise ValueError("instrument-layer time selection must lie inside the source arrangement clip")
+                if source_clip.warp_active:
+                    raise ValueError("time-selection instrument-layer generation does not support warped source clips")
+                offset_s = clip_source_offset_seconds(project, source_clip)
+                source_start_s = offset_s + (selection_start_s - clip_start_s)
+                source_end_s = offset_s + (selection_end_s - clip_start_s)
+                arrangement_start_ticks = project.seconds_to_ticks(selection_start_s)
         elif mode == RenderMode.SVC:
             project = self.store.get(project_id)
             source_audio, arrangement_start_ticks, source_start_s, source_end_s, clip_id = resolve_svc_source(
@@ -1352,7 +1379,7 @@ class RenderService:
             audio, sr = await asyncio.to_thread(read_audio, wav)
             self._report_job_progress(job_id, 0.84, "integrating accompaniment into arrangement")
             completion_project = self.store.get(project.id)
-            duration_ticks = completion_project.seconds_to_ticks(len(audio) / sr) if sr else None
+            generated_duration_seconds = len(audio) / sr if sr else 0.0
             existing_parent = None
             existing_generated_clip = None
             if job.mode != RenderMode.REPAINT:
@@ -1411,10 +1438,12 @@ class RenderService:
                 repaint_parent.render_revision += 1
             else:
                 arrangement_start_ticks = job.arrangement_start_ticks or 0
-                if job.clip_id:
+                selection_anchored_layer = job.mode == RenderMode.INSTRUMENT_LAYER and job.end_s is not None and float(job.end_s) != -1.0
+                if job.clip_id and not selection_anchored_layer:
                     _, source_clip = find_clip(completion_project, job.clip_id)
                     if source_clip is not None:
                         arrangement_start_ticks = source_clip.start_ticks
+                duration_ticks = completion_project.seconds_to_ticks_from(arrangement_start_ticks, generated_duration_seconds) if sr else None
                 if existing_generated_clip is None:
                     if job.mode == RenderMode.TEXT2MUSIC:
                         clip_label = "Generated song" if (job.lyrics or "").strip() and job.lyrics.strip().lower() != "[instrumental]" else "Generated instrumental"

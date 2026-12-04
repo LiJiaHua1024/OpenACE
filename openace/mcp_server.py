@@ -734,9 +734,9 @@ async def vocal2bgm(project_id: str, source_audio: str = "", caption: str = "pro
     return dumps(result.model_dump(mode="json"))
 
 
-async def instrument_layer(project_id: str, music_track: str, source_audio: str = "", caption: str = "musically coherent instrument layer", track_id: str = "", clip_id: str = "") -> str:
-    """Generate one isolated ACE-Step lego instrument layer conditioned on project or uploaded source audio."""
-    job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, track_id or None, source_audio=source_audio or None, caption=caption, clip_id=clip_id or None, music_track=music_track)
+async def instrument_layer(project_id: str, music_track: str, source_audio: str = "", caption: str = "musically coherent instrument layer", track_id: str = "", clip_id: str = "", start_s: Optional[float] = None, end_s: Optional[float] = None) -> str:
+    """Generate one isolated ACE-Step lego instrument layer, optionally anchored to an arrangement time selection."""
+    job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, track_id or None, source_audio=source_audio or None, caption=caption, start_s=start_s, end_s=end_s, clip_id=clip_id or None, music_track=music_track)
     result = await render_service.run_music_generation(job.id, source_audio, caption)
     notify_web(store.get(project_id))
     return dumps(result.model_dump(mode="json"))

@@ -180,6 +180,7 @@ export default function RenderPanel(props: Props) {
   const selectedVocalRenderBlocked = usesSelectedVocalRender && staleRender && !independentVocalGenerationFresh
   const explicitSourceClip = props.sourceClipId ? props.project.tracks.flatMap(track => track.clips).find(clip => clip.id === props.sourceClipId) || null : null
   const vocal2bgmClip = explicitSourceClip || (sourceAudio ? sourceClipForPath(props.project, sourceAudio, props.playheadTicks) : null)
+  const layerTimeSelection = repaintEnd > repaintStart ? { startS: repaintStart, endS: repaintEnd } : undefined
 
   useEffect(() => {
     window.localStorage.setItem('openace.autoRender', autoRender ? '1' : '0')
@@ -1267,19 +1268,29 @@ export default function RenderPanel(props: Props) {
         <button disabled={!effectiveSourceAudio || !selectedBgmTracks.length || selectedVocalRenderBlocked || busy === 'bgm'} className="wide-action" title={!selectedBgmTracks.length ? 'Choose at least one accompaniment instrument' : selectedVocalRenderBlocked ? 'Selected vocal render is stale; render it first' : usesSelectedVocalRender && independentVocalGenerationFresh ? 'Use fresh independent vocal clip mix as input' : usesSelectedVocalRender ? 'Use the selected vocal track render as input' : (vocal2bgmClip ? 'Use the matching arrangement clip segment as input' : 'Use the uploaded source file as input')} onClick={() => run('bgm', () => api.vocal2bgm(props.project.id, effectiveSourceAudio, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id, selectedBgmTracks))}>Vocal2BGM</button>
         {usesSelectedVocalRender && <div className="hint vocal2bgm-source">input: {independentVocalGenerationFresh ? 'fresh independent vocal clip mix' : 'selected vocal render'}</div>}
         {vocal2bgmClip && <div className="hint vocal2bgm-source">Vocal2BGM/SVC/separation input: visible clip segment · aligned to clip start</div>}
-        <div className="repaint-grid instrument-layer-grid">
-          <label>Instrument layer
-            <select className="instrument-layer-select" value={instrumentLayerTrack} onChange={event => setInstrumentLayerTrack(event.target.value)}>
-              {ACESTEP_LAYER_TRACKS.map(name => <option key={name} value={name}>{name.replace('_', ' ')}</option>)}
-            </select>
-          </label>
+        <div className="add-layer-panel">
+          <div className="inspire-me-title">Add a Layer <span>bounded ACE-Step lego slice</span></div>
+          <div className="repaint-grid instrument-layer-grid">
+            <label>Instrument layer
+              <select className="instrument-layer-select" value={instrumentLayerTrack} onChange={event => setInstrumentLayerTrack(event.target.value)}>
+                {ACESTEP_LAYER_TRACKS.map(name => <option key={name} value={name}>{name.replace('_', ' ')}</option>)}
+              </select>
+            </label>
+          </div>
+          <button
+            disabled={!effectiveSourceAudio || selectedVocalRenderBlocked || busy === 'instrument-layer'}
+            className="wide-action secondary instrument-layer-button"
+            title="Generate one isolated ACE-Step lego instrument track conditioned on the selected source segment; output is a separate accompaniment lane, not a full mix"
+            onClick={() => run('instrument-layer', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
+          >Generate instrument layer</button>
+          <button
+            disabled={!vocal2bgmClip || !layerTimeSelection || selectedVocalRenderBlocked || busy === 'instrument-layer-selection'}
+            className="wide-action secondary add-layer-selection-button"
+            title="Generate one isolated ACE-Step lego layer for the Alt-drag time selection; the selection must lie inside an unwarped source arrangement clip and the output is placed at the selection start"
+            onClick={() => vocal2bgmClip && layerTimeSelection && run('instrument-layer-selection', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip.id, layerTimeSelection))}
+          >Add layer to time selection</button>
+          {layerTimeSelection && <div className="hint layer-selection-source">time selection: {layerTimeSelection.startS.toFixed(2)}–{layerTimeSelection.endS.toFixed(2)}s · unwarped source clip required</div>}
         </div>
-        <button
-          disabled={!effectiveSourceAudio || selectedVocalRenderBlocked || busy === 'instrument-layer'}
-          className="wide-action secondary instrument-layer-button"
-          title="Generate one isolated ACE-Step lego instrument track conditioned on the selected source segment; output is a separate accompaniment lane, not a full mix"
-          onClick={() => run('instrument-layer', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
-        >Generate instrument layer</button>
         <div className="repaint-grid extract-stem-grid">
           <label>Extract stem
             <select className="extract-stem-select" value={extractTrack} onChange={event => setExtractTrack(event.target.value)}>

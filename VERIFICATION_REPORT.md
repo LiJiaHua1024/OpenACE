@@ -3198,6 +3198,15 @@ Validation: TypeScript and production build passed explicit exit0. Focused produ
 
 
 
+## Task356 — bounded Add a Layer time-selection workflow
+
+- Added a bounded `Add a Layer` Render panel subsection and optional arrangement `start_s/end_s` selection to instrument-layer FastAPI/CLI/MCP jobs. Valid selections inside one unwarped arrangement source clip map exactly into source-file seconds, determine `lego` duration, and place the isolated output at the selection start using position-aware tick conversion.
+- Incomplete start/end pairs, reversed ranges, unanchored sources, outside-clip selections, and warped clips reject loudly without mutation. Legacy whole-visible-clip generation remains unchanged when no selection is supplied.
+- Focused backend fixture tests passed explicit rc0 for exact mapping/output geometry, invalid inputs, and CLI placement. TypeScript/build passed explicit rc0. Production-browser `tests/test_add_layer_selection_e2e.py` passed explicit rc0 for exact Alt-drag 1–2s selection, source `.5–1.5s`, output start/duration `960/960`, job metadata, layout, and clean console. Evidence: `artifacts/e2e_screenshots/add_layer_selection_qa/`.
+- Independent QC verified exact browser geometry, piecewise-tempo conversion, normal-layer regression, CLI/MCP exactness, recovery, reload, narrow layout, and health. It found end-only API acceptance plus stale matrix wording. Optional request fields/pair validation fixed the defect; delta QC reported **no defects** for end/start-only 422 nonmutation, intentional zero-start success, normal layer/repaint regressions, browser behavior, and clean network/console. Evidence/recordings: `artifacts/e2e_screenshots/task356_add_layer_qc/`.
+- Truth boundary: this is not full ACE Add a Layer parity. Dedicated toolbar surface, Song Track/Vocal/Backing Vocals/Custom types, lyric/custom-instrument fields, project-aware analysis, cloud/model variants, and proprietary internals remain unclaimed.
+- Final clean full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -o addopts='' -q` completed with explicit rc0 after implementation freeze: `656 passed, 1 skipped, 18 warnings in 1136.33s (0:18:56)`. Unrelated artifact mutations were restored before commit.
+
 ## Task355 — bounded arrangement Web Clipboard integration
 
 - Arrangement copy now writes a versioned `openace-arrangement-clipboard` JSON payload through the browser Web Clipboard API when available. Paste reads system clipboard first, uses valid same-format external payloads over stale internal state, ignores unrelated text, rejects malformed/invalid OpenACE-marked payloads loudly without mutation, and preserves browser-local/internal fallback on permission/security failure.

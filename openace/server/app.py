@@ -327,8 +327,8 @@ class RenderRequest(BaseModel):
     reference_voice: Optional[str] = None
     caption: str = ""
     lyrics: str = ""
-    start_s: float = 0.0
-    end_s: float = -1.0
+    start_s: Optional[float] = None
+    end_s: Optional[float] = None
     clip_id: Optional[str] = None
     pitch_shift: int = 0
     auto_shift: bool = False
@@ -2356,7 +2356,7 @@ async def render_vocal2bgm(project_id: str, request: RenderRequest):
 async def render_instrument_layer(project_id: str, request: RenderRequest):
     get_project(project_id)
     try:
-        job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, request.track_id, source_audio=request.source_audio, caption=request.caption, clip_id=request.clip_id, music_track=request.music_track)
+        job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, request.track_id, source_audio=request.source_audio, caption=request.caption, start_s=request.start_s, end_s=request.end_s, clip_id=request.clip_id, music_track=request.music_track)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)

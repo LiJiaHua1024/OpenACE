@@ -2155,3 +2155,5 @@ button.track-voice-entry { border: 0; padding: 0; cursor: pointer; font: inherit
 .latency-estimate-button:disabled { opacity: 0.65; cursor: wait; }
 .latency-estimate-detail { color: #9fc9df !important; }
 .latency-estimate-error { color: #ff9b91 !important; }
+
+.add-layer-panel { margin: 8px 0; padding: 8px; border: 1px solid #2f4550; border-radius: 6px; background: #111b20; }

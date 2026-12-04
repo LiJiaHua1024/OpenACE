@@ -1,5 +1,8 @@
 import asyncio
+import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -42,7 +45,6 @@ def test_explicit_ci_fixture_renders_wav_and_diagnostic(monkeypatch, tmp_path):
     assert Path(result.output_path).stat().st_size > 1000
     f0_path = Path(result.output_path).parent / "f0.json"
     assert f0_path.exists()
-    import json
     f0_payload = json.loads(f0_path.read_text())
     assert len(f0_payload["times"]) == len(f0_payload["f0_hz"]) > 10
     assert result.acoustic_metrics_path is not None
@@ -763,6 +765,80 @@ def test_instrument_layer_generates_isolated_project_aligned_track(tmp_path, mon
     regenerated_project = store.get(project.id)
     assert sum(1 for track in regenerated_project.tracks if track.name == "ACE-Step Strings") == 1
     assert sum(1 for track in regenerated_project.tracks for item in track.clips if item.created_by_job_id == job.id) == 1
+
+
+def test_time_selection_instrument_layer_maps_source_and_arrangement_position(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("selection-layer")
+    source = tmp_path / "source.wav"
+    sf.write(str(source), np.zeros(24000 * 4, dtype=np.float32), 24000)
+    source_track = project.add_track(Track(name="Source", type=TrackType.ACCOMPANIMENT))
+    source_clip = AudioClip(path=str(source), start_ticks=480, duration_ticks=3840, label="Source clip")
+    source_track.clips.append(source_clip)
+    store.save(project)
+
+    service = RenderService(store, tmp_path / "renders")
+    recorder = RecordingMusicEngine()
+    service.music_engine = recorder
+    job = service.create_job(
+        project.id,
+        RenderMode.INSTRUMENT_LAYER,
+        source_audio=str(source),
+        caption="bright strings",
+        music_track="strings",
+        start_s=1.0,
+        end_s=2.0,
+    )
+    assert job.clip_id == source_clip.id
+    assert job.source_start_s == pytest.approx(0.5)
+    assert job.source_end_s == pytest.approx(1.5)
+    assert job.arrangement_start_ticks == 960
+
+    result = asyncio.run(service.run_music_generation(job.id, str(source), "bright strings"))
+    assert result.status == "completed"
+    assert recorder.layer_calls[0]["duration"] == pytest.approx(1.0)
+    updated = store.get(project.id)
+    layer_track = next(track for track in updated.tracks if track.created_by_job_id == job.id)
+    generated = layer_track.clips[0]
+    assert generated.start_ticks == 960
+    assert generated.duration_ticks == 960
+    assert generated.label == "Strings layer"
+
+    with pytest.raises(ValueError, match="must lie inside the source arrangement clip"):
+        service.create_job(project.id, RenderMode.INSTRUMENT_LAYER, source_audio=str(source), music_track="strings", start_s=0.0, end_s=2.0)
+    with pytest.raises(ValueError, match="end must be greater than start"):
+        service.create_job(project.id, RenderMode.INSTRUMENT_LAYER, source_audio=str(source), music_track="strings", start_s=2.0, end_s=1.0)
+    with pytest.raises(ValueError, match="requires both start_s and end_s"):
+        service.create_job(project.id, RenderMode.INSTRUMENT_LAYER, source_audio=str(source), music_track="strings", start_s=1.0)
+    with pytest.raises(ValueError, match="requires both start_s and end_s"):
+        service.create_job(project.id, RenderMode.INSTRUMENT_LAYER, source_audio=str(source), music_track="strings", end_s=1.0)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path)
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    cli = subprocess.run(
+        [
+            sys.executable, "-m", "openace.cli", "instrument-layer", project.id,
+            "--source-audio", str(source), "--music-track", "bass",
+            "--start-s", "1.25", "--end-s", "1.75",
+        ],
+        cwd=Path(__file__).resolve().parent.parent,
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert cli.returncode == 0, cli.stderr + cli.stdout
+    cli_job = json.loads(cli.stdout)
+    assert cli_job["start_s"] == pytest.approx(1.25)
+    assert cli_job["end_s"] == pytest.approx(1.75)
+    assert cli_job["source_start_s"] == pytest.approx(0.75)
+    assert cli_job["source_end_s"] == pytest.approx(1.25)
+    cli_project = store.get(project.id)
+    cli_layer = next(clip for track in cli_project.tracks for clip in track.clips if clip.created_by_job_id == cli_job["id"])
+    assert cli_layer.start_ticks == 1200
+    assert cli_layer.duration_ticks == 480
 
 
 def test_vocal2bgm_uses_selected_vocal_render_and_measured_source_duration(tmp_path, monkeypatch):
