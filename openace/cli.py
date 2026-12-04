@@ -32,6 +32,7 @@ from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.core.score_range import slice_project_score_range
 from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.musicxml_imports import place_imported_musicxml_project
+from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.master import export_compressed_master, export_lyrics_video_master, export_master_wav, export_stems_zip
 from openace.exporters.video import VideoExportSettings, export_project_video
@@ -1452,6 +1453,37 @@ def cmd_import_musicxml_arrangement(args) -> None:
     })
 
 
+def parse_arrangement_score_path(path: Path, split_polyphony: bool = False):
+    suffix = path.suffix.lower()
+    if suffix in {".mid", ".midi"}:
+        return "midi", import_midi(path, title=path.stem, split_polyphony=split_polyphony)
+    if suffix in {".musicxml", ".xml", ".mxl"}:
+        return "musicxml", import_musicxml(path, title=path.stem)
+    if suffix == ".ufdata":
+        return "ufdata", import_ufdata(path, title=path.stem)
+    raise ValueError("score file batch supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata files")
+
+
+def cmd_import_score_files(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    items = [parse_arrangement_score_path(Path(raw), args.split_polyphony) for raw in args.paths]
+    result = place_imported_score_file_batch(project, items, None, args.start_ticks)
+    save_and_notify(store, project)
+    emit({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
+
+
 def cmd_import_musicxml(args) -> None:
     store, _ = services()
     project = import_musicxml(Path(args.path), title=args.title, mode=args.mode)
@@ -2051,6 +2083,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--track", default="")
     p.add_argument("--start-ticks", type=int, default=0)
     p.set_defaults(func=cmd_import_musicxml_arrangement)
+
+
+    p = sub.add_parser("import-score-files")
+    p.add_argument("project")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--split-polyphony", action="store_true")
+    p.set_defaults(func=cmd_import_score_files)
 
     p = sub.add_parser("import-musicxml")
     p.add_argument("path"); p.add_argument("--title")

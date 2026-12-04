@@ -38,6 +38,7 @@ from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.vocal_rendering import build_independent_vocal_mix
 from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.musicxml_imports import place_imported_musicxml_project
+from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
@@ -1543,6 +1544,67 @@ async def import_musicxml_arrangement_endpoint(
         "project": project.model_dump(mode="json"),
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
         "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
+
+
+def parse_arrangement_score_file(path: Path, filename: str, split_polyphony: bool = False) -> tuple[str, Project]:
+    suffix = Path(filename).suffix.lower()
+    title = Path(filename).stem
+    if suffix in {".mid", ".midi"}:
+        return "midi", import_midi(path, title=title, split_polyphony=split_polyphony)
+    if suffix in {".musicxml", ".xml", ".mxl"}:
+        return "musicxml", import_musicxml(path, title=title)
+    if suffix == ".ufdata":
+        return "ufdata", import_ufdata(path, title=title)
+    raise ValueError("score file batch supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata files")
+
+
+@app.post("/api/projects/{project_id}/import-score-files")
+async def import_score_files_endpoint(
+    project_id: str,
+    files: List[UploadFile] = File(...),
+    track_id: str = Form(""),
+    start_ticks: int = Form(0),
+    split_polyphony: bool = Form(False),
+):
+    project = get_project(project_id)
+    if len(files) < 2:
+        raise HTTPException(status_code=400, detail="multi-file score import requires at least two score files")
+    temp_paths: list[Path] = []
+    try:
+        try:
+            for upload in files:
+                filename = upload.filename or "input.mid"
+                suffix = Path(filename).suffix.lower()
+                if suffix not in {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}:
+                    raise ValueError("score file batch supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata files")
+                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                    shutil.copyfileobj(upload.file, tmp)
+                    temp_paths.append(Path(tmp.name))
+            imported_items = [
+                parse_arrangement_score_file(path, upload.filename or "input.mid", split_polyphony)
+                for path, upload in zip(temp_paths, files)
+            ]
+            result = place_imported_score_file_batch(project, imported_items, track_id or None, start_ticks)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+    finally:
+        for path in temp_paths:
+            path.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
         "vocal_tracks_imported": result["vocal_tracks_imported"],
         "vocal_notes_imported": result["vocal_notes_imported"],
         "instrumental_parts_imported": result["instrumental_parts_imported"],

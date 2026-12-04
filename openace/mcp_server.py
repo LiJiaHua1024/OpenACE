@@ -30,6 +30,7 @@ from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.core.score_range import slice_project_score_range
 from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.musicxml_imports import place_imported_musicxml_project
+from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.importers.audio import project_from_audio
@@ -1388,6 +1389,45 @@ def import_vocal_ufdata_into_project(project_id: str, path: str, track_id: str =
     })
 
 
+def import_score_files_into_project(project_id: str, paths: List[str], start_ticks: int = 0, split_polyphony: bool = False) -> str:
+    """Atomically import multiple score files onto empty arrangement canvas in order.
+
+    Paths may mix .mid/.midi/.musicxml/.xml/.mxl/.ufdata. Each file's content is placed
+    as an independent group with file tick zero at start_ticks, using existing truthful
+    MIDI/Ufdata vocal placement and unified MusicXML vocal/instrumental placement. This
+    bounded multi-file slice requires empty canvas because ACE does not document exact
+    lane reuse/insertion semantics for multi-file drops onto occupied lanes. The whole
+    batch succeeds or fails atomically; destination tempo remains authoritative.
+    """
+    project = store.get(project_id)
+    items = []
+    for raw in paths:
+        path = Path(raw)
+        suffix = path.suffix.lower()
+        if suffix in {".mid", ".midi"}:
+            items.append(("midi", import_midi(path, title=path.stem, split_polyphony=split_polyphony)))
+        elif suffix in {".musicxml", ".xml", ".mxl"}:
+            items.append(("musicxml", import_musicxml(path, title=path.stem)))
+        elif suffix == ".ufdata":
+            items.append(("ufdata", import_ufdata(path, title=path.stem)))
+        else:
+            raise ValueError("score file batch supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata files")
+    result = place_imported_score_file_batch(project, items, None, start_ticks)
+    store.save(project); notify_web(project)
+    return dumps({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
+
+
 def import_ufdata_project(path: str, title: Optional[str] = None) -> str:
     """Import a UtaFormatix .ufdata vocal project with notes, phonemes, tempo/signature maps, and stepped pitch where representable."""
     project = import_ufdata(Path(path), title=title)
@@ -1562,6 +1602,7 @@ def build_mcp_server():
     mcp.tool()(import_musicxml_into_project)
     mcp.tool()(import_vocal_musicxml_into_project)
     mcp.tool()(import_vocal_ufdata_into_project)
+    mcp.tool()(import_score_files_into_project)
     mcp.tool()(import_musicxml_project)
     mcp.tool()(import_ufdata_project)
     return mcp

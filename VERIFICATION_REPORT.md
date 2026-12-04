@@ -3198,6 +3198,15 @@ Validation: TypeScript and production build passed explicit exit0. Focused produ
 
 
 
+## Task348 — bounded multi-file arrangement score drag import
+
+- Added atomic multi-file arrangement score placement for `.mid/.midi/.musicxml/.xml/.mxl/.ufdata` through FastAPI `/api/projects/{id}/import-score-files`, CLI `import-score-files`, and MCP `import_score_files_into_project`. Files import in drop order as independent groups at the same file-zero tick; MIDI/Ufdata use vocal durable-clip placement and MusicXML uses unified vocal+instrumental placement.
+- Truth boundary: this first multi-file slice requires empty arrangement canvas because ACE does not document exact lane reuse/insertion semantics for occupied lanes. Mixed score+nonscore payloads, malformed/unsupported files, one-file batch endpoint calls, and occupied-lane batches fail loudly without mutation. Audio multi-file drag and targeted multi-file lane assignment remain unclaimed.
+- Ctrl/⌘ split-polyphony is propagated to MIDI files even when another score format is first in the batch. PPQ scaling, destination-tempo authority, durable clip membership, MusicXML program/channel on created MIDI tracks, Ufdata phonemes/pitch, and one-step undo are preserved.
+- Focused backend/API/CLI/MCP tests passed explicit rc0 (5 tests); TypeScript/build passed rc0; production-browser regression passed rc0 for two-file drag/order/shared file-zero/durable clips/undo/redo/reload/layout/console health. Evidence: `artifacts/e2e_screenshots/score_file_batch_drag_qa/`.
+- Independent visible production-browser QC verified compressed mixed `.mxl` + `.ufdata` + PPQ-240 `.mid` exact content/order, reverse-order API placement, MIDI split propagation, occupied/nonscore/malformed/score-timewise atomic rejections, single-file regressions, CLI/MCP atoms, narrow layout, and clean network/console health. It found stale README multi-file claims; final confirmation QC reported **no defects**. Evidence/recordings: `artifacts/e2e_screenshots/task348_score_batch_qc/`.
+- Final full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` passed with captured explicit `rc=0` after implementation/doc freeze.
+
 ## Task347 — mixed and instrumental MusicXML arrangement placement
 
 - Added unified atomic arrangement placement for vocal-only, instrumental-only, and mixed score-partwise `.musicxml/.xml/.mxl` files. Vocal parts preserve merged ties/language/phoneme validity in durable clips; instrumental parts preserve MIDI notes/controllers and PPQ scaling as General MIDI clips. Newly created MIDI tracks preserve zero-based program/channel metadata; targeted merges keep the destination lane identity because OpenACE MIDI clips do not own program/channel metadata. Destination tempo remains authoritative.

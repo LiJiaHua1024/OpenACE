@@ -4065,15 +4065,21 @@ export default function ArrangementView(props: Props) {
       setClipToolError('Only .mid/.midi/.musicxml/.xml/.mxl/.ufdata external score drag import is currently supported on the arrangement canvas')
       return true
     }
-    if (scoreFiles.length > 1 || files.length > 1) {
-      setClipToolError('Multi-file arrangement drag import is not implemented yet; drop one score file at a time')
+    if (scoreFiles.length !== files.length) {
+      setClipToolError('Score file drag import does not support mixing score files with other file types in one drop')
       return true
     }
     const pos = mediaDropPosition(event)
     const file = scoreFiles[0]
     const isMusicXml = /\.(musicxml|xml|mxl)$/i.test(file.name)
     const isUfdata = /\.ufdata$/i.test(file.name)
-    const splitPolyphony = !isMusicXml && !isUfdata && (event.ctrlKey || event.metaKey)
+    const wantsSplitPolyphony = event.ctrlKey || event.metaKey
+    const isBatch = scoreFiles.length > 1
+    const splitPolyphony = isBatch ? wantsSplitPolyphony : (!isMusicXml && !isUfdata && wantsSplitPolyphony)
+    if (isBatch && pos.track) {
+      setClipToolError('Multi-file score drag import currently requires an empty arrangement canvas; drop files individually onto an existing track')
+      return true
+    }
     setClipProcessing('score-drag-import')
     setClipToolError('')
     props.beginTransaction()
@@ -4081,11 +4087,13 @@ export default function ArrangementView(props: Props) {
       // Persist in-flight local edits first so the server transaction sees the same
       // arrangement truth; the imported voices themselves remain one atomic backend operation.
       await api.saveProject(props.project)
-      const response = isMusicXml
-        ? await api.importMusicXml(props.project.id, file, pos.ticks, pos.track?.id)
-        : isUfdata
-          ? await api.importVocalUfdata(props.project.id, file, pos.ticks, pos.track?.id)
-          : await api.importVocalMidi(props.project.id, file, pos.ticks, pos.track?.id, splitPolyphony)
+      const response = isBatch
+        ? await api.importScoreFiles(props.project.id, scoreFiles, pos.ticks, splitPolyphony)
+        : isMusicXml
+          ? await api.importMusicXml(props.project.id, file, pos.ticks, pos.track?.id)
+          : isUfdata
+            ? await api.importVocalUfdata(props.project.id, file, pos.ticks, pos.track?.id)
+            : await api.importVocalMidi(props.project.id, file, pos.ticks, pos.track?.id, splitPolyphony)
       props.updateProject(project => {
         project.tracks = response.project.tracks
       }, true)

@@ -132,6 +132,13 @@ export const api = {
     if (trackId) body.append('track_id', trackId)
     return request<{ project: Project; tracks: Track[]; track_results: any[]; vocal_tracks_imported: number; vocal_notes_imported: number; instrumental_parts_imported: number; instrumental_tracks_imported: number; instrumental_clips_imported: number; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-musicxml`, { method: 'POST', body })
   },
+  importScoreFiles: (projectId: string, files: File[], startTicks: number, splitPolyphony = false) => {
+    const body = new FormData()
+    for (const file of files) body.append('files', file)
+    body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+    if (splitPolyphony) body.append('split_polyphony', 'true')
+    return request<{ project: Project; tracks: Track[]; file_results: any[]; files_imported: number; vocal_tracks_imported: number; vocal_notes_imported: number; instrumental_parts_imported: number; instrumental_tracks_imported: number; instrumental_clips_imported: number; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-score-files`, { method: 'POST', body })
+  },
   importVocalUfdata: (projectId: string, file: File, startTicks: number, trackId?: string) => {
     const body = new FormData()
     body.append('file', file)
