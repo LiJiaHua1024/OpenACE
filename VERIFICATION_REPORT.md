@@ -3198,6 +3198,14 @@ Validation: TypeScript and production build passed explicit exit0. Focused produ
 
 
 
+## Task353 — documented chord bass keyboard picker
+
+- Added the documented Bass-button piano-keyboard inversion picker with correct 12-pitch-class piano geometry, selected-key highlighting, root pitch-class marking, synchronized exact bass dropdown, and real Root-position clear behavior. It edits existing validated `bass_pc` semantics; labels/voicings/render behavior are unchanged.
+- Truth boundary: this is a bounded OpenACE interpretation of the documented keyboard display, not a claim of undocumented pixel-perfect ACE internals.
+- TypeScript/build passed rc0. Production browser regression passed rc0 for keyboard A# selection, backend persistence, `Cm9/A#` label, dropdown synchronization, clear/reapply, playback/reload, and narrow panel bounds. Evidence: `artifacts/e2e_screenshots/extended_chord_quality_qa/`.
+- Independent visible-browser plus backend QC reported **no defects** after exact geometry, multi-key interaction, dropdown↔keyboard sync, toggle/root marking, undo/redo/reload, playback/voicing regression, narrow layout, and console/network validation. Evidence/recordings: `artifacts/e2e_screenshots/task353_bass_keyboard_qc/`.
+- Final full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -o addopts='' -q` completed after implementation and browser validation with captured explicit exit 0: `654 passed, 1 skipped` in 1073.79s.
+
 ## Task352 — truthful Chord Track harmonic-vocabulary depth
 
 - Added a bounded OpenACE common-harmony chord-quality extension (`major6`, `minor6`, `half_diminished7`, `diminished7`, `dominant7sus4`, `add9`, `minor_add9`, `dominant9`, `major9`, `minor9`) across backend/frontend definitions, labels, voicings, validation, playback/export, fold/background, and API/CLI/MCP atoms.

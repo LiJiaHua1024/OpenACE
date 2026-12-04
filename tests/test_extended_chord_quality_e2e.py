@@ -75,7 +75,9 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
             options = page.locator('select[aria-label="Chord quality"] option').evaluate_all("items => items.map(item => item.value)")
             assert options == EXPECTED
             page.locator('select[aria-label="Chord quality"]').select_option("minor9")
-            page.locator('select[aria-label="Chord bass"]').select_option("10")
+            page.locator('.chord-bass-toggle').click()
+            page.wait_for_selector('.chord-bass-keyboard')
+            page.get_by_label("Bass pitch A#").click()
             deadline = time.time() + 5
             while time.time() < deadline:
                 saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -85,6 +87,29 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
                 time.sleep(0.12)
             assert chord["quality"] == "minor9" and chord["bass_pc"] == 10
             assert "Cm9/A#" in page.locator(".chord-editor-title").inner_text()
+            assert page.locator('select[aria-label="Chord bass"]').input_value() == "10"
+            assert "selected" in (page.get_by_label("Bass pitch A#").get_attribute("class") or "")
+            page.get_by_label("Clear bass inversion").click()
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                chord = sorted(saved["chord_track"]["clips"][0]["chords"], key=lambda item: item["start_ticks"])[0]
+                if chord["bass_pc"] is None:
+                    break
+                time.sleep(0.12)
+            assert chord["bass_pc"] is None
+            page.get_by_label("Bass pitch A#").click()
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                chord = sorted(saved["chord_track"]["clips"][0]["chords"], key=lambda item: item["start_ticks"])[0]
+                if chord["bass_pc"] == 10:
+                    break
+                time.sleep(0.12)
+            assert chord["bass_pc"] == 10
+            assert "Cm9/A#" in page.locator(".chord-editor-title").inner_text()
+            ARTIFACTS.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(ARTIFACTS / "01_extended_chord_quality.png"), full_page=True)
 
             page.keyboard.press(" ")
             page.wait_for_timeout(550)
@@ -100,8 +125,15 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
             page.set_viewport_size({"width": 760, "height": 900})
             page.wait_for_timeout(350)
             assert page.locator(".chord-lane").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
-            ARTIFACTS.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=str(ARTIFACTS / "01_extended_chord_quality.png"), full_page=True)
+            narrow_box = page.locator(".chord-lane canvas").bounding_box()
+            assert narrow_box
+            page.mouse.dblclick(narrow_box["x"] + 190, narrow_box["y"] + 30)
+            page.wait_for_selector(".chord-editor-panel", timeout=5000)
+            page.locator('.chord-bass-toggle').click()
+            page.wait_for_selector('.chord-bass-keyboard')
+            panel_box = page.locator('.chord-editor-panel').bounding_box()
+            assert panel_box and panel_box["x"] >= 0 and panel_box["x"] + panel_box["width"] <= 760 and panel_box["y"] + panel_box["height"] <= 900
+            page.screenshot(path=str(ARTIFACTS / "02_narrow_bass_keyboard_layout.png"), full_page=True)
             assert errors == []
             browser.close()
     finally:

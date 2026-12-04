@@ -43,6 +43,7 @@ export default function ChordLane(props: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const [selected, setSelected] = useState<{ clipId: string; chordId: string } | null>(null)
+  const [showBassKeyboard, setShowBassKeyboard] = useState(false)
   const [error, setError] = useState('')
   const [menu, setMenu] = useState<{ x: number; y: number; clipId: string | null; ticks: number } | null>(null)
   const chordClipboardRef = useRef<ChordClip | null>(null)
@@ -53,6 +54,10 @@ export default function ChordLane(props: Props) {
   const tickForX = (x: number) => Math.max(0, scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
   const snapTick = (ticks: number) => snapTicksToStep(ticks, gridStepTicks(props.timeline, ppq))
   const state = props.project.chord_track || { visible: true, mute: false, volume: 0.8, clips: [] }
+
+  useEffect(() => {
+    setShowBassKeyboard(false)
+  }, [selected?.clipId, selected?.chordId])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -475,6 +480,35 @@ export default function ChordLane(props: Props) {
               {CHORD_ROOT_NAMES.map((name, index) => <option key={name} value={index}>{name}</option>)}
             </select>
           </label>
+          <button className={showBassKeyboard ? 'toggle active chord-bass-toggle' : 'toggle chord-bass-toggle'} aria-expanded={showBassKeyboard} onClick={() => setShowBassKeyboard(value => !value)}>Bass</button>
+          {showBassKeyboard && <div className="chord-bass-picker" aria-label="Bass keyboard">
+            <div className="chord-bass-keyboard" role="group" aria-label="Bass pitch-class keyboard">
+              {[0, 2, 4, 5, 7, 9, 11].map((pc, index) => <button
+                key={pc}
+                aria-label={`Bass pitch ${CHORD_ROOT_NAMES[pc]}`}
+                className={`chord-bass-key white${selectedChord.bass_pc === pc ? ' selected' : ''}${selectedChord.root === pc ? ' root' : ''}`}
+                style={{ left: index * 28 }}
+                onClick={() => props.updateProject(project => {
+                  const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
+                  if (chord) chord.bass_pc = pc
+                }, false)}
+              ><span>{CHORD_ROOT_NAMES[pc]}</span></button>)}
+              {[1, 3, 6, 8, 10].map((pc, index) => <button
+                key={pc}
+                aria-label={`Bass pitch ${CHORD_ROOT_NAMES[pc]}`}
+                className={`chord-bass-key black black-${index}${selectedChord.bass_pc === pc ? ' selected' : ''}${selectedChord.root === pc ? ' root' : ''}`}
+                onClick={() => props.updateProject(project => {
+                  const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
+                  if (chord) chord.bass_pc = pc
+                }, false)}
+              />
+              )}
+            </div>
+            <button aria-label="Clear bass inversion" onClick={() => props.updateProject(project => {
+              const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
+              if (chord) chord.bass_pc = null
+            }, false)}>Root position</button>
+          </div>}
           <span className="chord-editor-hint">OpenACE piano approximation · exact ACE voicings/instrument internals are undocumented</span>
         </div>
       )}

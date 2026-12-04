@@ -2,7 +2,7 @@
 
 Status legend: **Done** (implemented and exercised end-to-end in this repository), **Partial** (real implementation exists but production depth or validation is incomplete), **Gap** (missing). This is an adversarial living audit, not marketing copy.
 
-Last audit iteration: 2026-12-04, after extended Chord Track harmonic-vocabulary validation.
+Last audit iteration: 2026-12-04, after documented chord bass-keyboard validation.
 
 ## P0 — synthesis cores and acoustic invariants
 
@@ -765,6 +765,12 @@ Validation: TypeScript/build and focused production-browser MIDI clipboard regre
 Truth boundary: persistence is browser-local best-effort storage across reload. OpenACE does **not** integrate with the OS/system clipboard, cross-browser synchronization, or ACE proprietary clipboard internals.
 
 
+
+## Task353 — documented chord bass keyboard picker
+
+Implemented the explicitly documented ACE Chord Editor interaction slice: clicking `Bass` now opens a piano-keyboard display for choosing the inversion bass pitch class. The bounded OpenACE interpretation shows correct two-plus-three black-key piano geometry, highlights the selected bass key, subtly marks the chord root pitch class, keeps the pre-existing exact bass dropdown synchronized for accessibility/precision, and provides a real `Root position` clear action. It edits the same validated `bass_pc` project semantics as before, so labels, compact voicings, playback/export, undo/redo, and reload persistence remain exact. Exact undocumented ACE keyboard visual internals remain unclaimed.
+
+Validation: TypeScript/build rc0; production browser `tests/test_extended_chord_quality_e2e.py` rc0 now uses the keyboard itself to choose A#, verifies backend persistence, exact `Cm9/A#` label, dropdown synchronization, selected state, clear/reapply, playback/reload, and narrow panel bounds. Independent visible-browser plus backend QC reported **no defects** after verifying exact key geometry, multiple white/black pitch selections, dropdown↔keyboard synchronization, root marking across chord selections, toggle behavior, undo/redo/reload, voicing/render/playback regression, 760px layout, and clean console/network. Evidence/recordings: `artifacts/e2e_screenshots/extended_chord_quality_qa/` and `artifacts/e2e_screenshots/task353_bass_keyboard_qc/`. Final full-suite result is recorded in `VERIFICATION_REPORT.md`.
 
 ## Task352 — truthful Chord Track harmonic-vocabulary depth
 
