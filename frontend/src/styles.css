@@ -2167,3 +2167,5 @@ button.track-voice-entry { border: 0; padding: 0; cursor: pointer; font: inherit
 .enhance-consistency-slider { width: 100%; accent-color: #d88cff; }
 .music-enhancer-panel { border-color: #5a3f68; }
 .midi-clipboard-error { order: 99; flex: 0 0 100%; color: #ffb3c0; font-size: 10px; line-height: 1.25; }
+
+.automation-clipboard-error { flex: 0 0 100%; color: #ffb3c0; font-size: 10px; line-height: 1.25; }

@@ -302,6 +302,7 @@ function lyricLanguageProblem(text: string, language: string): string {
 
 export default function PianoRoll(props: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const pianoHoverRef = useRef(false)
   const playheadCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const gradientCacheRef = useRef(new Map<string, CanvasGradient>())
   const wrapRef = useRef<HTMLDivElement | null>(null)
@@ -2306,8 +2307,8 @@ export default function PianoRoll(props: Props) {
     return true
   }
 
-  async function pasteClipboard(targetStart?: number) {
-    const systemClipboard = await readSystemPianoNoteClipboard()
+  async function pasteClipboard(targetStart?: number, systemOverride?: { notes: Note[] | null; error: string }) {
+    const systemClipboard = systemOverride ?? await readSystemPianoNoteClipboard()
     if (systemClipboard.error) {
       setSplitError(systemClipboard.error)
       return
@@ -2666,9 +2667,6 @@ export default function PianoRoll(props: Props) {
     if ((event.ctrlKey || event.metaKey) && key === 'c') {
       event.preventDefault(); copySelection(); return
     }
-    if ((event.ctrlKey || event.metaKey) && key === 'v') {
-      event.preventDefault(); void pasteClipboard(); return
-    }
     if ((event.ctrlKey || event.metaKey) && key === 'd') {
       event.preventDefault(); duplicateSelection(); return
     }
@@ -2717,6 +2715,22 @@ export default function PianoRoll(props: Props) {
   }, [tool])
 
   useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+      const text = event.clipboardData?.getData('text/plain') || ''
+      const marked = text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND)
+      if (!pianoHoverRef.current && !marked) return
+      if (!marked && !clipboardRef.current.length) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      void pasteClipboard(undefined, parsePianoClipboardText(text))
+    }
+    window.addEventListener('paste', onPaste, true)
+    return () => window.removeEventListener('paste', onPaste, true)
+  })
+
+  useEffect(() => {
     function listener(event: KeyboardEvent) {
       handleEditorKey(event)
     }
@@ -2747,7 +2761,7 @@ export default function PianoRoll(props: Props) {
   }
 
   return (
-    <div className="piano-roll-shell">
+    <div className="piano-roll-shell" onPointerEnter={() => { pianoHoverRef.current = true }} onPointerLeave={() => { pianoHoverRef.current = false }}>
       <div className="editor-toolbar">
         <div className="tool-group">
           <button className={tool === 'select' ? 'tool active' : 'tool'} onClick={() => setTool('select')} title="Note Mover (V); select/move">➤</button>

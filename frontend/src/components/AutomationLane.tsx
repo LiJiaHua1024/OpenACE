@@ -11,6 +11,53 @@ const KEY_WIDTH = 64
 type LaneKey = 'pitch_cents' | 'dynamic' | 'air' | 'falsetto' | 'tension' | 'energy' | 'volume' | 'pan'
 type Tab = 'breath' | 'dynamic' | 'advanced' | 'pitch'
 
+const AUTOMATION_CLIPBOARD_STORAGE_KEY = 'openace-vocal-automation-clipboard-v1'
+const AUTOMATION_CLIPBOARD_KIND = 'openace-vocal-automation-clipboard'
+const VALID_AUTOMATION_LANES = new Set<LaneKey>(['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'volume', 'pan'])
+const VALID_AUTOMATION_CURVES = new Set(['linear', 'step'])
+
+type AutomationClipboard = { lane: LaneKey; spanTicks: number; points: { deltaTicks: number; value: number; curve: string; voiced?: boolean }[] }
+
+function automationLaneRange(key: LaneKey): [number, number] {
+  if (key === 'pitch_cents') return [-600, 600]
+  if (key === 'pan') return [-1, 1]
+  return [0, 1]
+}
+
+function validClipboardNumber(value: unknown, low: number, high: number, integer = false) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= low && value <= high && (!integer || Number.isInteger(value))
+}
+
+function validateAutomationClipboard(raw: unknown): AutomationClipboard | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const item = raw as any
+  if (!VALID_AUTOMATION_LANES.has(item.lane) || !validClipboardNumber(item.spanTicks, 1, 100000000, true) || !Array.isArray(item.points) || !item.points.length) return null
+  const [low, high] = automationLaneRange(item.lane)
+  const points: AutomationClipboard['points'] = []
+  for (const rawPoint of item.points) {
+    if (!rawPoint || typeof rawPoint !== 'object' || Array.isArray(rawPoint)) return null
+    if (!validClipboardNumber(rawPoint.deltaTicks, 0, item.spanTicks, true) || !validClipboardNumber(rawPoint.value, low, high) || !VALID_AUTOMATION_CURVES.has(rawPoint.curve || 'linear')) return null
+    if (rawPoint.voiced !== undefined && typeof rawPoint.voiced !== 'boolean') return null
+    points.push({ deltaTicks: rawPoint.deltaTicks, value: rawPoint.value, curve: rawPoint.curve || 'linear', voiced: rawPoint.voiced })
+  }
+  points.sort((a, b) => a.deltaTicks - b.deltaTicks)
+  if (points[0].deltaTicks !== 0 || points[points.length - 1].deltaTicks !== item.spanTicks) return null
+  return { lane: item.lane, spanTicks: item.spanTicks, points }
+}
+
+function parseAutomationClipboardText(text: string): { clipboard: AutomationClipboard | null; error: string } {
+  if (!text.includes(AUTOMATION_CLIPBOARD_KIND)) return { clipboard: null, error: '' }
+  try {
+    const parsed = JSON.parse(text)
+    if (parsed?.application !== 'openace' || parsed.kind !== AUTOMATION_CLIPBOARD_KIND || parsed.version !== 1) return { clipboard: null, error: 'system clipboard contains invalid OpenACE automation data; paste was not changed' }
+    const clipboard = validateAutomationClipboard(parsed.clipboard)
+    if (!clipboard) return { clipboard: null, error: 'system clipboard contains invalid OpenACE automation data; paste was not changed' }
+    return { clipboard, error: '' }
+  } catch {
+    return { clipboard: null, error: 'system clipboard contains invalid OpenACE automation data; paste was not changed' }
+  }
+}
+
 interface Props {
   project: Project
   track?: Track
@@ -55,8 +102,10 @@ export default function AutomationLane(props: Props) {
   const [selectedBreathId, setSelectedBreathId] = useState<string | null>(null)
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null)
   const selectionDragRef = useRef<{ anchorTicks: number; startX: number; moved: boolean } | null>(null)
-  const automationClipboardRef = useRef<{ lane: LaneKey; spanTicks: number; points: { deltaTicks: number; value: number; curve: string; voiced?: boolean }[] } | null>(null)
+  const automationClipboardRef = useRef<AutomationClipboard | null>(null)
   const [, setAutomationClipboardVersion] = useState(0)
+  const [automationClipboardError, setAutomationClipboardError] = useState('')
+  const automationHoverRef = useRef(false)
   const ppq = props.project.ppq
   const snapGrid = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
   const musicalSnapStep = gridStepTicks(props.timeline, ppq, true)
@@ -629,6 +678,36 @@ export default function AutomationLane(props: Props) {
     return voiced
   }
 
+  function automationClipboardPayload(clipboard: AutomationClipboard) {
+    return { application: 'openace', kind: AUTOMATION_CLIPBOARD_KIND, version: 1, clipboard }
+  }
+
+  function persistAutomationClipboard(clipboard: AutomationClipboard) {
+    const payload = JSON.stringify(automationClipboardPayload(clipboard))
+    try { window.localStorage.setItem(AUTOMATION_CLIPBOARD_STORAGE_KEY, payload) } catch {}
+    if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(payload).catch(() => {})
+  }
+
+  function readStoredAutomationClipboard() {
+    try {
+      const text = window.localStorage.getItem(AUTOMATION_CLIPBOARD_STORAGE_KEY)
+      return text ? parseAutomationClipboardText(text).clipboard : null
+    } catch { return null }
+  }
+
+  useEffect(() => {
+    const stored = readStoredAutomationClipboard()
+    if (stored) {
+      automationClipboardRef.current = stored
+      setAutomationClipboardVersion(version => version + 1)
+    }
+  }, [])
+
+  async function readSystemAutomationClipboard() {
+    if (!navigator.clipboard?.readText) return { clipboard: null, error: '' }
+    try { return parseAutomationClipboardText(await navigator.clipboard.readText()) } catch { return { clipboard: null, error: '' } }
+  }
+
   function copyAutomationSelection() {
     if (!props.track || !selection || selection.end <= selection.start) return
     const source = [...pointsFor(props.track, lane)].sort((a, b) => a.ticks - b.ticks)
@@ -643,12 +722,25 @@ export default function AutomationLane(props: Props) {
       spanTicks: selection.end - selection.start,
       points: Array.from(copied.entries()).sort((a, b) => a[0] - b[0]).map(([deltaTicks, point]) => ({ deltaTicks, value: point.value, curve: point.curve, voiced: point.voiced })),
     }
+    persistAutomationClipboard(automationClipboardRef.current)
     setAutomationClipboardVersion(version => version + 1)
+    setAutomationClipboardError('')
   }
 
-  function pasteAutomationClipboard() {
-    const clipboard = automationClipboardRef.current
-    if (!props.track || !clipboard || clipboard.lane !== lane) return
+  function automationPasteProblem(clipboard: AutomationClipboard | null) {
+    if (!props.track) return 'open a vocal automation lane first'
+    if (!clipboard) return 'copy automation first'
+    if (clipboard.lane !== lane) return `copied automation belongs to ${clipboard.lane}; switch lanes before pasting`
+    return null
+  }
+
+  function pasteAutomationClipboardData(clipboardOverride?: AutomationClipboard | null) {
+    const clipboard = clipboardOverride === undefined ? automationClipboardRef.current : clipboardOverride
+    const problem = automationPasteProblem(clipboard)
+    if (problem || !clipboard || !props.track) {
+      setAutomationClipboardError(problem || 'copy automation first')
+      return false
+    }
     const targetStart = snapMusicalTicks(props.playheadTicks)
     const targetEnd = targetStart + clipboard.spanTicks
     const trackId = props.track.id
@@ -664,6 +756,17 @@ export default function AutomationLane(props: Props) {
       ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = [...kept, ...pasted].sort((a, b) => a.ticks - b.ticks)
     }, false)
     setSelection({ start: targetStart, end: targetEnd })
+    setAutomationClipboardError('')
+    return true
+  }
+
+  async function pasteAutomationClipboard(systemOverride?: { clipboard: AutomationClipboard | null; error: string }) {
+    const system = systemOverride ?? await readSystemAutomationClipboard()
+    if (system.error) {
+      setAutomationClipboardError(system.error)
+      return
+    }
+    pasteAutomationClipboardData(system.clipboard ?? undefined)
   }
 
   function deleteAutomationSelection() {
@@ -714,6 +817,36 @@ export default function AutomationLane(props: Props) {
   )
 
 
+  useEffect(() => {
+    const onCopyKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'c') return
+      if (!automationHoverRef.current || !selection || tab === 'breath') return
+      copyAutomationSelection()
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+    window.addEventListener('keydown', onCopyKey, true)
+    return () => window.removeEventListener('keydown', onCopyKey, true)
+  })
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+      if (!automationHoverRef.current || tab === 'breath') return
+      const text = event.clipboardData?.getData('text/plain') || ''
+      const marked = text.includes(AUTOMATION_CLIPBOARD_KIND)
+      if (!marked && !automationClipboardRef.current) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      void pasteAutomationClipboard(parseAutomationClipboardText(text))
+    }
+    window.addEventListener('paste', onPaste, true)
+    return () => window.removeEventListener('paste', onPaste, true)
+  })
+
   function onWheel(event: React.WheelEvent) {
     if (event.ctrlKey || event.metaKey) {
       const rect = event.currentTarget.getBoundingClientRect()
@@ -723,7 +856,7 @@ export default function AutomationLane(props: Props) {
     }
   }
   return (
-    <section className="automation-panel">
+    <section className="automation-panel" onPointerEnter={() => { automationHoverRef.current = true }} onPointerLeave={() => { automationHoverRef.current = false }}>
       <div className="automation-header">
         <div className="tool-group">
           <button className={tab === 'breath' ? 'param-tab active' : 'param-tab'} onClick={() => setTab('breath')}>Breath & Phoneme</button>
@@ -751,12 +884,13 @@ export default function AutomationLane(props: Props) {
       </div>
       <div className="automation-canvas-wrap">
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onWheel={onWheel} onContextMenu={e => e.preventDefault()} />
-        {tab !== 'breath' && (selection || automationClipboardRef.current?.lane === lane) && (
+        {tab !== 'breath' && (
           <div className="automation-range-actions">
             {selection && <span>{Math.round(selection.end - selection.start)}t</span>}
-            {selection && <button title="Copy selected automation segment" onClick={copyAutomationSelection}>Copy</button>}
-            {automationClipboardRef.current?.lane === lane && <button title="Paste copied automation at playhead" onClick={pasteAutomationClipboard}>Paste</button>}
+            {selection && <button title="Copy selected automation segment (Ctrl/⌘+C)" onClick={copyAutomationSelection}>Copy</button>}
+            <button title={automationPasteProblem(automationClipboardRef.current) || 'Paste copied automation at playhead (Ctrl/⌘+V); validates system clipboard first'} onClick={() => void pasteAutomationClipboard()}>Paste</button>
             {selection && <button title="Delete points inside selected automation range" onClick={deleteAutomationSelection}>Delete</button>}
+            {automationClipboardError && <span className="automation-clipboard-error" role="alert">{automationClipboardError}</span>}
           </div>
         )}
         {tab === 'breath' && selectedBreath && (

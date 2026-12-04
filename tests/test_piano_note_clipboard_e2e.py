@@ -180,7 +180,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             box = page.locator(".piano-roll-canvas").bounding_box()
             assert box
             page.evaluate("() => navigator.clipboard.writeText('unrelated clipboard text')")
-            page.mouse.click(box["x"] + 1200, box["y"] + 15)
+            page.mouse.click(box["x"] + 820, box["y"] + 15)
             page.keyboard.press("Control+v")
             wait_project(base, project_id, lambda saved: len(saved["tracks"][0]["notes"]) == 8)
 
