@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-ARTIFACTS = ROOT / "artifacts/e2e_screenshots/instrument_vibrato_qa"
+ARTIFACTS = ROOT / "artifacts/e2e_screenshots/instrument_expression_qa"
 
 
 def wait_health(base: str):
@@ -85,6 +85,7 @@ def test_ai_instrument_vibrato_browser_slice(tmp_path):
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             lane_select = page.locator('select[aria-label="MIDI controller lane"]')
             assert lane_select.locator('option[value="vibrato"]').count() == 1
+            assert lane_select.locator('option[value="brightness"]').count() == 1
             lane_select.select_option("vibrato")
             page.get_by_role("button", name="Brush", exact=True).click()
 
@@ -135,9 +136,31 @@ def test_ai_instrument_vibrato_browser_slice(tmp_path):
             undone = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("vibrato", [])
             assert len(undone) <= len(restored)
 
-            assert "vibrato via custom driver" in page.locator(".midi-editor-truth").inner_text()
+            lane_select.select_option("brightness")
+            page.get_by_role("button", name="Brush", exact=True).click()
+            page.wait_for_timeout(150)
+            box = canvas.bounding_box()
+            assert box
+            lane_y = box["y"] + box["height"] - 34
+            brightness_x = box["x"] + 130
+            page.mouse.move(brightness_x, lane_y)
+            page.mouse.down()
+            page.mouse.move(brightness_x + 90, lane_y - 22, steps=10)
+            page.mouse.up()
+            page.wait_for_timeout(550)
+            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            brightness_points = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("brightness", [])
+            assert len(brightness_points) >= 2
+            assert all(0 <= point["value"] <= 127 for point in brightness_points)
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector(".general-midi-editor", timeout=5000)
+            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            persisted_brightness = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("brightness", [])
+            assert len(persisted_brightness) == len(brightness_points)
+
+            assert "vibrato/brightness via custom driver" in page.locator(".midi-editor-truth").inner_text()
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=str(ARTIFACTS / "01_vibrato_editor.png"), full_page=True)
+            page.screenshot(path=str(ARTIFACTS / "01_expression_editor.png"), full_page=True)
             page.set_viewport_size({"width": 900, "height": 700})
             page.wait_for_timeout(350)
             assert lane_select.count() == 1

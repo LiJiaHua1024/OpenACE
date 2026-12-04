@@ -273,14 +273,16 @@ def articulation_is_single_continuous_segment(segment: MidiNote, start: int, end
 
 
 def ai_instrument_vibrato_override_parts(project: Project, track: Track, continuous_pitch_effects: bool = False) -> list[dict]:
-    """Build lane-ordered neural vibrato overrides for the custom MIDI-DDSP driver.
+    """Build lane-ordered neural expression overrides for the custom MIDI-DDSP driver.
 
     The upstream stock CLI only reads notes. OpenACE therefore passes this JSON sidecar
-    to its own driver, which replaces the expression generator's per-note vibrato
-    conditioning only when the clip has an explicit vibrato lane. Absent lanes preserve
-    upstream-generated vibrato; explicit zero means no vibrato. When requested,
-    the same sidecar carries bounded continuous q_pitch contours for glissando
-    and scoop; arp-fall intentionally remains a stepped series of notes.
+    to its own driver, which replaces the expression generator's per-note vibrato or
+    brightness conditioning only when the clip has the corresponding explicit lane.
+    Absent lanes preserve upstream-generated conditioning; explicit zero is a real
+    zero override. When requested, the same sidecar carries bounded continuous
+    q_pitch contours for glissando and scoop; arp-fall intentionally remains a
+    stepped series of notes. Values are sampled once at each note onset because
+    MIDI-DDSP conditioning is scalar per note, not a continuous automation input.
     """
     if track.type != TrackType.AI_INSTRUMENT:
         return []
@@ -293,10 +295,13 @@ def ai_instrument_vibrato_override_parts(project: Project, track: Track, continu
         notes: list[dict] = []
         for event_index, event in enumerate(lane):
             clip = clips[event["clip_id"]]
-            points = (clip.controller_curves or {}).get("vibrato") or []
             source = clip.notes[event["note_index"]]
             local_onset = max(0, source.start_ticks)
-            vibrato = max(0.0, min(1.0, control_value_at(points, local_onset, "vibrato") / 127.0)) if points else None
+            expression_values = {}
+            for expression_key in ("vibrato", "brightness"):
+                points = (clip.controller_curves or {}).get(expression_key) or []
+                if points:
+                    expression_values[expression_key] = max(0.0, min(1.0, control_value_at(points, local_onset, expression_key) / 127.0))
             key = (clip.id, event["note_index"])
             continuous_spec = None
             local_start = max(0, source.start_ticks)
@@ -335,8 +340,8 @@ def ai_instrument_vibrato_override_parts(project: Project, track: Track, continu
                     "start_seconds": project.ticks_to_seconds(absolute_start),
                     "end_seconds": project.ticks_to_seconds(absolute_end),
                 }
-                if vibrato is not None:
-                    spec["vibrato"] = vibrato
+                for expression_key, expression_value in expression_values.items():
+                    spec[expression_key] = expression_value
                 if continuous_spec is not None and articulation_is_single_continuous_segment(segment, local_start, local_end, source.pitch):
                     spec["continuous_pitch"] = continuous_spec
                 notes.append(spec)

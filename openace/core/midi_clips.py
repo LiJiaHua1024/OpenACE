@@ -10,7 +10,7 @@ from openace.core.models import MidiClip, MidiControlPoint, MidiNote, Project, T
 
 def normalize_controller_key(key: str) -> str:
     key = str(key or "").strip()
-    if key in {"pitch_bend", "vibrato"}:
+    if key in {"pitch_bend", "vibrato", "brightness"}:
         return key
     if key.startswith("cc") and key[2:].isdigit() and 0 <= int(key[2:]) <= 127:
         return f"cc{int(key[2:])}"
@@ -88,6 +88,7 @@ def strip_ai_instrument_expression_data(clip: MidiClip) -> None:
     for note in clip.notes:
         note.articulation = "smart"
     clip.controller_curves.pop("vibrato", None)
+    clip.controller_curves.pop("brightness", None)
 
 
 def coerce_controller_points(raw_points: Iterable[Dict[str, Any] | MidiControlPoint]) -> List[MidiControlPoint]:

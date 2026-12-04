@@ -101,7 +101,7 @@ class MidiDDSPEngine:
                 and driver_path.exists()
             )
             requires_expression_driver = any(
-                "vibrato" in note or "continuous_pitch" in note
+                "vibrato" in note or "brightness" in note or "continuous_pitch" in note
                 for part in vibrato_parts
                 for note in part.get("notes", [])
             )
@@ -115,7 +115,7 @@ class MidiDDSPEngine:
                 ]
             elif requires_expression_driver:
                 raise EngineUnavailable(
-                    "AI-instrument vibrato/continuous pitch expression requires OpenACE's custom MIDI-DDSP driver; "
+                    "AI-instrument vibrato/brightness/continuous pitch expression requires OpenACE's custom MIDI-DDSP driver; "
                     "install with scripts/setup_midi_ddsp.sh or use a midi_ddsp_synthesize launcher "
                     "with the MIDI-DDSP environment python beside it. The upstream stock CLI ignores "
                     "pitchbend/CC/expression data, so OpenACE will not silently render this control away."

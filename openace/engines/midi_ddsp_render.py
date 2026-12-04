@@ -23,20 +23,34 @@ FRAME_RATE = 250
 SAMPLE_RATE = 16000
 
 
-def apply_vibrato_overrides(conditioning_df: Any, note_specs: list[dict[str, Any]]) -> dict[str, int]:
-    """Replace generated per-note vibrato conditioning in row order.
+EXPRESSION_OVERRIDE_KEYS = ("vibrato", "brightness")
+
+
+def apply_expression_overrides(conditioning_df: Any, note_specs: list[dict[str, Any]]) -> dict[str, int]:
+    """Replace generated per-note scalar expression conditioning in row order.
 
     MIDI-DDSP inserts rest rows between notes, but non-rest rows preserve note
-    order inside one monophonic exported lane.  OpenACE exports one instrument
-    part per lane and emits the override notes in that same chronological order.
+    order inside one monophonic exported lane. OpenACE exports one instrument
+    part per lane and emits override notes in that same chronological order.
+    Overrides are scalar per note because the upstream synthesis conditioning
+    interface is scalar, not continuous automation.
     """
     rows = [index for index, row in conditioning_df.iterrows() if int(row["pitch"]) != 0]
     applied = 0
     for row_index, spec in zip(rows, note_specs):
-        if "vibrato" in spec:
-            conditioning_df.loc[row_index, "vibrato"] = max(0.0, min(1.0, float(spec["vibrato"])))
+        changed = False
+        for key in EXPRESSION_OVERRIDE_KEYS:
+            if key in spec:
+                conditioning_df.loc[row_index, key] = max(0.0, min(1.0, float(spec[key])))
+                changed = True
+        if changed:
             applied += 1
     return {"note_rows": len(rows), "override_specs": len(note_specs), "applied": applied}
+
+
+def apply_vibrato_overrides(conditioning_df: Any, note_specs: list[dict[str, Any]]) -> dict[str, int]:
+    """Backward-compatible wrapper for scalar expression override application."""
+    return apply_expression_overrides(conditioning_df, note_specs)
 
 
 def continuous_pitch_curve(frame_count: int, spec: dict[str, Any], frame_rate: int = FRAME_RATE) -> Any:
@@ -176,7 +190,7 @@ def synthesize_with_expression_overrides(
         part_overrides = []
         if part_number < len(override_parts):
             part_overrides = override_parts[part_number].get("notes", [])
-        stats = apply_vibrato_overrides(conditioning_df, part_overrides)
+        stats = apply_expression_overrides(conditioning_df, part_overrides)
         override_report["parts"][str(part_number)] = stats
         if stats["note_rows"] != stats["override_specs"]:
             override_report["warnings"].append(
