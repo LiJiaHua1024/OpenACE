@@ -1353,6 +1353,28 @@ def import_musicxml_project(path: str, title: Optional[str] = None, mode: str = 
     return dumps(project.model_dump(mode="json"))
 
 
+def import_vocal_ufdata_into_project(project_id: str, path: str, track_id: str = "", start_ticks: int = 0) -> str:
+    """Import a UtaFormatix .ufdata file into an existing project at an arrangement position.
+
+    Notes, lyrics, explicitly retimed phonemes, and representable stepped pitch automation
+    are placed into durable vocal clips. File tick zero maps to start_ticks and destination
+    tempo remains authoritative. Multi-file placement and non-vocal conversion are outside
+    this vocal-format slice.
+    """
+    project = store.get(project_id)
+    imported = import_ufdata(Path(path), title=Path(path).stem)
+    result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks, source_format="Ufdata")
+    store.save(project); notify_web(project)
+    return dumps({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
+
+
 def import_ufdata_project(path: str, title: Optional[str] = None) -> str:
     """Import a UtaFormatix .ufdata vocal project with notes, phonemes, tempo/signature maps, and stepped pitch where representable."""
     project = import_ufdata(Path(path), title=title)
@@ -1525,6 +1547,7 @@ def build_mcp_server():
     mcp.tool()(import_midi_project)
     mcp.tool()(import_vocal_midi_into_project)
     mcp.tool()(import_vocal_musicxml_into_project)
+    mcp.tool()(import_vocal_ufdata_into_project)
     mcp.tool()(import_musicxml_project)
     mcp.tool()(import_ufdata_project)
     return mcp

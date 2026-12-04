@@ -132,6 +132,13 @@ export const api = {
     if (trackId) body.append('track_id', trackId)
     return request<{ project: Project; tracks: Track[]; track_results: any[]; vocal_tracks_imported: number; vocal_notes_imported: number; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-vocal-musicxml`, { method: 'POST', body })
   },
+  importVocalUfdata: (projectId: string, file: File, startTicks: number, trackId?: string) => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+    if (trackId) body.append('track_id', trackId)
+    return request<{ project: Project; tracks: Track[]; track_results: any[]; vocal_tracks_imported: number; vocal_notes_imported: number; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-vocal-ufdata`, { method: 'POST', body })
+  },
   importVideoTrack: (projectId: string, file: File, startTicks: number) => {
     const body = new FormData()
     body.append('file', file)

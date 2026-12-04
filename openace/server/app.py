@@ -1549,6 +1549,48 @@ async def import_vocal_musicxml_endpoint(
     }
 
 
+@app.post("/api/projects/{project_id}/import-vocal-ufdata")
+async def import_vocal_ufdata_endpoint(
+    project_id: str,
+    file: UploadFile = File(...),
+    track_id: str = Form(""),
+    start_ticks: int = Form(0),
+):
+    project = get_project(project_id)
+    filename = file.filename or "input.ufdata"
+    suffix = Path(filename).suffix.lower()
+    if suffix != ".ufdata":
+        raise HTTPException(status_code=400, detail="vocal Ufdata drag import requires a .ufdata file")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        try:
+            imported = import_ufdata(tmp_path, title=Path(filename).stem)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks, source_format="Ufdata")
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except HTTPException:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
+
+
 @app.post("/api/projects/{project_id}/clips/range/delete")
 def delete_clip_time_range_endpoint(project_id: str, payload: Dict[str, Any]):
     project = get_project(project_id)

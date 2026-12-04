@@ -1456,6 +1456,22 @@ def cmd_import_musicxml(args) -> None:
     emit(project.model_dump(mode="json"))
 
 
+def cmd_import_vocal_ufdata(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    imported = import_ufdata(Path(args.path), title=Path(args.path).stem)
+    result = place_imported_vocal_midi_project(project, imported, args.track or None, args.start_ticks, source_format="Ufdata")
+    save_and_notify(store, project)
+    emit({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
+
+
 def cmd_import_ufdata(args) -> None:
     store, _ = services()
     project = import_ufdata(Path(args.path), title=args.title)
@@ -2037,6 +2053,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path"); p.add_argument("--title")
     p.add_argument("--mode", choices=["auto", "vocal", "midi"], default="auto")
     p.set_defaults(func=cmd_import_musicxml)
+
+    p = sub.add_parser("import-vocal-ufdata")
+    p.add_argument("project")
+    p.add_argument("path")
+    p.add_argument("--track", default="")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.set_defaults(func=cmd_import_vocal_ufdata)
 
     p = sub.add_parser("import-ufdata")
     p.add_argument("path"); p.add_argument("--title")

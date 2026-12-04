@@ -4046,7 +4046,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function externalScoreFiles(event: React.DragEvent): File[] {
-    return Array.from(event.dataTransfer.files || []).filter(file => /\.(mid|midi|musicxml|xml|mxl)$/i.test(file.name))
+    return Array.from(event.dataTransfer.files || []).filter(file => /\.(mid|midi|musicxml|xml|mxl|ufdata)$/i.test(file.name))
   }
 
   function externalFileDragMayIncludeMidi(event: React.DragEvent): boolean {
@@ -4062,7 +4062,7 @@ export default function ArrangementView(props: Props) {
     event.preventDefault()
     const scoreFiles = externalScoreFiles(event)
     if (!scoreFiles.length) {
-      setClipToolError('Only .mid/.midi/.musicxml/.xml/.mxl external score drag import is currently supported on the arrangement canvas')
+      setClipToolError('Only .mid/.midi/.musicxml/.xml/.mxl/.ufdata external score drag import is currently supported on the arrangement canvas')
       return true
     }
     if (scoreFiles.length > 1 || files.length > 1) {
@@ -4072,7 +4072,8 @@ export default function ArrangementView(props: Props) {
     const pos = mediaDropPosition(event)
     const file = scoreFiles[0]
     const isMusicXml = /\.(musicxml|xml|mxl)$/i.test(file.name)
-    const splitPolyphony = !isMusicXml && (event.ctrlKey || event.metaKey)
+    const isUfdata = /\.ufdata$/i.test(file.name)
+    const splitPolyphony = !isMusicXml && !isUfdata && (event.ctrlKey || event.metaKey)
     setClipProcessing('score-drag-import')
     setClipToolError('')
     props.beginTransaction()
@@ -4082,7 +4083,9 @@ export default function ArrangementView(props: Props) {
       await api.saveProject(props.project)
       const response = isMusicXml
         ? await api.importVocalMusicXml(props.project.id, file, pos.ticks, pos.track?.id)
-        : await api.importVocalMidi(props.project.id, file, pos.ticks, pos.track?.id, splitPolyphony)
+        : isUfdata
+          ? await api.importVocalUfdata(props.project.id, file, pos.ticks, pos.track?.id)
+          : await api.importVocalMidi(props.project.id, file, pos.ticks, pos.track?.id, splitPolyphony)
       props.updateProject(project => {
         project.tracks = response.project.tracks
       }, true)

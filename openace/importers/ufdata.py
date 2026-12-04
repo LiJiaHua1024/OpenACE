@@ -35,9 +35,13 @@ def _monophonic_notes(notes: list[Note]) -> list[Note]:
         if note.end_ticks > following.start_ticks:
             note.duration_ticks = max(0, following.start_ticks - note.start_ticks)
     result = [note for note in notes if note.duration_ticks > 0]
+    has_sung_antecedent = False
     for note in result:
-        if note.id in overlapped:
+        if note.id in overlapped and has_sung_antecedent:
             note.lyric = "-"
+        lyric = note.lyric.strip()
+        if lyric and lyric != "-":
+            has_sung_antecedent = True
     return result
 
 

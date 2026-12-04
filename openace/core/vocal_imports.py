@@ -46,6 +46,7 @@ def _copy_imported_pitch_automation(
             ticks=arrangement_zero_ticks + max(0, int(round(point.ticks * scale))),
             value=point.value,
             curve=point.curve,
+            absolute_pitch=point.absolute_pitch,
         )
         for point in sorted(source.automation.pitch_cents, key=lambda item: item.ticks)
     ]
