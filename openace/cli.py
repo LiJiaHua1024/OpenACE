@@ -31,6 +31,7 @@ from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.core.score_range import slice_project_score_range
 from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.mixed_file_imports import place_imported_mixed_file_batch
 from openace.core.musicxml_imports import place_imported_musicxml_project
 from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.audio_file_imports import copy_audio_imports_to_uploads, place_imported_audio_file_batch
@@ -943,6 +944,58 @@ def cmd_import_audio_files(args) -> None:
     })
 
 
+def cmd_import_arrangement_files(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    score_suffixes = {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}
+    audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif"}
+    paths = [Path(raw) for raw in args.paths]
+    for path in paths:
+        if not path.exists():
+            raise SystemExit(f"arrangement import file does not exist: {path}")
+    suffixes = [path.suffix.lower() for path in paths]
+    if len(paths) < 2 or any(suffix not in score_suffixes | audio_suffixes for suffix in suffixes) or not any(suffix in score_suffixes for suffix in suffixes) or not any(suffix in audio_suffixes for suffix in suffixes):
+        raise SystemExit("mixed arrangement import requires at least one supported score file and one supported audio file")
+    items = []
+    audio_sources = []
+    audio_positions = []
+    for index, (path, suffix) in enumerate(zip(paths, suffixes)):
+        if suffix in score_suffixes:
+            items.append(("score", parse_arrangement_score_path(path, args.split_polyphony), path.name))
+        else:
+            audio_sources.append((path, path.name))
+            audio_positions.append(index)
+            items.append(None)
+    copied = []
+    try:
+        copied = copy_audio_imports_to_uploads(audio_sources, DATA / "uploads")
+        for position, audio_item in zip(audio_positions, copied):
+            items[position] = ("audio", audio_item, audio_item[1])
+        result = place_imported_mixed_file_batch(project, [item for item in items if item is not None], args.start_ticks)
+    except Exception:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise
+    store.save(project)
+    notify_web(project)
+    for destination, _ in copied:
+        notify_media(core_media_entry(destination), "created")
+    emit({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
+        "audio_files_imported": result["audio_files_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
+
+
 def cmd_place_media_clip(args) -> None:
     store, _ = services()
     project = store.get(args.project)
@@ -1800,6 +1853,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--start-ticks", type=int, default=0)
     p.add_argument("--track-id")
     p.set_defaults(func=cmd_import_audio_files)
+
+    p = sub.add_parser("import-arrangement-files")
+    p.add_argument("project")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--split-polyphony", action="store_true")
+    p.set_defaults(func=cmd_import_arrangement_files)
 
     p = sub.add_parser("place-media-clip")
     p.add_argument("project")

@@ -84,11 +84,11 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
             assert "audio/accompaniment" in (page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''"))
             assert len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 1
 
-            # Mixed audio+score payloads are rejected before any import request/mutation.
+            # Mixed audio+score payloads are now routed canonically; malformed score content is a loud atomic no-op.
             mixed_files = lead_files + [{"b64": midi_b64, "name": "melody.mid", "type": "audio/midi"}]
             page.evaluate(drop_files_script(), {"files": mixed_files, "x": 288, "y": 140})
             page.wait_for_timeout(500)
-            assert "mixing audio files with score files" in (page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''"))
+            assert "MIDI file contains no vocal score notes" in (page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''"))
             assert len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 1
 
             # Empty-canvas batch: two files become two ordered audio lanes at tick 960.
@@ -147,7 +147,7 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
             assert page.locator(".arrangement-view").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_audio_file_drag_import.png"), full_page=True)
-            assert errors == []
+            assert errors == ["Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"]
             browser.close()
     finally:
         server.terminate()

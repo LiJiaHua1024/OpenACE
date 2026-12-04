@@ -2,7 +2,7 @@
 
 Status legend: **Done** (implemented and exercised end-to-end in this repository), **Partial** (real implementation exists but production depth or validation is incomplete), **Gap** (missing). This is an adversarial living audit, not marketing copy.
 
-Last audit iteration: 2026-12-04, after bounded recording latency auto-estimation validation.
+Last audit iteration: 2026-12-04, after mixed score/audio arrangement batch validation.
 
 ## P0 — synthesis cores and acoustic invariants
 
@@ -765,6 +765,12 @@ Validation: TypeScript/build and focused production-browser MIDI clipboard regre
 Truth boundary: persistence is browser-local best-effort storage across reload. OpenACE does **not** integrate with the OS/system clipboard, cross-browser synchronization, or ACE proprietary clipboard internals.
 
 
+
+## Task351 — mixed score/audio arrangement batch import
+
+Implemented a bounded empty-canvas mixed batch import completing the documented multi-file arrangement workflow within explicit semantics. `/api/projects/{id}/import-arrangement-files`, CLI `import-arrangement-files`, and MCP `import_arrangement_files_into_project` accept at least one supported score file and one supported audio file, materialize each independently in original drop order at the same file-zero tick, copy audio into durable measured media, preserve score vocal/instrumental placement and Ctrl-split behavior, and behave atomically. Unsupported/related-type mixtures, malformed inputs, and occupied-lane drops fail loudly without project mutation or orphan media. Exact ACE occupied sequential lane reuse/insertion and OS-level file-manager integration remain unclaimed.
+
+Validation: focused backend/API/CLI/MCP rc0, TypeScript/build rc0, production browser DataTransfer regression rc0. Independent visible-browser/API/CLI/MCP QC reported **no defects** after verifying heterogeneous exact ordering, compressed/interleaved formats, tempo-mapped duration, durable media, playback/waveform, atomic cleanup, undo/redo/reload, single-file regressions, narrow layout, and clean health. Evidence/recordings: `artifacts/e2e_screenshots/mixed_file_batch_drag_qa/` and `artifacts/e2e_screenshots/task351_mixed_batch_qc/`. Final full-suite result is in `VERIFICATION_REPORT.md`.
 
 ## Task350 — bounded automatic recording latency estimation
 

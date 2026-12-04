@@ -4066,24 +4066,17 @@ export default function ArrangementView(props: Props) {
     event.preventDefault()
     const scoreFiles = externalScoreFiles(event)
     const audioFiles = externalAudioFiles(event)
-    if (scoreFiles.length && audioFiles.length) {
-      setClipToolError('External file drag import does not support mixing audio files with score files in one drop')
-      return true
-    }
     if (!scoreFiles.length && !audioFiles.length) {
       setClipToolError('External arrangement drag supports .mid/.midi/.musicxml/.xml/.mxl/.ufdata score files and .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif audio files; .ape remains unsupported')
       return true
     }
-    if (scoreFiles.length && scoreFiles.length !== files.length) {
-      setClipToolError('Score file drag import does not support mixing score files with other file types in one drop')
-      return true
-    }
-    if (audioFiles.length && audioFiles.length !== files.length) {
-      setClipToolError('Audio file drag import does not support mixing audio files with other file types in one drop')
+    const mixedFiles = Boolean(scoreFiles.length && audioFiles.length)
+    if (scoreFiles.length + audioFiles.length !== files.length) {
+      setClipToolError('External arrangement file drag does not support mixing supported score/audio files with other file types in one drop')
       return true
     }
     const pos = mediaDropPosition(event)
-    setClipProcessing(audioFiles.length ? 'audio-drag-import' : 'score-drag-import')
+    setClipProcessing(mixedFiles ? 'mixed-drag-import' : audioFiles.length ? 'audio-drag-import' : 'score-drag-import')
     setClipToolError('')
     props.beginTransaction()
     try {
@@ -4091,7 +4084,13 @@ export default function ArrangementView(props: Props) {
       // arrangement truth; imported files themselves remain one atomic backend operation.
       await api.saveProject(props.project)
       let response: { project: Project; tracks: Track[] }
-      if (audioFiles.length) {
+      if (mixedFiles) {
+        if (pos.track) {
+          setClipToolError('Mixed score/audio drag import currently requires an empty arrangement canvas; exact occupied-lane multi-file placement remains undocumented')
+          return true
+        }
+        response = await api.importArrangementFiles(props.project.id, files, pos.ticks, event.ctrlKey || event.metaKey)
+      } else if (audioFiles.length) {
         const isBatch = audioFiles.length > 1
         if (isBatch && pos.track) {
           setClipToolError('Multi-file audio drag import currently requires an empty arrangement canvas; drop files individually onto an existing audio track')

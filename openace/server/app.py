@@ -36,6 +36,7 @@ from openace.core.fx_library import apply_chain_to_project, chain_for_target, de
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.vocal_rendering import build_independent_vocal_mix
 from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.mixed_file_imports import place_imported_mixed_file_batch
 from openace.core.musicxml_imports import place_imported_musicxml_project
 from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.audio_file_imports import copy_audio_imports_to_uploads, place_imported_audio_file_batch, probe_audio_file, validate_audio_import_filename
@@ -2927,6 +2928,78 @@ async def vocal_clip_to_midi(project_id: str, track_id: str, clip_id: str):
     store.save(project)
     publish_project(project)
     return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "provenance": provenance}
+
+
+@app.post("/api/projects/{project_id}/import-arrangement-files")
+async def import_mixed_arrangement_files_endpoint(
+    project_id: str,
+    files: List[UploadFile] = File(...),
+    start_ticks: int = Form(0),
+    split_polyphony: bool = Form(False),
+):
+    project = get_project(project_id)
+    if len(files) < 2:
+        raise HTTPException(400, "mixed arrangement import requires at least two files")
+    temporary: list[tuple[Path, str]] = []
+    copied: list[tuple[Path, str]] = []
+    try:
+        try:
+            names = [upload.filename or "input.mid" for upload in files]
+            suffixes = [Path(name).suffix.lower() for name in names]
+            score_suffixes = {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}
+            audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif"}
+            if any(suffix not in score_suffixes | audio_suffixes for suffix in suffixes):
+                raise ValueError("mixed arrangement import supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata and .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif files")
+            if not any(suffix in score_suffixes for suffix in suffixes) or not any(suffix in audio_suffixes for suffix in suffixes):
+                raise ValueError("mixed arrangement import requires at least one supported score file and one supported audio file")
+            parsed_items: list[tuple[str, Any, str] | None] = []
+            audio_sources: list[tuple[Path, str]] = []
+            audio_positions: list[int] = []
+            for index, (upload, filename, suffix) in enumerate(zip(files, names, suffixes)):
+                tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+                with tmp:
+                    shutil.copyfileobj(upload.file, tmp)
+                temp_path = Path(tmp.name)
+                temporary.append((temp_path, filename))
+                if suffix in score_suffixes:
+                    parsed_items.append(("score", parse_arrangement_score_file(temp_path, filename, split_polyphony), filename))
+                else:
+                    safe = validate_audio_import_filename(filename)
+                    audio_sources.append((temp_path, safe))
+                    audio_positions.append(index)
+                    parsed_items.append(None)
+            copied = copy_audio_imports_to_uploads(audio_sources, UPLOADS)
+            for position, audio_item in zip(audio_positions, copied):
+                parsed_items[position] = ("audio", audio_item, audio_item[1])
+            items = [item for item in parsed_items if item is not None]
+            result = place_imported_mixed_file_batch(project, items, start_ticks)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            for destination, _ in copied:
+                destination.unlink(missing_ok=True)
+            raise HTTPException(422, str(exc)) from exc
+    finally:
+        for temp_path, _ in temporary:
+            temp_path.unlink(missing_ok=True)
+
+    store.save(project)
+    publish_project(project)
+    for destination, _ in copied:
+        publish_media_library("created", media_entry(destination))
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
+        "audio_files_imported": result["audio_files_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
 
 
 @app.post("/api/projects/{project_id}/import-audio-files")

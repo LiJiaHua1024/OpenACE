@@ -29,6 +29,7 @@ from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.core.score_range import slice_project_score_range
 from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.mixed_file_imports import place_imported_mixed_file_batch
 from openace.core.musicxml_imports import place_imported_musicxml_project
 from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.audio_file_imports import copy_audio_imports_to_uploads, place_imported_audio_file_batch
@@ -192,6 +193,69 @@ def filter_media_by_smart_collection(collection_id: str) -> str:
     if collection is None:
         raise KeyError("smart collection not found")
     return dumps(filter_media_smart_collection(list_media(DATA / "uploads"), collection))
+
+
+def import_arrangement_files_into_project(project_id: str, paths: List[str], start_ticks: int = 0, split_polyphony: bool = False) -> str:
+    """Atomically import a mixed score+audio batch onto empty arrangement canvas in order.
+
+    Paths must include at least one supported score file (.mid/.midi/.musicxml/.xml/.mxl/.ufdata)
+    and one supported audio file (.wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif). This explicit
+    OpenACE interpretation places each file independently in original order with file tick zero
+    at start_ticks. Exact occupied-lane multi-file reuse/insertion remains undocumented and is
+    therefore not claimed.
+    """
+    project = store.get(project_id)
+    score_suffixes = {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}
+    audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif"}
+    local_paths = [Path(raw) for raw in paths]
+    suffixes = [path.suffix.lower() for path in local_paths]
+    if len(local_paths) < 2 or any(not path.exists() for path in local_paths):
+        raise ValueError("mixed arrangement import requires at least two existing files")
+    if any(suffix not in score_suffixes | audio_suffixes for suffix in suffixes) or not any(suffix in score_suffixes for suffix in suffixes) or not any(suffix in audio_suffixes for suffix in suffixes):
+        raise ValueError("mixed arrangement import requires at least one supported score file and one supported audio file")
+    items = []
+    audio_sources = []
+    audio_positions = []
+    for index, (path, suffix) in enumerate(zip(local_paths, suffixes)):
+        if suffix in score_suffixes:
+            if suffix in {".mid", ".midi"}:
+                parsed = ("midi", import_midi(path, title=path.stem, split_polyphony=split_polyphony))
+            elif suffix in {".musicxml", ".xml", ".mxl"}:
+                parsed = ("musicxml", import_musicxml(path, title=path.stem))
+            else:
+                parsed = ("ufdata", import_ufdata(path, title=path.stem))
+            items.append(("score", parsed, path.name))
+        else:
+            audio_sources.append((path, path.name))
+            audio_positions.append(index)
+            items.append(None)
+    copied = []
+    try:
+        copied = copy_audio_imports_to_uploads(audio_sources, DATA / "uploads")
+        for position, audio_item in zip(audio_positions, copied):
+            items[position] = ("audio", audio_item, audio_item[1])
+        result = place_imported_mixed_file_batch(project, [item for item in items if item is not None], start_ticks)
+    except Exception:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise
+    store.save(project); notify_web(project)
+    for destination, _ in copied:
+        notify_media(core_media_entry(destination), "created")
+    return dumps({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
+        "audio_files_imported": result["audio_files_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
 
 
 def import_audio_files_into_project(project_id: str, paths: List[str], start_ticks: int = 0, track_id: str = "") -> str:
@@ -1640,6 +1704,7 @@ def build_mcp_server():
     mcp.tool()(import_vocal_ufdata_into_project)
     mcp.tool()(import_score_files_into_project)
     mcp.tool()(import_audio_files_into_project)
+    mcp.tool()(import_arrangement_files_into_project)
     mcp.tool()(import_musicxml_project)
     mcp.tool()(import_ufdata_project)
     return mcp

@@ -3198,6 +3198,14 @@ Validation: TypeScript and production build passed explicit exit0. Focused produ
 
 
 
+## Task351 — mixed score/audio arrangement batch import
+
+- Added canonical mixed empty-canvas batch import through `/api/projects/{id}/import-arrangement-files`, CLI `import-arrangement-files`, and MCP `import_arrangement_files_into_project`. Mixed batches require at least one supported score and one supported audio file, preserve original heterogeneous drop order/file-zero, use existing score placement plus durable measured audio clips, and clean copied media atomically on failure.
+- Truth boundary: exact ACE occupied sequential lane reuse/insertion and OS-level file-manager integration remain unclaimed.
+- Focused backend/API/CLI/MCP tests, TypeScript/build, and production browser DataTransfer regression passed explicit rc0.
+- Independent visible-browser/API/CLI/MCP QC reported **no defects** after verifying exact heterogeneous/compressed/interleaved ordering, tempo-mapped durations, durable media, playback/waveform, malformed/unsupported/occupied atomic cleanup, undo/redo/reload, single-file regressions, narrow layout, and clean health. Evidence/recordings: `artifacts/e2e_screenshots/task351_mixed_batch_qc/`.
+- Final full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -q` passed with captured explicit rc=0 after regression correction and independent QC.
+
 ## Task350 — bounded automatic recording latency estimation
 
 - Recording preferences now include Auto-estimate for latency compensation. The estimate uses browser-reported selected-input `MediaStreamTrack` latency plus `AudioContext.outputLatency`/`baseLatency` fallback, persists total and input/output breakdown, and feeds the same existing compensation consumed by audio PCM trimming and MIDI note timestamp shifting.
