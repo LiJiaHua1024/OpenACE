@@ -75,10 +75,25 @@ def _expand_new_import_clip(destination: Track, clip_id: str | None, desired_sta
         if other.id == clip.id:
             continue
         if new_start < other.end_ticks and new_end > other.start_ticks:
-            raise ValueError("MIDI import source timeline would overlap an existing vocal clip")
+            raise ValueError("vocal score import source timeline would overlap an existing vocal clip")
     clip.start_ticks = new_start
     clip.duration_ticks = max(1, new_end - new_start)
     destination.vocal_clips.sort(key=lambda item: (item.start_ticks, item.id))
+
+
+def require_vocal_score_only(imported: Project, source_format: str) -> None:
+    """Reject imported scores whose instrumental content arrangement placement cannot represent."""
+    instrumental = [
+        track.name
+        for track in imported.tracks
+        if track.type != TrackType.VOCAL and any(clip.notes for clip in track.midi_clips)
+    ]
+    if instrumental:
+        names = ", ".join(instrumental)
+        raise ValueError(
+            f"arrangement {source_format} vocal-score import currently supports lyric-bearing vocal parts only; "
+            f"instrumental/mixed score placement is not implemented yet (instrumental parts: {names})"
+        )
 
 
 def place_imported_vocal_midi_project(
@@ -86,6 +101,7 @@ def place_imported_vocal_midi_project(
     imported: Project,
     target_track_id: str | None = None,
     start_ticks: int = 0,
+    source_format: str = "MIDI",
 ) -> dict[str, Any]:
     """Atomically place a parsed vocal MIDI project into an existing project.
 
@@ -98,16 +114,16 @@ def place_imported_vocal_midi_project(
     """
     start_ticks = int(start_ticks)
     if start_ticks < 0:
-        raise ValueError("vocal MIDI import start must be non-negative")
+        raise ValueError(f"vocal {source_format} import start must be non-negative")
     source_tracks = [track for track in imported.tracks if track.notes]
     if not source_tracks:
-        raise ValueError("MIDI file contains no vocal score notes")
+        raise ValueError(f"{source_format} file contains no vocal score notes")
 
     target: Track | None = None
     if target_track_id:
         target = project.track(target_track_id)
         if target.type != TrackType.VOCAL:
-            raise ValueError("vocal MIDI drag import requires a vocal track or empty arrangement canvas")
+            raise ValueError(f"vocal {source_format} drag import requires a vocal track or empty arrangement canvas")
 
     working = project.model_copy(deep=True)
     scale = project.ppq / max(1, imported.ppq)

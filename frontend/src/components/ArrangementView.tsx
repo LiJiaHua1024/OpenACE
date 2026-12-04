@@ -4045,8 +4045,8 @@ export default function ArrangementView(props: Props) {
     return true
   }
 
-  function externalMidiFiles(event: React.DragEvent): File[] {
-    return Array.from(event.dataTransfer.files || []).filter(file => /\.(mid|midi)$/i.test(file.name))
+  function externalScoreFiles(event: React.DragEvent): File[] {
+    return Array.from(event.dataTransfer.files || []).filter(file => /\.(mid|midi|musicxml|xml|mxl)$/i.test(file.name))
   }
 
   function externalFileDragMayIncludeMidi(event: React.DragEvent): boolean {
@@ -4056,30 +4056,33 @@ export default function ArrangementView(props: Props) {
     return items.some(item => item.kind === 'file')
   }
 
-  async function handleExternalMidiDrop(event: React.DragEvent): Promise<boolean> {
+  async function handleExternalScoreDrop(event: React.DragEvent): Promise<boolean> {
     const files = Array.from(event.dataTransfer.files || [])
     if (!files.length) return false
     event.preventDefault()
-    const midiFiles = externalMidiFiles(event)
-    if (!midiFiles.length) {
-      setClipToolError('Only .mid/.midi external score drag import is currently supported on the arrangement canvas')
+    const scoreFiles = externalScoreFiles(event)
+    if (!scoreFiles.length) {
+      setClipToolError('Only .mid/.midi/.musicxml/.xml/.mxl external score drag import is currently supported on the arrangement canvas')
       return true
     }
-    if (midiFiles.length > 1 || files.length > 1) {
-      setClipToolError('Multi-file arrangement drag import is not implemented yet; drop one MIDI file at a time')
+    if (scoreFiles.length > 1 || files.length > 1) {
+      setClipToolError('Multi-file arrangement drag import is not implemented yet; drop one score file at a time')
       return true
     }
     const pos = mediaDropPosition(event)
-    const file = midiFiles[0]
-    const splitPolyphony = event.ctrlKey || event.metaKey
-    setClipProcessing('midi-drag-import')
+    const file = scoreFiles[0]
+    const isMusicXml = /\.(musicxml|xml|mxl)$/i.test(file.name)
+    const splitPolyphony = !isMusicXml && (event.ctrlKey || event.metaKey)
+    setClipProcessing('score-drag-import')
     setClipToolError('')
     props.beginTransaction()
     try {
       // Persist in-flight local edits first so the server transaction sees the same
       // arrangement truth; the imported voices themselves remain one atomic backend operation.
       await api.saveProject(props.project)
-      const response = await api.importVocalMidi(props.project.id, file, pos.ticks, pos.track?.id, splitPolyphony)
+      const response = isMusicXml
+        ? await api.importVocalMusicXml(props.project.id, file, pos.ticks, pos.track?.id)
+        : await api.importVocalMidi(props.project.id, file, pos.ticks, pos.track?.id, splitPolyphony)
       props.updateProject(project => {
         project.tracks = response.project.tracks
       }, true)
@@ -4126,7 +4129,7 @@ export default function ArrangementView(props: Props) {
       setMediaDropTarget(null)
       return
     }
-    if (await handleExternalMidiDrop(event)) {
+    if (await handleExternalScoreDrop(event)) {
       if (mediaDropLeaveTimer.current !== null) {
         window.clearTimeout(mediaDropLeaveTimer.current)
         mediaDropLeaveTimer.current = null

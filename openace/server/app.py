@@ -36,7 +36,7 @@ from openace.core.media_library import delete_smart_collection, load_smart_colle
 from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.core.vocal_rendering import build_independent_vocal_mix
-from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.vocal_imports import place_imported_vocal_midi_project, require_vocal_score_only
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
@@ -1485,6 +1485,49 @@ async def import_vocal_midi_endpoint(
         except (EOFError, OSError, TypeError, ValueError) as exc:
             raise HTTPException(422, f"invalid MIDI file: {exc}") from exc
         result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except HTTPException:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
+
+
+@app.post("/api/projects/{project_id}/import-vocal-musicxml")
+async def import_vocal_musicxml_endpoint(
+    project_id: str,
+    file: UploadFile = File(...),
+    track_id: str = Form(""),
+    start_ticks: int = Form(0),
+):
+    project = get_project(project_id)
+    filename = file.filename or "input.musicxml"
+    suffix = Path(filename).suffix.lower()
+    if suffix not in {".musicxml", ".xml", ".mxl"}:
+        raise HTTPException(status_code=400, detail="vocal MusicXML drag import requires a .musicxml, .xml, or .mxl file")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        try:
+            imported = import_musicxml(tmp_path, title=Path(filename).stem)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        require_vocal_score_only(imported, "MusicXML")
+        result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks, source_format="MusicXML")
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except HTTPException:

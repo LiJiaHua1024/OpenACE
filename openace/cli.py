@@ -30,7 +30,7 @@ from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
 from openace.core.score_range import slice_project_score_range
-from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.vocal_imports import place_imported_vocal_midi_project, require_vocal_score_only
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.exporters.master import export_compressed_master, export_lyrics_video_master, export_master_wav, export_stems_zip
 from openace.exporters.video import VideoExportSettings, export_project_video
@@ -1432,6 +1432,23 @@ def cmd_import_vocal_midi(args) -> None:
     })
 
 
+def cmd_import_vocal_musicxml(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    imported = import_musicxml(Path(args.path), title=Path(args.path).stem)
+    require_vocal_score_only(imported, "MusicXML")
+    result = place_imported_vocal_midi_project(project, imported, args.track or None, args.start_ticks, source_format="MusicXML")
+    save_and_notify(store, project)
+    emit({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
+
+
 def cmd_import_musicxml(args) -> None:
     store, _ = services()
     project = import_musicxml(Path(args.path), title=args.title, mode=args.mode)
@@ -2008,6 +2025,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--start-ticks", type=int, default=0)
     p.add_argument("--split-polyphony", action="store_true")
     p.set_defaults(func=cmd_import_vocal_midi)
+
+    p = sub.add_parser("import-vocal-musicxml")
+    p.add_argument("project")
+    p.add_argument("path")
+    p.add_argument("--track", default="")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.set_defaults(func=cmd_import_vocal_musicxml)
 
     p = sub.add_parser("import-musicxml")
     p.add_argument("path"); p.add_argument("--title")

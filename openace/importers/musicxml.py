@@ -204,11 +204,15 @@ def _monophonic_vocal_notes(events: list[_RawMusicNote]) -> list[Note]:
         if note.start_ticks + note.duration_ticks > following.start_ticks:
             note.duration_ticks = max(0, following.start_ticks - note.start_ticks)
     notes = [note for note in notes if note.duration_ticks > 0]
+    has_sung_antecedent = False
     for note in notes:
-        if note.id in overlapped_ids:
+        if note.id in overlapped_ids and has_sung_antecedent:
             # Same explicit default as MIDI import: overlaps become melismatic
             # continuations rather than impossible simultaneous vocal syllables.
             note.lyric = "-"
+        lyric = note.lyric.strip()
+        if lyric and lyric != "-":
+            has_sung_antecedent = True
     return notes
 
 
