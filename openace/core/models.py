@@ -421,11 +421,11 @@ class MidiNote(BaseModel):
 class MidiControlPoint(BaseModel):
     """A clip-local controller anchor.
 
-    Keys are `pitch_bend`, `cc<0-127>`, or the AI-instrument `vibrato`/`brightness`
+    Keys are `pitch_bend`, `cc<0-127>`, or the AI-instrument `vibrato`/`brightness`/`volume`/`attack`
     expression-control lanes. Pitch-bend values use the standard signed 14-bit range;
     CC and expression-control values use 0–127. MIDI anchors are linearly interpolated
-    in the editor and exported as discrete MIDI events; vibrato/brightness are
-    project-local performance conditioning and are never exported as MIDI controllers.
+    in the editor and exported as discrete MIDI events; vibrato/brightness/volume/attack
+    are project-local performance conditioning and are never exported as MIDI controllers.
     """
 
     id: str = Field(default_factory=lambda: new_id("midicc"))
@@ -463,7 +463,7 @@ class MidiClip(BaseModel):
         for key, points in self.controller_curves.items():
             if key == "pitch_bend":
                 low, high = -8192, 8191
-            elif key in {"vibrato", "brightness"} or re.fullmatch(r"cc(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])", key or ""):
+            elif key in {"vibrato", "brightness", "volume", "attack"} or re.fullmatch(r"cc(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])", key or ""):
                 low, high = 0, 127
             else:
                 raise ValueError(f"unsupported MIDI controller curve key: {key}")

@@ -272,12 +272,12 @@ def articulation_is_single_continuous_segment(segment: MidiNote, start: int, end
     return segment.start_ticks == start and segment.end_ticks == end and segment.pitch == pitch
 
 
-def ai_instrument_vibrato_override_parts(project: Project, track: Track, continuous_pitch_effects: bool = False) -> list[dict]:
+def ai_instrument_expression_override_parts(project: Project, track: Track, continuous_pitch_effects: bool = False) -> list[dict]:
     """Build lane-ordered neural expression overrides for the custom MIDI-DDSP driver.
 
     The upstream stock CLI only reads notes. OpenACE therefore passes this JSON sidecar
-    to its own driver, which replaces the expression generator's per-note vibrato or
-    brightness conditioning only when the clip has the corresponding explicit lane.
+    to its own driver, which replaces the expression generator's per-note vibrato,
+    brightness, volume, or attack conditioning only when the clip has the corresponding explicit lane.
     Absent lanes preserve upstream-generated conditioning; explicit zero is a real
     zero override. When requested, the same sidecar carries bounded continuous
     q_pitch contours for glissando and scoop; arp-fall intentionally remains a
@@ -298,7 +298,7 @@ def ai_instrument_vibrato_override_parts(project: Project, track: Track, continu
             source = clip.notes[event["note_index"]]
             local_onset = max(0, source.start_ticks)
             expression_values = {}
-            for expression_key in ("vibrato", "brightness"):
+            for expression_key in ("vibrato", "brightness", "volume", "attack"):
                 points = (clip.controller_curves or {}).get(expression_key) or []
                 if points:
                     expression_values[expression_key] = max(0.0, min(1.0, control_value_at(points, local_onset, expression_key) / 127.0))
@@ -349,6 +349,10 @@ def ai_instrument_vibrato_override_parts(project: Project, track: Track, continu
         parts.append({"part_index": lane_index, "notes": notes})
     return parts
 
+
+def ai_instrument_vibrato_override_parts(project: Project, track: Track, continuous_pitch_effects: bool = False) -> list[dict]:
+    """Backward-compatible wrapper for generalized scalar expression overrides."""
+    return ai_instrument_expression_override_parts(project, track, continuous_pitch_effects=continuous_pitch_effects)
 
 def create_ai_instrument_track(project: Project, instrument_name: str, name: str | None = None) -> Track:
     instrument = validate_instrument_name(instrument_name)

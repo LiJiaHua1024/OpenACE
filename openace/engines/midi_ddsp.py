@@ -16,7 +16,7 @@ from pathlib import Path
 import soundfile as sf
 
 from openace.core.audio import read_audio, write_wav
-from openace.core.instruments import AI_INSTRUMENTS, ai_instrument_note_lanes, ai_instrument_performance_segments, ai_instrument_vibrato_override_parts, validate_instrument_name
+from openace.core.instruments import AI_INSTRUMENTS, ai_instrument_note_lanes, ai_instrument_performance_segments, ai_instrument_expression_override_parts, validate_instrument_name
 from openace.core.models import Project, Track, TrackType
 from openace.engines.base import EngineUnavailable
 from openace.engines.processes import CancellationToken, run_cancellable
@@ -64,8 +64,8 @@ class MidiDDSPEngine:
             work = Path(temporary)
             midi_path = work / "instrument.mid"
             overrides_path = work / "expression_overrides.json"
-            vibrato_parts = ai_instrument_vibrato_override_parts(project, track, continuous_pitch_effects=True)
-            overrides_path.write_text(json.dumps({"version": 1, "parts": vibrato_parts}, indent=2), encoding="utf-8")
+            expression_parts = ai_instrument_expression_override_parts(project, track, continuous_pitch_effects=True)
+            overrides_path.write_text(json.dumps({"version": 1, "parts": expression_parts}, indent=2), encoding="utf-8")
             performance = ai_instrument_performance_segments(project, track, continuous_pitch_effects=True)
             solo_project = project.model_copy(deep=True)
             lane_tracks = []
@@ -101,8 +101,8 @@ class MidiDDSPEngine:
                 and driver_path.exists()
             )
             requires_expression_driver = any(
-                "vibrato" in note or "brightness" in note or "continuous_pitch" in note
-                for part in vibrato_parts
+                any(key in note for key in ("vibrato", "brightness", "volume", "attack")) or "continuous_pitch" in note
+                for part in expression_parts
                 for note in part.get("notes", [])
             )
             if use_expression_driver:
@@ -115,7 +115,7 @@ class MidiDDSPEngine:
                 ]
             elif requires_expression_driver:
                 raise EngineUnavailable(
-                    "AI-instrument vibrato/brightness/continuous pitch expression requires OpenACE's custom MIDI-DDSP driver; "
+                    "AI-instrument expression/continuous pitch input requires OpenACE's custom MIDI-DDSP driver; "
                     "install with scripts/setup_midi_ddsp.sh or use a midi_ddsp_synthesize launcher "
                     "with the MIDI-DDSP environment python beside it. The upstream stock CLI ignores "
                     "pitchbend/CC/expression data, so OpenACE will not silently render this control away."

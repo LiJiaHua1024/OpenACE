@@ -86,6 +86,8 @@ def test_ai_instrument_vibrato_browser_slice(tmp_path):
             lane_select = page.locator('select[aria-label="MIDI controller lane"]')
             assert lane_select.locator('option[value="vibrato"]').count() == 1
             assert lane_select.locator('option[value="brightness"]').count() == 1
+            assert lane_select.locator('option[value="volume"]').count() == 1
+            assert lane_select.locator('option[value="attack"]').count() == 1
             lane_select.select_option("vibrato")
             page.get_by_role("button", name="Brush", exact=True).click()
 
@@ -158,7 +160,29 @@ def test_ai_instrument_vibrato_browser_slice(tmp_path):
             persisted_brightness = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("brightness", [])
             assert len(persisted_brightness) == len(brightness_points)
 
-            assert "vibrato/brightness via custom driver" in page.locator(".midi-editor-truth").inner_text()
+            lane_select.select_option("volume")
+            page.get_by_role("button", name="Brush", exact=True).click()
+            page.wait_for_timeout(150)
+            box = canvas.bounding_box()
+            assert box
+            lane_y = box["y"] + box["height"] - 34
+            volume_x = box["x"] + 150
+            page.mouse.move(volume_x, lane_y)
+            page.mouse.down()
+            page.mouse.move(volume_x + 95, lane_y - 20, steps=10)
+            page.mouse.up()
+            page.wait_for_timeout(550)
+            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            volume_points = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("volume", [])
+            assert len(volume_points) >= 2
+            assert all(0 <= point["value"] <= 127 for point in volume_points)
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector(".general-midi-editor", timeout=5000)
+            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            persisted_volume = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("volume", [])
+            assert len(persisted_volume) == len(volume_points)
+
+            assert "vibrato/brightness/volume/attack via custom driver" in page.locator(".midi-editor-truth").inner_text()
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_expression_editor.png"), full_page=True)
             page.set_viewport_size({"width": 900, "height": 700})

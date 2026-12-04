@@ -1168,7 +1168,7 @@ export default function RenderPanel(props: Props) {
               <button className="render-button" disabled={busy === 'instrument' || !(props.track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)} onClick={renderInstrumentManually}>
                 {busy === 'instrument' ? 'Rendering…' : 'Render instrument'}
               </button>
-              <div className="unison-hint">Uses optional Apache-2.0 MIDI-DDSP/URMP at 16kHz. This is an open neural-instrument approximation, not ACE Studio proprietary instrument parity. Unison layers are synthesized independently and mixed with explicit bounded Offset/Spread approximations. Vibrato/brightness expression uses OpenACE's custom MIDI-DDSP driver; the upstream stock CLI cannot consume it and authored vibrato/brightness fails loudly instead of being silently ignored. {instrumentCatalog?.available === false ? `Backend unavailable: ${instrumentCatalog.availability_error}` : ''}</div>
+              <div className="unison-hint">Uses optional Apache-2.0 MIDI-DDSP/URMP at 16kHz. This is an open neural-instrument approximation, not ACE Studio proprietary instrument parity. Unison layers are synthesized independently and mixed with explicit bounded Offset/Spread approximations. Vibrato/brightness/volume/attack expression uses OpenACE's custom MIDI-DDSP driver; the upstream stock CLI cannot consume it and authored vibrato/brightness/volume/attack fails loudly instead of being silently ignored. {instrumentCatalog?.available === false ? `Backend unavailable: ${instrumentCatalog.availability_error}` : ''}</div>
             </>
           )}
         </section>

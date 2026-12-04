@@ -1,4 +1,4 @@
-"""OpenACE MIDI-DDSP renderer with explicit vibrato conditioning overrides.
+"""OpenACE MIDI-DDSP renderer with explicit scalar expression conditioning overrides.
 
 This module is executed with the isolated MIDI-DDSP environment Python.  Heavy
 TensorFlow/MIDI-DDSP imports stay inside the runtime function so its pure
@@ -23,7 +23,7 @@ FRAME_RATE = 250
 SAMPLE_RATE = 16000
 
 
-EXPRESSION_OVERRIDE_KEYS = ("vibrato", "brightness")
+EXPRESSION_OVERRIDE_KEYS = ("vibrato", "brightness", "volume", "attack")
 
 
 def apply_expression_overrides(conditioning_df: Any, note_specs: list[dict[str, Any]]) -> dict[str, int]:
@@ -128,7 +128,7 @@ def synthesize_with_expression_overrides(
     synthesis_generator_weight_path: str | None = None,
     expression_generator_weight_path: str | None = None,
 ) -> None:
-    """Synthesize one MIDI file after applying OpenACE vibrato conditioning."""
+    """Synthesize one MIDI file after applying OpenACE scalar expression conditioning."""
     import pickle
 
     import numpy as np
