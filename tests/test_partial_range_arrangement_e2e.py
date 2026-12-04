@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -84,7 +85,8 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
         wait_health(base)
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            context = browser.new_context(viewport={"width": 1400, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
+            page = context.new_page()
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(f"{base}/?qa=partial-range", wait_until="networkidle")
@@ -157,8 +159,36 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             drag_range()
             page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
             page.get_by_role("button", name="Copy selected part").click()
-            page.wait_for_timeout(160)
+            deadline = time.time() + 3
+            clipboard_text = ""
+            while time.time() < deadline:
+                try:
+                    clipboard_text = page.evaluate("() => navigator.clipboard.readText()")
+                    if "openace-arrangement-clipboard" in clipboard_text:
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.1)
+            assert "openace-arrangement-clipboard" in clipboard_text
+            clipboard_payload = json.loads(clipboard_text)
+            assert clipboard_payload["application"] == "openace" and clipboard_payload["version"] == 1
+            assert len(clipboard_payload["audio"]) == 1 and len(clipboard_payload["midi"]) == 1
+
+            # A corrupted OpenACE payload is a loud no-op rather than a silent fallback or mutation.
             page.mouse.click(box["x"] + x_for_tick(2400), box["y"] + 41, button="right")
+            page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({
+              application: 'openace', kind: 'openace-arrangement-clipboard', version: 1,
+              audio: 'corrupt', midi: [], vocalRange: [], vocalWhole: null
+            }))""")
+            page.get_by_role("button", name="Paste copied part at cursor").click()
+            page.wait_for_selector(".audio-tool-toast", timeout=3000)
+            assert "invalid OpenACE arrangement data" in page.locator(".audio-tool-toast").inner_text()
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert len(next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"]) == 1
+            assert len(next(t for t in saved["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 1
+
+            # The valid system clipboard payload is read back and pasted atomically.
+            page.evaluate("(text) => navigator.clipboard.writeText(text)", clipboard_text)
             page.get_by_role("button", name="Paste copied part at cursor").click()
             wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 2 and len(next(t for t in current["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 2)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -231,6 +261,26 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert len(next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"]) == 3
+
+            # A fresh valid external payload must remain pasteable after reload even
+            # when browser-local/internal clipboard state is absent.
+            external_payload = json.loads(clipboard_text)
+            external_payload["midi"][0]["clip"]["notes"][0]["pitch"] = 61
+            page.evaluate("(text) => navigator.clipboard.writeText(text)", json.dumps(external_payload))
+            page.evaluate("() => localStorage.removeItem('openace-arrangement-clipboard-v1')")
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(650)
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
+            page.mouse.click(box["x"] + x_for_tick(3200), box["y"] + 41, button="right")
+            paste_button = page.get_by_role("button", name="Paste copied part at cursor")
+            assert paste_button.is_enabled()
+            paste_button.click()
+            wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 4 and len(next(t for t in current["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 4)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
+            fresh_paste = next(item for item in midi_saved["midi_clips"] if any(note["pitch"] == 61 for note in item["notes"]))
+            assert fresh_paste["start_ticks"] >= 3120
             page.screenshot(path=str(ARTIFACTS / "02_partial_range_after_delete.png"), full_page=True)
             assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
             assert not errors, errors

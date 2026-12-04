@@ -80,8 +80,13 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             assert box
             page.mouse.click(box["x"] + 344, box["y"] + 41, button="right")
             paste_button = page.get_by_role("button", name="Paste copied part at cursor")
-            assert paste_button.is_disabled()
-            assert "copy an arrangement clip" in (paste_button.get_attribute("title") or "")
+            assert paste_button.is_enabled()
+            paste_button.click()
+            page.wait_for_selector(".audio-tool-toast", timeout=3000)
+            assert "copy an arrangement clip or selected part first" in page.locator(".audio-tool-toast").inner_text()
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert len(next(item for item in saved["tracks"] if item["type"] == "midi")["midi_clips"]) == 1
+            assert len(next(item for item in saved["tracks"] if item["type"] == "ai_instrument")["midi_clips"]) == 0
             page.keyboard.press("Escape")
             page.wait_for_timeout(150)
 
@@ -118,7 +123,8 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
 
             # This is truthful browser-local clipboard persistence: reloading the
             # page clears React refs, but the copied arrangement part remains
-            # pasteable from localStorage. OpenACE does not claim OS clipboard sync.
+            # pasteable from localStorage when system clipboard access is absent
+            # or denied. OpenACE does not claim guaranteed OS clipboard sync.
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".arrangement-view canvas", timeout=5000)
             page.wait_for_timeout(700)

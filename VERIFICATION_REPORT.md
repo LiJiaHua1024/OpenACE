@@ -3198,6 +3198,14 @@ Validation: TypeScript and production build passed explicit exit0. Focused produ
 
 
 
+## Task355 — bounded arrangement Web Clipboard integration
+
+- Arrangement copy now writes a versioned `openace-arrangement-clipboard` JSON payload through the browser Web Clipboard API when available. Paste reads system clipboard first, uses valid same-format external payloads over stale internal state, ignores unrelated text, rejects malformed/invalid OpenACE-marked payloads loudly without mutation, and preserves browser-local/internal fallback on permission/security failure.
+- Implementation scope is arrangement audio/MIDI/vocal clip/range clipboard only. Browser-localStorage remains fallback; no piano-roll clipboard or arrangement Ctrl+C/V shortcut is claimed. Because system clipboard state is asynchronous, empty/invalid internal state is validated by a loud paste no-op rather than synchronous menu disablement.
+- TypeScript and production build passed explicit rc0. Focused production-browser `tests/test_partial_range_arrangement_e2e.py` passed explicit rc0, including permission-enabled system write/read, malformed payload no-mutation, valid repaste, and fresh valid external payload after localStorage removal plus reload with external-only pitch `61` proof.
+- Independent initial QC found one defect: synchronous menu gating blocked fresh valid external payloads. The async active-snapshot fix was implemented. A final precedence correction makes explicit external `vocalWhole:null` authoritative over stale internal whole-vocal clipboard state. Independent delta/final QC reported **no defects** for exact external paste, stale-vocal non-leakage, empty-clipboard loud no-op, malformed loud no-op, wrong target errors, clean console/network, and regressions. Evidence/recordings: `artifacts/e2e_screenshots/task355_clipboard_qc/`, `artifacts/e2e_screenshots/task355_d1_clipboard_qc/`, and `artifacts/e2e_screenshots/task355_final_clipboard_qc/`.
+- Final full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -o addopts='' -q` completed after implementation/test freeze with captured explicit exit 0: `654 passed, 1 skipped` in 1047.41s.
+
 ## Task354 — missing ACE feature-family parity audit
 
 - Corrected the living parity map to include previously omitted ACE feature families: Add a Layer, Music Enhancer, Sound Generator, Speech Generator, Music Video, Creative Library samples/song templates, third-party instrument hosting, Cloud rendering, Local rendering/Turbo, and ACE Bridge 2.

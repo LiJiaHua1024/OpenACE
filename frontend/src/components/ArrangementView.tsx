@@ -234,6 +234,73 @@ function validClipboardWholeVocalPayload(value: unknown) {
   return true
 }
 
+const ARRANGEMENT_SYSTEM_CLIPBOARD_KIND = 'openace-arrangement-clipboard'
+
+function arrangementClipboardSystemPayload(snapshot: ArrangementClipboardSnapshot) {
+  return {
+    application: 'openace',
+    kind: ARRANGEMENT_SYSTEM_CLIPBOARD_KIND,
+    version: 1,
+    ...snapshot,
+  }
+}
+
+function validArrangementClipboardSnapshotData(value: unknown): value is ArrangementClipboardSnapshot {
+  if (!isClipboardObject(value) || value.version !== 1) return false
+  const audioValid = Array.isArray(value.audio) && value.audio.every(item => (
+    isClipboardObject(item) && typeof item.trackId === 'string' && validClipboardAudioClip(item.clip) && finiteClipboardNumber(item.relativeStart)
+  ))
+  const midiValid = Array.isArray(value.midi) && value.midi.every(item => (
+    isClipboardObject(item) && typeof item.sourceTrackId === 'string' && typeof item.sourceTrackType === 'string'
+    && validClipboardMidiClip(item.clip) && finiteClipboardNumber(item.relativeStart)
+  ))
+  const vocalRangeValid = Array.isArray(value.vocalRange) && value.vocalRange.every(item => (
+    isClipboardObject(item) && typeof item.sourceTrackId === 'string' && Array.isArray(item.notes) && item.notes.length > 0 && item.notes.every(validClipboardVocalNote)
+    && (item.rangeRelativeStart === undefined || finiteClipboardNumber(item.rangeRelativeStart))
+  ))
+  const vocalWholeValid = value.vocalWhole === null || (isClipboardObject(value.vocalWhole) && typeof value.vocalWhole.sourceTrackId === 'string' && validClipboardWholeVocalPayload(value.vocalWhole.payload))
+  if (!audioValid || !midiValid || !vocalRangeValid || !vocalWholeValid) return false
+  const snapshot = value as unknown as ArrangementClipboardSnapshot
+  return Boolean(snapshot.audio.length || snapshot.midi.length || snapshot.vocalRange.length || snapshot.vocalWhole)
+}
+
+async function readSystemArrangementClipboard(): Promise<{ snapshot: ArrangementClipboardSnapshot | null; error: string }> {
+  try {
+    if (!navigator.clipboard?.readText) return { snapshot: null, error: '' }
+    const text = await navigator.clipboard.readText()
+    if (!text.includes(ARRANGEMENT_SYSTEM_CLIPBOARD_KIND)) return { snapshot: null, error: '' }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      return { snapshot: null, error: 'system clipboard contains malformed OpenACE arrangement data; paste was not changed' }
+    }
+    if (!isClipboardObject(parsed) || parsed.application !== 'openace' || parsed.kind !== ARRANGEMENT_SYSTEM_CLIPBOARD_KIND) return { snapshot: null, error: '' }
+    const snapshot = {
+      version: parsed.version,
+      audio: parsed.audio,
+      midi: parsed.midi,
+      vocalRange: parsed.vocalRange,
+      vocalWhole: parsed.vocalWhole,
+    }
+    if (!validArrangementClipboardSnapshotData(snapshot)) {
+      return { snapshot: null, error: 'system clipboard contains invalid OpenACE arrangement data; paste was not changed' }
+    }
+    return {
+      snapshot: {
+        audio: snapshot.audio,
+        midi: snapshot.midi,
+        vocalRange: snapshot.vocalRange,
+        vocalWhole: snapshot.vocalWhole,
+      },
+      error: '',
+    }
+  } catch {
+    // Clipboard permissions/security context are optional; internal clipboard remains the fallback.
+    return { snapshot: null, error: '' }
+  }
+}
+
 function loadArrangementClipboard(): ArrangementClipboardSnapshot {
   const empty: ArrangementClipboardSnapshot = { audio: [], midi: [], vocalRange: [], vocalWhole: null }
   try {
@@ -448,16 +515,23 @@ export default function ArrangementView(props: Props) {
   const [, setClipClipboardVersion] = useState(0)
 
   function persistArrangementClipboard() {
+    const snapshot: ArrangementClipboardSnapshot = {
+      audio: clipClipboardRef.current,
+      midi: midiClipClipboardRef.current,
+      vocalRange: vocalRangeClipboardRef.current,
+      vocalWhole: vocalWholeClipClipboardRef.current,
+    }
     try {
-      localStorage.setItem(ARRANGEMENT_CLIPBOARD_STORAGE_KEY, JSON.stringify({
-        version: 1,
-        audio: clipClipboardRef.current,
-        midi: midiClipClipboardRef.current,
-        vocalRange: vocalRangeClipboardRef.current,
-        vocalWhole: vocalWholeClipClipboardRef.current,
-      }))
+      localStorage.setItem(ARRANGEMENT_CLIPBOARD_STORAGE_KEY, JSON.stringify({ version: 1, ...snapshot }))
     } catch {
       // Clipboard persistence is progressive enhancement; copying remains memory-local if storage is unavailable.
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(JSON.stringify(arrangementClipboardSystemPayload(snapshot))).catch(() => {})
+      }
+    } catch {
+      // System clipboard access is best-effort; browser-local clipboard semantics remain authoritative fallback.
     }
   }
   const waveformCache = useRef(new Map<string, Promise<WaveformData>>())
@@ -2802,11 +2876,11 @@ export default function ArrangementView(props: Props) {
     return { serverProject, vocalTrackIds }
   }
 
-  function copiedPartPasteError(menuTrack: Track): string | null {
-    const audioClipboard = clipClipboardRef.current
-    const midiClipboard = midiClipClipboardRef.current
-    const vocalClipboard = vocalRangeClipboardRef.current
-    const wholeVocalClipboard = vocalWholeClipClipboardRef.current
+  function copiedPartPasteError(menuTrack: Track, clipboard?: ArrangementClipboardSnapshot): string | null {
+    const audioClipboard = clipboard ? clipboard.audio : clipClipboardRef.current
+    const midiClipboard = clipboard ? clipboard.midi : midiClipClipboardRef.current
+    const vocalClipboard = clipboard ? clipboard.vocalRange : vocalRangeClipboardRef.current
+    const wholeVocalClipboard = clipboard ? clipboard.vocalWhole : vocalWholeClipClipboardRef.current
     if (!audioClipboard.length && !midiClipboard.length && !vocalClipboard.length && !wholeVocalClipboard) return 'copy an arrangement clip or selected part first'
     if (wholeVocalClipboard && menuTrack.type !== 'vocal') return 'vocal clip paste target must be a vocal track'
     const populatedTypes = [audioClipboard.length, midiClipboard.length, vocalClipboard.length, wholeVocalClipboard ? 1 : 0].filter(Boolean).length
@@ -2832,14 +2906,28 @@ export default function ArrangementView(props: Props) {
   }
 
   async function pasteCopiedPart(menuItem: { trackId: string; ticks: number }) {
-    const audioClipboard = clipClipboardRef.current
-    const midiClipboard = midiClipClipboardRef.current
-    const vocalClipboard = vocalRangeClipboardRef.current
-    const wholeVocalClipboard = vocalWholeClipClipboardRef.current
-    if (!audioClipboard.length && !midiClipboard.length && !vocalClipboard.length && !wholeVocalClipboard) return
+    const systemClipboard = await readSystemArrangementClipboard()
+    if (systemClipboard.error) {
+      setClipToolError(systemClipboard.error)
+      return
+    }
+    const activeClipboard: ArrangementClipboardSnapshot = systemClipboard.snapshot ?? {
+      audio: clipClipboardRef.current,
+      midi: midiClipClipboardRef.current,
+      vocalRange: vocalRangeClipboardRef.current,
+      vocalWhole: vocalWholeClipClipboardRef.current,
+    }
+    const audioClipboard = activeClipboard.audio
+    const midiClipboard = activeClipboard.midi
+    const vocalClipboard = activeClipboard.vocalRange
+    const wholeVocalClipboard = activeClipboard.vocalWhole
+    if (!activeClipboard.audio.length && !activeClipboard.midi.length && !activeClipboard.vocalRange.length && !activeClipboard.vocalWhole) {
+      setClipToolError('copy an arrangement clip or selected part first')
+      return
+    }
     const menuTrack = props.project.tracks.find(track => track.id === menuItem.trackId)
     if (!menuTrack) return
-    const targetError = copiedPartPasteError(menuTrack)
+    const targetError = copiedPartPasteError(menuTrack, activeClipboard)
     if (targetError) {
       setClipToolError(targetError)
       return
@@ -4192,7 +4280,7 @@ export default function ArrangementView(props: Props) {
   const arrangementContentHeight = Math.max(132, RULER_HEIGHT + props.project.tracks.length * ROW_HEIGHT + 6)
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
   const menuTrack = menu ? props.project.tracks.find(item => item.id === menu.trackId) : undefined
-  const copiedPartPasteProblem = menuTrack ? copiedPartPasteError(menuTrack) : 'copy an arrangement clip or selected part first'
+  const copiedPartPasteProblem = menuTrack ? null : 'copy an arrangement clip or selected part first'
   const midiArrangementMenu = Boolean(menuTrack && (menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument'))
   const vocalArrangementMenu = Boolean(menuTrack && menuTrack.type === 'vocal')
   const vocalClipMenu = Boolean(menu?.vocalClipId)
