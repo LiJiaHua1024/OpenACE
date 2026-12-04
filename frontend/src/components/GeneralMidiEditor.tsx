@@ -124,6 +124,103 @@ function noteName(pitch: number) {
   return `${names[pitch % 12]}${Math.floor(pitch / 12) - 1}`
 }
 
+const GENERAL_MIDI_CLIPBOARD_STORAGE_KEY = 'openace-general-midi-clipboard-v1'
+const GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND = 'openace-general-midi-clipboard'
+const MIDI_ARTICULATIONS = new Set(['smart', 'general', 'legato', 'glissando', 'pizzicato', 'tremolo', 'scoop', 'arp-fall', 'mute'])
+
+type GeneralMidiNoteClipboard = { notes: { start: number; duration: number; pitch: number; velocity: number; articulation?: MidiNote['articulation'] }[]; spanTicks: number }
+type GeneralMidiControllerClipboard = { key: string; points: ControlClipboardItem[]; spanTicks: number }
+type GeneralMidiClipboardSnapshot = { focus: 'note' | 'controller'; note: GeneralMidiNoteClipboard | null; controller: GeneralMidiControllerClipboard | null }
+
+function gmNumber(value: unknown, min: number, max: number, integer = false): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value))
+}
+
+function validateGmNoteClipboard(value: unknown): GeneralMidiNoteClipboard | null {
+  if (!value || typeof value !== 'object') return null
+  const source = value as Record<string, unknown>
+  if (!Array.isArray(source.notes) || !source.notes.length || !gmNumber(source.spanTicks, 1, 100000000, true)) return null
+  const notes: GeneralMidiNoteClipboard['notes'] = []
+  let maximum = 0
+  for (const item of source.notes) {
+    if (!item || typeof item !== 'object') return null
+    const note = item as Record<string, unknown>
+    if (!gmNumber(note.start, 0, 100000000, true) || !gmNumber(note.duration, 1, 100000000, true) || !gmNumber(note.pitch, 0, 127, true) || !gmNumber(note.velocity, 1, 127, true)) return null
+    const validated: GeneralMidiNoteClipboard['notes'][number] = { start: note.start, duration: note.duration, pitch: note.pitch, velocity: note.velocity }
+    if (note.articulation !== undefined) {
+      if (typeof note.articulation !== 'string' || !MIDI_ARTICULATIONS.has(note.articulation)) return null
+      validated.articulation = note.articulation as MidiNote['articulation']
+    }
+    maximum = Math.max(maximum, validated.start + validated.duration)
+    notes.push(validated)
+  }
+  if (source.spanTicks !== maximum) return null
+  return { notes, spanTicks: source.spanTicks }
+}
+
+function validateGmControllerClipboard(value: unknown): GeneralMidiControllerClipboard | null {
+  if (!value || typeof value !== 'object') return null
+  const source = value as Record<string, unknown>
+  if (!validControllerKey(source.key) || source.key === 'velocity' || !Array.isArray(source.points) || !source.points.length || !gmNumber(source.spanTicks, 0, 100000000, true)) return null
+  const pitchBend = source.key === 'pitch_bend'
+  const points: ControlClipboardItem[] = []
+  let minimum = Infinity
+  let maximum = 0
+  for (const item of source.points) {
+    if (!item || typeof item !== 'object') return null
+    const point = item as Record<string, unknown>
+    if (!gmNumber(point.tick, 0, 100000000, true) || !gmNumber(point.value, pitchBend ? -8192 : 0, pitchBend ? 8191 : 127, true)) return null
+    minimum = Math.min(minimum, point.tick)
+    maximum = Math.max(maximum, point.tick)
+    points.push({ tick: point.tick, value: point.value })
+  }
+  if (minimum !== 0 || maximum !== source.spanTicks) return null
+  return { key: String(source.key), points, spanTicks: source.spanTicks }
+}
+
+function validateGmClipboardSnapshot(value: unknown): GeneralMidiClipboardSnapshot | null {
+  if (!value || typeof value !== 'object') return null
+  const source = value as Record<string, unknown>
+  if (source.application !== 'openace' || source.kind !== GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND || source.version !== 1 || (source.focus !== 'note' && source.focus !== 'controller')) return null
+  const note = source.note === null || source.note === undefined ? null : validateGmNoteClipboard(source.note)
+  const controller = source.controller === null || source.controller === undefined ? null : validateGmControllerClipboard(source.controller)
+  if (source.note !== null && source.note !== undefined && !note) return null
+  if (source.controller !== null && source.controller !== undefined && !controller) return null
+  if ((source.focus === 'note' && !note) || (source.focus === 'controller' && !controller)) return null
+  return { focus: source.focus, note, controller }
+}
+
+function parseGmClipboardText(text: string): { snapshot: GeneralMidiClipboardSnapshot | null; error: string } {
+  if (!text.trim()) return { snapshot: null, error: '' }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return text.includes(GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND) ? { snapshot: null, error: 'system clipboard contains malformed OpenACE MIDI data; paste was not changed' } : { snapshot: null, error: '' }
+  }
+  if (!parsed || typeof parsed !== 'object' || (parsed as Record<string, unknown>).kind !== GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND) return { snapshot: null, error: '' }
+  const snapshot = validateGmClipboardSnapshot(parsed)
+  return snapshot ? { snapshot, error: '' } : { snapshot: null, error: 'system clipboard contains invalid OpenACE MIDI data; paste was not changed' }
+}
+
+function readStoredGmClipboard(): GeneralMidiClipboardSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(GENERAL_MIDI_CLIPBOARD_STORAGE_KEY)
+    return raw ? parseGmClipboardText(raw).snapshot : null
+  } catch {
+    return null
+  }
+}
+
+async function readSystemGmClipboard(): Promise<{ snapshot: GeneralMidiClipboardSnapshot | null; error: string }> {
+  if (!navigator.clipboard?.readText) return { snapshot: null, error: '' }
+  try {
+    return parseGmClipboardText(await navigator.clipboard.readText())
+  } catch {
+    return { snapshot: null, error: '' }
+  }
+}
+
 function hasOverlap(notes: MidiNote[], clipDuration: number) {
   let activeEnd = -1
   const ordered = notes
@@ -151,13 +248,26 @@ export default function GeneralMidiEditor(props: Props) {
   const controlDragRef = useRef<ControlDragState | null>(null)
   const controlMarqueeRef = useRef<ControlMarqueeState | null>(null)
   const noteMarqueeRef = useRef<NoteMarqueeState | null>(null)
-  const controlClipboardRef = useRef<{ key: string; points: ControlClipboardItem[]; spanTicks: number } | null>(null)
-  const noteClipboardRef = useRef<{ notes: { start: number; duration: number; pitch: number; velocity: number; articulation?: MidiNote['articulation'] }[]; spanTicks: number } | null>(null)
+  const controlClipboardRef = useRef<GeneralMidiControllerClipboard | null>(null)
+  const noteClipboardRef = useRef<GeneralMidiNoteClipboard | null>(null)
   const clipboardFocusRef = useRef<'note' | 'controller' | null>(null)
+  const editorHoverRef = useRef(false)
+  const rightPressRef = useRef<{ x: number; y: number } | null>(null)
+  const [clipboardError, setClipboardError] = useState('')
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
   const [controlMarquee, setControlMarquee] = useState<ControlMarqueeState | null>(null)
   const [noteMarquee, setNoteMarquee] = useState<NoteMarqueeState | null>(null)
   const [selectedControlIds, setSelectedControlIds] = useState<string[]>([])
   const [, setControlClipboardVersion] = useState(0)
+
+  useEffect(() => {
+    const stored = readStoredGmClipboard()
+    if (!stored) return
+    noteClipboardRef.current = stored.note
+    controlClipboardRef.current = stored.controller
+    clipboardFocusRef.current = stored.focus
+    setControlClipboardVersion(version => version + 1)
+  }, [])
   const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('openace_scale_mode') === 'chord' ? 'chord' : 'scale')
   const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('openace_scale_background') === 'on')
   const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('openace_scale_root') || 0))))
@@ -436,6 +546,59 @@ export default function GeneralMidiEditor(props: Props) {
     return [...new Set([...noteMarquee.baseIds, ...marqueeIds])]
   }
 
+  function currentGmClipboardSnapshot(): GeneralMidiClipboardSnapshot | null {
+    const focus = clipboardFocusRef.current
+    if (!focus) return null
+    return { focus, note: noteClipboardRef.current, controller: controlClipboardRef.current }
+  }
+
+  function persistGmClipboard() {
+    const snapshot = currentGmClipboardSnapshot()
+    if (!snapshot || !(snapshot.focus === 'note' ? snapshot.note : snapshot.controller)) return
+    const payload = JSON.stringify({ application: 'openace', kind: GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND, version: 1, ...snapshot })
+    try {
+      window.localStorage.setItem(GENERAL_MIDI_CLIPBOARD_STORAGE_KEY, payload)
+    } catch {}
+    if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(payload).catch(() => {})
+  }
+
+  async function activeSystemGmClipboard() {
+    const system = await readSystemGmClipboard()
+    if (system.error) setClipboardError(system.error)
+    return system
+  }
+
+  async function pasteGmClipboardShortcut(systemOverride?: { snapshot: GeneralMidiClipboardSnapshot | null; error: string }) {
+    const system = systemOverride ?? await activeSystemGmClipboard()
+    if (system.error) {
+      setClipboardError(system.error)
+      return
+    }
+    const snapshot = system.snapshot
+    const focus = snapshot?.focus ?? clipboardFocusRef.current
+    if (focus === 'note') {
+      pasteCopiedNotes(snapshot?.note ?? undefined)
+      return
+    }
+    if (focus === 'controller' && laneKey !== 'velocity') {
+      pasteCopiedControlPoints(snapshot?.controller ?? undefined)
+      return
+    }
+    if (!focus) setClipboardError('copy notes or controller anchors first')
+  }
+
+  async function pasteGmNotesFromControls() {
+    const system = await activeSystemGmClipboard()
+    if (system.error) return
+    pasteCopiedNotes(system.snapshot?.note ?? undefined)
+  }
+
+  async function pasteGmControllersFromControls() {
+    const system = await activeSystemGmClipboard()
+    if (system.error) return
+    pasteCopiedControlPoints(system.snapshot?.controller ?? undefined)
+  }
+
   function copySelectedNotes() {
     const selected = selectedNotes()
     if (!selected.length) return false
@@ -447,11 +610,12 @@ export default function GeneralMidiEditor(props: Props) {
     }
     clipboardFocusRef.current = 'note'
     setControlClipboardVersion(version => version + 1)
+    persistGmClipboard()
     return true
   }
 
-  function notePasteProblem() {
-    const clipboard = noteClipboardRef.current
+  function notePasteProblem(clipboardOverride?: GeneralMidiNoteClipboard | null) {
+    const clipboard = clipboardOverride === undefined ? noteClipboardRef.current : clipboardOverride
     if (!clipboard) return 'copy notes first'
     if (!clip) return 'open a MIDI clip first'
     const localPlayhead = Math.round(props.playheadTicks - clip.start_ticks)
@@ -460,10 +624,13 @@ export default function GeneralMidiEditor(props: Props) {
     return null
   }
 
-  function pasteCopiedNotes() {
-    const problem = notePasteProblem()
-    const clipboard = noteClipboardRef.current
-    if (problem || !clipboard || !clip) return false
+  function pasteCopiedNotes(overrideClipboard?: GeneralMidiNoteClipboard | null) {
+    const clipboard = overrideClipboard === undefined ? noteClipboardRef.current : overrideClipboard
+    const problem = clipboard ? notePasteProblem(clipboard) : 'copy notes first'
+    if (problem || !clipboard || !clip) {
+      setClipboardError(problem || 'copy notes first')
+      return false
+    }
     const start = Math.round(props.playheadTicks - clip.start_ticks)
     const pasted = clipboard.notes.map(note => ({
       id: `midinote_${crypto.randomUUID().slice(0, 12)}`,
@@ -478,6 +645,7 @@ export default function GeneralMidiEditor(props: Props) {
       mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
     }, false)
     setSelectedNoteIds(pasted.map(note => note.id))
+    setClipboardError('')
     return true
   }
 
@@ -595,11 +763,12 @@ export default function GeneralMidiEditor(props: Props) {
     }
     clipboardFocusRef.current = 'controller'
     setControlClipboardVersion(version => version + 1)
+    persistGmClipboard()
     return true
   }
 
-  function controllerPasteProblem() {
-    const clipboard = controlClipboardRef.current
+  function controllerPasteProblem(clipboardOverride?: GeneralMidiControllerClipboard | null) {
+    const clipboard = clipboardOverride === undefined ? controlClipboardRef.current : clipboardOverride
     if (!clipboard) return 'copy controller anchors first'
     if (!clip) return 'open a MIDI clip first'
     if (laneKey === 'velocity') return 'switch to a controller lane'
@@ -610,10 +779,13 @@ export default function GeneralMidiEditor(props: Props) {
     return null
   }
 
-  function pasteCopiedControlPoints() {
-    const problem = controllerPasteProblem()
-    const clipboard = controlClipboardRef.current
-    if (problem || !clipboard || !clip) return false
+  function pasteCopiedControlPoints(overrideClipboard?: GeneralMidiControllerClipboard | null) {
+    const clipboard = overrideClipboard === undefined ? controlClipboardRef.current : overrideClipboard
+    const problem = clipboard ? controllerPasteProblem(clipboard) : 'copy controller anchors first'
+    if (problem || !clipboard || !clip) {
+      setClipboardError(problem || 'copy controller anchors first')
+      return false
+    }
     const start = Math.round(props.playheadTicks - clip.start_ticks)
     const end = start + clipboard.spanTicks
     const pasted = clipboard.points.map(point => ({
@@ -626,6 +798,7 @@ export default function GeneralMidiEditor(props: Props) {
       points.splice(0, points.length, ...kept, ...pasted)
     }, false)
     setSelectedControlIds(pasted.map(point => point.id))
+    setClipboardError('')
     return true
   }
 
@@ -910,6 +1083,7 @@ export default function GeneralMidiEditor(props: Props) {
 
   function onPointerDown(event: React.PointerEvent) {
     if (!clip) return
+    if (event.button === 2) rightPressRef.current = { x: event.clientX, y: event.clientY }
     const pos = point(event)
     const previousEmptyGridClick = emptyGridClickRef.current
     emptyGridClickRef.current = null
@@ -942,7 +1116,6 @@ export default function GeneralMidiEditor(props: Props) {
       if (event.button === 2) {
         props.beginTransaction()
         controlDragRef.current = { mode: 'erase', key, laneIndex: controlLaneIndex, lastTick: tick }
-        eraseControlNearTick(key, tick)
         return
       }
       if (tool === 'erase') {
@@ -1195,6 +1368,18 @@ export default function GeneralMidiEditor(props: Props) {
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    if (event.button === 2) {
+      const start = rightPressRef.current
+      rightPressRef.current = null
+      if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 4) {
+        const width = 184
+        const height = laneKey === 'velocity' ? 82 : 138
+        setContextMenu({
+          x: Math.max(4, Math.min(event.clientX, window.innerWidth - width - 4)),
+          y: Math.max(4, Math.min(event.clientY, window.innerHeight - height - 4)),
+        })
+      }
+    }
     const noteSelectionMarquee = noteMarqueeRef.current
     if (noteSelectionMarquee) {
       const pos = point(event)
@@ -1296,6 +1481,32 @@ export default function GeneralMidiEditor(props: Props) {
   }
 
   useEffect(() => {
+    const closeMenu = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target?.closest('.general-midi-context-menu')) setContextMenu(null)
+    }
+    window.addEventListener('pointerdown', closeMenu, true)
+    return () => window.removeEventListener('pointerdown', closeMenu, true)
+  }, [])
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+      if (!editorHoverRef.current) return
+      const text = event.clipboardData?.getData('text/plain') || ''
+      const markedSystemPayload = text.includes(GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND)
+      const hasInternalClipboard = Boolean(noteClipboardRef.current || controlClipboardRef.current)
+      if (!markedSystemPayload && !hasInternalClipboard) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      void pasteGmClipboardShortcut(parseGmClipboardText(text))
+    }
+    window.addEventListener('paste', onPaste, true)
+    return () => window.removeEventListener('paste', onPaste, true)
+  })
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
@@ -1323,14 +1534,6 @@ export default function GeneralMidiEditor(props: Props) {
         event.preventDefault()
         copySelectedControlPoints()
         return
-      }
-      if (mod && key === 'v') {
-        if (clipboardFocusRef.current === 'note' && noteClipboardRef.current) {
-          event.preventDefault(); pasteCopiedNotes(); return
-        }
-        if (clipboardFocusRef.current === 'controller' && laneKey !== 'velocity' && controlClipboardRef.current) {
-          event.preventDefault(); pasteCopiedControlPoints(); return
-        }
       }
       if (!mod && !event.altKey && selectedNoteIds.length && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
         event.preventDefault()
@@ -1465,7 +1668,7 @@ export default function GeneralMidiEditor(props: Props) {
   })
 
   return (
-    <div className="general-midi-editor">
+    <div className="general-midi-editor" onPointerEnter={() => { editorHoverRef.current = true }} onPointerLeave={() => { editorHoverRef.current = false }}>
       <div className="piano-toolbar general-midi-toolbar">
         <span className="midi-editor-title">{props.track.type === 'ai_instrument' ? 'AI instrument' : 'General MIDI'} {clip ? `— ${clip.name}` : ''}</span>
         {(['select', 'pencil', 'erase'] as Tool[]).map(item => <button key={item} className={tool === item ? 'active' : ''} title={item === 'select' ? 'Note Mover (V)' : item === 'pencil' ? 'Note Brush (B)' : 'Erase (E)'} onClick={() => setTool(item)}>{item === 'select' ? 'Mover' : item === 'pencil' ? 'Brush' : 'Erase'}</button>)}
@@ -1496,7 +1699,7 @@ export default function GeneralMidiEditor(props: Props) {
           setActiveControlLaneId((remaining[Math.max(0, activeLaneIndex - 1)] || remaining[0])?.id || '')
         }}>Remove lane</button>}
         {clip && laneKey !== 'velocity' && <button title="Copy selected controller anchors (Ctrl/⌘+C)" disabled={!selectedControlIds.length} onClick={() => copySelectedControlPoints()}>Copy anchors</button>}
-        {clip && laneKey !== 'velocity' && <button title={controllerPasteProblem() || 'Paste copied anchors at the playhead, replacing existing anchors in the pasted span (Ctrl/⌘+V)'} disabled={Boolean(controllerPasteProblem())} onClick={() => pasteCopiedControlPoints()}>Paste anchors</button>}
+        {clip && laneKey !== 'velocity' && <button title={controllerPasteProblem() || 'Paste copied anchors at the playhead, replacing existing anchors in the pasted span (Ctrl/⌘+V)'} onClick={() => void pasteGmControllersFromControls()}>Paste anchors</button>}
         {clip && laneKey !== 'velocity' && <button title="Delete selected controller anchors" disabled={!selectedControlIds.length} onClick={() => deleteSelectedControlPoints()}>Delete anchors</button>}
         {clip && props.track.type === 'ai_instrument' && (
           <select
@@ -1523,12 +1726,13 @@ export default function GeneralMidiEditor(props: Props) {
         {clip && <input aria-label="MIDI clip name" value={clip.name} onChange={event => mutateClip(mutable => { mutable.name = event.target.value }, false)} />}
         {clip && <button onClick={() => mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)}>{clip.disabled ? 'Enable' : 'Disable'}</button>}
         {clip && <button title="Copy selected notes (Ctrl/⌘+C)" disabled={!selectedNoteIds.length} onClick={() => copySelectedNotes()}>Copy notes</button>}
-        {clip && <button title={notePasteProblem() || 'Paste copied notes at the playhead (Ctrl/⌘+V)'} disabled={Boolean(notePasteProblem())} onClick={() => pasteCopiedNotes()}>Paste notes</button>}
+        {clip && <button title={notePasteProblem() || 'Paste copied notes at the playhead (Ctrl/⌘+V)'} onClick={() => void pasteGmNotesFromControls()}>Paste notes</button>}
         {clip && <button title={duplicateNotesProblem() || 'Duplicate selected notes immediately after their range (Ctrl/⌘+D)'} disabled={Boolean(duplicateNotesProblem())} onClick={() => duplicateSelectedNotes()}>Duplicate notes</button>}
         {clip && <button title="Delete selected notes" disabled={!selectedNoteIds.length} onClick={() => deleteSelectedNotes()}>Delete notes</button>}
         {clip && <button title="Split clip at playhead" onClick={splitClipAtPlayhead}>Split</button>}
         {clip && <button title="Duplicate clip immediately after its end" onClick={duplicateClip}>Duplicate</button>}
         {clip && <button title="Delete this clip" onClick={() => props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false)}>Delete clip</button>}
+        {clipboardError && <span className="midi-clipboard-error" role="alert">{clipboardError}</span>}
         <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlaps render as independent monophonic voice lanes · ' : ''}MIDI-DDSP open render · continuous glissando/scoop + per-note vibrato/brightness/volume/attack via custom driver · stepped arp-fall input transform · no Growl/Split-tones/ACE parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
       </div>
       <div className="general-midi-canvas-wrap">
@@ -1569,6 +1773,14 @@ export default function GeneralMidiEditor(props: Props) {
           }}
         />
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={event => event.preventDefault()} />
+        {contextMenu && clip && (
+          <div className="piano-context-menu general-midi-context-menu" style={{ position: 'fixed', left: contextMenu.x, top: contextMenu.y }} onContextMenu={event => event.preventDefault()}>
+            <button disabled={!selectedNoteIds.length} onClick={() => { copySelectedNotes(); setContextMenu(null) }}>Copy notes</button>
+            <button title={notePasteProblem() || 'Paste copied notes at the playhead'} onClick={() => { setContextMenu(null); void pasteGmNotesFromControls() }}>Paste notes at playhead</button>
+            {laneKey !== 'velocity' && <button disabled={!selectedControlIds.length} onClick={() => { copySelectedControlPoints(); setContextMenu(null) }}>Copy anchors</button>}
+            {laneKey !== 'velocity' && <button title={controllerPasteProblem() || 'Paste copied anchors at the playhead'} onClick={() => { setContextMenu(null); void pasteGmControllersFromControls() }}>Paste anchors at playhead</button>}
+          </div>
+        )}
         <div className="general-midi-playhead-overlay" style={{ transform: `translateX(${absoluteX(props.playheadTicks)}px)` }} />
       </div>
     </div>
