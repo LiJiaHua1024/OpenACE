@@ -131,6 +131,134 @@ function batchLyricTokens(text: string, language: string): string[] {
 function cloneNote(note: Note): Note {
   return JSON.parse(JSON.stringify(note))
 }
+
+const PIANO_NOTE_CLIPBOARD_STORAGE_KEY = 'openace-piano-note-clipboard-v1'
+const PIANO_NOTE_SYSTEM_CLIPBOARD_KIND = 'openace-piano-note-clipboard'
+
+function clipboardNumber(value: unknown, min: number, max: number, integer = false): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value))
+}
+
+function clipboardBoolean(value: unknown): value is boolean {
+  return typeof value === 'boolean'
+}
+
+function clipboardNoteFromUnknown(value: unknown): Note | null {
+  if (!value || typeof value !== 'object') return null
+  const source = value as Record<string, unknown>
+  if (!clipboardNumber(source.start_ticks, 0, 100000000, true)) return null
+  if (!clipboardNumber(source.duration_ticks, 1, 100000000, true)) return null
+  if (!clipboardNumber(source.pitch, 0, 127, true)) return null
+  if (!clipboardNumber(source.velocity, 1, 127, true)) return null
+  if (typeof source.lyric !== 'string') return null
+  if (!Array.isArray(source.phonemes) || !Array.isArray(source.pitch_curve) || !Array.isArray(source.techniques)) return null
+  const phonemes: Note['phonemes'] = []
+  for (const item of source.phonemes) {
+    if (!item || typeof item !== 'object') return null
+    const phoneme = item as Record<string, unknown>
+    if (typeof phoneme.symbol !== 'string' || !clipboardNumber(phoneme.start_ms, -3600000, 3600000) || !clipboardNumber(phoneme.duration_ms, 0, 3600000) || !clipboardBoolean(phoneme.is_vowel) || !clipboardBoolean(phoneme.locked)) return null
+    phonemes.push({ symbol: phoneme.symbol, start_ms: phoneme.start_ms, duration_ms: phoneme.duration_ms, is_vowel: phoneme.is_vowel, locked: phoneme.locked })
+  }
+  const pitchCurve: Note['pitch_curve'] = []
+  for (const item of source.pitch_curve) {
+    if (!item || typeof item !== 'object') return null
+    const point = item as Record<string, unknown>
+    if (!clipboardNumber(point.offset_ms, 0, 3600000) || !clipboardNumber(point.cents, -12000, 12000)) return null
+    pitchCurve.push({ offset_ms: point.offset_ms, cents: point.cents })
+  }
+  const techniques: string[] = []
+  for (const item of source.techniques) {
+    if (typeof item !== 'string') return null
+    techniques.push(item)
+  }
+  const note: Note = {
+    id: typeof source.id === 'string' ? source.id : 'clipboard_note',
+    start_ticks: source.start_ticks,
+    duration_ticks: source.duration_ticks,
+    pitch: source.pitch,
+    lyric: source.lyric,
+    velocity: source.velocity,
+    phonemes,
+    pitch_curve: pitchCurve,
+    techniques,
+  }
+  if (source.language !== undefined) {
+    if (typeof source.language !== 'string' && source.language !== null) return null
+    note.language = source.language as string | null
+  }
+  if (source.pitch_snap_first !== undefined) {
+    if (!clipboardBoolean(source.pitch_snap_first)) return null
+    note.pitch_snap_first = source.pitch_snap_first
+  }
+  if (source.pitch_modulation !== undefined) {
+    if (!clipboardNumber(source.pitch_modulation, 0, 2)) return null
+    note.pitch_modulation = source.pitch_modulation
+  }
+  if (source.vibrato === null) note.vibrato = null
+  else if (source.vibrato && typeof source.vibrato === 'object') {
+    const vibrato = source.vibrato as Record<string, unknown>
+    if (!clipboardNumber(vibrato.start_ratio, 0, 1) || !clipboardNumber(vibrato.depth_cents, 0, 12000) || !clipboardNumber(vibrato.frequency_hz, 0.01, 40) || !clipboardNumber(vibrato.phase, -1000000, 1000000)) return null
+    note.vibrato = { start_ratio: vibrato.start_ratio, depth_cents: vibrato.depth_cents, frequency_hz: vibrato.frequency_hz, phase: vibrato.phase }
+    if (vibrato.attack_ratio !== undefined) {
+      if (!clipboardNumber(vibrato.attack_ratio, 0, 1)) return null
+      note.vibrato.attack_ratio = vibrato.attack_ratio
+    }
+    if (vibrato.release_ratio !== undefined) {
+      if (!clipboardNumber(vibrato.release_ratio, 0, 1)) return null
+      note.vibrato.release_ratio = vibrato.release_ratio
+    }
+  } else if (source.vibrato !== undefined) return null
+  return note
+}
+
+function pianoClipboardPayload(notes: Note[]) {
+  return { application: 'openace', kind: PIANO_NOTE_SYSTEM_CLIPBOARD_KIND, version: 1, notes }
+}
+
+function validatePianoClipboardPayload(value: unknown): Note[] | null {
+  if (!value || typeof value !== 'object') return null
+  const payload = value as Record<string, unknown>
+  if (payload.application !== 'openace' || payload.kind !== PIANO_NOTE_SYSTEM_CLIPBOARD_KIND || payload.version !== 1 || !Array.isArray(payload.notes) || !payload.notes.length) return null
+  const notes: Note[] = []
+  for (const item of payload.notes) {
+    const note = clipboardNoteFromUnknown(item)
+    if (!note) return null
+    notes.push(note)
+  }
+  return notes
+}
+
+function parsePianoClipboardText(text: string): { notes: Note[] | null; error: string } {
+  if (!text.trim()) return { notes: null, error: '' }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND) ? { notes: null, error: 'system clipboard contains malformed OpenACE note data; paste was not changed' } : { notes: null, error: '' }
+  }
+  if (!parsed || typeof parsed !== 'object' || (parsed as Record<string, unknown>).kind !== PIANO_NOTE_SYSTEM_CLIPBOARD_KIND) return { notes: null, error: '' }
+  const notes = validatePianoClipboardPayload(parsed)
+  return notes ? { notes, error: '' } : { notes: null, error: 'system clipboard contains invalid OpenACE note data; paste was not changed' }
+}
+
+function readStoredPianoNoteClipboard(): Note[] {
+  try {
+    const raw = window.localStorage.getItem(PIANO_NOTE_CLIPBOARD_STORAGE_KEY)
+    if (!raw) return []
+    return parsePianoClipboardText(raw).notes || []
+  } catch {
+    return []
+  }
+}
+
+async function readSystemPianoNoteClipboard(): Promise<{ notes: Note[] | null; error: string }> {
+  if (!navigator.clipboard?.readText) return { notes: null, error: '' }
+  try {
+    return parsePianoClipboardText(await navigator.clipboard.readText())
+  } catch {
+    return { notes: null, error: '' }
+  }
+}
 function lyricLanguageMismatch(lyric: string, language: string): boolean {
   if (!lyric.trim() || lyric.trim() === '-') return false
   const hasHan = /[\u3400-\u9fff]/u.test(lyric)
@@ -248,7 +376,11 @@ export default function PianoRoll(props: Props) {
   const modulationDragRef = useRef<{ noteId: string; startY: number; original: number; moved: boolean } | null>(null)
   const [renderedF0, setRenderedF0] = useState<RenderedF0Curve | null>(null)
   const clipboardRef = useRef<Note[]>([])
-  const [clipboardCount, setClipboardCount] = useState(0)
+
+  useEffect(() => {
+    const stored = readStoredPianoNoteClipboard()
+    clipboardRef.current = stored
+  }, [])
   const [pitchReadout, setPitchReadout] = useState<string | null>(null)
   const ppq = props.project.ppq
   const gridDivision = effectiveGridDivision(props.timeline, false) ?? 4
@@ -2131,14 +2263,24 @@ export default function PianoRoll(props: Props) {
     setBatchLyricEditor(null)
   }
 
-  function copySelection() {
-    clipboardRef.current = selectedNotes().map(cloneNote)
-    setClipboardCount(clipboardRef.current.length)
+  function persistPianoNoteClipboard(notes: Note[]) {
+    try {
+      window.localStorage.setItem(PIANO_NOTE_CLIPBOARD_STORAGE_KEY, JSON.stringify(pianoClipboardPayload(notes)))
+    } catch {}
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(JSON.stringify(pianoClipboardPayload(notes))).catch(() => {})
+    }
   }
 
-  function pasteClipboard(targetStart?: number) {
-    const clipboard = clipboardRef.current
-    if (!clipboard.length || !props.track) return
+  function copySelection() {
+    const notes = selectedNotes()
+    if (!notes.length) return
+    clipboardRef.current = notes.map(cloneNote)
+    persistPianoNoteClipboard(clipboardRef.current)
+  }
+
+  function insertClipboardNotes(clipboard: Note[], targetStart?: number) {
+    if (!clipboard.length || !props.track) return false
     props.beginTransaction()
     const step = Math.max(1, Math.round(ppq / gridDivision))
     const minStart = Math.min(...clipboard.map(note => note.start_ticks))
@@ -2161,15 +2303,30 @@ export default function PianoRoll(props: Props) {
     }, true)
     setSelectedNoteIds(survivingIds)
     props.endTransaction()
+    return true
+  }
+
+  async function pasteClipboard(targetStart?: number) {
+    const systemClipboard = await readSystemPianoNoteClipboard()
+    if (systemClipboard.error) {
+      setSplitError(systemClipboard.error)
+      return
+    }
+    const clipboard = systemClipboard.notes ?? clipboardRef.current
+    if (!clipboard.length) {
+      setSplitError('copy notes first')
+      return
+    }
+    if (insertClipboardNotes(clipboard, targetStart)) setSplitError(null)
   }
 
   function duplicateSelection() {
     const notes = selectedNotes()
     if (!notes.length) return
     clipboardRef.current = notes.map(cloneNote)
-    setClipboardCount(clipboardRef.current.length)
+    persistPianoNoteClipboard(clipboardRef.current)
     const end = Math.max(...notes.map(note => note.start_ticks + note.duration_ticks))
-    pasteClipboard(end)
+    insertClipboardNotes(clipboardRef.current, end)
   }
 
   async function finalizeMelismaGesture() {
@@ -2510,7 +2667,7 @@ export default function PianoRoll(props: Props) {
       event.preventDefault(); copySelection(); return
     }
     if ((event.ctrlKey || event.metaKey) && key === 'v') {
-      event.preventDefault(); pasteClipboard(); return
+      event.preventDefault(); void pasteClipboard(); return
     }
     if ((event.ctrlKey || event.metaKey) && key === 'd') {
       event.preventDefault(); duplicateSelection(); return
@@ -2605,7 +2762,7 @@ export default function PianoRoll(props: Props) {
         </div>
         <div className="tool-group edit-actions">
           <button className="tool" onClick={copySelection} disabled={!selectedNoteIds.length} title="Copy (Ctrl+C)">Copy</button>
-          <button className="tool" onClick={() => pasteClipboard()} disabled={!clipboardCount} title="Paste at playhead (Ctrl+V)">Paste</button>
+          <button className="tool" onClick={() => pasteClipboard()} title="Paste at playhead (Ctrl+V); validates system clipboard first and loudly reports an empty/invalid clipboard">Paste</button>
           <button className="tool" onClick={duplicateSelection} disabled={!selectedNoteIds.length} title="Duplicate (Ctrl+D)">Dup</button>
           <button className="tool" onClick={quantizeSelection} title="Quantize selection/all (Q or Ctrl/⌘+U)">Quant</button>
           <button className="tool" onClick={splitSelectedAtPlayhead} disabled={!selectedNoteContainsPlayhead()} title="Split selected note at playhead (Ctrl/⌘+Shift+E)">Split</button>
@@ -2701,7 +2858,7 @@ export default function PianoRoll(props: Props) {
             <button disabled={!menu.noteId || menu.splitTicks === undefined} onClick={() => menuAction(() => { if (menu.noteId && menu.splitTicks !== undefined) void splitNoteAtTick(menu.noteId, menu.splitTicks) })}>Split here</button>
             <button disabled={!selectedNoteContainsPlayhead()} onClick={() => menuAction(splitSelectedAtPlayhead)}>Split at playhead</button>
             <button disabled={!selectedNoteIds.length} onClick={() => menuAction(copySelection)}>Copy</button>
-            <button disabled={!clipboardCount} onClick={() => menuAction(() => pasteClipboard())}>Paste at playhead</button>
+            <button title="Paste at playhead; validates system clipboard first and loudly reports an empty/invalid clipboard" onClick={() => menuAction(() => pasteClipboard())}>Paste at playhead</button>
             <button disabled={!selectedNoteIds.length} onClick={() => menuAction(duplicateSelection)}>Duplicate</button>
             <button disabled={!selectedNoteIds.length} onClick={() => menuAction(quantizeSelection)}>Quantize</button>
             <button disabled={selectedNoteIds.length < 2} onClick={() => menuAction(() => void mergeSelectedNotes())}>Merge contiguous</button>
