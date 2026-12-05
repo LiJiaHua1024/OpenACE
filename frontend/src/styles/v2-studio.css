@@ -2049,6 +2049,23 @@
 }
 
 /* === 10. Responsive Narrow Viewport Rules (<= 1180px, Zero Collision/Overflow) === */
+@media (max-width: 1220px) {
+  .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
+  .v2-clip-editor-window .general-midi-toolbar {
+    height: auto;
+    min-height: 30px;
+    max-height: 72px;
+    flex-wrap: wrap;
+    overflow-x: hidden;
+    padding: 3px 8px;
+    gap: 3px 6px;
+  }
+  .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group,
+  .v2-clip-editor-window .piano-roll-shell .editor-toolbar .editor-toolbar-controls {
+    flex-wrap: wrap;
+  }
+}
+
 @media (max-width: 1180px) {
   .workspace-grid {
     grid-template-columns: 68px minmax(0, 1fr);
