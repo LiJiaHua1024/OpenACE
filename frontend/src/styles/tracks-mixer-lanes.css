@@ -805,7 +805,6 @@
   inset: 0;
   z-index: 130;
   background: rgba(4, 5, 8, 0.72);
-  backdrop-filter: none;
 }
 
 .fx-library-modal {
