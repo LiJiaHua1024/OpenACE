@@ -298,23 +298,35 @@ function AutomationLane(props: Props) {
       const barTicks = musicalBarTicks(props.project, props.timeline.scrollTicks)
       const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq + barTicks
       const firstTick = Math.floor(props.timeline.scrollTicks / snapGrid) * snapGrid
+      const barXs: number[] = []
+      const beatXs: number[] = []
+      const subXs: number[] = []
       for (let t = firstTick; t < endTick; t += snapGrid) {
         const x = Math.floor(xForTick(t)) + 0.5
-        const isBar = isMeasureStart(props.project, t)
-        const isBeat = !isBar && isBeatStart(props.project, t)
-        if (isBar) {
-          ctx.setLineDash([])
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)'
-        } else if (isBeat) {
-          ctx.setLineDash([2, 3])
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)'
-        } else {
-          ctx.setLineDash([])
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.02)'
-        }
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
+        if (isMeasureStart(props.project, t)) barXs.push(x)
+        else if (isBeatStart(props.project, t)) beatXs.push(x)
+        else subXs.push(x)
       }
-      ctx.setLineDash([])
+      if (subXs.length) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.02)'
+        ctx.beginPath()
+        for (const x of subXs) { ctx.moveTo(x, 0); ctx.lineTo(x, height) }
+        ctx.stroke()
+      }
+      if (beatXs.length) {
+        ctx.setLineDash([2, 3])
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)'
+        ctx.beginPath()
+        for (const x of beatXs) { ctx.moveTo(x, 0); ctx.lineTo(x, height) }
+        ctx.stroke()
+        ctx.setLineDash([])
+      }
+      if (barXs.length) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)'
+        ctx.beginPath()
+        for (const x of barXs) { ctx.moveTo(x, 0); ctx.lineTo(x, height) }
+        ctx.stroke()
+      }
       ctx.fillStyle = '#141519'
       ctx.fillRect(0, 0, KEY_WIDTH, height)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'

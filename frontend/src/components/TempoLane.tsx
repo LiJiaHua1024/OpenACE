@@ -239,14 +239,6 @@ export default function TempoLane(props: Props) {
         }
       }
 
-      const playheadX = Math.floor(xForTick(props.playheadTicks)) + 0.5
-      if (playheadX >= LABEL_WIDTH && playheadX < width) {
-        ctx.strokeStyle = '#e6ebf5'
-        ctx.lineWidth = 1.4
-        ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke()
-        ctx.lineWidth = 1
-      }
-
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
       ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText('Tempo', 7, 12)
@@ -257,7 +249,7 @@ export default function TempoLane(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.playheadTicks, scrollTicks, pxPerBeat, selectedTicks, ppq, grid, points, minimum, maximum, hoverHandleTick, brushActive])
+  }, [props.project, scrollTicks, pxPerBeat, selectedTicks, ppq, grid, points, minimum, maximum, hoverHandleTick, brushActive])
 
   function pointer(event: React.PointerEvent | React.MouseEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -613,6 +605,10 @@ export default function TempoLane(props: Props) {
   return (
     <div className="tempo-lane" onContextMenu={event => event.preventDefault()}>
       <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onWheel={onWheel} />
+      {(() => {
+        const px = Math.floor(xForTick(props.playheadTicks))
+        return px >= LABEL_WIDTH ? <div className="global-lane-playhead" style={{ transform: `translateX(${px}px)` }} aria-hidden="true" /> : null
+      })()}
       <div className="tempo-track-controls">
         <button className={brushActive ? 'active' : ''} title="Tempo Brush — draw fine-grained tempo points" aria-label="Tempo Brush" onClick={() => setBrushActive(active => !active)}><PitchCurveIcon size={12} /></button>
         <button title="Tempo display range" aria-label="Tempo display range" onClick={() => setRangeOpen(open => !open)}>{Math.round(minimum)}-{Math.round(maximum)}</button>

@@ -143,10 +143,6 @@ export default function ChordLane(props: Props) {
           ctx.fillStyle = '#f5bce6'; ctx.font = '600 7px Inter, system-ui, sans-serif'; ctx.fillText(`×${(clip.loop_count || 0) + 1}`, baseX + totalW - 18, 9.5)
         }
       }
-      const playheadX = Math.floor(xForTick(props.playheadTicks)) + 0.5
-      if (playheadX >= LABEL_WIDTH && playheadX < width) {
-        ctx.strokeStyle = '#e6ebf5'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke(); ctx.lineWidth = 1
-      }
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
       ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText('Chord', 7, 15)
@@ -156,7 +152,7 @@ export default function ChordLane(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.playheadTicks, scrollTicks, pxPerBeat, selected, ppq, state.clips])
+  }, [props.project, scrollTicks, pxPerBeat, selected, ppq, state.clips])
 
   function pointer(event: React.PointerEvent | React.MouseEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -458,6 +454,10 @@ export default function ChordLane(props: Props) {
   return (
     <div className="chord-lane">
       <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} onWheel={onWheel} />
+      {(() => {
+        const px = Math.floor(xForTick(props.playheadTicks))
+        return px >= LABEL_WIDTH ? <div className="global-lane-playhead" style={{ transform: `translateX(${px}px)` }} aria-hidden="true" /> : null
+      })()}
       <div className="chord-lane-controls" onPointerDown={event => event.stopPropagation()}>
         <button className={state.mute ? 'toggle active' : 'toggle'} title="Mute chord track" onClick={() => props.updateProject(project => { chordTrack(project).mute = !chordTrack(project).mute }, false)}>M</button>
         <DawSlider

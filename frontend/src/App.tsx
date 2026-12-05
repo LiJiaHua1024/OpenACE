@@ -828,6 +828,13 @@ export default function App() {
   const [playing, setPlaying] = useState(false)
   const [videoMonitorOpen, setVideoMonitorOpen] = useState(false)
   const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4), gridMode: (window.localStorage.getItem('openace_grid_mode') || 'fixed') as TimelineState['gridMode'] })
+  const timelineRef = useRef(timeline)
+  timelineRef.current = timeline
+  const pendingTimelineRef = useRef<TimelineState | null>(null)
+  const timelineRafRef = useRef<number>(0)
+  useEffect(() => () => {
+    if (timelineRafRef.current) window.cancelAnimationFrame(timelineRafRef.current)
+  }, [])
   const [repaintRange, setRepaintRange] = useState({ start: 0, end: 0 })
   const [sourceAudio, setSourceAudio] = useState('')
   const [sourceClipId, setSourceClipId] = useState<string | undefined>()
@@ -2038,13 +2045,13 @@ export default function App() {
     })
   }
 
-  function toggleMixer() {
+  const toggleMixer = useCallback(() => {
     setMixerOpen(value => {
       const next = !value
       window.localStorage.setItem('openace_mixer_open', next ? 'on' : 'off')
       return next
     })
-  }
+  }, [])
 
   const soloTrackAce = useCallback((trackId: string, additive = false) => {
     updateProject(next => {
@@ -2870,9 +2877,29 @@ export default function App() {
   }, [metronomeEnabled, playing, project, clearMetronome, scheduleMetronome])
 
   const handleUserTimelineChange = useCallback((next: TimelineState) => {
-    if (playing && next.scrollTicks !== timeline.scrollTicks && next.pxPerBeat === timeline.pxPerBeat) setFollowSuspended(true)
-    setTimeline(next)
-  }, [playing, timeline.scrollTicks])
+    const prev = timelineRef.current
+    if (playing && next.scrollTicks !== prev.scrollTicks && next.pxPerBeat === prev.pxPerBeat) setFollowSuspended(true)
+    const scrollOnly = next.pxPerBeat === prev.pxPerBeat && next.gridDivision === prev.gridDivision && next.gridMode === prev.gridMode
+    timelineRef.current = next
+    if (!scrollOnly) {
+      if (timelineRafRef.current) {
+        window.cancelAnimationFrame(timelineRafRef.current)
+        timelineRafRef.current = 0
+      }
+      pendingTimelineRef.current = null
+      setTimeline(next)
+      return
+    }
+    pendingTimelineRef.current = next
+    if (!timelineRafRef.current) {
+      timelineRafRef.current = window.requestAnimationFrame(() => {
+        timelineRafRef.current = 0
+        const flushed = pendingTimelineRef.current
+        pendingTimelineRef.current = null
+        if (flushed) setTimeline(flushed)
+      })
+    }
+  }, [playing])
 
   useEffect(() => {
     playbackAnchorTicksRef.current = null
@@ -3336,6 +3363,15 @@ export default function App() {
     setSelectedTrackId(id)
   }, [updateProject])
 
+  const handleDockToggleClipEditor = useCallback(() => {
+    if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
+    else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+  }, [scoreEditorKind, clipEditorVisible, markerAudioClip, selectedTrack, markerAudioTarget, setClipEditorVisibility])
+
+  const handleDockToggleVideo = useCallback(() => {
+    updateProject(next => { videoTrack(next).visible = !videoTrack(next).visible }, false)
+  }, [updateProject])
+
   if (!project) {
     return <div className="boot-screen"><div className="brand-mark large">OA</div><div>Loading OpenACE Studio…</div>{error && <div className="error-banner">{error}</div>}</div>
   }
@@ -3693,14 +3729,11 @@ export default function App() {
             clipEditorOpen={contextualClipEditorVisible || audioEditorOpen}
             mixerOpen={mixerOpen}
             videoTrackVisible={project.video_track?.visible === true}
-            onAddTrack={type => addTrackByType(type)}
+            onAddTrack={addTrackByType}
             onToggleStudioTab={toggleStudioTab}
-            onToggleClipEditor={() => {
-              if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
-              else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
-            }}
+            onToggleClipEditor={handleDockToggleClipEditor}
             onToggleMixer={toggleMixer}
-            onToggleVideo={() => updateProject(next => { videoTrack(next).visible = !videoTrack(next).visible }, false)}
+            onToggleVideo={handleDockToggleVideo}
           />
         </main>
         {studioDrawerTab !== null && (

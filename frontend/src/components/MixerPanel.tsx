@@ -1470,7 +1470,7 @@ export default function MixerPanel(props: Props) {
       window.removeEventListener('resize', updateMixerGeometry)
       observer?.disconnect()
     }
-  })
+  }, [props.project.tracks.length])
 
   useEffect(() => {
     const scroll = mixerScrollRef.current
@@ -1491,7 +1491,7 @@ export default function MixerPanel(props: Props) {
       arrangement.removeEventListener('scroll', syncMixerTransform)
       scroll.removeEventListener('wheel', forwardWheel)
     }
-  })
+  }, [])
 
   const fxTrack = fxTarget?.kind === 'track' ? props.project.tracks.find(track => track.id === fxTarget.trackId) : undefined
   const fxEffects = fxTarget?.kind === 'master' ? (props.project.master_effects || []) : (fxTrack?.effects || [])

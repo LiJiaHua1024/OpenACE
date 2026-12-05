@@ -326,10 +326,13 @@ function lyricLanguageProblem(text: string, language: string): string {
 }
 
 export default function PianoRoll(props: Props) {
+  const latestTimelineRef = useRef(props.timeline)
+  latestTimelineRef.current = props.timeline
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const pianoHoverRef = useRef(false)
-  const playheadCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
+  const wrapSizeRef = useRef({ width: 0, height: 0 })
+  const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
   const [tool, setTool] = useState<Tool>('select')
   const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('openace_note_audition') !== 'off')
   const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('openace_scale_mode') === 'chord' ? 'chord' : 'scale')
@@ -566,11 +569,29 @@ export default function PianoRoll(props: Props) {
   const freshRenderedF0 = renderedF0 && renderedF0Available ? renderedF0 : null
 
   useEffect(() => {
+    const wrap = wrapRef.current
+    if (!wrap) return
+    const syncSize = () => {
+      const rect = wrap.getBoundingClientRect()
+      if (rect.width !== wrapSizeRef.current.width || rect.height !== wrapSizeRef.current.height) {
+        wrapSizeRef.current = { width: rect.width, height: rect.height }
+        setWrapResizeVersion(v => v + 1)
+      }
+    }
+    syncSize()
+    const observer = new ResizeObserver(syncSize)
+    observer.observe(wrap)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
     const canvas = canvasRef.current
     const wrap = wrapRef.current
     if (!canvas || !wrap) return
     const draw = () => {
-      const rect = wrap.getBoundingClientRect()
+      const cached = wrapSizeRef.current
+      const rect = cached.width > 0 && cached.height > 0 ? cached : wrap.getBoundingClientRect()
+      if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width: rect.width, height: rect.height }
       const dpr = window.devicePixelRatio || 1
       const pixelWidth = Math.max(1, Math.floor(rect.width * dpr))
       const pixelHeight = Math.max(1, Math.floor(rect.height * dpr))
@@ -585,23 +606,22 @@ export default function PianoRoll(props: Props) {
       const width = canvas.width / dpr
       const height = canvas.height / dpr
       const velocityTop = Math.max(RULER_HEIGHT + 20, height - VELOCITY_HEIGHT)
-      ctx.clearRect(0, 0, width, height)
       ctx.fillStyle = '#121316'
       ctx.fillRect(0, 0, width, height)
 
       const foldedRows = foldedScalePitches()
       const rowPitches = foldedRows || Array.from({ length: MAX_PITCH - MIN_PITCH + 1 }, (_, index) => MIN_PITCH + index)
+      const cRowYs: number[] = []
+      const otherRowYs: number[] = []
+      const whiteKeyYs: number[] = []
       for (const pitch of rowPitches) {
         const y = yForPitch(pitch)
         if (y < RULER_HEIGHT - view.rowHeight || y > velocityTop) continue
         ctx.fillStyle = blackKey(pitch) ? '#131418' : '#18191e'
         ctx.fillRect(KEY_WIDTH, y, width - KEY_WIDTH, view.rowHeight)
         const rowY = Math.floor(y) + 0.5
-        ctx.strokeStyle = pitch % 12 === 0 ? 'rgba(255, 255, 255, 0.10)' : 'rgba(255, 255, 255, 0.035)'
-        ctx.beginPath()
-        ctx.moveTo(KEY_WIDTH, rowY)
-        ctx.lineTo(width, rowY)
-        ctx.stroke()
+        if (pitch % 12 === 0) cRowYs.push(rowY)
+        else otherRowYs.push(rowY)
         ctx.fillStyle = '#15161a'
         ctx.fillRect(0, y, 32, view.rowHeight)
         ctx.fillStyle = pitch % 12 === 0 ? '#9ba1ae' : '#565b68'
@@ -615,12 +635,26 @@ export default function PianoRoll(props: Props) {
         } else {
           ctx.fillStyle = '#eceff4'
           ctx.fillRect(32, y, 31, view.rowHeight)
-          ctx.strokeStyle = '#181a20'
-          ctx.beginPath()
-          ctx.moveTo(32, Math.floor(y) + 0.5)
-          ctx.lineTo(63, Math.floor(y) + 0.5)
-          ctx.stroke()
+          whiteKeyYs.push(rowY)
         }
+      }
+      if (otherRowYs.length) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)'
+        ctx.beginPath()
+        for (const ry of otherRowYs) { ctx.moveTo(KEY_WIDTH, ry); ctx.lineTo(width, ry) }
+        ctx.stroke()
+      }
+      if (cRowYs.length) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)'
+        ctx.beginPath()
+        for (const ry of cRowYs) { ctx.moveTo(KEY_WIDTH, ry); ctx.lineTo(width, ry) }
+        ctx.stroke()
+      }
+      if (whiteKeyYs.length) {
+        ctx.strokeStyle = '#181a20'
+        ctx.beginPath()
+        for (const ry of whiteKeyYs) { ctx.moveTo(32, ry); ctx.lineTo(63, ry) }
+        ctx.stroke()
       }
 
       if (scaleBackgroundEnabled && scaleMode === 'scale') {
@@ -654,29 +688,45 @@ export default function PianoRoll(props: Props) {
       const barTicks = musicalBarTicks(props.project, props.timeline.scrollTicks)
       const startTick = Math.floor(props.timeline.scrollTicks / step) * step
       const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq + ppq
+      const barXs: number[] = []
+      const beatXs: number[] = []
+      const subXs: number[] = []
+      const rulerBeatXs: number[] = []
       for (let tick = startTick; tick <= endTick; tick += step) {
         const x = Math.floor(xForTick(tick)) + 0.5
-        const isBar = isMeasureStart(props.project, tick)
-        const isBeat = !isBar && isBeatStart(props.project, tick)
-        if (isBar) {
-          ctx.setLineDash([])
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
-          ctx.lineWidth = 1.1
-        } else if (isBeat) {
-          ctx.setLineDash([2, 3])
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)'
-          ctx.lineWidth = 1
+        if (isMeasureStart(props.project, tick)) {
+          barXs.push(x)
+          if (x >= KEY_WIDTH && x <= width) rulerBeatXs.push(x)
+        } else if (isBeatStart(props.project, tick)) {
+          beatXs.push(x)
+          if (x >= KEY_WIDTH && x <= width) rulerBeatXs.push(x)
         } else {
-          ctx.setLineDash([])
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)'
-          ctx.lineWidth = 1
+          subXs.push(x)
         }
+      }
+      if (subXs.length) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)'
+        ctx.lineWidth = 1
         ctx.beginPath()
-        ctx.moveTo(x, RULER_HEIGHT)
-        ctx.lineTo(x, velocityTop)
+        for (const x of subXs) { ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, velocityTop) }
         ctx.stroke()
       }
-      ctx.setLineDash([])
+      if (beatXs.length) {
+        ctx.setLineDash([2, 3])
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)'
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        for (const x of beatXs) { ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, velocityTop) }
+        ctx.stroke()
+        ctx.setLineDash([])
+      }
+      if (barXs.length) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+        ctx.lineWidth = 1.1
+        ctx.beginPath()
+        for (const x of barXs) { ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, velocityTop) }
+        ctx.stroke()
+      }
       ctx.lineWidth = 1
       ctx.fillStyle = '#15161a'
       ctx.fillRect(0, 0, width, RULER_HEIGHT)
@@ -685,14 +735,13 @@ export default function PianoRoll(props: Props) {
       ctx.moveTo(0, RULER_HEIGHT - 0.5)
       ctx.lineTo(width, RULER_HEIGHT - 0.5)
       ctx.stroke()
-      for (let tick = startTick; tick <= endTick; tick += step) {
-        if (!isBeatStart(props.project, tick)) continue
-        const x = Math.floor(xForTick(tick)) + 0.5
-        if (x < KEY_WIDTH || x > width) continue
+      if (rulerBeatXs.length) {
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
         ctx.beginPath()
-        ctx.moveTo(x, RULER_HEIGHT - 3)
-        ctx.lineTo(x, RULER_HEIGHT)
+        for (const x of rulerBeatXs) {
+          ctx.moveTo(x, RULER_HEIGHT - 3)
+          ctx.lineTo(x, RULER_HEIGHT)
+        }
         ctx.stroke()
       }
       for (let bar = barForTick(props.project, props.timeline.scrollTicks); ticksForBar(props.project, bar) <= endTick; bar++) {
@@ -744,6 +793,11 @@ export default function PianoRoll(props: Props) {
           if (!(x + w < KEY_WIDTH || x > width || y > velocityTop || y + view.rowHeight < RULER_HEIGHT)) visibleNoteCount++
         }
         const drawDenseLabels = visibleNoteCount <= 220
+        const denseView = visibleNoteCount > 220
+        const trackNoteColor = props.track.color || '#5274ff'
+        const selectedNoteColor = shadeColor(trackNoteColor, 0.22)
+        const lyricColor = noteTextColor(trackNoteColor)
+        const velBarColor = colorAlpha(trackNoteColor, 0.50)
         for (const note of editorNotes) {
           if (!pitchVisibleWhenFolded(note.pitch)) continue
           const x = xForTick(note.start_ticks)
@@ -751,13 +805,15 @@ export default function PianoRoll(props: Props) {
           const y = yForPitch(note.pitch)
           if (x + w < KEY_WIDTH || x > width || y > velocityTop || y + view.rowHeight < RULER_HEIGHT) continue
           const selected = selectedSet.has(note.id)
-          const denseView = visibleNoteCount > 220
-          const noteColor = props.track.color || '#5274ff'
-          ctx.fillStyle = selected ? shadeColor(noteColor, 0.22) : noteColor
-          ctx.beginPath()
-          ctx.roundRect(x + 0.5, y + 1, Math.max(4, w - 1), Math.max(4, view.rowHeight - 2), denseView ? 1 : 3)
-          ctx.fill()
-          if (!denseView || selected) {
+          const noteW = Math.max(4, w - 1)
+          const noteH = Math.max(4, view.rowHeight - 2)
+          ctx.fillStyle = selected ? selectedNoteColor : trackNoteColor
+          if (denseView && !selected) {
+            ctx.fillRect(x + 0.5, y + 1, noteW, noteH)
+          } else {
+            ctx.beginPath()
+            ctx.roundRect(x + 0.5, y + 1, noteW, noteH, 3)
+            ctx.fill()
             ctx.strokeStyle = selected ? '#ffffff' : 'rgba(16, 18, 22, 0.35)'
             ctx.lineWidth = selected ? 1.5 : 1
             ctx.stroke()
@@ -835,14 +891,13 @@ export default function PianoRoll(props: Props) {
             }
           }
           if (drawDenseLabels && w > 20) {
-            const noteColor = props.track.color || '#5274ff'
             const labelBaseline = y + view.rowHeight * 0.68
             if (note.lyric) {
               ctx.save()
               ctx.beginPath()
               ctx.rect(x + 1, y + 1, Math.max(1, w - 2), Math.max(1, view.rowHeight - 2))
               ctx.clip()
-              ctx.fillStyle = noteTextColor(noteColor)
+              ctx.fillStyle = lyricColor
               ctx.font = `600 ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, system-ui, sans-serif`
               ctx.fillText(note.lyric, x + 5, labelBaseline)
               ctx.restore()
@@ -961,7 +1016,7 @@ export default function PianoRoll(props: Props) {
           const barHeight = Math.max(2, (note.velocity / 127) * maxBar)
           const bx = x + 2
           const bw = Math.max(2, w - 4)
-          ctx.fillStyle = selected ? '#ffffff' : colorAlpha(props.track.color || '#5274ff', 0.50)
+          ctx.fillStyle = selected ? '#ffffff' : velBarColor
           ctx.fillRect(bx, laneBottom - barHeight, bw, barHeight)
           if (selected && w > 20) {
             ctx.fillStyle = '#ffe0a0'
@@ -1033,54 +1088,7 @@ export default function PianoRoll(props: Props) {
       ctx.restore()
     }
     draw()
-    const observer = new ResizeObserver(draw)
-    observer.observe(wrap)
-    return () => observer.disconnect()
-  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, editorNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled])
-
-  useEffect(() => {
-    const canvas = playheadCanvasRef.current
-    const wrap = wrapRef.current
-    if (!canvas || !wrap) return
-    const draw = () => {
-      const rect = wrap.getBoundingClientRect()
-      const dpr = window.devicePixelRatio || 1
-      const pixelWidth = Math.max(1, Math.floor(rect.width * dpr))
-      const pixelHeight = Math.max(1, Math.floor(rect.height * dpr))
-      if (canvas.width !== pixelWidth) canvas.width = pixelWidth
-      if (canvas.height !== pixelHeight) canvas.height = pixelHeight
-      if (canvas.style.width !== `${rect.width}px`) canvas.style.width = `${rect.width}px`
-      if (canvas.style.height !== `${rect.height}px`) canvas.style.height = `${rect.height}px`
-      const ctx = canvas.getContext('2d')
-      if (!ctx) return
-      ctx.save()
-      ctx.scale(dpr, dpr)
-      const width = canvas.width / dpr
-      const height = canvas.height / dpr
-      ctx.clearRect(0, 0, width, height)
-      const px = xForTick(props.playheadTicks)
-      if (px >= KEY_WIDTH && px <= width) {
-        ctx.strokeStyle = '#eef1f6'
-        ctx.lineWidth = 1.5
-        ctx.beginPath()
-        ctx.moveTo(px, 0)
-        ctx.lineTo(px, height)
-        ctx.stroke()
-        ctx.fillStyle = '#eef1f6'
-        ctx.beginPath()
-        ctx.moveTo(px - 6, 0)
-        ctx.lineTo(px + 6, 0)
-        ctx.lineTo(px, 9)
-        ctx.closePath()
-        ctx.fill()
-      }
-      ctx.restore()
-    }
-    draw()
-    const observer = new ResizeObserver(draw)
-    observer.observe(wrap)
-    return () => observer.disconnect()
-  }, [props.playheadTicks, xForTick])
+  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, editorNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, wrapResizeVersion])
 
   function pitchAutomationCentsAt(points: { ticks: number; value: number; absolute_pitch?: number | null }[], ticks: number, referencePitch?: number): number {
     if (!points.length) return 0
@@ -2540,7 +2548,9 @@ export default function PianoRoll(props: Props) {
         setView(v => ({ ...v, topPitch: Math.max(58, Math.min(MAX_PITCH, v.topPitch + (event.deltaY > 0 ? -2 : 2))) }))
       }
     } else {
-      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, props.timeline.scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
+      const next = { ...latestTimelineRef.current, scrollTicks: Math.max(0, latestTimelineRef.current.scrollTicks + event.deltaY * 2 + event.deltaX * 2) }
+      latestTimelineRef.current = next
+      props.onTimelineChange(next)
     }
   }
 
@@ -2931,7 +2941,10 @@ export default function PianoRoll(props: Props) {
           onWheel={onWheel}
           onContextMenu={onContextMenu}
         />
-        <canvas ref={playheadCanvasRef} className="piano-playhead-overlay" />
+        {(() => {
+          const px = xForTick(props.playheadTicks)
+          return px >= KEY_WIDTH ? <div className="piano-playhead-overlay" style={{ transform: `translateX(${px}px)` }} aria-hidden="true" /> : null
+        })()}
         {menu && (
           <div className="piano-context-menu" style={{ left: menu.x, top: menu.y }}>
             <button disabled={!menu.noteId || menu.splitTicks === undefined} onClick={() => menuAction(() => { if (menu.noteId && menu.splitTicks !== undefined) void splitNoteAtTick(menu.noteId, menu.splitTicks) })}>Split here</button>

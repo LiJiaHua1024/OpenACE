@@ -60,7 +60,11 @@ function fittedCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth:
   }
   return low > 0 ? text.slice(0, low) + ellipsis : ''
 }
+const vocalNoteGroupsCache = new WeakMap<Note[], { ppq: number; length: number; groups: { start: number; end: number; count: number }[] }>()
+
 function vocalNoteGroups(track: Track, ppq: number) {
+  const cached = vocalNoteGroupsCache.get(track.notes)
+  if (cached && cached.ppq === ppq && cached.length === track.notes.length) return cached.groups
   const groups: { start: number; end: number; count: number }[] = []
   const sorted = [...track.notes].sort((a, b) => a.start_ticks - b.start_ticks)
   for (const note of sorted) {
@@ -70,7 +74,42 @@ function vocalNoteGroups(track: Track, ppq: number) {
       last.count++
     } else groups.push({ start: note.start_ticks, end: note.start_ticks + note.duration_ticks, count: 1 })
   }
+  vocalNoteGroupsCache.set(track.notes, { ppq, length: track.notes.length, groups })
   return groups
+}
+
+function drawClipPreviewNotes<T extends { pitch: number }>(
+  ctx: CanvasRenderingContext2D,
+  notes: T[],
+  x: number,
+  w: number,
+  bodyTop: number,
+  bodyH: number,
+  canvasWidth: number,
+  getStartRatio: (note: T) => number,
+  getWidthRatio: (note: T) => number,
+) {
+  if (!notes.length) return
+  let low = notes[0].pitch
+  let high = notes[0].pitch
+  for (let i = 1; i < notes.length; i++) {
+    const p = notes[i].pitch
+    if (p < low) low = p
+    if (p > high) high = p
+  }
+  const span = Math.max(8, high - low + 2)
+  const centerPitch = (low + high) / 2
+  const minPitch = centerPitch - span / 2
+  const innerW = Math.max(1, w - 6)
+  const step = Math.max(1, Math.floor(notes.length / 260))
+  for (let i = 0; i < notes.length; i += step) {
+    const note = notes[i]
+    const nx = x + 3 + Math.max(0, getStartRatio(note)) * innerW
+    const nw = Math.max(2, getWidthRatio(note) * innerW)
+    if (nx + nw < LABEL_WIDTH || nx > canvasWidth) continue
+    const ny = bodyTop + 4 + (1 - (note.pitch - minPitch) / span) * (bodyH - 10)
+    ctx.fillRect(nx, ny, nw, 2)
+  }
 }
 
 function vocalClipViews(track: Track, ppq: number) {
@@ -817,23 +856,35 @@ export default function ArrangementView(props: Props) {
         ctx.beginPath(); ctx.moveTo(0, Math.floor(y) + 0.5); ctx.lineTo(width, Math.floor(y) + 0.5); ctx.stroke()
       })
 
+      const barXs: number[] = []
+      const beatXs: number[] = []
+      const subXs: number[] = []
       for (let t = Math.floor(scrollTicks / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
         const x = Math.floor(xForTick(t)) + 0.5
-        const measureStart = isMeasureStart(props.project, t)
-        const beatStart = !measureStart && isBeatStart(props.project, t)
-        if (measureStart) {
-          ctx.setLineDash([])
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)'
-        } else if (beatStart) {
-          ctx.setLineDash([2, 3])
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)'
-        } else {
-          ctx.setLineDash([])
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)'
-        }
-        ctx.beginPath(); ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, height); ctx.stroke()
+        if (isMeasureStart(props.project, t)) barXs.push(x)
+        else if (isBeatStart(props.project, t)) beatXs.push(x)
+        else subXs.push(x)
       }
-      ctx.setLineDash([])
+      if (subXs.length) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)'
+        ctx.beginPath()
+        for (const x of subXs) { ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, height) }
+        ctx.stroke()
+      }
+      if (beatXs.length) {
+        ctx.setLineDash([2, 3])
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)'
+        ctx.beginPath()
+        for (const x of beatXs) { ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, height) }
+        ctx.stroke()
+        ctx.setLineDash([])
+      }
+      if (barXs.length) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)'
+        ctx.beginPath()
+        for (const x of barXs) { ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, height) }
+        ctx.stroke()
+      }
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
       ctx.fillStyle = '#111214'; ctx.fillRect(0, 0, LABEL_WIDTH, height)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, height); ctx.stroke()
@@ -857,6 +908,7 @@ export default function ArrangementView(props: Props) {
           for (const group of vocalClipViews(track, ppq)) {
             const x = xForTick(group.start)
             const w = Math.max(10, ((group.end - group.start) / ppq) * pxPerBeat)
+            if (x + w < LABEL_WIDTH || x > width) continue
             const clipColor = group.color || track.color
             const r = Math.min(5, w / 2)
             const clipSelected = !!group.id && props.selectedVocalClipId === group.id && track.id === props.selectedTrackId
@@ -876,20 +928,19 @@ export default function ArrangementView(props: Props) {
               group.id ? note.clip_id === group.id : (note.start_ticks >= group.start && note.start_ticks <= group.end)
             ))
             if (groupNotes.length && !group.disabled) {
-              const pitches = groupNotes.map(note => note.pitch)
-              const low = Math.min(...pitches)
-              const high = Math.max(...pitches)
-              const span = Math.max(8, high - low + 2)
-              const centerPitch = (low + high) / 2
-              const minPitch = centerPitch - span / 2
               const totalSpanTicks = Math.max(1, group.end - group.start)
               ctx.fillStyle = 'rgba(12, 14, 18, 0.78)'
-              for (const note of groupNotes) {
-                const nx = x + 3 + ((note.start_ticks - group.start) / totalSpanTicks) * Math.max(1, w - 6)
-                const nw = Math.max(2, (note.duration_ticks / totalSpanTicks) * Math.max(1, w - 6))
-                const ny = bodyTop + 4 + (1 - (note.pitch - minPitch) / span) * (bodyH - 10)
-                ctx.fillRect(nx, ny, nw, 2)
-              }
+              drawClipPreviewNotes(
+                ctx,
+                groupNotes,
+                x,
+                w,
+                bodyTop,
+                bodyH,
+                width,
+                note => (note.start_ticks - group.start) / totalSpanTicks,
+                note => note.duration_ticks / totalSpanTicks,
+              )
             }
             ctx.restore()
             ctx.strokeStyle = clipSelected ? '#ffffff' : (group.disabled ? '#555863' : colorAlpha(clipColor, 0.76))
@@ -901,6 +952,7 @@ export default function ArrangementView(props: Props) {
         for (const midiClip of track.midi_clips || []) {
           const x = xForTick(midiClip.start_ticks)
           const w = Math.max(14, (midiClip.duration_ticks / ppq) * pxPerBeat)
+          if (x + w < LABEL_WIDTH || x > width) continue
           const r = Math.min(5, w / 2)
           const clipSelected = props.selectedMidiClipId === midiClip.id && track.id === props.selectedTrackId
           const clipColor = midiClip.color || track.color || '#5aa7ff'
@@ -918,19 +970,18 @@ export default function ArrangementView(props: Props) {
           }
           const visibleNotes = (midiClip.notes || []).filter(note => note.start_ticks < midiClip.duration_ticks)
           if (visibleNotes.length) {
-            const pitches = visibleNotes.map(note => note.pitch)
-            const low = Math.min(...pitches)
-            const high = Math.max(...pitches)
-            const span = Math.max(8, high - low + 2)
-            const centerPitch = (low + high) / 2
-            const minPitch = centerPitch - span / 2
             ctx.fillStyle = midiClip.disabled ? 'rgba(137, 145, 166, 0.4)' : 'rgba(12, 14, 18, 0.80)'
-            for (const note of visibleNotes) {
-              const nx = x + Math.max(0, (note.start_ticks / midiClip.duration_ticks) * Math.max(1, w - 6)) + 3
-              const nw = Math.max(2, (Math.min(note.duration_ticks, midiClip.duration_ticks - note.start_ticks) / midiClip.duration_ticks) * Math.max(1, w - 6))
-              const ny = bodyTop + 4 + (1 - (note.pitch - minPitch) / span) * (bodyH - 10)
-              ctx.fillRect(nx, ny, nw, 2)
-            }
+            drawClipPreviewNotes(
+              ctx,
+              visibleNotes,
+              x,
+              w,
+              bodyTop,
+              bodyH,
+              width,
+              note => note.start_ticks / midiClip.duration_ticks,
+              note => Math.min(note.duration_ticks, midiClip.duration_ticks - note.start_ticks) / midiClip.duration_ticks,
+            )
           } else if (w > 64) {
             ctx.fillStyle = 'rgba(220, 226, 238, 0.45)'; ctx.font = '500 8.5px Inter, system-ui, sans-serif'; ctx.fillText('double-click to edit', x + 6, bodyTop + bodyH - 8)
           }

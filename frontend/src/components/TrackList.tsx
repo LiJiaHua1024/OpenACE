@@ -115,7 +115,7 @@ function TrackList(props: Props) {
       window.removeEventListener('resize', updateLaneGeometry)
       observer?.disconnect()
     }
-  })
+  }, [props.globalTracksVisible, props.chordTrackVisible, props.videoTrackVisible, props.project.tracks.length])
 
   useEffect(() => {
     const scroll = scrollRef.current
@@ -136,7 +136,7 @@ function TrackList(props: Props) {
       arrangement.removeEventListener('scroll', syncLaneTransform)
       scroll.removeEventListener('wheel', forwardWheel)
     }
-  })
+  }, [])
 
   useEffect(() => {
     const validIds = new Set(props.project.tracks.map(track => track.id))
@@ -152,11 +152,11 @@ function TrackList(props: Props) {
       }
       return next.join('|') === previous.join('|') ? previous : next
     })
-  })
+  }, [props.project.tracks, props.selectedTrackId])
 
   useEffect(() => {
     props.onSelectionChange?.(selectionAnchorRef.current || props.selectedTrackId)
-  })
+  }, [props.selectedTrackId])
 
   useEffect(() => {
     if (!menu && !lanesMenuOpen && !addMenuOpen) return

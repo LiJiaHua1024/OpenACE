@@ -1571,8 +1571,21 @@
 .signature-lane,
 .chord-lane,
 .video-lane {
+  position: relative;
   background: #121316;
   border-bottom-color: rgba(255, 255, 255, 0.07);
+}
+
+.global-lane-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  border-left: 1.5px solid #e6ebf5;
+  pointer-events: none;
+  z-index: 3;
+  will-change: transform;
 }
 
 .arrangement-playhead-overlay {
@@ -1629,7 +1642,8 @@
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.15);
   background: #141518;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.78);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.62);
+  contain: layout paint;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1742,6 +1756,8 @@
 
 .v2-clip-editor-window .piano-roll-wrap,
 .v2-clip-editor-window .general-midi-canvas-wrap {
+  position: relative;
+  overflow: hidden;
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -1848,7 +1864,30 @@
   box-shadow: none;
 }
 
-.piano-playhead-overlay,
+.piano-playhead-overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  border-left: 1.5px solid #eef1f6;
+  pointer-events: none;
+  z-index: 4;
+  will-change: transform;
+}
+
+.piano-playhead-overlay::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -5.5px;
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 7px solid #eef1f6;
+}
+
 .general-midi-playhead-overlay {
   border-left: 1.5px solid #eef1f6;
 }
@@ -2079,7 +2118,8 @@
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: #141518;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.78);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.62);
+  contain: layout paint;
   overflow: hidden;
   display: flex;
   flex-direction: column;
