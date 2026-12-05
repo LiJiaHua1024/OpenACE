@@ -1,30 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-
-:root {
-  color-scheme: dark;
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  background: #08090b;
-  color: #dbe2f4;
-  --bg: #08090b;
-  --panel: #111315;
-  --panel-2: #17191c;
-  --panel-3: #1d2024;
-  --border: #2a2d31;
-  --border-strong: #3a3e43;
-  --text: #d8dde3;
-  --text-dim: #858c95;
-  --accent: #5aa7ff;
-  --accent-strong: #78b7ff;
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-}
-
-* { box-sizing: border-box; }
-html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
-body { background: #08090b; }
-button, input, select, textarea { font: inherit; }
-button { cursor: pointer; }
-button:disabled { cursor: not-allowed; opacity: .42; }
+/* Base workstation rules moved to styles/tokens.css; styles/transport.css owns the 42px TransportBar. */
 
 .boot-screen {
   height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -594,50 +568,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .transpose-row button:hover { background: #293148; }
 .new-project { white-space: nowrap; }
 
-@media (max-width: 1450px) {
-  .transport-bar { gap: 6px; padding: 0 7px; }
-  .brand span:nth-child(2), .local-badge { display: none; }
-  .project-select { width: 104px; }
-  .new-project, .project-action { padding-left: 5px; padding-right: 5px; }
-  .title-input { width: 126px; padding: 7px 7px; }
-  .position-readout { min-width: 82px; padding: 5px 6px; }
-  .tempo-box input { width: 56px; padding: 6px 4px; }
-  .time-signature-input { width: 50px; }
-  .save-state { max-width: 50px; overflow: hidden; white-space: nowrap; }
-  .import-midi {
-    width: 42px; padding: 6px 0; text-align: center; font-size: 0;
-    white-space: nowrap; overflow: hidden; flex: none;
-  }
-  .import-midi::before { content: attr(data-short); font-size: 10px; }
-  .import-midi.importing::before { content: '…'; }
-}
-
-@media (max-width: 1500px) {
-  .transport-bar { gap: 6px; padding: 0 7px; }
-  .project-select { width: 104px; }
-  .title-input { width: 126px; padding: 7px 7px; }
-  .transport-controls { gap: 4px; margin-left: 0; }
-  .icon-button, .play-button { min-width: 30px; height: 30px; }
-  .loop-toggle { font-size: 9px; padding: 0 3px; }
-  .position-readout { min-width: 82px; }
-  .tempo-box input { width: 56px; padding: 6px 4px; }
-  .new-project, .project-action, .transport-controls .loop-toggle, .mixer-toggle, .virtual-midi-toggle {
-    width: 30px; min-width: 30px; max-width: 30px; padding: 0; overflow: hidden; font-size: 0 !important; color: transparent; flex: none;
-  }
-  .new-project::before, .project-action::before, .transport-controls .loop-toggle::before, .mixer-toggle::before, .virtual-midi-toggle::before {
-    content: attr(data-short); font-size: 8.5px; font-weight: 750; color: #cbd4ef;
-  }
-  .record-toggle { max-width: 48px; min-width: 30px; padding: 0 3px; overflow: hidden; font-size: 9px; flex: none; }
-  .record-prefs-toggle { width: 30px; min-width: 30px; padding: 0; overflow: hidden; font-size: 9px; flex: none; }
-  .save-state { max-width: 44px; padding: 5px 4px; overflow: hidden; font-size: 9px; white-space: nowrap; flex: none; }
-  .time-signature-input { width: 48px; flex: none; padding-left: 3px; padding-right: 3px; }
-  .import-midi {
-    width: 42px; padding: 6px 0; text-align: center; font-size: 0;
-    white-space: nowrap; overflow: hidden; flex: none;
-  }
-  .import-midi::before { content: attr(data-short); font-size: 10px; }
-  .import-midi.importing::before { content: '…'; }
-}
+/* Obsolete transport-bar media rules removed; owned cleanly by styles/transport.css */
 
 .edit-actions { margin-left: 4px; }
 .edit-actions .tool { min-width: 42px; font-size: 10px; padding: 0 6px; }
@@ -2004,23 +1935,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .import-menu-popover strong { font-size: 11px; }
 .import-menu-popover span { color: #89939f; font-size: 9.5px; line-height: 1.25; }
 .visually-hidden-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-@media (max-width: 1500px) {
-  .import-menu-button { width: 30px; min-width: 30px; max-width: 30px; padding: 0; overflow: hidden; font-size: 0 !important; color: transparent; flex: none; }
-  .import-menu-button::before { content: attr(data-short); font-size: 8.5px; font-weight: 750; color: #cbd4ef; }
-}
-
-@media (min-width: 1350px) and (max-width: 1500px) {
-  .new-project, .project-action, .transport-controls .loop-toggle, .mixer-toggle, .virtual-midi-toggle, .import-menu-button {
-    width: auto; min-width: 30px; max-width: none; padding: 0 6px; overflow: visible;
-    font-size: 9.5px !important; color: #cbd4ef;
-  }
-  .new-project::before, .project-action::before, .transport-controls .loop-toggle::before, .mixer-toggle::before, .virtual-midi-toggle::before, .import-menu-button::before { content: none; }
-  .new-project { padding: 0 8px; font-size: 10.5px !important; }
-  .project-action { padding: 0 7px; }
-  .transport-controls .loop-toggle { min-width: 38px; }
-  .record-toggle { max-width: none; min-width: 48px; padding: 0 5px; font-size: 9px; }
-  .record-prefs-toggle { width: auto; min-width: 38px; padding: 0 5px; font-size: 9px; }
-}
+/* Obsolete import/transport compact overrides removed; handled by styles/transport.css */
 
 /* Lane-aligned ACE-style track headers */
 .tracks-scroll { padding: 0 4px 8px; gap: 0; }

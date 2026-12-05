@@ -1,0 +1,242 @@
+/* OpenACE Clean-Room Design Tokens & Base Workstation Reset (Apache-2.0) */
+
+:root {
+  color-scheme: dark;
+
+  /* 1. Neutral Dark Elevation Ladder (Commercial DAW Surface Hierarchy) */
+  --oa-bg-void:          #08090c;
+  --oa-bg-canvas:        #14161b;
+  --oa-bg-row-alt:       #191b22;
+  --oa-bg-surface:       #1c1f27;
+  --oa-bg-elevated:      #232732;
+  --oa-bg-control:       #2a2f3d;
+  --oa-bg-control-hover: #323849;
+  --oa-bg-row-select:    rgba(59, 130, 246, 0.11);
+
+  /* 2. Hairline Borders & Grid Lines */
+  --oa-border-subtle:    #252934;
+  --oa-border-default:   #313646;
+  --oa-border-strong:    #4b5369;
+
+  /* 3. Text & Numeric Hierarchy */
+  --oa-text-primary:     #f3f5f8;
+  --oa-text-secondary:   #b4bccd;
+  --oa-text-muted:       #6e778c;
+  --oa-font-sans:        Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --oa-font-mono:        "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* 4. OpenACE Brand Accent (Electric Cobalt) & Semantic Status */
+  --oa-accent:           #3b82f6;
+  --oa-accent-hover:     #60a5fa;
+  --oa-accent-active:    #2563eb;
+  --oa-accent-soft:      rgba(59, 130, 246, 0.18);
+  --oa-accent-border:    rgba(59, 130, 246, 0.55);
+  --oa-record:           #ef4444;
+  --oa-record-soft:      rgba(239, 68, 68, 0.18);
+  --oa-solo:             #f59e0b;
+  --oa-solo-soft:        rgba(245, 158, 11, 0.16);
+  --oa-meter-low:        #22c55e;
+  --oa-meter-mid:        #eab308;
+  --oa-meter-clip:       #ef4444;
+  --oa-success:          #22c55e;
+  --oa-danger:           #ef4444;
+
+  /* 5. Radii, Shadows & Glass */
+  --oa-radius-xs:        3px;
+  --oa-radius-sm:        4px;
+  --oa-radius-md:        6px;
+  --oa-radius-lg:        10px;
+  --oa-radius-pill:      999px;
+  --oa-shadow-float:     0 12px 32px rgba(0, 0, 0, 0.58), 0 0 0 1px var(--oa-border-default);
+  --oa-shadow-menu:      0 10px 28px rgba(0, 0, 0, 0.68), 0 0 0 1px var(--oa-border-strong);
+
+  /* Legacy alias mappings for transitional selectors */
+  --bg:                  var(--oa-bg-void);
+  --panel:               var(--oa-bg-surface);
+  --panel-2:             var(--oa-bg-elevated);
+  --panel-3:             var(--oa-bg-control);
+  --border:              var(--oa-border-subtle);
+  --border-strong:       var(--oa-border-default);
+  --text:                var(--oa-text-primary);
+  --text-dim:            var(--oa-text-muted);
+  --accent:              var(--oa-accent);
+  --accent-strong:       var(--oa-accent-hover);
+
+  font-family: var(--oa-font-sans);
+  background: var(--oa-bg-void);
+  color: var(--oa-text-primary);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  width: 100%;
+  height: 100vh;
+  margin: 0;
+  overflow: hidden;
+  background: var(--oa-bg-void);
+  color: var(--oa-text-primary);
+}
+
+button, input, select, textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--oa-accent-soft);
+}
+
+/* Slim dark DAW scrollbars across the workstation */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--oa-border-default) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--oa-border-default);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--oa-border-strong);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Strip ugly native browser number spinners */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clean baseline styling for any remaining range inputs prior to full DawSlider sweep */
+input[type="range"]:not(.oa-slider-native):not(.mixer-fader) {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  height: 16px;
+}
+
+input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--oa-bg-control);
+  border: 1px solid var(--oa-border-subtle);
+}
+
+input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4.5px;
+  border-radius: 3px;
+  background: var(--oa-text-primary);
+  border: 1px solid var(--oa-accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+input[type="range"]:not(.oa-slider-native):not(.mixer-fader):hover::-webkit-slider-thumb {
+  background: #ffffff;
+  border-color: var(--oa-accent-hover);
+}
+
+input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--oa-bg-control);
+  border: 1px solid var(--oa-border-subtle);
+}
+
+input[type="range"]:not(.oa-slider-native):not(.mixer-fader)::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: var(--oa-text-primary);
+  border: 1px solid var(--oa-accent);
+}
+
+/* Clean baseline styling for any remaining checkboxes prior to full DawCheckbox sweep */
+input[type="checkbox"]:not(.oa-checkbox-native) {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin: 0;
+  border-radius: var(--oa-radius-xs);
+  border: 1px solid var(--oa-border-strong);
+  background: var(--oa-bg-void);
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+input[type="checkbox"]:not(.oa-checkbox-native):hover {
+  border-color: var(--oa-accent-hover);
+}
+
+input[type="checkbox"]:not(.oa-checkbox-native):checked {
+  background: var(--oa-accent);
+  border-color: var(--oa-accent-hover);
+}
+
+input[type="checkbox"]:not(.oa-checkbox-native):checked::after {
+  content: '';
+  width: 7px;
+  height: 4px;
+  border-left: 1.7px solid #ffffff;
+  border-bottom: 1.7px solid #ffffff;
+  transform: rotate(-45deg) translate(0.5px, -0.5px);
+}
+
+/* Clean dark pill baseline for any remaining select elements */
+select:not(.oa-select-native) {
+  background: var(--oa-bg-void);
+  color: var(--oa-text-primary);
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-sm);
+  padding: 3px 8px;
+}
+
+select:not(.oa-select-native) option {
+  background: var(--oa-bg-elevated);
+  color: var(--oa-text-primary);
+}

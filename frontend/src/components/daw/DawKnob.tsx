@@ -1,0 +1,150 @@
+import { useRef } from 'react'
+
+export interface DawKnobProps {
+  value: number
+  min: number
+  max: number
+  step?: number
+  defaultValue?: number
+  bipolar?: boolean
+  size?: number
+  label?: string
+  formatValue?: (value: number) => string
+  ariaLabel?: string
+  title?: string
+  disabled?: boolean
+  className?: string
+  onChange(value: number): void
+  onCommit?(value: number): void
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v))
+}
+
+function snapStep(v: number, min: number, step?: number): number {
+  if (!step || step <= 0) return v
+  return min + Math.round((v - min) / step) * step
+}
+
+function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
+  const rad = ((angleDeg - 90) * Math.PI) / 180
+  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) }
+}
+
+function arcPath(cx: number, cy: number, r: number, startDeg: number, endDeg: number): string {
+  const start = polarToCartesian(cx, cy, r, startDeg)
+  const end = polarToCartesian(cx, cy, r, endDeg)
+  const sweep = endDeg >= startDeg ? 1 : 0
+  const largeArc = Math.abs(endDeg - startDeg) > 180 ? 1 : 0
+  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} ${sweep} ${end.x.toFixed(2)} ${end.y.toFixed(2)}`
+}
+
+/** Thin-ring SVG 270° rotary DAW knob with vertical drag, Shift fine mode, wheel & double-click reset. */
+export function DawKnob(props: DawKnobProps) {
+  const size = props.size ?? 32
+  const cx = size / 2
+  const cy = size / 2
+  const r = size / 2 - 4
+  const span = Math.max(1e-9, props.max - props.min)
+  const norm = clamp((props.value - props.min) / span, 0, 1)
+
+  const startAngle = -135
+  const endAngle = 135
+  const valueAngle = startAngle + norm * (endAngle - startAngle)
+  const originNorm = props.bipolar ? clamp((0 - props.min) / span, 0, 1) : 0
+  const originAngle = startAngle + originNorm * (endAngle - startAngle)
+
+  const dragRef = useRef<{ pointerId: number; startY: number; startVal: number; latest: number } | null>(null)
+
+  function updateFromValue(raw: number, commit = false) {
+    const next = clamp(snapStep(raw, props.min, props.step), props.min, props.max)
+    const rounded = Math.round(next * 10000) / 10000
+    props.onChange(rounded)
+    if (commit) props.onCommit?.(rounded)
+    return rounded
+  }
+
+  function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (props.disabled || event.button !== 0) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragRef.current = { pointerId: event.pointerId, startY: event.clientY, startVal: props.value, latest: props.value }
+  }
+
+  function onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const dy = drag.startY - event.clientY
+    const sensitivity = event.shiftKey ? 500 : 140
+    const next = updateFromValue(drag.startVal + (dy / sensitivity) * span, false)
+    drag.latest = next
+  }
+
+  function onPointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    dragRef.current = null
+    try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
+    props.onCommit?.(drag.latest)
+  }
+
+  function onDoubleClick() {
+    if (props.disabled || props.defaultValue === undefined) return
+    updateFromValue(props.defaultValue, true)
+  }
+
+  const pointerOuter = polarToCartesian(cx, cy, r - 2, valueAngle)
+  const pointerInner = polarToCartesian(cx, cy, r * 0.36, valueAngle)
+  const hasArc = Math.abs(valueAngle - originAngle) > 0.8
+  const arcLow = Math.min(originAngle, valueAngle)
+  const arcHigh = Math.max(originAngle, valueAngle)
+
+  return (
+    <div
+      className={`oa-knob ${props.disabled ? 'disabled' : ''} ${props.className || ''}`}
+      role="slider"
+      tabIndex={props.disabled ? -1 : 0}
+      aria-label={props.ariaLabel || props.label}
+      aria-valuemin={props.min}
+      aria-valuemax={props.max}
+      aria-valuenow={props.value}
+      title={props.title}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onDoubleClick={onDoubleClick}
+      onKeyDown={event => {
+        if (props.disabled) return
+        const step = props.step ?? span / 40
+        if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
+          event.preventDefault()
+          updateFromValue(props.value + step, true)
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
+          event.preventDefault()
+          updateFromValue(props.value - step, true)
+        }
+      }}
+    >
+      <svg className="oa-knob-svg" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        <circle cx={cx} cy={cy} r={r - 3.5} fill="#14161b" stroke="#2a2f3d" strokeWidth="1" />
+        <path d={arcPath(cx, cy, r, startAngle, endAngle)} fill="none" stroke="#2a2f3d" strokeWidth="2.2" strokeLinecap="round" />
+        {hasArc && (
+          <path d={arcPath(cx, cy, r, arcLow, arcHigh)} fill="none" stroke="var(--oa-accent)" strokeWidth="2.4" strokeLinecap="round" />
+        )}
+        <line
+          x1={pointerInner.x}
+          y1={pointerInner.y}
+          x2={pointerOuter.x}
+          y2={pointerOuter.y}
+          stroke="#f3f5f8"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+      </svg>
+      {props.label && <span className="oa-knob-label">{props.label}</span>}
+      {props.formatValue && <span className="oa-knob-value">{props.formatValue(props.value)}</span>}
+    </div>
+  )
+}
