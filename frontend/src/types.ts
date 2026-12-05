@@ -569,6 +569,11 @@ export interface RenderJob {
   cover_strength?: number | null
   sound_pitch_shift?: number
   sound_loudness?: number
+  speech_voice?: string
+  speech_voices?: string[]
+  speech_speed?: number
+  speech_pitch?: number
+  speech_loudness?: number
   pitch_shift?: number
   auto_shift?: boolean
 }

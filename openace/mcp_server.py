@@ -788,6 +788,27 @@ async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: 
     return dumps(result.model_dump(mode="json"))
 
 
+async def speech_generate(project_id: str, arrangement_start_ticks: int, script: str, voice: str = "en_US-lessac-medium", speed: float = 1.0, pitch: float = 0.0, loudness: float = 1.0) -> str:
+    """Generate bounded local speech with real open Piper neural TTS at an arrangement tick.
+
+    Explicit @piper-voice mentions switch among up to four curated voices. This is not
+    SeedAudio/ElevenLabs speech-model, voice-cloning, or proprietary stability-control parity.
+    """
+    job = render_service.create_job(
+        project_id,
+        RenderMode.SPEECH_GENERATE,
+        caption=script,
+        arrangement_start_ticks=arrangement_start_ticks,
+        speech_voice=voice,
+        speech_speed=speed,
+        speech_pitch=pitch,
+        speech_loudness=loudness,
+    )
+    result = await render_service.run_music_generation(job.id, None, script)
+    notify_web(store.get(project_id))
+    return dumps(result.model_dump(mode="json"))
+
+
 async def video_compose_music(project_id: str, prompt: str, session_id: str = "", use_loop: bool = False) -> str:
     """Score the project video with measurable local visual signals plus real ACE-Step text2music.
 
@@ -1660,6 +1681,7 @@ def build_mcp_server():
     mcp.tool()(cover_generate)
     mcp.tool()(text2music)
     mcp.tool()(sound_generate)
+    mcp.tool()(speech_generate)
     mcp.tool()(video_compose_music)
     mcp.tool()(music_enhance)
     mcp.tool()(repaint)

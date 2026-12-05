@@ -256,3 +256,32 @@ def fixture_separate_stems(source_audio: Path, vocal_output: Path, accompaniment
     write_fixture_wav(vocal_output, vocal, sr)
     write_fixture_wav(accompaniment_output, accompaniment, sr)
     return vocal_output, accompaniment_output
+
+class FixtureSpeechEngine:
+    """Explicit CI-only speech fixture; production uses real Piper neural TTS."""
+
+    def synthesize(self, output_path: Path, script: str, default_voice: str, speed: float = 1.0, cancellation=None, progress=None) -> Path:
+        require_fixture_enabled()
+        from openace.core.speech import parse_speech_script
+
+        segments = parse_speech_script(script, default_voice)
+        sr = 22050
+        pieces = []
+        for index, segment in enumerate(segments):
+            if cancellation is not None and cancellation.cancelled:
+                raise JobCancelled("render job cancelled")
+            duration = max(0.28, min(3.0, len(segment.text) * 0.035 / max(0.5, float(speed))))
+            n = max(1, int(sr * duration))
+            t = np.arange(n) / sr
+            fundamental = 145.0 + index * 55.0
+            envelope = np.minimum(1.0, np.linspace(0.0, 8.0, n)) * np.minimum(1.0, np.linspace(8.0, 0.0, n))
+            pieces.append((0.12 * envelope * (np.sin(2 * np.pi * fundamental * t) + 0.35 * np.sin(2 * np.pi * fundamental * 2.01 * t))).astype(np.float32))
+            pause = np.zeros(int(sr * 0.08), dtype=np.float32)
+            pieces.append(pause)
+            if progress is not None:
+                progress(0.2 + 0.6 * ((index + 1) / len(segments)), f"fixture speech turn {index + 1}/{len(segments)}")
+        samples = np.concatenate(pieces)
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        sf.write(str(output_path), samples, sr, subtype="PCM_24")
+        return output_path

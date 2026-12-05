@@ -24,14 +24,16 @@ from openace.core.models import AudioClip, Project, RenderJob, RenderJobStatus, 
 from openace.core.instrument_unison import validate_instrument_unison
 from openace.core.instruments import AI_INSTRUMENTS
 from openace.core.project_store import ProjectStore
+from openace.core.speech import parse_speech_script
 from openace.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
 from openace.core.unison import mix_unison_layers, validate_unison
 from openace.core.vocal_rendering import ClipLocalRenderUnsupported, VocalClipRenderSpec, breaths_outside_clip_render_spans, build_independent_vocal_mix, build_vocal_clip_render_plan, audio_cache_file_valid
 from openace.engines.acestep import ACEStepEngine, normalize_complete_track_classes, normalize_extract_track_name, normalize_instrument_track_name
 from openace.engines.base import EngineUnavailable
-from openace.engines.fixture import FixtureMusicEngine, FixtureVocalEngine, fixture_enabled, fixture_separate_stems
+from openace.engines.fixture import FixtureMusicEngine, FixtureSpeechEngine, FixtureVocalEngine, fixture_enabled, fixture_separate_stems
 from openace.engines.midi_ddsp import MidiDDSPEngine
 from openace.exporters.master import render_master_range_input
+from openace.engines.speech import PiperSpeechEngine
 from openace.engines.processes import CancellationToken, JobCancelled
 from openace.engines.separation import DemucsStemSeparator
 from openace.engines.soulx import SoulXSingerEngine
@@ -376,6 +378,8 @@ class RenderService:
         if fixture_enabled():
             self.vocal_engine = FixtureVocalEngine()
             self.music_engine = FixtureMusicEngine()
+            self.speech_engine = FixtureSpeechEngine()
+            self.speech_engine_name = "explicit CI speech fixture"
             self.stem_separator = None
             self.vocal_engine_name = "explicit CI synthesis fixture"
             self.music_engine_name = "explicit CI music fixture"
@@ -383,6 +387,8 @@ class RenderService:
         else:
             self.vocal_engine = SoulXSingerEngine(vram=vram_manager)
             self.music_engine = ACEStepEngine(vram=vram_manager)
+            self.speech_engine = PiperSpeechEngine(self.render_root.parent / "speech_voices")
+            self.speech_engine_name = "Piper neural TTS"
             self.stem_separator = DemucsStemSeparator()
             self.vocal_engine_name = "SoulX-Singer"
             self.music_engine_name = "ACE-Step 1.5"
@@ -416,6 +422,8 @@ class RenderService:
             return bool(job.source_audio) and bool(job.caption.strip()) and job.cover_strength is not None
         if job.mode == RenderMode.SOUND_GENERATE:
             return bool(job.caption.strip()) and job.duration_seconds is not None and job.arrangement_start_ticks is not None and job.start_s is not None and job.end_s is not None
+        if job.mode == RenderMode.SPEECH_GENERATE:
+            return bool(job.caption.strip()) and bool(job.speech_voice) and job.arrangement_start_ticks is not None
         if job.mode == RenderMode.TEXT2MUSIC:
             return bool(job.caption.strip()) and job.duration_seconds is not None and job.arrangement_start_ticks is not None
         if job.mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
@@ -492,7 +500,7 @@ class RenderService:
     def recovery_coro(self, job: RenderJob):
         if job.mode == RenderMode.SVS_SCORE:
             return self.run_vocal_render(job.id)
-        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER, RenderMode.MUSIC_ENHANCE, RenderMode.SOUND_GENERATE}:
+        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER, RenderMode.MUSIC_ENHANCE, RenderMode.SOUND_GENERATE, RenderMode.SPEECH_GENERATE}:
             self._restore_independent_mix_source(job)
             return self.run_music_generation(
                 job.id,
@@ -650,6 +658,10 @@ class RenderService:
         repaint_strength: Optional[float] = None,
         sound_pitch_shift: float = 0.0,
         sound_loudness: float = 1.0,
+        speech_voice: str = "",
+        speech_speed: float = 1.0,
+        speech_pitch: float = 0.0,
+        speech_loudness: float = 1.0,
     ) -> RenderJob:
         source_start_s = None
         source_end_s = None
@@ -665,6 +677,18 @@ class RenderService:
                 raise ValueError("sound-generation pitch shift must be between -12 and +12 semitones")
             if not math.isfinite(sound_loudness) or not 0.5 <= sound_loudness <= 2.0:
                 raise ValueError("sound-generation loudness must be between x0.5 and x2")
+        speech_speed = float(speech_speed)
+        speech_pitch = float(speech_pitch)
+        speech_loudness = float(speech_loudness)
+        if mode != RenderMode.SPEECH_GENERATE and (speech_voice or speech_speed != 1.0 or speech_pitch != 0.0 or speech_loudness != 1.0):
+            raise ValueError("speech voice/speed/pitch/loudness apply only to speech-generation jobs")
+        if mode == RenderMode.SPEECH_GENERATE:
+            if not math.isfinite(speech_speed) or not 0.5 <= speech_speed <= 2.0:
+                raise ValueError("speech-generation speed must be between x0.5 and x2")
+            if not math.isfinite(speech_pitch) or not -12.0 <= speech_pitch <= 12.0:
+                raise ValueError("speech-generation pitch must be between -12 and +12 semitones")
+            if not math.isfinite(speech_loudness) or not 0.5 <= speech_loudness <= 2.0:
+                raise ValueError("speech-generation loudness must be between x0.5 and x2")
         if mode != RenderMode.SVC and (pitch_shift != 0 or auto_shift):
             raise ValueError("pitch_shift/auto_shift apply only to SVC conversion jobs")
         if pitch_shift < -24 or pitch_shift > 24:
@@ -803,6 +827,26 @@ class RenderService:
                 source_audio, _reference_duration = validate_sound_reference(str(source_audio), self.render_root.parent / "sound_inputs" / project_id)
                 source_start_s = 0.0
                 source_end_s = _reference_duration
+        elif mode == RenderMode.SPEECH_GENERATE:
+            self.store.get(project_id)
+            if len(caption) > 3000:
+                raise ValueError("speech generation script must be at most 3000 characters")
+            if source_audio or reference_voice:
+                raise ValueError("speech generation does not accept reference/source audio in the bounded Piper workflow")
+            if track_id or clip_id:
+                raise ValueError("speech generation does not accept track or clip targeting; it inserts at the arrangement playhead")
+            if start_s is not None or end_s is not None or duration_seconds is not None:
+                raise ValueError("speech generation uses arrangement_start_ticks and synthesized speech duration, not a time-selection duration")
+            if requested_arrangement_start_ticks is None or int(requested_arrangement_start_ticks) < 0:
+                raise ValueError("speech generation requires a nonnegative arrangement_start_ticks playhead position")
+            speech_segments = parse_speech_script(caption, speech_voice)
+            speech_voices = []
+            for segment in speech_segments:
+                if segment.voice not in speech_voices:
+                    speech_voices.append(segment.voice)
+            arrangement_start_ticks = int(requested_arrangement_start_ticks)
+            lyrics = ""
+            clip_id = None
         elif mode == RenderMode.TEXT2MUSIC:
             self.store.get(project_id)
             if not caption.strip():
@@ -830,6 +874,8 @@ class RenderService:
                 raise ValueError(availability)
             source_audio = None
             clip_id = None
+        if mode != RenderMode.SPEECH_GENERATE:
+            speech_voices = []
         job = RenderJob(
             project_id=project_id,
             track_id=track_id,
@@ -851,11 +897,25 @@ class RenderService:
             repaint_strength=normalized_repaint_strength,
             sound_pitch_shift=sound_pitch_shift if mode == RenderMode.SOUND_GENERATE else 0.0,
             sound_loudness=sound_loudness if mode == RenderMode.SOUND_GENERATE else 1.0,
+            speech_voice=speech_voice if mode == RenderMode.SPEECH_GENERATE else "",
+            speech_voices=speech_voices if mode == RenderMode.SPEECH_GENERATE else [],
+            speech_speed=speech_speed if mode == RenderMode.SPEECH_GENERATE else 1.0,
+            speech_pitch=speech_pitch if mode == RenderMode.SPEECH_GENERATE else 0.0,
+            speech_loudness=speech_loudness if mode == RenderMode.SPEECH_GENERATE else 1.0,
             pitch_shift=pitch_shift if mode == RenderMode.SVC else 0,
             auto_shift=bool(auto_shift) if mode == RenderMode.SVC else False,
         )
         job.fixture = self.fixture_mode
-        job.engine = "MIDI-DDSP URMP" if mode == RenderMode.INSTRUMENT_RENDER else (self.vocal_engine_name if mode in {RenderMode.SVS_SCORE, RenderMode.SVC} else ("Demucs" if mode == RenderMode.SEPARATE and not self.fixture_mode else self.music_engine_name))
+        if mode == RenderMode.INSTRUMENT_RENDER:
+            job.engine = "MIDI-DDSP URMP"
+        elif mode in {RenderMode.SVS_SCORE, RenderMode.SVC}:
+            job.engine = self.vocal_engine_name
+        elif mode == RenderMode.SPEECH_GENERATE:
+            job.engine = self.speech_engine_name
+        elif mode == RenderMode.SEPARATE and not self.fixture_mode:
+            job.engine = "Demucs"
+        else:
+            job.engine = self.music_engine_name
         self.jobs[job.id] = job
         self._publish_job(job)
         return job
@@ -1527,7 +1587,7 @@ class RenderService:
     async def run_music_generation(self, job_id: str, source_audio: Optional[str], caption: str, start_s: float = 0.0, end_s: float = -1.0) -> RenderJob:
         job = self.jobs[job_id]
         job.status = RenderJobStatus.RUNNING
-        job.message = f"running {self.music_engine_name}"
+        job.message = f"running {self.speech_engine_name if job.mode == RenderMode.SPEECH_GENERATE else self.music_engine_name}"
         job.progress = 0.05
         self._publish_job(job)
         try:
@@ -1563,6 +1623,18 @@ class RenderService:
                 engine_end_s = job.source_end_s if job.source_end_s is not None else end_s
                 await asyncio.to_thread(self.music_engine.repaint, Path(source_audio), wav, engine_start_s, engine_end_s, caption, job.lyrics, float(job.repaint_strength if job.repaint_strength is not None else 0.5), cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 self.raise_if_cancelled(job_id)
+            elif job.mode == RenderMode.SPEECH_GENERATE:
+                await asyncio.to_thread(
+                    self.speech_engine.synthesize,
+                    wav,
+                    caption,
+                    job.speech_voice,
+                    job.speech_speed,
+                    cancellation=self.cancellation_token(job_id),
+                    progress=self._progress_callback(job_id),
+                )
+                self.raise_if_cancelled(job_id)
+                await asyncio.to_thread(postprocess_generated_sound, wav, job.speech_pitch, job.speech_loudness)
             elif job.mode == RenderMode.SOUND_GENERATE:
                 if job.source_audio:
                     await asyncio.to_thread(
@@ -1658,6 +1730,10 @@ class RenderService:
                 accompaniment = completion_project.add_track(
                     Track(name="Sound Generator", type=TrackType.AUDIO, color="#e5a44f", created_by_job_id=job.id)
                 )
+            elif job.mode == RenderMode.SPEECH_GENERATE:
+                accompaniment = completion_project.add_track(
+                    Track(name="Speech Generator", type=TrackType.AUDIO, color="#6cc7b8", created_by_job_id=job.id)
+                )
             elif job.mode == RenderMode.EXTRACT_STEM:
                 stem_name = job.music_track.replace("_", " ").title()
                 accompaniment = completion_project.add_track(
@@ -1708,6 +1784,8 @@ class RenderService:
                         clip_label = "Enhanced selection"
                     elif job.mode == RenderMode.SOUND_GENERATE:
                         clip_label = "Generated sound"
+                    elif job.mode == RenderMode.SPEECH_GENERATE:
+                        clip_label = "Generated speech"
                     else:
                         clip_label = "Vocal2BGM"
                     generated_clip = AudioClip(

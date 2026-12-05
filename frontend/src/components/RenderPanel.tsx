@@ -60,6 +60,15 @@ const SOUND_PROMPT_EXAMPLES = [
   'Soft room ambience with occasional cloth movement',
 ]
 
+const PIPER_SPEECH_VOICES = [
+  { id: 'en_US-lessac-medium', label: 'Lessac · US English' },
+  { id: 'en_US-ryan-medium', label: 'Ryan · US English' },
+  { id: 'en_US-amy-medium', label: 'Amy · US English' },
+  { id: 'zh_CN-huayan-medium', label: 'Huayan · Mandarin' },
+  { id: 'zh_CN-xiao_ya-medium', label: 'Xiao Ya · Mandarin' },
+  { id: 'zh_CN-chaowen-medium', label: 'Chaowen · Mandarin' },
+]
+
 const KARAOKE_SCENE_TEMPLATES = [
   {
     id: 'stage-lights',
@@ -97,6 +106,11 @@ export default function RenderPanel(props: Props) {
   const [soundReferenceName, setSoundReferenceName] = useState('')
   const [soundPitch, setSoundPitch] = useState('0')
   const [soundLoudness, setSoundLoudness] = useState('1')
+  const [speechScript, setSpeechScript] = useState('')
+  const [speechVoice, setSpeechVoice] = useState('en_US-lessac-medium')
+  const [speechSpeed, setSpeechSpeed] = useState('1')
+  const [speechPitch, setSpeechPitch] = useState('0')
+  const [speechLoudness, setSpeechLoudness] = useState('1')
   const repaintStart = props.repaintRange.start
   const repaintEnd = props.repaintRange.end
   const [busy, setBusy] = useState<string | null>(null)
@@ -1426,6 +1440,46 @@ export default function RenderPanel(props: Props) {
             onClick={() => layerTimeSelection && run('sound-generate', () => api.soundGenerate(props.project.id, layerTimeSelection, soundPrompt, { referenceAudio: soundReferenceAudio || undefined, pitch: Math.max(-12, Math.min(12, Number(soundPitch) || 0)), loudness: Math.max(0.5, Math.min(2, Number(soundLoudness) || 1)) }))}
           >Generate sound in selection</button>
           {layerTimeSelection && <div className="hint sound-selection-source">sound selection: {layerTimeSelection.startS.toFixed(2)}–{layerTimeSelection.endS.toFixed(2)}s · {(layerTimeSelection.endS - layerTimeSelection.startS).toFixed(2)}s</div>}
+        </div>
+        <div className="add-layer-panel speech-generator-panel">
+          <div className="inspire-me-title">Speech Generator <span>bounded local Piper neural TTS</span></div>
+          <div className="hint">Inserts real synthesized speech at the current playhead. `@voice-id` switches speakers; up to four curated open Piper voices. Models download without API keys on first use. Not SeedAudio or ElevenLabs parity.</div>
+          <label className="field-label">Default speaker
+            <select className="speech-voice-select" value={speechVoice} onChange={event => setSpeechVoice(event.target.value)}>
+              {PIPER_SPEECH_VOICES.map(voice => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
+            </select>
+          </label>
+          <textarea
+            className="speech-script-input"
+            rows={5}
+            maxLength={3000}
+            placeholder="Type a script. Example: @en_US-lessac-medium Hello. @zh_CN-huayan-medium 你好。"
+            value={speechScript}
+            onChange={event => setSpeechScript(event.target.value)}
+          />
+          <div className="sound-examples speech-mention-examples">
+            {PIPER_SPEECH_VOICES.slice(0, 4).map(voice => (
+              <button type="button" key={voice.id} className="speech-mention-button" onClick={() => setSpeechScript(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}@${voice.id} `)}>@{voice.id}</button>
+            ))}
+          </div>
+          <div className="repaint-grid sound-settings-grid speech-settings-grid">
+            <label>Speed <span className="hint-inline">x{(Number(speechSpeed) || 1).toFixed(2)}</span>
+              <input className="speech-speed-slider" type="range" min="0.5" max="2" step="0.05" value={speechSpeed} onChange={event => setSpeechSpeed(event.target.value)} onDoubleClick={() => setSpeechSpeed('1')} title="Real Piper length-scale speech-rate conditioning; double-click resets" />
+            </label>
+            <label>Pitch <span className="hint-inline">{Number(speechPitch) || 0}st</span>
+              <input className="speech-pitch-slider" type="range" min="-12" max="12" step="1" value={speechPitch} onChange={event => setSpeechPitch(event.target.value)} onDoubleClick={() => setSpeechPitch('0')} title="Real Rubber Band pitch postprocessing; double-click resets" />
+            </label>
+            <label>Loudness <span className="hint-inline">x{(Number(speechLoudness) || 1).toFixed(2)}</span>
+              <input className="speech-loudness-slider" type="range" min="0.5" max="2" step="0.05" value={speechLoudness} onChange={event => setSpeechLoudness(event.target.value)} onDoubleClick={() => setSpeechLoudness('1')} title="Real post-generation gain; double-click resets" />
+            </label>
+          </div>
+          <button
+            disabled={!speechScript.trim() || busy === 'speech-generate'}
+            className="wide-action secondary speech-generate-button"
+            title="Generate real local Piper speech and insert it at the current arrangement playhead"
+            onClick={() => run('speech-generate', () => api.speechGenerate(props.project.id, props.playheadTicks, speechScript, { voice: speechVoice, speed: Math.max(0.5, Math.min(2, Number(speechSpeed) || 1)), pitch: Math.max(-12, Math.min(12, Number(speechPitch) || 0)), loudness: Math.max(0.5, Math.min(2, Number(speechLoudness) || 1)) }))}
+          >Generate speech at playhead</button>
+          <div className="hint speech-selection-source">playhead tick: {Math.round(props.playheadTicks)} · script {speechScript.length}/3000</div>
         </div>
         <div className="add-layer-panel music-enhancer-panel">
           <div className="inspire-me-title">Music Enhancer <span>bounded local cover slice</span></div>

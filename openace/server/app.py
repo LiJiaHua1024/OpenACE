@@ -15,7 +15,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
@@ -322,6 +322,8 @@ class NoteRequest(BaseModel):
 
 
 class RenderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     track_id: Optional[str] = None
     source_audio: Optional[str] = None
     reference_voice: Optional[str] = None
@@ -340,6 +342,10 @@ class RenderRequest(BaseModel):
     repaint_strength: Optional[float] = None
     sound_pitch_shift: float = 0.0
     sound_loudness: float = 1.0
+    speech_voice: str = "en_US-lessac-medium"
+    speech_speed: float = 1.0
+    speech_pitch: float = 0.0
+    speech_loudness: float = 1.0
 
 
 def get_project(project_id: str) -> Project:
@@ -2424,6 +2430,32 @@ async def render_sound_generate(project_id: str, request: RenderRequest):
             end_s=float(request.end_s),
             sound_pitch_shift=request.sound_pitch_shift,
             sound_loudness=request.sound_loudness,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/speech-generate")
+async def render_speech_generate(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    allowed_fields = {"caption", "arrangement_start_ticks", "speech_voice", "speech_speed", "speech_pitch", "speech_loudness"}
+    wrong_fields = sorted(request.model_fields_set - allowed_fields)
+    if wrong_fields:
+        raise HTTPException(422, "speech generation does not use render fields: " + ", ".join(wrong_fields))
+    if request.arrangement_start_ticks is None:
+        raise HTTPException(422, "speech generation requires arrangement_start_ticks")
+    try:
+        job = render_service.create_job(
+            project_id,
+            RenderMode.SPEECH_GENERATE,
+            caption=request.caption,
+            arrangement_start_ticks=int(request.arrangement_start_ticks),
+            speech_voice=request.speech_voice,
+            speech_speed=request.speech_speed,
+            speech_pitch=request.speech_pitch,
+            speech_loudness=request.speech_loudness,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

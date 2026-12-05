@@ -668,6 +668,23 @@ def cmd_sound_generate(args) -> None:
     emit(result.model_dump(mode="json"))
 
 
+def cmd_speech_generate(args) -> None:
+    store, service = services()
+    job = service.create_job(
+        args.project,
+        RenderMode.SPEECH_GENERATE,
+        caption=args.script,
+        arrangement_start_ticks=args.start_ticks,
+        speech_voice=args.voice,
+        speech_speed=args.speed,
+        speech_pitch=args.pitch,
+        speech_loudness=args.loudness,
+    )
+    result = asyncio.run(service.run_music_generation(job.id, None, args.script))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
 def cmd_video_compose(args) -> None:
     store, service = services()
     project = store.get(args.project)
@@ -1816,6 +1833,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pitch", type=float, default=0.0, help="post-generation pitch shift in semitones, -12 to +12")
     p.add_argument("--loudness", type=float, default=1.0, help="post-generation loudness scale, x0.5 to x2")
     p.set_defaults(func=cmd_sound_generate)
+
+    p = sub.add_parser("speech-generate")
+    p.add_argument("project")
+    p.add_argument("--start-ticks", type=int, required=True, help="arrangement playhead insertion tick")
+    p.add_argument("--script", required=True, help="speech script; explicit @piper-voice mentions switch speakers")
+    p.add_argument("--voice", default="en_US-lessac-medium", help="default curated Piper voice id")
+    p.add_argument("--speed", type=float, default=1.0, help="speech speed scale x0.5 to x2")
+    p.add_argument("--pitch", type=float, default=0.0, help="post-generation pitch shift in semitones, -12 to +12")
+    p.add_argument("--loudness", type=float, default=1.0, help="post-generation loudness scale, x0.5 to x2")
+    p.set_defaults(func=cmd_speech_generate)
 
     p = sub.add_parser("video-compose")
     p.add_argument("project")

@@ -51,6 +51,7 @@ class RenderMode(str, Enum):
     COVER = "cover"
     MUSIC_ENHANCE = "music_enhance"
     SOUND_GENERATE = "sound_generate"
+    SPEECH_GENERATE = "speech_generate"
 
 
 class Phoneme(BaseModel):
@@ -1216,6 +1217,11 @@ class RenderJob(BaseModel):
     repaint_strength: Optional[float] = None
     sound_pitch_shift: float = 0.0
     sound_loudness: float = 1.0
+    speech_voice: str = ""
+    speech_voices: List[str] = Field(default_factory=list)
+    speech_speed: float = 1.0
+    speech_pitch: float = 0.0
+    speech_loudness: float = 1.0
     pitch_shift: int = 0
     auto_shift: bool = False
 
