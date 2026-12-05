@@ -5,6 +5,7 @@ import AutomationLane from './components/AutomationLane'
 import PianoRoll from './components/PianoRoll'
 import GeneralMidiEditor from './components/GeneralMidiEditor'
 import RenderPanel from './components/RenderPanel'
+import StudioDock, { type StudioDrawerTab } from './components/StudioDock'
 import TrackList from './components/TrackList'
 import MixerPanel from './components/MixerPanel'
 import TempoLane from './components/TempoLane'
@@ -835,7 +836,24 @@ export default function App() {
   const [followSuspended, setFollowSuspended] = useState(false)
   const [globalTracksVisible, setGlobalTracksVisible] = useState(() => window.localStorage.getItem('openace_global_tracks') !== 'off')
   const [clipEditorVisible, setClipEditorVisible] = useState(() => window.localStorage.getItem('openace_clip_editor') !== 'hidden')
+  const [studioDrawerTab, setStudioDrawerTab] = useState<StudioDrawerTab | null>(null)
   const [arrangementScoreSelection, setArrangementScoreSelection] = useState<ArrangementScoreSelection | null>(null)
+
+  const toggleStudioTab = useCallback((tab: StudioDrawerTab) => {
+    setStudioDrawerTab(current => (current === tab ? null : tab))
+  }, [])
+
+  useEffect(() => {
+    if (!studioDrawerTab) return
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return
+      setStudioDrawerTab(null)
+    }
+    window.addEventListener('keydown', onEscape)
+    return () => window.removeEventListener('keydown', onEscape)
+  }, [studioDrawerTab])
   useEffect(() => {
     if (!voicePlacement) return
     const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setVoicePlacement(null) }
@@ -3282,6 +3300,41 @@ export default function App() {
     } catch (e: any) { setError(e.message || String(e)) }
   }
 
+  const addTrackByType = useCallback((type: 'vocal' | 'accompaniment' | 'audio' | 'midi' | 'ai_instrument', afterTrackId?: string) => {
+    const id = `track_${crypto.randomUUID().slice(0, 12)}`
+    updateProject(next => {
+      const index = next.tracks.length + 1
+      const track = {
+        id,
+        name: type === 'vocal' ? `Vocal ${index}` : type === 'audio' ? `Track ${index}` : type === 'midi' ? `MIDI ${index}` : type === 'ai_instrument' ? `Violin ${index}` : `BGM ${index}`,
+        type,
+        color: type === 'vocal' ? '#7c5cff' : type === 'audio' ? '#ff8f5a' : type === 'midi' ? '#5aa7ff' : type === 'ai_instrument' ? '#d8a24a' : '#2fb996',
+        voice_id: 'zero-shot-reference',
+        reference_voice_path: null,
+        language: 'zh',
+        notes: [],
+        clips: [],
+        midi_clips: [],
+        automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] },
+        breaths: [],
+        effects: [],
+        mute: false,
+        solo: false,
+        volume: 0.8,
+        pan: 0,
+        render_path: null,
+        render_revision: 0,
+        instrument_name: type === 'ai_instrument' ? 'violin' : '',
+        instrument_backend: type === 'ai_instrument' ? 'midi-ddsp' : '',
+        midi_program: type === 'ai_instrument' ? 40 : null,
+      }
+      const insertAfter = afterTrackId ? next.tracks.findIndex(item => item.id === afterTrackId) : -1
+      if (insertAfter >= 0) next.tracks.splice(insertAfter + 1, 0, track)
+      else next.tracks.push(track)
+    }, false, false, `insert-track-${id}`)
+    setSelectedTrackId(id)
+  }, [updateProject])
+
   if (!project) {
     return <div className="boot-screen"><div className="brand-mark large">OA</div><div>Loading OpenACE Studio…</div>{error && <div className="error-banner">{error}</div>}</div>
   }
@@ -3364,50 +3417,21 @@ export default function App() {
         onVirtualKeyboardToggle={toggleVirtualKeyboard}
         mixerOpen={mixerOpen}
         onMixerToggle={toggleMixer}
+        studioDrawerOpen={studioDrawerTab !== null}
+        studioDrawerTab={studioDrawerTab}
+        onOpenExport={() => toggleStudioTab('export')}
+        onToggleStudioDrawer={() => setStudioDrawerTab(current => (current ? null : 'voice'))}
         saveState={saveState}
         saveError={saveError}
         onRetrySave={() => projectRef.current && void saveProjectNow(projectRef.current)}
       />
-      <div className={`workspace-grid ${mixerOpen ? 'mixer-open' : ''}`}>
+      <div className={`workspace-grid ${mixerOpen ? 'mixer-open' : ''}`} data-studio-drawer={studioDrawerTab ? 'open' : 'closed'}>
         <TrackList
           project={project}
           selectedTrackId={selectedTrack?.id}
           onSelect={setSelectedTrackId}
           onSelectionChange={setFirstSelectedTrackId}
-          onAddTrack={(type, afterTrackId) => {
-            const id = `track_${crypto.randomUUID().slice(0, 12)}`
-            updateProject(next => {
-            const index = next.tracks.length + 1
-            const track = {
-              id,
-              name: type === 'vocal' ? `Vocal ${index}` : type === 'audio' ? `Track ${index}` : type === 'midi' ? `MIDI ${index}` : type === 'ai_instrument' ? `Violin ${index}` : `BGM ${index}`,
-              type,
-              color: type === 'vocal' ? '#7c5cff' : type === 'audio' ? '#ff8f5a' : type === 'midi' ? '#5aa7ff' : type === 'ai_instrument' ? '#d8a24a' : '#2fb996',
-              voice_id: 'zero-shot-reference',
-              reference_voice_path: null,
-              language: 'zh',
-              notes: [],
-              clips: [],
-              midi_clips: [],
-              automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] },
-              breaths: [],
-              effects: [],
-              mute: false,
-              solo: false,
-              volume: 0.8,
-              pan: 0,
-              render_path: null,
-              render_revision: 0,
-              instrument_name: type === 'ai_instrument' ? 'violin' : '',
-              instrument_backend: type === 'ai_instrument' ? 'midi-ddsp' : '',
-              midi_program: type === 'ai_instrument' ? 40 : null,
-            }
-            const insertAfter = afterTrackId ? next.tracks.findIndex(item => item.id === afterTrackId) : -1
-            if (insertAfter >= 0) next.tracks.splice(insertAfter + 1, 0, track)
-            else next.tracks.push(track)
-            }, false, false, `insert-track-${id}`)
-            setSelectedTrackId(id)
-          }}
+          onAddTrack={addTrackByType}
           onPatchTrack={patchTrack}
           onCreateVocalDoubles={createVocalDoubles}
           updateProject={updateProject}
@@ -3454,7 +3478,7 @@ export default function App() {
             onInputMonitorToggle={toggleInputMonitor}
           />
         )}
-        <main className={`center-workspace ${contextualClipEditorVisible ? '' : 'editor-collapsed'}`}>
+        <main className={`center-workspace ${contextualClipEditorVisible ? '' : 'editor-collapsed'} ${audioEditorOpen ? 'audio-editor-open' : ''}`}>
           {globalTracksVisible && (
             <>
               <TempoLane
@@ -3621,24 +3645,45 @@ export default function App() {
             </>
           ))}
           <div ref={setAudioEditorDockNode} className="audio-editor-dock" />
+          <StudioDock
+            studioDrawerTab={studioDrawerTab}
+            clipEditorOpen={contextualClipEditorVisible || audioEditorOpen}
+            mixerOpen={mixerOpen}
+            videoTrackVisible={project.video_track?.visible === true}
+            onAddTrack={type => addTrackByType(type)}
+            onToggleStudioTab={toggleStudioTab}
+            onToggleClipEditor={() => {
+              if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
+              else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+            }}
+            onToggleMixer={toggleMixer}
+            onToggleVideo={() => updateProject(next => { videoTrack(next).visible = !videoTrack(next).visible }, false)}
+          />
         </main>
-        <RenderPanel
-          project={project}
-          track={selectedTrack}
-          playheadTicks={coarsePlayheadTicks}
-          jobs={jobs}
-          repaintRange={repaintRange}
-          onRepaintRange={setRepaintRange}
-          sourceAudio={sourceAudio}
-          sourceClipId={sourceClipId}
-          onSourceAudioChange={changeSourceAudio}
-          onPatchTrack={patchTrack}
-          updateProject={updateProject}
-          beginTransaction={beginTransaction}
-          endTransaction={endTransaction}
-          onJobCreated={handleJobCreated}
-          arrangementScoreSelection={arrangementScoreSelection}
-        />
+        {studioDrawerTab !== null && (
+          <div className="studio-drawer-overlay">
+            <RenderPanel
+              project={project}
+              track={selectedTrack}
+              playheadTicks={coarsePlayheadTicks}
+              jobs={jobs}
+              repaintRange={repaintRange}
+              onRepaintRange={setRepaintRange}
+              sourceAudio={sourceAudio}
+              sourceClipId={sourceClipId}
+              onSourceAudioChange={changeSourceAudio}
+              onPatchTrack={patchTrack}
+              updateProject={updateProject}
+              beginTransaction={beginTransaction}
+              endTransaction={endTransaction}
+              onJobCreated={handleJobCreated}
+              arrangementScoreSelection={arrangementScoreSelection}
+              activeTab={studioDrawerTab}
+              onTabChange={setStudioDrawerTab}
+              onClose={() => setStudioDrawerTab(null)}
+            />
+          </div>
+        )}
       </div>
       {videoMonitorOpen && project.video_track?.clip && (
         <VideoMonitor project={project} playing={playing} playheadTicks={playheadTicks} loopRange={loopRange} jobs={jobs} onJobCreated={handleJobCreated} onClose={() => setVideoMonitorOpen(false)} />

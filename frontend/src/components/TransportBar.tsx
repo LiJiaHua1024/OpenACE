@@ -3,12 +3,14 @@ import {
   ArrowRightToLine,
   Circle,
   Copy,
+  Download,
   FileAudio2,
   FileCode2,
   FileMusic,
   Folder,
   FolderOpen,
   Keyboard,
+  Layers,
   Mic,
   Pause,
   Piano,
@@ -86,6 +88,10 @@ interface Props {
   onDeleteProject(projectId?: string): void
   onUpdateProjectOrganization(projectId: string, patch: { pinned?: boolean; tags?: string[]; folders?: string[] }): void
   onInstantiateTemplate(templateId: string): void
+  studioDrawerOpen?: boolean
+  studioDrawerTab?: 'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export' | null
+  onOpenExport?(): void
+  onToggleStudioDrawer?(): void
 }
 
 
@@ -815,10 +821,8 @@ export default function TransportBar(props: Props) {
   return (
     <header className="transport-bar">
       <div className="transport-group transport-left">
-        <div className="brand" title="OpenACE Studio">
+        <div className="brand v2-brand" title="OpenACE Studio (Local)">
           <span className="brand-mark">OA</span>
-          <span className="brand-title">OpenACE Studio</span>
-          <span className="local-badge">LOCAL</span>
         </div>
         <DawSelect
           compact
@@ -830,10 +834,6 @@ export default function TransportBar(props: Props) {
           onChange={value => props.onOpenProject(value)}
           options={props.projects.map(item => ({ value: item.id, label: item.title }))}
         />
-        <button type="button" className="new-project" data-short="+" onClick={props.onNewProject} title="New project" aria-label="New project">
-          <Plus size={12} strokeWidth={2.2} aria-hidden="true" />
-          <span className="btn-label">New</span>
-        </button>
         <button
           type="button"
           className={`icon-button project-action ${managerOpen ? 'active' : ''}`}
@@ -842,8 +842,10 @@ export default function TransportBar(props: Props) {
           title="Project manager"
           aria-label="Project manager"
         >
-          <FolderOpen size={12} strokeWidth={1.9} aria-hidden="true" />
-          <span className="btn-label">Projects</span>
+          <FolderOpen size={14} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+        <button type="button" className="new-project" data-short="+" onClick={props.onNewProject} title="New project" aria-label="New project">
+          <Plus size={14} strokeWidth={2} aria-hidden="true" />
         </button>
         <input
           className="title-input"
@@ -981,9 +983,9 @@ export default function TransportBar(props: Props) {
       <div className="transport-group transport-center">
         <div className="transport-meter-pills">
           <label className="tempo-box" title="Drag vertically to adjust tempo; double-click to type an exact value">
-            <span className="tempo-tag">BPM</span>
             <input
               type="number"
+              aria-label="Tempo BPM"
               min="1"
               max="360"
               step="0.1"
@@ -1033,45 +1035,39 @@ export default function TransportBar(props: Props) {
           />
         </div>
 
-        <span className="transport-divider" aria-hidden="true" />
-
         <div className="transport-controls">
-          <button type="button" className="icon-button transport-icon" title="Undo Ctrl+Z" aria-label="Undo" disabled={!props.canUndo} onClick={props.onUndo}>
-            <Undo2 size={13} strokeWidth={1.9} aria-hidden="true" />
-          </button>
-          <button type="button" className="icon-button transport-icon" title="Redo Ctrl+Y" aria-label="Redo" disabled={!props.canRedo} onClick={props.onRedo}>
-            <Redo2 size={13} strokeWidth={1.9} aria-hidden="true" />
-          </button>
-          <span className="transport-subdivider" aria-hidden="true" />
           <button type="button" className="icon-button transport-icon back-start-button" title="Back to start — Enter" aria-label="Back to start" onClick={props.onBackToStart}>
-            <SkipBack size={13} strokeWidth={1.9} aria-hidden="true" />
-          </button>
-          <button type="button" className="icon-button transport-icon" title="Stop" aria-label="Stop" onClick={props.onStop}>
-            <Square size={11} fill="currentColor" strokeWidth={1.6} aria-hidden="true" />
+            <SkipBack size={14} strokeWidth={1.8} aria-hidden="true" />
           </button>
           <button type="button" className={`play-button ${props.playing ? 'playing' : ''}`} title="Play / Pause — Space" aria-label={props.playing ? 'Pause' : 'Play'} onClick={props.onPlayToggle}>
             {props.playing
-              ? <Pause size={13} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
-              : <Play size={13} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />}
+              ? <Pause size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
+              : <Play size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />}
+          </button>
+          <button type="button" className="icon-button transport-icon stop-button" title="Stop" aria-label="Stop" onClick={props.onStop}>
+            <Square size={11} fill="currentColor" strokeWidth={1.6} aria-hidden="true" />
           </button>
           <button
             type="button"
-            className={`icon-button record-toggle ${anyRecording ? 'active' : ''}`}
+            className={`icon-button transport-icon record-toggle ${anyRecording ? 'active' : ''}`}
             disabled={recordBusy}
             title={recordError || (anyRecording ? 'Stop recording and playback — R/Space' : (props.recordingTrackType === 'vocal' || props.recordingTrackType === 'midi' || props.recordingTrackType === 'ai_instrument') ? 'Record MIDI at the playhead — R' : 'Record microphone audio at the playhead — R')}
+            aria-label="Record"
             onClick={toggleRecording}
           >
-            <Circle size={9} fill="currentColor" strokeWidth={2} className="record-dot" aria-hidden="true" />
-            <span>{recordBusy ? 'Saving…' : props.midiRecording ? 'MIDI' : preCounting ? `Count ${countInBeat || '…'}` : recording ? `${recordElapsed.toFixed(1)}s` : 'Rec'}</span>
+            <Circle size={10} fill="currentColor" strokeWidth={2} className="record-dot" aria-hidden="true" />
+            {(anyRecording || recordBusy || preCounting) && (
+              <span>{recordBusy ? 'Saving…' : props.midiRecording ? 'MIDI' : preCounting ? `Count ${countInBeat || '…'}` : `${recordElapsed.toFixed(1)}s`}</span>
+            )}
           </button>
-          <button
-            type="button"
-            className={`icon-button transport-icon record-prefs-toggle ${recordPrefsOpen ? 'active' : ''}`}
-            title="Recording preferences — pre-count and latency compensation"
-            aria-label="Recording preferences"
-            onClick={() => setRecordPrefsOpen(open => !open)}
-          >
-            <SlidersHorizontal size={12} strokeWidth={1.9} aria-hidden="true" />
+          <button type="button" className={props.metronomeEnabled ? 'icon-button transport-icon metro-toggle active' : 'icon-button transport-icon metro-toggle'} data-short="Met" title="Metronome clicks during playback" aria-label="Metronome" onClick={props.onMetronomeToggle}>
+            <MetronomeIcon size={13} />
+          </button>
+          <button type="button" className={props.loopEnabled ? 'icon-button transport-icon loop-toggle active' : 'icon-button transport-icon loop-toggle'} data-short="Lp" title="Loop playback — L" aria-label="Loop playback" onClick={props.onLoopToggle}>
+            <Repeat size={13} strokeWidth={1.85} aria-hidden="true" />
+          </button>
+          <button type="button" className={props.followPlayback ? 'icon-button transport-icon follow-toggle active' : 'icon-button transport-icon follow-toggle'} data-short="Flw" title="Follow playhead during playback" aria-label="Follow playhead" onClick={props.onFollowToggle}>
+            <ArrowRightToLine size={13} strokeWidth={1.85} aria-hidden="true" />
           </button>
 
           {recordPrefsOpen && (
@@ -1161,39 +1157,7 @@ export default function TransportBar(props: Props) {
               </div>
             </>
           )}
-
-          <span className="transport-subdivider" aria-hidden="true" />
-
-          <button type="button" className={props.loopEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} data-short="Lp" title="Loop playback — L" aria-label="Loop playback" onClick={props.onLoopToggle}>
-            <Repeat size={12} strokeWidth={1.9} aria-hidden="true" />
-            <span className="btn-label">Loop</span>
-          </button>
-          <button type="button" className={props.followPlayback ? 'icon-button follow-toggle active' : 'icon-button follow-toggle'} data-short="Flw" title="Follow playhead during playback" aria-label="Follow playhead" onClick={props.onFollowToggle}>
-            <ArrowRightToLine size={12} strokeWidth={1.9} aria-hidden="true" />
-            <span className="btn-label">Follow</span>
-          </button>
-          <button type="button" className={props.metronomeEnabled ? 'icon-button metro-toggle active' : 'icon-button metro-toggle'} data-short="Met" title="Metronome clicks during playback" aria-label="Metronome" onClick={props.onMetronomeToggle}>
-            <MetronomeIcon size={12} />
-            <span className="btn-label">Metro</span>
-          </button>
-          <button type="button" className={`icon-button mixer-toggle ${props.mixerOpen ? 'active' : ''}`} data-short="Mix" title="Open/collapse mixer — M" aria-label="Toggle mixer" onClick={props.onMixerToggle}>
-            <SlidersVertical size={12} strokeWidth={1.9} aria-hidden="true" />
-            <span className="btn-label">Mix</span>
-          </button>
-          <button
-            type="button"
-            className={`icon-button virtual-midi-toggle ${props.virtualKeyboardActive ? 'active' : ''}`}
-            title={`Virtual MIDI keyboard — / (octave ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}, velocity ${props.virtualKeyboardVelocity || 96})`}
-            aria-label="Virtual MIDI keyboard"
-            data-short="Keys"
-            onClick={props.onVirtualKeyboardToggle}
-          >
-            <Keyboard size={12} strokeWidth={1.9} aria-hidden="true" />
-            <span className="btn-label">{props.virtualKeyboardActive ? `${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}·v${props.virtualKeyboardVelocity || 96}` : 'Keys'}</span>
-          </button>
         </div>
-
-        <span className="transport-divider" aria-hidden="true" />
 
         <div className="position-readout" title="Bar.Beat.Subdivision / Elapsed time">
           <strong>{bars}.{beats}.{subdivisions}</strong>
@@ -1203,6 +1167,35 @@ export default function TransportBar(props: Props) {
 
       <div className="transport-group transport-right">
         {recordError && <button type="button" className="record-error" title={recordError} onClick={() => setRecordError('')}>Record failed</button>}
+        <button type="button" className="icon-button transport-icon" title="Undo Ctrl+Z" aria-label="Undo" disabled={!props.canUndo} onClick={props.onUndo}>
+          <Undo2 size={13} strokeWidth={1.85} aria-hidden="true" />
+        </button>
+        <button type="button" className="icon-button transport-icon" title="Redo Ctrl+Y" aria-label="Redo" disabled={!props.canRedo} onClick={props.onRedo}>
+          <Redo2 size={13} strokeWidth={1.85} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={`icon-button transport-icon record-prefs-toggle ${recordPrefsOpen ? 'active' : ''}`}
+          title="Recording preferences — pre-count and latency compensation"
+          aria-label="Recording preferences"
+          onClick={() => setRecordPrefsOpen(open => !open)}
+        >
+          <SlidersHorizontal size={13} strokeWidth={1.85} aria-hidden="true" />
+        </button>
+        <button type="button" className={`icon-button transport-icon mixer-toggle ${props.mixerOpen ? 'active' : ''}`} data-short="Mix" title="Open/collapse mixer — M" aria-label="Toggle mixer" onClick={props.onMixerToggle}>
+          <SlidersVertical size={13} strokeWidth={1.85} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={`icon-button transport-icon virtual-midi-toggle ${props.virtualKeyboardActive ? 'active' : ''}`}
+          title={`Virtual MIDI keyboard — / (octave ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}, velocity ${props.virtualKeyboardVelocity || 96})`}
+          aria-label="Virtual MIDI keyboard"
+          data-short="Keys"
+          onClick={props.onVirtualKeyboardToggle}
+        >
+          <Keyboard size={13} strokeWidth={1.85} aria-hidden="true" />
+        </button>
+        <span className="transport-subdivider" aria-hidden="true" />
         <div className="import-menu-wrap">
           <button
             type="button"
@@ -1214,7 +1207,7 @@ export default function TransportBar(props: Props) {
             aria-expanded={importMenuOpen}
             onClick={() => setImportMenuOpen(open => !open)}
           >
-            <Upload size={11} strokeWidth={2} aria-hidden="true" />
+            <Upload size={13} strokeWidth={1.85} aria-hidden="true" />
             <span className="btn-label">{props.importingAudio ? 'Importing…' : 'Import'}</span>
           </button>
           {importMenuOpen && (
@@ -1249,6 +1242,26 @@ export default function TransportBar(props: Props) {
           <input ref={ustxImportInputRef} className="visually-hidden-file" type="file" accept=".ustx,.zip,.ufdata" onChange={event => handleImportFile('ustx', event)} />
           <input ref={audioImportInputRef} className="visually-hidden-file" type="file" accept="audio/*,.wav,.mp3,.flac" disabled={props.importingAudio} onChange={event => handleImportFile('audio', event)} />
         </div>
+        <button
+          type="button"
+          className={`icon-button export-drawer-button ${props.studioDrawerTab === 'export' ? 'active' : ''}`}
+          title="Export audio, video, or score"
+          aria-label="Export"
+          onClick={() => props.onOpenExport?.()}
+        >
+          <Download size={13} strokeWidth={1.85} aria-hidden="true" />
+          <span className="btn-label">Export</span>
+        </button>
+        <button
+          type="button"
+          className={`icon-button studio-drawer-toggle ${props.studioDrawerOpen && props.studioDrawerTab !== 'export' ? 'active' : ''}`}
+          title="Open/close Studio Inspector drawer"
+          aria-label="Toggle Studio Drawer"
+          onClick={() => props.onToggleStudioDrawer?.()}
+        >
+          <Layers size={13} strokeWidth={1.85} aria-hidden="true" />
+          <span className="btn-label">Studio</span>
+        </button>
       </div>
     </header>
   )

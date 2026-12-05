@@ -22,6 +22,9 @@ interface Props {
   sourceAudio: string
   sourceClipId?: string
   onSourceAudioChange(path: string, clipId?: string): void
+  activeTab?: 'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export'
+  onTabChange?(tab: 'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export'): void
+  onClose?(): void
 }
 
 function sourceClipForPath(project: Project, path: string, playheadTicks: number) {
@@ -1133,19 +1136,36 @@ function RenderPanel(props: Props) {
     if (exportRangeMode === 'arrangement' && !arrangementScoreRange) setExportRangeMode('full')
   }, [exportRangeMode, playbackLoop?.start, playbackLoop?.end, arrangementScoreRange?.start, arrangementScoreRange?.end])
 
-  const scrollToInspectorSection = (sectionId: string) => {
-    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const [internalTab, setInternalTab] = useState<'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export'>('voice')
+  const currentTab = props.activeTab ?? internalTab
+  const setTab = (tab: 'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export') => {
+    setInternalTab(tab)
+    props.onTabChange?.(tab)
   }
 
   return (
-    <aside className={`right-panel ${props.track?.type === 'vocal' ? 'vocal-track-panel' : 'no-vocal-track'}`}>
-      <nav className="inspector-nav" aria-label="Inspector sections">
-        <button type="button" onClick={() => scrollToInspectorSection('inspector-voice')}>Voice</button>
-        <button type="button" onClick={() => scrollToInspectorSection('inspector-ai')}>AI Tools</button>
-        <button type="button" onClick={() => scrollToInspectorSection('inspector-library')}>Library</button>
-        <button type="button" onClick={() => scrollToInspectorSection('inspector-jobs')}>Jobs</button>
-        <button type="button" onClick={() => scrollToInspectorSection('inspector-export')}>Export</button>
+    <aside className={`right-panel studio-drawer ${props.track?.type === 'vocal' ? 'vocal-track-panel' : 'no-vocal-track'}`}>
+      <div className="studio-drawer-header">
+        <div className="studio-drawer-title">
+          <strong>Studio Inspector</strong>
+          {props.track && <span className="studio-drawer-track">{props.track.name}</span>}
+        </div>
+        {props.onClose && (
+          <button type="button" className="studio-drawer-close" aria-label="Close studio drawer" title="Close (Esc)" onClick={props.onClose}>
+            <X size={14} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      <nav className="inspector-nav v2-drawer-tabs" aria-label="Inspector sections">
+        {(['voice', 'lyrics', 'ai', 'library', 'jobs', 'export'] as const).map(tab => (
+          <button key={tab} type="button" className={currentTab === tab ? 'active' : ''} onClick={() => setTab(tab)}>
+            {tab === 'voice' ? 'Voice' : tab === 'lyrics' ? 'Lyrics' : tab === 'ai' ? 'AI' : tab === 'library' ? 'Library' : tab === 'jobs' ? 'Jobs' : 'Export'}
+          </button>
+        ))}
       </nav>
+      <div className="studio-drawer-body">
+      {currentTab === 'voice' && (
+      <>
       <section id="inspector-voice" className="side-section">
         <div className="panel-title">Voice</div>
         {props.track?.type === 'vocal' ? (
@@ -1400,7 +1420,11 @@ function RenderPanel(props: Props) {
           )}
         </section>
       )}
+      </>
+      )}
 
+      {currentTab === 'lyrics' && (
+      <>
       {props.track?.type === 'vocal' && (
       <section className="side-section lyric-correction-section">
         <div className="panel-title">Lyric correction</div>
@@ -1470,6 +1494,16 @@ function RenderPanel(props: Props) {
         </section>
       )}
 
+      {props.track?.type !== 'vocal' && !transcribedClips.length && (
+        <section className="side-section">
+          <div className="panel-title">Lyrics</div>
+          <div className="empty-state">Select a vocal track or SVC-transcribed clip to edit lyrics.</div>
+        </section>
+      )}
+      </>
+      )}
+
+      {currentTab === 'ai' && (
       <section id="inspector-ai" className="side-section">
         <div className="panel-title">ACE-Step music</div>
         <input ref={audioInput} hidden type="file" accept="audio/*" onChange={e => e.target.files?.[0] && uploadSource(e.target.files[0])} />
@@ -1830,7 +1864,10 @@ function RenderPanel(props: Props) {
           void run('svc', () => api.svc(props.project.id, sourceAudio, props.track!.reference_voice_path!, vocal2bgmClip?.id, { pitchShift: svcTransposeMode === 'manual' ? Math.max(-24, Math.min(24, Math.round(Number(svcPitchShift) || 0))) : 0, autoShift: svcTransposeMode === 'auto' }))
         }}>SVC voice conversion</button>
       </section>
+      )}
 
+      {currentTab === 'library' && (
+      <>
       <section id="inspector-library" className="side-section sample-library-section">
         <div className="panel-title">Sample clips</div>
         <div className="hint">Local editable MIDI/vocal sample library. No ACE community catalog, cloud download, or fake audio preview is claimed.</div>
@@ -1976,7 +2013,11 @@ function RenderPanel(props: Props) {
           })}
         </div>
       </section>
+      </>
+      )}
 
+      {currentTab === 'jobs' && (
+      <>
       <section id="inspector-jobs" className="side-section jobs-section">
         <div className="panel-title">Render jobs</div>
         {activeJobs.length === 0 && <div className="empty-state">No renders yet</div>}
@@ -2004,7 +2045,10 @@ function RenderPanel(props: Props) {
           <img className="diagnostic-image" src={renderFileUrl(latestDiagnostic)!} alt="diagnostic" />
         </section>
       )}
+      </>
+      )}
 
+      {currentTab === 'export' && (
       <section id="inspector-export" className="side-section">
         <div className="panel-title">Export</div>
         <div className="export-grid">
@@ -2253,7 +2297,9 @@ function RenderPanel(props: Props) {
           <DawCheckbox className="check-row" checked={karaokeStyle.show_brand} onChange={checked => updateKaraokeStyle({ show_brand: checked })} label="Brand" />
         </div>
       </section>
+      )}
       {error && <div className="error-banner">{error}</div>}
+      </div>
     </aside>
   )
 }

@@ -3,34 +3,34 @@
 :root {
   color-scheme: dark;
 
-  /* 1. Neutral Dark Elevation Ladder (Commercial DAW Surface Hierarchy) */
-  --oa-bg-void:          #08090c;
-  --oa-bg-canvas:        #14161b;
-  --oa-bg-row-alt:       #191b22;
-  --oa-bg-surface:       #1c1f27;
-  --oa-bg-elevated:      #232732;
-  --oa-bg-control:       #2a2f3d;
-  --oa-bg-control-hover: #323849;
-  --oa-bg-row-select:    rgba(59, 130, 246, 0.11);
+  /* 1. Neutral Velvet Carbon Elevation Ladder (ACE 2.0 Calm Commercial DAW) */
+  --oa-bg-void:          #0b0c0e;
+  --oa-bg-canvas:        #111214;
+  --oa-bg-row-alt:       #141518;
+  --oa-bg-surface:       #17181b;
+  --oa-bg-elevated:      #1e2024;
+  --oa-bg-control:       #26282e;
+  --oa-bg-control-hover: #2f323a;
+  --oa-bg-row-select:    rgba(82, 116, 255, 0.13);
 
   /* 2. Hairline Borders & Grid Lines */
-  --oa-border-subtle:    #252934;
-  --oa-border-default:   #313646;
-  --oa-border-strong:    #4b5369;
+  --oa-border-subtle:    rgba(255, 255, 255, 0.06);
+  --oa-border-default:   rgba(255, 255, 255, 0.11);
+  --oa-border-strong:    rgba(255, 255, 255, 0.19);
 
   /* 3. Text & Numeric Hierarchy */
-  --oa-text-primary:     #f3f5f8;
-  --oa-text-secondary:   #b4bccd;
-  --oa-text-muted:       #6e778c;
+  --oa-text-primary:     #eceef2;
+  --oa-text-secondary:   #a8adb8;
+  --oa-text-muted:       #636773;
   --oa-font-sans:        Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --oa-font-mono:        "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* 4. OpenACE Brand Accent (Electric Cobalt) & Semantic Status */
-  --oa-accent:           #3b82f6;
-  --oa-accent-hover:     #60a5fa;
-  --oa-accent-active:    #2563eb;
-  --oa-accent-soft:      rgba(59, 130, 246, 0.18);
-  --oa-accent-border:    rgba(59, 130, 246, 0.55);
+  /* 4. OpenACE Brand Accent & Semantic Status */
+  --oa-accent:           #5274ff;
+  --oa-accent-hover:     #6d8cff;
+  --oa-accent-active:    #3d5ef0;
+  --oa-accent-soft:      rgba(82, 116, 255, 0.16);
+  --oa-accent-border:    rgba(82, 116, 255, 0.50);
   --oa-record:           #ef4444;
   --oa-record-soft:      rgba(239, 68, 68, 0.18);
   --oa-solo:             #f59e0b;
@@ -46,9 +46,10 @@
   --oa-radius-sm:        4px;
   --oa-radius-md:        6px;
   --oa-radius-lg:        10px;
+  --oa-radius-xl:        12px;
   --oa-radius-pill:      999px;
-  --oa-shadow-float:     0 12px 32px rgba(0, 0, 0, 0.58), 0 0 0 1px var(--oa-border-default);
-  --oa-shadow-menu:      0 10px 28px rgba(0, 0, 0, 0.68), 0 0 0 1px var(--oa-border-strong);
+  --oa-shadow-float:     0 18px 48px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.11);
+  --oa-shadow-menu:      0 12px 32px rgba(0, 0, 0, 0.74), 0 0 0 1px rgba(255, 255, 255, 0.16);
 
   /* Legacy alias mappings for transitional selectors */
   --bg:                  var(--oa-bg-void);
