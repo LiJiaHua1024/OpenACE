@@ -838,41 +838,53 @@ export default function GeneralMidiEditor(props: Props) {
       canvas.style.height = `${height}px`
       const ctx = canvas.getContext('2d')!
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      ctx.fillStyle = '#14161b'
+      ctx.fillStyle = '#121316'
       ctx.fillRect(0, 0, width, height)
       const noteAreaBottom = height - controlLanes.length * VELOCITY_HEIGHT
       const rowHeight = 12
       const visibleRows = Math.max(1, Math.floor((noteAreaBottom - RULER_HEIGHT) / rowHeight))
-      ctx.fillStyle = '#1c1f27'
+      ctx.fillStyle = '#15161a'
       ctx.fillRect(0, 0, width, RULER_HEIGHT)
-      ctx.fillStyle = '#1c1f27'
+      ctx.fillStyle = '#15161a'
       ctx.fillRect(0, RULER_HEIGHT, KEY_WIDTH, noteAreaBottom - RULER_HEIGHT)
       if (!clip) {
-        ctx.fillStyle = '#9ea6b8'
+        ctx.fillStyle = '#8f95a4'
         ctx.font = '500 13px Inter, system-ui, sans-serif'
         ctx.fillText(props.track.type === 'ai_instrument' ? 'No AI instrument clip selected' : 'No General MIDI clip selected', KEY_WIDTH + 30, 92)
         return
       }
+      const trackColor = props.track.color || '#38bdf8'
       const clipStartX = absoluteX(clip.start_ticks)
       const clipEndX = absoluteX(clip.start_ticks + clip.duration_ticks)
-      ctx.fillStyle = '#3b82f610'
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.02)'
       ctx.fillRect(Math.max(KEY_WIDTH, clipStartX), RULER_HEIGHT, Math.max(0, Math.min(width, clipEndX) - Math.max(KEY_WIDTH, clipStartX)), noteAreaBottom - RULER_HEIGHT)
-      ctx.strokeStyle = '#3b82f655'
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
       ctx.beginPath(); ctx.moveTo(clipStartX, RULER_HEIGHT); ctx.lineTo(clipStartX, noteAreaBottom); ctx.moveTo(clipEndX, RULER_HEIGHT); ctx.lineTo(clipEndX, noteAreaBottom); ctx.stroke()
       for (let row = 0; row <= visibleRows; row++) {
         const pitch = pitchForRow(row)
         if (!Number.isFinite(pitch) || pitch < MIN_PITCH) break
         const y = RULER_HEIGHT + row * rowHeight
-        ctx.fillStyle = blackKey(pitch) ? '#12141a' : '#171a21'
+        ctx.fillStyle = blackKey(pitch) ? '#131418' : '#18191e'
         ctx.fillRect(KEY_WIDTH, y, width - KEY_WIDTH, rowHeight)
         const rowY = Math.floor(y) + 0.5
-        ctx.strokeStyle = pitch % 12 === 0 ? '#2f3545' : '#1f232e'
+        ctx.strokeStyle = pitch % 12 === 0 ? 'rgba(255, 255, 255, 0.10)' : 'rgba(255, 255, 255, 0.035)'
         ctx.beginPath(); ctx.moveTo(KEY_WIDTH, rowY); ctx.lineTo(width, rowY); ctx.stroke()
-        ctx.fillStyle = blackKey(pitch) ? '#1a1d24' : '#e2e6ef'
-        ctx.fillRect(0, y, KEY_WIDTH - 1, rowHeight)
-        ctx.fillStyle = blackKey(pitch) ? '#c6cedd' : '#14161b'
+        ctx.fillStyle = '#15161a'
+        ctx.fillRect(0, y, 32, rowHeight)
+        ctx.fillStyle = pitch % 12 === 0 ? '#9ba1ae' : '#565b68'
         ctx.font = '500 9px Inter, system-ui, sans-serif'
         if (pitch % 12 === 0 || rowHeight >= 12) ctx.fillText(noteName(pitch), 5, y + rowHeight - 3)
+        if (blackKey(pitch)) {
+          ctx.fillStyle = '#eceff4'
+          ctx.fillRect(51, y, 12, rowHeight)
+          ctx.fillStyle = '#15161a'
+          ctx.fillRect(32, y, 20, rowHeight)
+        } else {
+          ctx.fillStyle = '#eceff4'
+          ctx.fillRect(32, y, 31, rowHeight)
+          ctx.strokeStyle = '#181a20'
+          ctx.beginPath(); ctx.moveTo(32, rowY); ctx.lineTo(63, rowY); ctx.stroke()
+        }
       }
       if (scaleBackgroundEnabled && scaleMode === 'scale') {
         const pcs = new Set(scalePitchClasses(scaleRoot, scaleType))
@@ -901,28 +913,31 @@ export default function GeneralMidiEditor(props: Props) {
       }
       const startBar = barForTick(props.project, Math.max(0, props.timeline.scrollTicks))
       const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq
-      ctx.font = '500 9px Inter, system-ui, sans-serif'
+      ctx.font = '500 9.5px Inter, system-ui, sans-serif'
       for (let bar = startBar; ticksForBar(props.project, bar) < endTick + ppq * 4; bar++) {
         const barTick = ticksForBar(props.project, bar)
         const x = Math.floor(absoluteX(barTick)) + 0.5
-        ctx.strokeStyle = 'rgba(155, 170, 205, 0.22)'
+        ctx.setLineDash([])
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, noteAreaBottom); ctx.stroke()
-        ctx.fillStyle = '#9ea6b8'
+        ctx.fillStyle = '#8f95a4'
         if (x >= KEY_WIDTH - 2) ctx.fillText(String(bar + 1), x + 4, 16)
         const signature = signatureAtTick(props.project, barTick)
         const beatUnit = beatUnitTicks(props.project, barTick)
         for (let beat = 1; beat < signature.numerator; beat++) {
           const bx = Math.floor(absoluteX(barTick + beat * beatUnit)) + 0.5
           if (bx < x + 3 || bx > width) continue
-          ctx.strokeStyle = 'rgba(135, 150, 185, 0.11)'
+          ctx.setLineDash([2, 3])
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)'
           ctx.beginPath(); ctx.moveTo(bx, RULER_HEIGHT); ctx.lineTo(bx, noteAreaBottom); ctx.stroke()
         }
       }
-      ctx.fillStyle = '#12141a'
+      ctx.setLineDash([])
+      ctx.fillStyle = '#111215'
       ctx.fillRect(KEY_WIDTH, noteAreaBottom, width - KEY_WIDTH, height - noteAreaBottom)
-      ctx.fillStyle = '#1c1f27'
+      ctx.fillStyle = '#15161a'
       ctx.fillRect(0, noteAreaBottom, KEY_WIDTH, height - noteAreaBottom)
-      ctx.strokeStyle = '#2d3140'
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
       ctx.beginPath(); ctx.moveTo(KEY_WIDTH, Math.floor(noteAreaBottom) + .5); ctx.lineTo(width, Math.floor(noteAreaBottom) + .5); ctx.stroke()
       const velocityLaneIndex = controlLanes.findIndex(lane => lane.key === 'velocity')
       const displayedNoteIds = new Set(displayedNoteSelection(height))
@@ -935,16 +950,14 @@ export default function GeneralMidiEditor(props: Props) {
         const selected = displayedNoteIds.has(note.id)
         const pitchRowVisible = Number.isFinite(y) && y + rowHeight >= RULER_HEIGHT && y <= noteAreaBottom
         if (pitchRowVisible) {
-          ctx.fillStyle = selected ? '#ffd166' : '#69b7ff'
+          ctx.fillStyle = selected ? '#f0f4ff' : trackColor
           ctx.beginPath(); ctx.roundRect(Math.max(KEY_WIDTH, x1), y + 1.5, Math.max(3, x2 - x1), rowHeight - 3, 2.5); ctx.fill()
-          ctx.strokeStyle = selected ? '#fff3c2' : '#b9ddff'
+          ctx.strokeStyle = selected ? '#ffffff' : 'rgba(16, 18, 22, 0.4)'
           ctx.stroke()
-          ctx.fillStyle = '#07101ed8'
-          ctx.fillRect(x2 - 3, y + 2, 3, rowHeight - 4)
           const articulation = note.articulation || 'smart'
           if (props.track.type === 'ai_instrument' && articulation !== 'smart' && articulation !== 'general' && x2 - x1 >= 34) {
-            ctx.fillStyle = '#081120'
-            ctx.font = '8px Inter'
+            ctx.fillStyle = '#101216'
+            ctx.font = '600 8px Inter, system-ui, sans-serif'
             const label = { legato: 'Leg', glissando: 'Gli', pizzicato: 'Piz', tremolo: 'Tre', scoop: 'Sco', 'arp-fall': 'Arp', mute: 'Mut' }[articulation] || ''
             if (label) ctx.fillText(label, Math.max(KEY_WIDTH, x1) + 4, y + rowHeight - 3)
           }
@@ -952,7 +965,7 @@ export default function GeneralMidiEditor(props: Props) {
         if (velocityLaneIndex >= 0 && Number.isFinite(y)) {
           const bounds = laneBounds(velocityLaneIndex, height)
           const velocityHeight = (note.velocity / 127) * (VELOCITY_HEIGHT - 13)
-          ctx.fillStyle = selected ? '#ffd166' : '#69b7ff99'
+          ctx.fillStyle = selected ? '#ffffff' : `${trackColor}80`
           ctx.fillRect(Math.max(KEY_WIDTH, x1), bounds.bottom - velocityHeight - 5, Math.max(3, x2 - x1), velocityHeight)
         }
       }
@@ -964,20 +977,20 @@ export default function GeneralMidiEditor(props: Props) {
         const laneBottom = bounds.bottom - 8
         const active = laneIndex === activeLaneIndex
         if (active) {
-          ctx.fillStyle = '#5aa7ff0b'
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.025)'
           ctx.fillRect(KEY_WIDTH, bounds.top + 1, width - KEY_WIDTH, VELOCITY_HEIGHT - 2)
         }
-        ctx.strokeStyle = active ? '#5aa7ff88' : '#38415a'
+        ctx.strokeStyle = active ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.06)'
         ctx.beginPath(); ctx.moveTo(KEY_WIDTH, bounds.top + .5); ctx.lineTo(width, bounds.top + .5); ctx.moveTo(KEY_WIDTH, laneTop); ctx.lineTo(width, laneTop); ctx.moveTo(KEY_WIDTH, laneBottom); ctx.lineTo(width, laneBottom); ctx.stroke()
         if (kind !== 'velocity') {
           const points = controlPoints(key)
           const defaultY = yForControlValue(0, height, key, laneIndex)
-          ctx.strokeStyle = '#6d7896aa'
-          ctx.setLineDash([4, 4])
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+          ctx.setLineDash([3, 4])
           ctx.beginPath(); ctx.moveTo(KEY_WIDTH, defaultY); ctx.lineTo(width, defaultY); ctx.stroke()
           ctx.setLineDash([])
           if (points.length) {
-            ctx.strokeStyle = active ? '#8be9c9' : '#6fae9d'
+            ctx.strokeStyle = active ? trackColor : `${trackColor}99`
             ctx.lineWidth = active ? 1.8 : 1.2
             ctx.beginPath()
             points.forEach((point, index) => {
@@ -995,15 +1008,15 @@ export default function GeneralMidiEditor(props: Props) {
                 const py = yForControlValue(point.value, height, key, laneIndex)
                 if (px < KEY_WIDTH - 5 || px > width + 5) continue
                 const selected = selectedIds.has(point.id)
-                ctx.fillStyle = selected ? '#ffd166' : '#d8fff2'
-                ctx.beginPath(); ctx.arc(px, py, selected ? 4.2 : 3.2, 0, Math.PI * 2); ctx.fill()
-                ctx.strokeStyle = selected ? '#fff3c2' : '#134d3d'; ctx.stroke()
+                ctx.fillStyle = selected ? '#ffffff' : '#d8e0ef'
+                ctx.beginPath(); ctx.arc(px, py, selected ? 4 : 3, 0, Math.PI * 2); ctx.fill()
+                ctx.strokeStyle = trackColor; ctx.stroke()
               }
             }
           }
         }
-        ctx.fillStyle = active ? '#c9dbff' : '#8fa0c5'
-        ctx.font = '9px Inter'
+        ctx.fillStyle = active ? '#e2e6ef' : '#7c8392'
+        ctx.font = '600 9px Inter, system-ui, sans-serif'
         const laneLabel = kind === 'velocity' ? 'Velocity' : kind === 'pitch_bend' ? 'Pitch Bend' : key === 'cc1' ? 'Modulation' : kind === 'vibrato' ? 'Vibrato' : kind === 'brightness' ? 'Brightness' : kind === 'volume' ? 'Volume' : kind === 'attack' ? 'Attack' : `CC ${Number(key.slice(2)) || 0}`
         ctx.fillText(laneLabel, 7, bounds.top + 13)
       })

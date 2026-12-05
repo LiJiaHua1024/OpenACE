@@ -21,6 +21,29 @@ const VELOCITY_HEIGHT = 54
 const MIN_PITCH = 24
 const MAX_PITCH = 96
 
+function hexChannels(color: string): [number, number, number] {
+  const normalized = color.trim().replace('#', '')
+  const value = normalized.length === 3 ? normalized.split('').map(ch => ch + ch).join('') : normalized.padEnd(6, '0').slice(0, 6)
+  return [parseInt(value.slice(0, 2), 16) || 0, parseInt(value.slice(2, 4), 16) || 0, parseInt(value.slice(4, 6), 16) || 0]
+}
+
+function colorAlpha(color: string, alpha: number) {
+  const [r, g, b] = hexChannels(color)
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
+
+function shadeColor(color: string, amount: number) {
+  const [r, g, b] = hexChannels(color)
+  const mix = (channel: number) => Math.max(0, Math.min(255, Math.round(amount >= 0 ? channel + (255 - channel) * amount : channel * (1 + amount))))
+  return `rgb(${mix(r)}, ${mix(g)}, ${mix(b)})`
+}
+
+function noteTextColor(color: string) {
+  const [r, g, b] = hexChannels(color)
+  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+  return luminance > 0.34 ? '#101216' : '#f3f5f8'
+}
+
 type Tool = 'select' | 'pencil' | 'slicer' | 'erase' | 'pitch' | 'pitchBrush' | 'fixedBrush' | 'pitchEraser' | 'vibrato' | 'modulation'
 
 interface ViewState {
@@ -306,7 +329,6 @@ export default function PianoRoll(props: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const pianoHoverRef = useRef(false)
   const playheadCanvasRef = useRef<HTMLCanvasElement | null>(null)
-  const gradientCacheRef = useRef(new Map<string, CanvasGradient>())
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const [tool, setTool] = useState<Tool>('select')
   const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('openace_note_audition') !== 'off')
@@ -564,7 +586,7 @@ export default function PianoRoll(props: Props) {
       const height = canvas.height / dpr
       const velocityTop = Math.max(RULER_HEIGHT + 20, height - VELOCITY_HEIGHT)
       ctx.clearRect(0, 0, width, height)
-      ctx.fillStyle = '#14161b'
+      ctx.fillStyle = '#121316'
       ctx.fillRect(0, 0, width, height)
 
       const foldedRows = foldedScalePitches()
@@ -572,19 +594,33 @@ export default function PianoRoll(props: Props) {
       for (const pitch of rowPitches) {
         const y = yForPitch(pitch)
         if (y < RULER_HEIGHT - view.rowHeight || y > velocityTop) continue
-        ctx.fillStyle = blackKey(pitch) ? '#12141a' : '#171a21'
+        ctx.fillStyle = blackKey(pitch) ? '#131418' : '#18191e'
         ctx.fillRect(KEY_WIDTH, y, width - KEY_WIDTH, view.rowHeight)
         const rowY = Math.floor(y) + 0.5
-        ctx.strokeStyle = pitch % 12 === 0 ? '#2f3545' : '#1f232e'
+        ctx.strokeStyle = pitch % 12 === 0 ? 'rgba(255, 255, 255, 0.10)' : 'rgba(255, 255, 255, 0.035)'
         ctx.beginPath()
         ctx.moveTo(KEY_WIDTH, rowY)
         ctx.lineTo(width, rowY)
         ctx.stroke()
-        ctx.fillStyle = blackKey(pitch) ? '#6b7280' : '#c6cedd'
+        ctx.fillStyle = '#15161a'
+        ctx.fillRect(0, y, 32, view.rowHeight)
+        ctx.fillStyle = pitch % 12 === 0 ? '#9ba1ae' : '#565b68'
         ctx.font = '500 9.5px Inter, system-ui, sans-serif'
         ctx.fillText(noteName(pitch), 8, y + view.rowHeight * 0.72)
-        ctx.fillStyle = blackKey(pitch) ? '#1a1d24' : '#e2e6ef'
-        ctx.fillRect(32, y, 30, view.rowHeight)
+        if (blackKey(pitch)) {
+          ctx.fillStyle = '#eceff4'
+          ctx.fillRect(51, y, 12, view.rowHeight)
+          ctx.fillStyle = '#15161a'
+          ctx.fillRect(32, y, 20, view.rowHeight)
+        } else {
+          ctx.fillStyle = '#eceff4'
+          ctx.fillRect(32, y, 31, view.rowHeight)
+          ctx.strokeStyle = '#181a20'
+          ctx.beginPath()
+          ctx.moveTo(32, Math.floor(y) + 0.5)
+          ctx.lineTo(63, Math.floor(y) + 0.5)
+          ctx.stroke()
+        }
       }
 
       if (scaleBackgroundEnabled && scaleMode === 'scale') {
@@ -621,43 +657,61 @@ export default function PianoRoll(props: Props) {
       for (let tick = startTick; tick <= endTick; tick += step) {
         const x = Math.floor(xForTick(tick)) + 0.5
         const isBar = isMeasureStart(props.project, tick)
-        const isBeat = isBeatStart(props.project, tick)
-        ctx.strokeStyle = isBar ? 'rgba(155, 170, 205, 0.22)' : isBeat ? 'rgba(135, 150, 185, 0.12)' : 'rgba(115, 130, 165, 0.07)'
-        ctx.lineWidth = isBar ? 1.2 : 1
+        const isBeat = !isBar && isBeatStart(props.project, tick)
+        if (isBar) {
+          ctx.setLineDash([])
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+          ctx.lineWidth = 1.1
+        } else if (isBeat) {
+          ctx.setLineDash([2, 3])
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)'
+          ctx.lineWidth = 1
+        } else {
+          ctx.setLineDash([])
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)'
+          ctx.lineWidth = 1
+        }
         ctx.beginPath()
         ctx.moveTo(x, RULER_HEIGHT)
         ctx.lineTo(x, velocityTop)
         ctx.stroke()
-        if (isBar) {
-          ctx.fillStyle = '#9ea6b8'
-          ctx.font = '500 10.5px Inter, system-ui, sans-serif'
-          ctx.fillText(String(barForTick(props.project, tick) + 1), x + 5, 18)
-        }
       }
-      ctx.fillStyle = '#1c1f27'
+      ctx.setLineDash([])
+      ctx.lineWidth = 1
+      ctx.fillStyle = '#15161a'
       ctx.fillRect(0, 0, width, RULER_HEIGHT)
-      ctx.strokeStyle = '#2d3140'
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
       ctx.beginPath()
       ctx.moveTo(0, RULER_HEIGHT - 0.5)
       ctx.lineTo(width, RULER_HEIGHT - 0.5)
       ctx.stroke()
+      for (let tick = startTick; tick <= endTick; tick += step) {
+        if (!isBeatStart(props.project, tick)) continue
+        const x = Math.floor(xForTick(tick)) + 0.5
+        if (x < KEY_WIDTH || x > width) continue
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
+        ctx.beginPath()
+        ctx.moveTo(x, RULER_HEIGHT - 3)
+        ctx.lineTo(x, RULER_HEIGHT)
+        ctx.stroke()
+      }
       for (let bar = barForTick(props.project, props.timeline.scrollTicks); ticksForBar(props.project, bar) <= endTick; bar++) {
         const x = xForTick(ticksForBar(props.project, bar))
-        ctx.fillStyle = '#c6cedd'
+        ctx.fillStyle = '#8f95a4'
         ctx.font = '500 10.5px Inter, system-ui, sans-serif'
         ctx.fillText(String(bar + 1), x + 5, 19)
       }
 
-      ctx.fillStyle = '#1c1f27'
+      ctx.fillStyle = '#15161a'
       ctx.fillRect(0, velocityTop, KEY_WIDTH, VELOCITY_HEIGHT)
-      ctx.fillStyle = '#12141a'
+      ctx.fillStyle = '#111215'
       ctx.fillRect(KEY_WIDTH, velocityTop, width - KEY_WIDTH, VELOCITY_HEIGHT)
-      ctx.strokeStyle = '#2d3140'
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
       ctx.beginPath()
       ctx.moveTo(0, Math.floor(velocityTop) + 0.5)
       ctx.lineTo(width, Math.floor(velocityTop) + 0.5)
       ctx.stroke()
-      ctx.fillStyle = '#7b8499'
+      ctx.fillStyle = '#7c8392'
       ctx.font = '600 9px Inter, system-ui, sans-serif'
       ctx.fillText('VEL', 22, velocityTop + 15)
 
@@ -698,26 +752,16 @@ export default function PianoRoll(props: Props) {
           if (x + w < KEY_WIDTH || x > width || y > velocityTop || y + view.rowHeight < RULER_HEIGHT) continue
           const selected = selectedSet.has(note.id)
           const denseView = visibleNoteCount > 220
-          if (denseView) {
-            ctx.fillStyle = selected ? '#9d8cff' : props.track.color
-          } else {
-            const gradientKey = `${note.pitch}:${view.rowHeight}:${selected ? 1 : 0}:${props.track.color}`
-            let grad = gradientCacheRef.current.get(gradientKey)
-            if (!grad) {
-              grad = ctx.createLinearGradient(x, y, x, y + view.rowHeight)
-              grad.addColorStop(0, selected ? '#b5a8ff' : props.track.color)
-              grad.addColorStop(1, selected ? '#684fff' : '#342e78')
-              gradientCacheRef.current.set(gradientKey, grad)
-            }
-            ctx.fillStyle = grad
-          }
+          const noteColor = props.track.color || '#5274ff'
+          ctx.fillStyle = selected ? shadeColor(noteColor, 0.22) : noteColor
           ctx.beginPath()
-          ctx.roundRect(x + 0.5, y + 1, w - 1, Math.max(4, view.rowHeight - 2), denseView ? 1 : 3)
+          ctx.roundRect(x + 0.5, y + 1, Math.max(4, w - 1), Math.max(4, view.rowHeight - 2), denseView ? 1 : 3)
           ctx.fill()
           if (!denseView || selected) {
-            ctx.strokeStyle = selected ? '#ffffff' : '#786cff'
-            ctx.lineWidth = selected ? 1.5 : 0.8
+            ctx.strokeStyle = selected ? '#ffffff' : 'rgba(16, 18, 22, 0.35)'
+            ctx.lineWidth = selected ? 1.5 : 1
             ctx.stroke()
+            ctx.lineWidth = 1
           }
           if (selected) {
             ctx.fillStyle = '#ffffff'
@@ -790,25 +834,29 @@ export default function PianoRoll(props: Props) {
               ctx.fill()
             }
           }
-          if (drawDenseLabels && w > 24) {
+          if (drawDenseLabels && w > 20) {
+            const noteColor = props.track.color || '#5274ff'
             const labelBaseline = y + view.rowHeight * 0.68
-            ctx.save()
-            ctx.beginPath()
-            ctx.rect(x + 1, y + 1, Math.max(1, w - 2), Math.max(1, view.rowHeight - 2))
-            ctx.clip()
-            ctx.fillStyle = '#f7f8ff'
-            ctx.font = `${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
-            let phonemeX = x + 5
             if (note.lyric) {
-              ctx.fillText(note.lyric, phonemeX, labelBaseline)
-              phonemeX += ctx.measureText(note.lyric).width + 8
+              ctx.save()
+              ctx.beginPath()
+              ctx.rect(x + 1, y + 1, Math.max(1, w - 2), Math.max(1, view.rowHeight - 2))
+              ctx.clip()
+              ctx.fillStyle = noteTextColor(noteColor)
+              ctx.font = `600 ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, system-ui, sans-serif`
+              ctx.fillText(note.lyric, x + 5, labelBaseline)
+              ctx.restore()
             }
-            if (note.phonemes?.length && w > 48 && phonemeX < x + w - 10) {
-              ctx.fillStyle = '#9cc8ff'
-              ctx.font = `${Math.min(9, Math.max(7, view.rowHeight - 6))}px Inter, sans-serif`
-              ctx.fillText(note.phonemes.map(p => p.symbol).join(' '), phonemeX, labelBaseline)
+            if (note.phonemes?.length && w > 22 && y > RULER_HEIGHT + 10) {
+              ctx.save()
+              ctx.beginPath()
+              ctx.rect(x, RULER_HEIGHT, Math.max(24, w + 18), Math.max(1, y - RULER_HEIGHT))
+              ctx.clip()
+              ctx.fillStyle = '#8c92a1'
+              ctx.font = '500 9px Inter, system-ui, sans-serif'
+              ctx.fillText(note.phonemes.map(p => `[${p.symbol}]`).join(''), x + 2, y - 3)
+              ctx.restore()
             }
-            ctx.restore()
             if (props.track && lyricLanguageMismatch(note.lyric, note.language || props.track.language) && w > 18) {
               ctx.fillStyle = '#ff596d'
               ctx.font = `bold ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
@@ -913,7 +961,7 @@ export default function PianoRoll(props: Props) {
           const barHeight = Math.max(2, (note.velocity / 127) * maxBar)
           const bx = x + 2
           const bw = Math.max(2, w - 4)
-          ctx.fillStyle = selected ? '#ffcc66' : '#6f7cff88'
+          ctx.fillStyle = selected ? '#ffffff' : colorAlpha(props.track.color || '#5274ff', 0.50)
           ctx.fillRect(bx, laneBottom - barHeight, bw, barHeight)
           if (selected && w > 20) {
             ctx.fillStyle = '#ffe0a0'
@@ -1012,13 +1060,13 @@ export default function PianoRoll(props: Props) {
       ctx.clearRect(0, 0, width, height)
       const px = xForTick(props.playheadTicks)
       if (px >= KEY_WIDTH && px <= width) {
-        ctx.strokeStyle = '#ff4f78'
+        ctx.strokeStyle = '#eef1f6'
         ctx.lineWidth = 1.5
         ctx.beginPath()
         ctx.moveTo(px, 0)
         ctx.lineTo(px, height)
         ctx.stroke()
-        ctx.fillStyle = '#ff4f78'
+        ctx.fillStyle = '#eef1f6'
         ctx.beginPath()
         ctx.moveTo(px - 6, 0)
         ctx.lineTo(px + 6, 0)

@@ -103,7 +103,7 @@ function TrackList(props: Props) {
       const desiredPadding = arrangementRect.top + 24 - scrollRect.top
       const padding = Math.max(0, Math.round(desiredPadding))
       setLaneTopPadding(padding)
-      setLaneViewportHeight(Math.max(120, Math.round(padding + arrangementRect.height - 24 + 8)))
+      setLaneViewportHeight(Math.max(120, Math.round(padding + arrangementRect.height - 24)))
     }
     updateLaneGeometry()
     window.addEventListener('resize', updateLaneGeometry)

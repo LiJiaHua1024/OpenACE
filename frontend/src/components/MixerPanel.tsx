@@ -1458,7 +1458,7 @@ export default function MixerPanel(props: Props) {
       const padding = Math.max(0, Math.round(desiredPadding))
       setMixerHeadSpacer(spacer)
       setMixerTopPadding(padding)
-      setMixerViewportHeight(Math.max(120, Math.round(padding + arrangementRect.height - 24 + 8)))
+      setMixerViewportHeight(Math.max(120, Math.round(padding + arrangementRect.height - 24)))
     }
     updateMixerGeometry()
     window.addEventListener('resize', updateMixerGeometry)

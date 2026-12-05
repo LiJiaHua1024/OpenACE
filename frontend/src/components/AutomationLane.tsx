@@ -4,10 +4,20 @@ import { gridStepTicks, snapTicksToStep } from '../types'
 import { barTicks as musicalBarTicks, isBeatStart, isMeasureStart, tickDurationSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { vocalAutomationTargetForLane } from '../vocalAutomation'
-import { DawSelect, DawSlider } from './daw'
+import { DawKnob, DawSelect, DawSlider } from './daw'
 
-const LANE_HEIGHT = 148
 const KEY_WIDTH = 64
+
+function hexChannels(color: string): [number, number, number] {
+  const normalized = color.trim().replace('#', '')
+  const value = normalized.length === 3 ? normalized.split('').map(ch => ch + ch).join('') : normalized.padEnd(6, '0').slice(0, 6)
+  return [parseInt(value.slice(0, 2), 16) || 0, parseInt(value.slice(2, 4), 16) || 0, parseInt(value.slice(4, 6), 16) || 0]
+}
+
+function colorAlpha(color: string, alpha: number) {
+  const [r, g, b] = hexChannels(color)
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
 
 type LaneKey = 'pitch_cents' | 'dynamic' | 'air' | 'falsetto' | 'tension' | 'energy' | 'volume' | 'pan'
 type Tab = 'breath' | 'dynamic' | 'advanced' | 'pitch'
@@ -106,7 +116,14 @@ function AutomationLane(props: Props) {
   const automationClipboardRef = useRef<AutomationClipboard | null>(null)
   const [, setAutomationClipboardVersion] = useState(0)
   const [automationClipboardError, setAutomationClipboardError] = useState('')
+  const [globalOffsetPct, setGlobalOffsetPct] = useState(0)
+  const prevGlobalPctRef = useRef(0)
   const automationHoverRef = useRef(false)
+
+  useEffect(() => {
+    setGlobalOffsetPct(0)
+    prevGlobalPctRef.current = 0
+  }, [props.track?.id, props.clipId, lane])
   const ppq = props.project.ppq
   const snapGrid = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
   const musicalSnapStep = gridStepTicks(props.timeline, ppq, true)
@@ -276,28 +293,40 @@ function AutomationLane(props: Props) {
       ctx.scale(dpr, dpr)
       const width = rect.width
       const height = rect.height
-      ctx.fillStyle = '#14161b'
+      ctx.fillStyle = '#111215'
       ctx.fillRect(0, 0, width, height)
       const barTicks = musicalBarTicks(props.project, props.timeline.scrollTicks)
       const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq + barTicks
       const firstTick = Math.floor(props.timeline.scrollTicks / snapGrid) * snapGrid
       for (let t = firstTick; t < endTick; t += snapGrid) {
         const x = Math.floor(xForTick(t)) + 0.5
-        ctx.strokeStyle = isMeasureStart(props.project, t) ? '#313646' : isBeatStart(props.project, t) ? '#232734' : '#1b1e28'
+        const isBar = isMeasureStart(props.project, t)
+        const isBeat = !isBar && isBeatStart(props.project, t)
+        if (isBar) {
+          ctx.setLineDash([])
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)'
+        } else if (isBeat) {
+          ctx.setLineDash([2, 3])
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)'
+        } else {
+          ctx.setLineDash([])
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.02)'
+        }
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
       }
-      ctx.fillStyle = '#1c1f27'
+      ctx.setLineDash([])
+      ctx.fillStyle = '#141519'
       ctx.fillRect(0, 0, KEY_WIDTH, height)
-      ctx.strokeStyle = '#2d3140'
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'
       ctx.beginPath(); ctx.moveTo(KEY_WIDTH - .5, 0); ctx.lineTo(KEY_WIDTH - .5, height); ctx.stroke()
 
       if (!props.track) {
-        ctx.fillStyle = '#7f89a8'; ctx.font = '12px Inter'; ctx.fillText('Select a vocal track', 20, 28)
+        ctx.fillStyle = '#7c8392'; ctx.font = '12px Inter, system-ui, sans-serif'; ctx.fillText('Select a vocal track', 76, 28)
         ctx.restore(); return
       }
 
       if (tab === 'breath') {
-        ctx.fillStyle = '#aeb7d4'; ctx.font = '11px Inter'; ctx.fillText('Breath / Phoneme', 10, 18)
+        ctx.fillStyle = '#9ba1ae'; ctx.font = '600 10px Inter, system-ui, sans-serif'; ctx.fillText('Breath & Phoneme', 76, 18)
         for (const breath of props.track.breaths) {
           const x = xForTick(breath.start_ticks)
           const w = Math.max(10, (breath.duration_ticks / ppq) * props.timeline.pxPerBeat)
@@ -368,41 +397,80 @@ function AutomationLane(props: Props) {
           }
         }
       } else {
-        const label = lane === 'pitch_cents' ? 'Pitch deviation (cents)' : lane === 'volume' ? 'Track volume automation (absolute)' : lane === 'pan' ? 'Track pan automation (absolute)' : lane[0].toUpperCase() + lane.slice(1)
-        ctx.fillStyle = '#aeb7d4'; ctx.font = '11px Inter'; ctx.fillText(label, 10, 18)
+        const trackColor = props.track.color || '#5274ff'
         const points = pointsFor(props.track, lane)
         if (selection && selection.end > selection.start) {
           const sx = xForTick(selection.start)
           const ex = xForTick(selection.end)
-          ctx.fillStyle = '#55c7ff20'
+          ctx.fillStyle = 'rgba(82, 116, 255, 0.16)'
           ctx.fillRect(sx, 0, ex - sx, height)
-          ctx.strokeStyle = '#61d5ffaa'
+          ctx.strokeStyle = 'rgba(130, 160, 255, 0.72)'
           ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, height); ctx.moveTo(ex, 0); ctx.lineTo(ex, height); ctx.stroke()
         }
         const neutral = yForLaneValue(laneFallbackValue(), height)
-        ctx.strokeStyle = '#6d748c'; ctx.setLineDash([4, 5]); ctx.beginPath(); ctx.moveTo(KEY_WIDTH, neutral); ctx.lineTo(width, neutral); ctx.stroke(); ctx.setLineDash([])
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(KEY_WIDTH, neutral); ctx.lineTo(width, neutral); ctx.stroke(); ctx.setLineDash([])
+        ctx.fillStyle = '#636978'
+        ctx.font = '500 8.5px Inter, system-ui, sans-serif'
+        if (minValue < 0) {
+          ctx.fillText(lane === 'pitch_cents' ? '+600¢' : 'R', KEY_WIDTH + 6, 13)
+          ctx.fillText(lane === 'pitch_cents' ? '0¢' : 'C', KEY_WIDTH + 6, Math.max(24, neutral - 4))
+          ctx.fillText(lane === 'pitch_cents' ? '-600¢' : 'L', KEY_WIDTH + 6, height - 6)
+        } else {
+          ctx.fillText('+100%', KEY_WIDTH + 6, 13)
+          ctx.fillText('Normal', KEY_WIDTH + 6, Math.min(height - 5, Math.max(24, neutral - 4)))
+        }
         if (!points.length) {
-          ctx.fillStyle = '#65708e'; ctx.font = '12px Inter'; ctx.fillText('AUTO', KEY_WIDTH + 18, neutral - 10)
+          ctx.fillStyle = '#525866'; ctx.font = '11px Inter, system-ui, sans-serif'; ctx.fillText('AUTO', KEY_WIDTH + 18, neutral - 14)
         }
         const yForValue = (value: number) => yForLaneValue(value, height)
-        ctx.strokeStyle = '#64e3ff'; ctx.lineWidth = 1.8
+        const ordered = [...points].sort((a, b) => a.ticks - b.ticks)
+        if (ordered.length >= 2) {
+          const floorY = minValue < 0 ? neutral : height - 10
+          const areaGrad = ctx.createLinearGradient(0, 12, 0, height - 8)
+          areaGrad.addColorStop(0, colorAlpha(trackColor, 0.42))
+          areaGrad.addColorStop(0.65, colorAlpha(trackColor, 0.22))
+          areaGrad.addColorStop(1, colorAlpha(trackColor, 0.04))
+          ctx.fillStyle = areaGrad
+          ctx.beginPath()
+          ctx.moveTo(xForTick(ordered[0].ticks), floorY)
+          ordered.forEach((p, i) => {
+            const x = xForTick(p.ticks)
+            const y = yForValue(p.value)
+            if (i === 0) {
+              ctx.lineTo(x, y)
+              return
+            }
+            const previous = ordered[i - 1]
+            if (previous.curve === 'step') ctx.lineTo(x, yForValue(previous.value))
+            ctx.lineTo(x, y)
+          })
+          ctx.lineTo(xForTick(ordered[ordered.length - 1].ticks), floorY)
+          ctx.closePath()
+          ctx.fill()
+        }
+        ctx.strokeStyle = trackColor
+        ctx.lineWidth = 1.8
         ctx.beginPath()
-        points.forEach((p, i) => {
+        ordered.forEach((p, i) => {
           const x = xForTick(p.ticks)
           const y = yForValue(p.value)
           if (i === 0) {
             ctx.moveTo(x, y)
             return
           }
-          const previous = points[i - 1]
+          const previous = ordered[i - 1]
           if (previous.curve === 'step') ctx.lineTo(x, yForValue(previous.value))
           ctx.lineTo(x, y)
         })
         ctx.stroke()
-        for (const p of points) {
-          ctx.fillStyle = '#d9f7ff'
-          ctx.beginPath(); ctx.arc(xForTick(p.ticks), yForValue(p.value), 3.3, 0, Math.PI * 2); ctx.fill()
+        ctx.lineWidth = 1
+        for (const p of ordered) {
+          ctx.fillStyle = '#ffffff'
+          ctx.strokeStyle = trackColor
+          ctx.lineWidth = 1.2
+          ctx.beginPath(); ctx.arc(xForTick(p.ticks), yForValue(p.value), 3, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
         }
+        ctx.lineWidth = 1
       }
       ctx.restore()
     }
@@ -856,42 +924,58 @@ function AutomationLane(props: Props) {
       props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, props.timeline.scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
     }
   }
+  function applyGlobalOffset(nextPct: number) {
+    const rounded = Math.round(nextPct)
+    const deltaPct = rounded - prevGlobalPctRef.current
+    setGlobalOffsetPct(rounded)
+    prevGlobalPctRef.current = rounded
+    if (!deltaPct || !props.track) return
+    const [minVal, maxVal] = laneRange()
+    const deltaVal = (deltaPct / 100) * (maxVal - minVal) * 0.5
+    const trackId = props.track.id
+    props.updateProject(project => {
+      const track = project.tracks.find(item => item.id === trackId)
+      if (!track) return
+      let points = clonePoints(pointsFor(track, lane))
+      if (!points.length) {
+        const base = laneFallbackValue()
+        const clip = props.clipId ? (track.vocal_clips || []).find(item => item.id === props.clipId) : undefined
+        const startTick = clip ? clip.start_ticks : 0
+        const noteEnds = track.notes.map(n => n.start_ticks + n.duration_ticks)
+        const endTick = clip ? clip.start_ticks + clip.duration_ticks : Math.max(ppq * 8, ...(noteEnds.length ? noteEnds : [0]))
+        points = [
+          { ticks: startTick, value: base, curve: 'linear' },
+          { ticks: Math.max(startTick + ppq, endTick), value: base, curve: 'linear' },
+        ]
+      }
+      points = points.map(point => ({
+        ...point,
+        value: Math.max(minVal, Math.min(maxVal, point.value + deltaVal)),
+      }))
+      ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = points
+    }, true)
+  }
+
   return (
-    <section className="automation-panel" onPointerEnter={() => { automationHoverRef.current = true }} onPointerLeave={() => { automationHoverRef.current = false }}>
-      <div className="automation-header">
-        <div className="tool-group">
-          <button className={tab === 'breath' ? 'param-tab active' : 'param-tab'} onClick={() => setTab('breath')}>Breath & Phoneme</button>
-          {advancedButton('dynamic', 'Dynamic')}
-          {advancedButton('pitch_cents', 'Pitch')}
-          {advancedButton('air', 'Air')}
-          {advancedButton('falsetto', 'Falsetto')}
-          {advancedButton('tension', 'Tension')}
-          {advancedButton('energy', 'Energy')}
-          {advancedButton('volume', 'Volume')}
-          {advancedButton('pan', 'Pan')}
-        </div>
-        {tab === 'breath' ? (
-          <div className="breath-actions">
-            <span className="phoneme-readout">{phonemeReadout}</span>
-            <button className="tiny-button" onClick={addAllBreaths}>Add all breaths</button>
-          </div>
-        ) : (
-          <div className="tool-group">
-            <button className={tool === 'brush' ? 'tool active' : 'tool'} onClick={() => setTool('brush')}>Brush</button>
-            <button className={tool === 'line' ? 'tool active' : 'tool'} onClick={() => setTool('line')}>Line</button>
-            <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')}>Erase</button>
-          </div>
-        )}
-      </div>
+    <section className="automation-panel v2-automation-panel" onPointerEnter={() => { automationHoverRef.current = true }} onPointerLeave={() => { automationHoverRef.current = false }}>
       <div className="automation-canvas-wrap">
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onWheel={onWheel} onContextMenu={e => e.preventDefault()} />
         {tab !== 'breath' && (
-          <div className="automation-range-actions">
-            {selection && <span>{Math.round(selection.end - selection.start)}t</span>}
-            {selection && <button title="Copy selected automation segment (Ctrl/⌘+C)" onClick={copyAutomationSelection}>Copy</button>}
-            <button title={automationPasteProblem(automationClipboardRef.current) || 'Paste copied automation at playhead (Ctrl/⌘+V); validates system clipboard first'} onClick={() => void pasteAutomationClipboard()}>Paste</button>
-            {selection && <button title="Delete points inside selected automation range" onClick={deleteAutomationSelection}>Delete</button>}
-            {automationClipboardError && <span className="automation-clipboard-error" role="alert">{automationClipboardError}</span>}
+          <div className="v2-auto-left-gutter" onPointerDown={() => props.beginTransaction()}>
+            <DawKnob
+              size={30}
+              bipolar
+              min={-100}
+              max={100}
+              step={1}
+              defaultValue={0}
+              value={globalOffsetPct}
+              label="Global"
+              ariaLabel="Global expression offset"
+              formatValue={v => `${v >= 0 ? '+' : ''}${Math.round(v)}%`}
+              onChange={applyGlobalOffset}
+              onCommit={() => props.endTransaction()}
+            />
           </div>
         )}
         {tab === 'breath' && selectedBreath && (
@@ -922,6 +1006,40 @@ function AutomationLane(props: Props) {
                 { value: 'strong', label: 'Strong' },
               ]}
             />
+          </div>
+        )}
+      </div>
+      <div className="automation-header v2-auto-bottom-bar">
+        <div className="v2-auto-left-meta">
+          {selection && tab !== 'breath' && <span className="v2-sel-ticks">{Math.round(selection.end - selection.start)}t</span>}
+          {automationClipboardError && <span className="automation-clipboard-error" role="alert">{automationClipboardError}</span>}
+        </div>
+        <div className="tool-group v2-auto-pill-dock">
+          <button className={tab === 'breath' ? 'param-tab active' : 'param-tab'} onClick={() => setTab('breath')}>Breath & Phoneme</button>
+          <span className="v2-pill-sep" aria-hidden="true" />
+          {advancedButton('dynamic', 'Dynamic')}
+          {advancedButton('pitch_cents', 'Pitch')}
+          {advancedButton('air', 'Air')}
+          {advancedButton('falsetto', 'Falsetto')}
+          {advancedButton('tension', 'Tension')}
+          {advancedButton('energy', 'Energy')}
+          {advancedButton('volume', 'Volume')}
+          {advancedButton('pan', 'Pan')}
+        </div>
+        {tab === 'breath' ? (
+          <div className="breath-actions v2-auto-tools">
+            {phonemeReadout && <span className="phoneme-readout">{phonemeReadout}</span>}
+            <button className="tiny-button" onClick={addAllBreaths}>Add all breaths</button>
+          </div>
+        ) : (
+          <div className="tool-group v2-auto-tools">
+            <button className={tool === 'brush' ? 'tool active' : 'tool'} onClick={() => setTool('brush')}>Brush</button>
+            <button className={tool === 'line' ? 'tool active' : 'tool'} onClick={() => setTool('line')}>Line</button>
+            <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')}>Erase</button>
+            <span className="v2-pill-sep" aria-hidden="true" />
+            {selection && <button className="tool" title="Copy selected automation segment (Ctrl/⌘+C)" onClick={copyAutomationSelection}>Copy</button>}
+            <button className="tool" title={automationPasteProblem(automationClipboardRef.current) || 'Paste copied automation at playhead (Ctrl/⌘+V); validates system clipboard first'} onClick={() => void pasteAutomationClipboard()}>Paste</button>
+            {selection && <button className="tool" title="Delete points inside selected automation range" onClick={deleteAutomationSelection}>Delete</button>}
           </div>
         )}
       </div>

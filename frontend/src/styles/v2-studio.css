@@ -1622,7 +1622,393 @@
   line-height: 1.35;
 }
 
-/* === 9. Responsive Narrow Viewport Rules (<= 1180px, Zero Collision/Overflow) === */
+/* === 9. Floating Rounded Clip Editor Window, Single-Row Toolbar & Area Expression Dock === */
+.v2-clip-editor-window {
+  margin: 6px 12px 2px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: #141518;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.78);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.clip-editor-control-strip.v2-clip-titlebar {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  background: #17181c;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  border-left: 0;
+  border-radius: 0;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.v2-clip-accent-pill {
+  width: 4px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--oa-clip-track-color, var(--oa-accent));
+  flex: none;
+}
+
+.v2-clip-titlebar .v2-clip-title-btn {
+  flex: 0 1 auto;
+  max-width: calc(100% - 60px);
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #eef1f6;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.v2-clip-titlebar .v2-clip-title-btn:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.v2-clip-titlebar .v2-clip-title-btn strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #eef1f6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v2-clip-meta-sub {
+  font-size: 10.5px;
+  color: #7c8392;
+  white-space: nowrap;
+}
+
+.v2-clip-cycle-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 9.5px;
+  color: #cbd2df;
+}
+
+.v2-clip-title-static {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #eef1f6;
+}
+
+.v2-clip-titlebar .v2-clip-close-btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #9ba1ae;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.v2-clip-titlebar .v2-clip-close-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.v2-clip-editor-window .piano-roll-shell,
+.v2-clip-editor-window .general-midi-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: #121316;
+  display: flex;
+  flex-direction: column;
+}
+
+.v2-clip-editor-window .piano-roll-wrap,
+.v2-clip-editor-window .general-midi-canvas-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar {
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  padding: 0 10px;
+  gap: 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  background: #15161a;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group,
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .editor-toolbar-controls {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  flex-wrap: nowrap;
+  flex: none;
+  gap: 2px;
+}
+
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group:first-child .tool {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: #9ba1ae;
+}
+
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group:first-child .tool span {
+  display: none;
+}
+
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group:first-child .tool.active {
+  background: #5274ff;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .edit-actions .tool {
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  color: #9ba1ae;
+  font-size: 10px;
+}
+
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.v2-clip-editor-window .general-midi-toolbar {
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  padding: 0 10px;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  background: #15161a;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.v2-clip-editor-window .general-midi-toolbar .midi-editor-truth,
+.v2-clip-editor-window .general-midi-toolbar .midi-editor-title {
+  display: none;
+}
+
+.v2-clip-editor-window .general-midi-toolbar button {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #9ba1ae;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.v2-clip-editor-window .general-midi-toolbar button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.v2-clip-editor-window .general-midi-toolbar button.active {
+  background: #5274ff;
+  color: #ffffff;
+  border: 0;
+  box-shadow: none;
+}
+
+.piano-playhead-overlay,
+.general-midi-playhead-overlay {
+  border-left: 1.5px solid #eef1f6;
+}
+
+.automation-panel.v2-automation-panel {
+  position: relative;
+  height: 158px;
+  min-height: 158px;
+  flex: none;
+  background: #111215;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+}
+
+.v2-auto-left-gutter {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  z-index: 4;
+}
+
+.v2-auto-left-gutter .oa-knob {
+  gap: 2px;
+}
+
+.v2-auto-left-gutter .oa-knob-value {
+  font-size: 9.5px;
+  font-weight: 600;
+  font-family: var(--oa-font-mono);
+  color: #e2e6ef;
+}
+
+.v2-auto-left-gutter .oa-knob-label {
+  font-size: 8.5px;
+  color: #7c8392;
+}
+
+.automation-header.v2-auto-bottom-bar {
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  padding: 0 12px;
+  background: #141519;
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.v2-auto-left-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.v2-sel-ticks {
+  font-size: 9.5px;
+  color: #7590ff;
+  font-family: var(--oa-font-mono);
+}
+
+.v2-auto-pill-dock {
+  grid-column: 2;
+  justify-self: center;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #1c1e24;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: nowrap;
+}
+
+.automation-header.v2-auto-bottom-bar .v2-auto-pill-dock .param-tab {
+  border: 0;
+  background: transparent;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  color: #8c929e;
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.automation-header.v2-auto-bottom-bar .v2-auto-pill-dock .param-tab:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: #eef1f6;
+}
+
+.automation-header.v2-auto-bottom-bar .v2-auto-pill-dock .param-tab.active {
+  border: 0;
+  background: #2c2f39;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.v2-pill-sep {
+  width: 1px;
+  height: 14px;
+  background: rgba(255, 255, 255, 0.10);
+  margin: 0 3px;
+  flex: none;
+}
+
+.v2-auto-tools {
+  grid-column: 3;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: nowrap;
+}
+
+.automation-header.v2-auto-bottom-bar .v2-auto-tools .tool,
+.automation-header.v2-auto-bottom-bar .v2-auto-tools .tiny-button {
+  height: 21px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #8c929e;
+  font-size: 9.5px;
+}
+
+.automation-header.v2-auto-bottom-bar .v2-auto-tools .tool:hover,
+.automation-header.v2-auto-bottom-bar .v2-auto-tools .tiny-button:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+}
+
+.automation-header.v2-auto-bottom-bar .v2-auto-tools .tool.active {
+  background: rgba(82, 116, 255, 0.24);
+  color: #ffffff;
+}
+
+@media (max-height: 840px) {
+  .automation-panel.v2-automation-panel {
+    height: 138px;
+    min-height: 138px;
+  }
+}
+
+/* === 10. Responsive Narrow Viewport Rules (<= 1180px, Zero Collision/Overflow) === */
 @media (max-width: 1180px) {
   .workspace-grid {
     grid-template-columns: 68px minmax(0, 1fr);
