@@ -47,7 +47,7 @@
   padding: 0 8px;
   pointer-events: none;
   font-size: 11px;
-  line-height: 1;
+  line-height: 1.25;
   color: var(--oa-text-primary);
   min-width: 0;
 }
@@ -63,6 +63,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1.3;
 }
 
 .oa-select-chevron {
@@ -411,8 +412,7 @@
   gap: 3px;
   padding: 4px;
   border-radius: var(--oa-radius-pill);
-  background: rgba(28, 31, 39, 0.9);
-  backdrop-filter: blur(12px);
+  background: rgba(28, 31, 39, 0.97);
   border: 1px solid var(--oa-border-default);
   box-shadow: var(--oa-shadow-float);
 }
@@ -452,7 +452,6 @@
   inset: 0;
   z-index: 900;
   background: rgba(4, 5, 8, 0.72);
-  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;

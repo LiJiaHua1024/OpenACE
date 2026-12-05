@@ -3194,12 +3194,12 @@ export default function App() {
     return Array.isArray(effects) ? `${prefix}:${effects.map(effect => `${effect.id}:${effect.type}`).join('|')}` : undefined
   }
 
-  function patchTrack(trackId: string, patch: Partial<Track>) {
+  const patchTrack = useCallback((trackId: string, patch: Partial<Track>) => {
     updateProject(next => {
       const track = next.tracks.find(t => t.id === trackId)
       if (track) Object.assign(track, patch)
     }, false, false, effectsUndoKey(patch.effects, `track-${trackId}-effects`))
-  }
+  }, [updateProject])
 
 
   function patchMasterVolume(volume: number) {
@@ -3285,6 +3285,8 @@ export default function App() {
   if (!project) {
     return <div className="boot-screen"><div className="brand-mark large">OA</div><div>Loading OpenACE Studio…</div>{error && <div className="error-banner">{error}</div>}</div>
   }
+
+  const coarsePlayheadTicks = playing ? Math.floor(playheadTicks / 480) * 480 : playheadTicks
 
   return (
     <div className="app-shell">
@@ -3609,7 +3611,7 @@ export default function App() {
                 project={project}
                 track={clipEditorTrack}
                 clipId={activeVocalClip?.id}
-                playheadTicks={playheadTicks}
+                playheadTicks={coarsePlayheadTicks}
                 beginTransaction={beginTransaction}
                 endTransaction={endTransaction}
                 updateProject={updateProject}
@@ -3623,7 +3625,7 @@ export default function App() {
         <RenderPanel
           project={project}
           track={selectedTrack}
-          playheadTicks={playheadTicks}
+          playheadTicks={coarsePlayheadTicks}
           jobs={jobs}
           repaintRange={repaintRange}
           onRepaintRange={setRepaintRange}

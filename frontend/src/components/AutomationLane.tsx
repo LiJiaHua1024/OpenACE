@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import type { Breath, BreathTimbre, EnvelopePoint, Note, Phoneme, Project, TimelineState, Track } from '../types'
 import { gridStepTicks, snapTicksToStep } from '../types'
 import { barTicks as musicalBarTicks, isBeatStart, isMeasureStart, tickDurationSeconds } from '../tempo'
@@ -75,7 +75,7 @@ function clonePoints(points: EnvelopePoint[]) {
   return points.map(p => ({ ...p }))
 }
 
-export default function AutomationLane(props: Props) {
+function AutomationLane(props: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [tab, setTab] = useState<Tab>('dynamic')
   const [lane, setLane] = useState<LaneKey>('dynamic')
@@ -928,3 +928,5 @@ export default function AutomationLane(props: Props) {
     </section>
   )
 }
+
+export default memo(AutomationLane)

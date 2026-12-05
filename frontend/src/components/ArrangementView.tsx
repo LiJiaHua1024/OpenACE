@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { X } from 'lucide-react'
 import { api, renderFileUrl } from '../api'
+import { DawKnob, DawSelect, SegmentedControl } from './daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
 import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, TimelineState, Track, WarpMarker } from '../types'
 import { gridStepTicks, snapTicksToStep, sliceMidiControllerCurves, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
-import { DawSelect } from './daw'
 
 const LABEL_WIDTH = 64
 const RULER_HEIGHT = 24
@@ -503,8 +504,15 @@ export default function ArrangementView(props: Props) {
   const [clipEditorMenu, setClipEditorMenu] = useState<{ x: number; y: number; trackId: string; clipId: string; targetSeconds: number; markerId?: string } | null>(null)
   const [clipExtractTrack, setClipExtractTrack] = useState('vocals')
   const [clipEditorViews, setClipEditorViews] = useState<Record<string, { start: number; zoom: number }>>({})
+  const [pitchShiftDraft, setPitchShiftDraft] = useState(2)
+  const [formantShiftDraft, setFormantShiftDraft] = useState(3)
   const pitchShiftInputRef = useRef<HTMLInputElement | null>(null)
   const formantShiftInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    setPitchShiftDraft(2)
+    setFormantShiftDraft(3)
+  }, [clipEditorTarget?.clipId])
   const stretchInputRef = useRef<HTMLInputElement | null>(null)
   const bpmInputRef = useRef<HTMLInputElement | null>(null)
   const mediaDropLeaveTimer = useRef<number | null>(null)
@@ -4572,63 +4580,196 @@ export default function ArrangementView(props: Props) {
           <div ref={clipEditorRef} className="audio-clip-editor" onClick={event => event.stopPropagation()}>
             <div className="audio-clip-editor-header">
               <div><strong>{clip.label || 'Audio clip'}</strong><span>{track.name} · {visibleSeconds.toFixed(3)}s · offset {(clip.offset_ticks || 0)} ticks</span></div>
-              <div className="audio-clip-editor-meta">{clip.analyzed_bpm ? `${clip.analyzed_bpm.toFixed(3)} BPM` : 'no BPM'}<button onClick={() => setClipEditorTarget(null)}>Close</button></div>
+              <div className="audio-clip-editor-meta">{clip.analyzed_bpm ? `${clip.analyzed_bpm.toFixed(3)} BPM` : 'no BPM'}<button onClick={() => setClipEditorTarget(null)}><X size={11} aria-hidden="true" />Close</button></div>
             </div>
-            <div className="audio-clip-ruler" title="Drag horizontally to pan, vertically to zoom, or Ctrl/⌘+wheel to zoom" onPointerDown={event => beginClipEditorRulerDrag(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}><span>{editorBounds.start.toFixed(2)}s</span><span>{(editorBounds.start + editorBounds.span).toFixed(2)}s · {editorBounds.zoom.toFixed(1)}×</span>{trimStartX >= -1 && trimStartX <= 101 ? <i className="clip-trim-flag clip-trim-start" title="Drag to trim or re-extend clip start" style={{ left: `${Math.max(0, Math.min(100, trimStartX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'start', editorTotalSeconds)} /> : null}{trimEndX >= -1 && trimEndX <= 101 ? <i className="clip-trim-flag clip-trim-end" title="Drag to trim or re-extend clip end" style={{ left: `${Math.max(0, Math.min(100, trimEndX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'end', editorTotalSeconds)} /> : null}</div>
-            <div className="audio-clip-waveform" title="Full source waveform with the audible trim range; double-click to add a warp marker; middle-drag to pan" onDoubleClick={event => addWarpMarkerAt(event, target, clip, visibleSeconds, editorTotalSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, editorTotalSeconds)} onPointerDown={event => beginClipEditorMiddlePan(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
-              {trimStartX > 0 ? <div className="clip-editor-outside-trim clip-editor-outside-left" style={{ width: `${Math.min(100, trimStartX)}%` }} /> : null}
-              {trimEndX < 100 ? <div className="clip-editor-outside-trim clip-editor-outside-right" style={{ left: `${Math.max(0, trimEndX)}%` }} /> : null}
-              {warpPreview
-                ? (liveWarpPeaks.length ? liveWarpPeaks.map((item, index) => item.x >= -1 && item.x <= 101 ? <i key={`live-${index}`} className="warp-live-graph-peak" style={{ left: `${item.x}%`, height: `${Math.max(4, Math.min(100, item.peak * 100))}%` }} /> : null) : <span>Loading waveform…</span>)
-                : (viewPeaks.length ? viewPeaks.map((peak, index) => <i key={index} style={{ height: `${Math.max(4, Math.min(100, peak * 100))}%` }} />) : <span>Loading waveform…</span>)}
-              {liveBeatTimes.map((time, index) => {
-                const x = xForEditorTime(time)
-                return x >= 0 && x <= 100 ? <u key={`b${index}`} style={{ left: `${x}%` }} /> : null
-              })}
-              {liveDownbeatTimes.map((time, index) => {
-                const x = xForEditorTime(time)
-                return x >= 0 && x <= 100 ? <s key={`d${index}`} style={{ left: `${x}%` }} /> : null
-              })}
-              {suggestedWarpBeats.map((beat, index) => {
-                const x = xForEditorTime(beat.target)
-                return x >= 0 && x <= 100 ? <button type="button" key={`suggest-${index}`} className="warp-beat-suggestion" title={`Insert warp marker at analyzed beat ${beat.source.toFixed(3)}s`} style={{ left: `${x}%` }} onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); addSuggestedWarpMarker(target, clip, visibleSeconds, beat.source) }} /> : null
-              })}
-              {clip.warp_active && activeWarpMarkers.map(marker => {
-                const markerIndexForDisplay = activeWarpMarkers.findIndex(item => item.id === marker.id)
-                const baseTarget = displayWarpTarget(clip, marker, markerIndexForDisplay, activeWarpMarkers.length)
-                const semanticTarget = warpPreview && !singleSlidePreview ? (previewWarpMarkers.find(item => item.id === marker.id)?.target_seconds ?? baseTarget) : baseTarget
-                const preview = warpDragPreview?.clipId === clip.id && warpDragPreview.markerId === marker.id ? warpDragPreview.targetSeconds : semanticTarget
-                const rawX = xForEditorTime(preview)
-                const x = Math.max(0, Math.min(100, rawX))
-                const index = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds).findIndex(item => item.id === marker.id)
-                const isEnd = index === warpMarkersFor(clip, visibleSeconds).length - 1
-                const keepSlideHandleVisible = markerIndexForDisplay === 0 && activeWarpMarkers.length === 2
-                return keepSlideHandleVisible || (rawX >= -1 && rawX <= 101) ? <span key={marker.id} className={`warp-marker${isEnd ? ' warp-marker-end' : ''}${warpMarkerSelection?.clipId === clip.id && warpMarkerSelection.ids.includes(marker.id) ? ' selected' : ''}`} title={`Warp marker source ${marker.source_seconds.toFixed(3)}s → target ${preview.toFixed(3)}s; drag the single start marker to slide audio, or drag interior/end markers, double-click interior markers to delete`} style={{ left: `${x}%` }} onPointerDown={event => beginWarpMarkerDrag(event, target, clip, marker, visibleSeconds, editorTotalSeconds)} onClick={event => selectWarpMarker(event, clip, marker, visibleSeconds)} onDoubleClick={event => deleteWarpMarker(event, target, clip, marker, visibleSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, editorTotalSeconds, marker)} /> : null
-              })}
-              <em style={{ left: `${trimStartX}%`, width: `${Math.min(50, ((clip.fade_in_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
-              <b style={{ left: `${trimEndX - Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%`, width: `${Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
+            <div className="audio-clip-editor-body">
+              <div className="audio-clip-sidebar audio-clip-editor-controls">
+                <div className="audio-knob-row">
+                  <div className="audio-knob-cell">
+                    <DawKnob
+                      size={30}
+                      min={-24}
+                      max={12}
+                      step={0.5}
+                      defaultValue={0}
+                      bipolar
+                      value={clip.gain_db || 0}
+                      label="Gain"
+                      ariaLabel="Clip gain dB"
+                      formatValue={v => `${v > 0 ? '+' : ''}${v.toFixed(1)}`}
+                      onChange={value => updateClipGain(target, value)}
+                    />
+                    <div className="audio-knob-input-row">
+                      <input
+                        key={`panel-gain-${clip.id}:${clip.gain_db || 0}`}
+                        type="number"
+                        min="-24"
+                        max="12"
+                        step="0.5"
+                        defaultValue={clip.gain_db || 0}
+                        onChange={event => {
+                          const raw = event.target.value
+                          if (raw !== '' && raw !== '-') updateClipGain(target, Number(raw))
+                        }}
+                      />
+                      <span className="audio-knob-unit">dB</span>
+                    </div>
+                  </div>
+                  <div className="audio-knob-cell">
+                    <DawKnob
+                      size={30}
+                      min={-24}
+                      max={24}
+                      step={0.5}
+                      defaultValue={0}
+                      bipolar
+                      value={pitchShiftDraft}
+                      label="Pitch"
+                      ariaLabel="Pitch shift semitones"
+                      formatValue={v => `${v > 0 ? '+' : ''}${v.toFixed(1)}st`}
+                      onChange={value => {
+                        setPitchShiftDraft(value)
+                        if (pitchShiftInputRef.current) pitchShiftInputRef.current.value = String(value)
+                      }}
+                    />
+                    <div className="audio-knob-input-row">
+                      <input
+                        key={`panel-pitch-${clip.id}`}
+                        ref={pitchShiftInputRef}
+                        type="number"
+                        min="-24"
+                        max="24"
+                        step="0.5"
+                        defaultValue="2"
+                        onChange={event => {
+                          const v = Number(event.target.value)
+                          if (Number.isFinite(v)) setPitchShiftDraft(Math.max(-24, Math.min(24, v)))
+                        }}
+                      />
+                      <button disabled={busy} onClick={() => pitchShiftFromInput(target)}>{clipProcessing === 'pitch_shift' ? '…' : 'Apply'}</button>
+                    </div>
+                  </div>
+                  <div className="audio-knob-cell">
+                    <DawKnob
+                      size={30}
+                      min={-12}
+                      max={12}
+                      step={0.5}
+                      defaultValue={0}
+                      bipolar
+                      value={formantShiftDraft}
+                      label="Formant"
+                      ariaLabel="Formant shift semitones"
+                      formatValue={v => `${v > 0 ? '+' : ''}${v.toFixed(1)}st`}
+                      onChange={value => {
+                        setFormantShiftDraft(value)
+                        if (formantShiftInputRef.current) formantShiftInputRef.current.value = String(value)
+                      }}
+                    />
+                    <div className="audio-knob-input-row">
+                      <input
+                        key={`panel-formant-${clip.id}`}
+                        ref={formantShiftInputRef}
+                        type="number"
+                        min="-12"
+                        max="12"
+                        step="0.5"
+                        defaultValue="3"
+                        onChange={event => {
+                          const v = Number(event.target.value)
+                          if (Number.isFinite(v)) setFormantShiftDraft(Math.max(-12, Math.min(12, v)))
+                        }}
+                      />
+                      <button disabled={busy} onClick={() => formantShiftFromInput(target)}>{clipProcessing === 'formant_shift' ? '…' : 'Apply'}</button>
+                    </div>
+                  </div>
+                </div>
+                <div className="audio-sidebar-actions">
+                  <button disabled={busy} onClick={() => { void processClip(target, 'normalize') }}>{clipProcessing === 'normalize' ? 'Normalizing…' : 'Normalize -3dB'}</button>
+                  <button disabled={busy} onClick={() => { void processClip(target, 'reverse') }}>{clipProcessing === 'reverse' ? 'Reversing…' : 'Reverse'}</button>
+                </div>
+                <div className="audio-sidebar-warp">
+                  <SegmentedControl
+                    ariaLabel="Warp toggle"
+                    disabled={busy}
+                    value={clip.warp_active ? 'on' : 'off'}
+                    options={[
+                      { value: 'off', label: 'Warp off' },
+                      { value: 'on', label: 'Warp on' },
+                    ]}
+                    onChange={val => {
+                      if ((val === 'on') !== Boolean(clip.warp_active)) {
+                        void applyWarp(target, { enabled: val === 'on' }, 'warp_toggle')
+                      }
+                    }}
+                  />
+                  <div className="audio-sidebar-warp-row">
+                    <DawSelect
+                      compact
+                      selectClassName="clip-warp-mode-select"
+                      ariaLabel="Warp mode"
+                      value={clip.warp_mode || 'crisp'}
+                      options={[
+                        { value: 'crisp', label: 'crisp' },
+                        { value: 'mixed', label: 'mixed' },
+                        { value: 'smooth', label: 'smooth' },
+                      ]}
+                      onChange={value => { void applyWarp(target, { mode: value }, 'warp_mode') }}
+                    />
+                    <button disabled={busy || !(clip.downbeat_times || []).length} onClick={() => {
+                      const custom = (clip.warp_markers || []).some(item => Math.abs(item.source_seconds - item.target_seconds) > 0.0005)
+                      if (!custom || window.confirm('Sync to Project overwrites existing warp marker positions. Continue?')) void applyWarp(target, { sync_project: true }, 'warp_sync')
+                    }}>{clipProcessing === 'warp_sync' ? 'Syncing…' : 'Sync to Project'}</button>
+                    <button disabled={busy || !(clip.warp_markers || []).length} onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset') }}>{clipProcessing === 'warp_reset' ? 'Resetting…' : 'Reset'}</button>
+                  </div>
+                </div>
+              </div>
+              <div className="audio-clip-main">
+                <div className="audio-clip-ruler" title="Drag horizontally to pan, vertically to zoom, or Ctrl/⌘+wheel to zoom" onPointerDown={event => beginClipEditorRulerDrag(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}><span>{editorBounds.start.toFixed(2)}s</span><span>{(editorBounds.start + editorBounds.span).toFixed(2)}s · {editorBounds.zoom.toFixed(1)}×</span>{trimStartX >= -1 && trimStartX <= 101 ? <i className="clip-trim-flag clip-trim-start" title="Drag to trim or re-extend clip start" style={{ left: `${Math.max(0, Math.min(100, trimStartX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'start', editorTotalSeconds)} /> : null}{trimEndX >= -1 && trimEndX <= 101 ? <i className="clip-trim-flag clip-trim-end" title="Drag to trim or re-extend clip end" style={{ left: `${Math.max(0, Math.min(100, trimEndX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'end', editorTotalSeconds)} /> : null}</div>
+                <div className="audio-clip-waveform" title="Full source waveform with the audible trim range; double-click to add a warp marker; middle-drag to pan" onDoubleClick={event => addWarpMarkerAt(event, target, clip, visibleSeconds, editorTotalSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, editorTotalSeconds)} onPointerDown={event => beginClipEditorMiddlePan(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
+                  {trimStartX > 0 ? <div className="clip-editor-outside-trim clip-editor-outside-left" style={{ width: `${Math.min(100, trimStartX)}%` }} /> : null}
+                  {trimEndX < 100 ? <div className="clip-editor-outside-trim clip-editor-outside-right" style={{ left: `${Math.max(0, trimEndX)}%` }} /> : null}
+                  {warpPreview
+                    ? (liveWarpPeaks.length ? liveWarpPeaks.map((item, index) => item.x >= -1 && item.x <= 101 ? <i key={`live-${index}`} className="warp-live-graph-peak" style={{ left: `${item.x}%`, height: `${Math.max(4, Math.min(100, item.peak * 100))}%` }} /> : null) : <span>Loading waveform…</span>)
+                    : (viewPeaks.length ? viewPeaks.map((peak, index) => <i key={index} style={{ height: `${Math.max(4, Math.min(100, peak * 100))}%` }} />) : <span>Loading waveform…</span>)}
+                  {liveBeatTimes.map((time, index) => {
+                    const x = xForEditorTime(time)
+                    return x >= 0 && x <= 100 ? <u key={`b${index}`} style={{ left: `${x}%` }} /> : null
+                  })}
+                  {liveDownbeatTimes.map((time, index) => {
+                    const x = xForEditorTime(time)
+                    return x >= 0 && x <= 100 ? <s key={`d${index}`} style={{ left: `${x}%` }} /> : null
+                  })}
+                  {suggestedWarpBeats.map((beat, index) => {
+                    const x = xForEditorTime(beat.target)
+                    return x >= 0 && x <= 100 ? <button type="button" key={`suggest-${index}`} className="warp-beat-suggestion" title={`Insert warp marker at analyzed beat ${beat.source.toFixed(3)}s`} style={{ left: `${x}%` }} onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); addSuggestedWarpMarker(target, clip, visibleSeconds, beat.source) }} /> : null
+                  })}
+                  {clip.warp_active && activeWarpMarkers.map(marker => {
+                    const markerIndexForDisplay = activeWarpMarkers.findIndex(item => item.id === marker.id)
+                    const baseTarget = displayWarpTarget(clip, marker, markerIndexForDisplay, activeWarpMarkers.length)
+                    const semanticTarget = warpPreview && !singleSlidePreview ? (previewWarpMarkers.find(item => item.id === marker.id)?.target_seconds ?? baseTarget) : baseTarget
+                    const preview = warpDragPreview?.clipId === clip.id && warpDragPreview.markerId === marker.id ? warpDragPreview.targetSeconds : semanticTarget
+                    const rawX = xForEditorTime(preview)
+                    const x = Math.max(0, Math.min(100, rawX))
+                    const index = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds).findIndex(item => item.id === marker.id)
+                    const isEnd = index === warpMarkersFor(clip, visibleSeconds).length - 1
+                    const keepSlideHandleVisible = markerIndexForDisplay === 0 && activeWarpMarkers.length === 2
+                    return keepSlideHandleVisible || (rawX >= -1 && rawX <= 101) ? <span key={marker.id} className={`warp-marker${isEnd ? ' warp-marker-end' : ''}${warpMarkerSelection?.clipId === clip.id && warpMarkerSelection.ids.includes(marker.id) ? ' selected' : ''}`} title={`Warp marker source ${marker.source_seconds.toFixed(3)}s → target ${preview.toFixed(3)}s; drag the single start marker to slide audio, or drag interior/end markers, double-click interior markers to delete`} style={{ left: `${x}%` }} onPointerDown={event => beginWarpMarkerDrag(event, target, clip, marker, visibleSeconds, editorTotalSeconds)} onClick={event => selectWarpMarker(event, clip, marker, visibleSeconds)} onDoubleClick={event => deleteWarpMarker(event, target, clip, marker, visibleSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, editorTotalSeconds, marker)} /> : null
+                  })}
+                  <em style={{ left: `${trimStartX}%`, width: `${Math.min(50, ((clip.fade_in_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
+                  <b style={{ left: `${trimEndX - Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%`, width: `${Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
+                </div>
+                <div className="audio-clip-secondary-controls">
+                  <button disabled={busy} onClick={() => { void processClip(target, 'analyze_tempo') }}>{clipProcessing === 'analyze_tempo' ? 'Analyzing…' : 'Analyze BPM'}</button>
+                  <label>BPM<input key={`panel-bpm-${clip.id}:${clip.analyzed_bpm ?? 'blank'}`} ref={bpmInputRef} type="number" min="30" max="300" step="0.001" defaultValue={clip.analyzed_bpm ?? ''} placeholder="—" /><button type="button" onClick={() => applyManualClipBpm(target)}>Set</button><button type="button" disabled={clip.analyzed_bpm == null} onClick={() => applyManualClipBpm(target, true)}>Clear</button></label>
+                  <button disabled={busy || !clip.analyzed_bpm} onClick={() => { void processClip(target, 'align_tempo') }}>{clipProcessing === 'align_tempo' ? 'Aligning…' : 'Align project BPM'}</button>
+                  <label>Speed %<input key={`panel-speed-${clip.id}`} ref={stretchInputRef} type="number" min="50" max="200" step="1" defaultValue="125" /><button disabled={busy} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? 'Stretching…' : 'Apply'}</button></label>
+                  <button disabled={busy} onClick={() => { void vocalToMidi(target) }}>{clipProcessing === 'vocal_to_midi' ? 'Converting…' : 'Vocal to MIDI'}</button>
+                  <label>Stem<DawSelect compact selectClassName="clip-extract-stem-select" ariaLabel="Extract stem" value={clipExtractTrack} options={ACESTEP_STEM_TRACKS.map(name => ({ value: name, label: name.replace('_', ' ') }))} onChange={value => setClipExtractTrack(value)} /><button disabled={busy} onClick={() => { void extractStemFromClip(target, clip) }}>{clipProcessing === 'extract_stem' ? 'Queueing…' : 'Extract'}</button></label>
+                </div>
+                <div className="audio-clip-editor-note">Warp is non-destructive proxy warping: use the ruler to pan/zoom, double-click the waveform or press Ctrl/⌘+I at the marker line to add markers, drag them horizontally, drag a lone start marker to slide the whole unwarped audio without stretching, drag the end marker to change the rendered clip boundary, and double-click an interior marker to delete. Other bake operations are blocked while warp is active. Double-click creation is exact; click a beat suggestion above the waveform or use the right-click menu to insert/delete/reset markers or set the clicked position as clip start. Marker drags snap to the project grid; hold Ctrl/⌘ while dragging to disable snapping, click/Ctrl-click/Shift-click to select markers, and press Delete/Backspace to delete selected interior markers. Sync to Project maps analyzed downbeats onto project bars inside the visible clip boundaries. Warp mode selects real Rubber Band crisp/mixed/smooth transient handling (not a claim of proprietary ACE algorithm parity). Stem extraction sends the exact currently audible clip segment to the ACE-Step extract job and creates a separate aligned lane.</div>
+              </div>
             </div>
-            <div className="audio-clip-editor-controls">
-              <label>Gain<input key={`panel-gain-${clip.id}:${clip.gain_db || 0}`} type="number" min="-24" max="12" step="0.5" defaultValue={clip.gain_db || 0} onChange={event => { const raw = event.target.value; if (raw !== '' && raw !== '-') updateClipGain(target, Number(raw)) }} />dB</label>
-              <button disabled={busy} onClick={() => { void processClip(target, 'analyze_tempo') }}>{clipProcessing === 'analyze_tempo' ? 'Analyzing…' : 'Analyze BPM'}</button>
-              <button disabled={busy} onClick={() => { void processClip(target, 'normalize') }}>{clipProcessing === 'normalize' ? 'Normalizing…' : 'Normalize -3dB'}</button>
-              <button disabled={busy} onClick={() => { void processClip(target, 'reverse') }}>{clipProcessing === 'reverse' ? 'Reversing…' : 'Reverse'}</button>
-              <button disabled={busy || !clip.analyzed_bpm} onClick={() => { void processClip(target, 'align_tempo') }}>{clipProcessing === 'align_tempo' ? 'Aligning…' : 'Align project BPM'}</button>
-              <button disabled={busy} onClick={() => { void vocalToMidi(target) }}>{clipProcessing === 'vocal_to_midi' ? 'Converting…' : 'Vocal to MIDI'}</button>
-              <label>BPM<input key={`panel-bpm-${clip.id}:${clip.analyzed_bpm ?? 'blank'}`} ref={bpmInputRef} type="number" min="30" max="300" step="0.001" defaultValue={clip.analyzed_bpm ?? ''} placeholder="—" /><button type="button" onClick={() => applyManualClipBpm(target)}>Set</button><button type="button" disabled={clip.analyzed_bpm == null} onClick={() => applyManualClipBpm(target, true)}>Clear</button></label>
-              <label>Pitch ±st<input key={`panel-pitch-${clip.id}`} ref={pitchShiftInputRef} type="number" min="-24" max="24" step="0.5" defaultValue="2" /><button disabled={busy} onClick={() => pitchShiftFromInput(target)}>{clipProcessing === 'pitch_shift' ? 'Pitching…' : 'Apply'}</button></label>
-              <label>Formant ±st<input key={`panel-formant-${clip.id}`} ref={formantShiftInputRef} type="number" min="-12" max="12" step="0.5" defaultValue="3" /><button disabled={busy} onClick={() => formantShiftFromInput(target)}>{clipProcessing === 'formant_shift' ? 'Shifting…' : 'Apply'}</button></label>
-              <label>Speed %<input key={`panel-speed-${clip.id}`} ref={stretchInputRef} type="number" min="50" max="200" step="1" defaultValue="125" /><button disabled={busy} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? 'Stretching…' : 'Apply'}</button></label>
-              <button disabled={busy} onClick={() => { void applyWarp(target, { enabled: !clip.warp_active }, 'warp_toggle') }}>{clipProcessing === 'warp_toggle' ? 'Warping…' : (clip.warp_active ? 'Warp on' : 'Warp off')}</button>
-              <button disabled={busy || !(clip.warp_markers || []).length} onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset') }}>{clipProcessing === 'warp_reset' ? 'Resetting…' : 'Reset warp'}</button>
-              <label>Warp mode<DawSelect compact className="clip-warp-mode-select" selectClassName="clip-warp-mode-select" ariaLabel="Warp mode" value={clip.warp_mode || 'crisp'} options={[{ value: 'crisp', label: 'crisp' }, { value: 'mixed', label: 'mixed' }, { value: 'smooth', label: 'smooth' }]} onChange={value => { void applyWarp(target, { mode: value }, 'warp_mode') }} /></label>
-              <button disabled={busy || !(clip.downbeat_times || []).length} onClick={() => {
-                const custom = (clip.warp_markers || []).some(item => Math.abs(item.source_seconds - item.target_seconds) > 0.0005)
-                if (!custom || window.confirm('Sync to Project overwrites existing warp marker positions. Continue?')) void applyWarp(target, { sync_project: true }, 'warp_sync')
-              }}>{clipProcessing === 'warp_sync' ? 'Syncing…' : 'Sync to Project'}</button>
-              <label>Stem<DawSelect compact className="clip-extract-stem-select" selectClassName="clip-extract-stem-select" ariaLabel="Extract stem" value={clipExtractTrack} options={ACESTEP_STEM_TRACKS.map(name => ({ value: name, label: name.replace('_', ' ') }))} onChange={value => setClipExtractTrack(value)} /><button disabled={busy} onClick={() => { void extractStemFromClip(target, clip) }}>{clipProcessing === 'extract_stem' ? 'Queueing…' : 'Extract'}</button></label>
-            </div>
-            <div className="audio-clip-editor-note">Warp is non-destructive proxy warping: use the ruler to pan/zoom, double-click the waveform or press Ctrl/⌘+I at the marker line to add markers, drag them horizontally, drag a lone start marker to slide the whole unwarped audio without stretching, drag the end marker to change the rendered clip boundary, and double-click an interior marker to delete. Other bake operations are blocked while warp is active. Double-click creation is exact; click a beat suggestion above the waveform or use the right-click menu to insert/delete/reset markers or set the clicked position as clip start. Marker drags snap to the project grid; hold Ctrl/⌘ while dragging to disable snapping, click/Ctrl-click/Shift-click to select markers, and press Delete/Backspace to delete selected interior markers. Sync to Project maps analyzed downbeats onto project bars inside the visible clip boundaries. Warp mode selects real Rubber Band crisp/mixed/smooth transient handling (not a claim of proprietary ACE algorithm parity). Stem extraction sends the exact currently audible clip segment to the ACE-Step extract job and creates a separate aligned lane.</div>
             {clipEditorMenu && clipEditorMenu.clipId === clip.id && clipEditorMenu.trackId === track.id ? <div className="warp-context-menu" style={{ left: clipEditorMenu.x, top: clipEditorMenu.y }} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
               <button type="button" onClick={() => { insertWarpMarker(target, clip, visibleSeconds, clipEditorMenu.targetSeconds); setClipEditorMenu(null) }}>Insert warp marker</button>
               {clipEditorMenu.markerId && (() => {

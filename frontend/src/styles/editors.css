@@ -442,8 +442,7 @@
 }
 
 .breath-inspector {
-  background: rgba(30, 34, 43, 0.94);
-  backdrop-filter: blur(10px);
+  background: var(--oa-bg-elevated);
   border: 1px solid var(--oa-border-strong);
   border-radius: var(--oa-radius-md);
   box-shadow: var(--oa-shadow-menu);
@@ -474,8 +473,7 @@
 .phoneme-editor,
 .vibrato-editor,
 .scale-settings-popover {
-  background: rgba(30, 34, 43, 0.96);
-  backdrop-filter: blur(12px);
+  background: var(--oa-bg-elevated);
   border: 1px solid var(--oa-border-strong);
   border-radius: var(--oa-radius-lg);
   box-shadow: var(--oa-shadow-float);

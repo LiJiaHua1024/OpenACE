@@ -6,5 +6,6 @@ import './styles/primitives.css'
 import './styles/transport.css'
 import './styles/tracks-mixer-lanes.css'
 import './styles/editors.css'
+import './styles/inspector-modals.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<App />)

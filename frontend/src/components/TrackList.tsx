@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { Heart, Info, MoreHorizontal, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '../api'
 import type { LoudnessReading, Project, Track, VoiceLibraryState, VoiceProfile } from '../types'
@@ -64,7 +64,7 @@ function cloneTrackModel(track: Track, copiedName = false): Track {
   return copy
 }
 
-export default function TrackList(props: Props) {
+function TrackList(props: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [doublesTrackId, setDoublesTrackId] = useState<string | null>(null)
   const [doublesCount, setDoublesCount] = useState(2)
@@ -652,3 +652,12 @@ export default function TrackList(props: Props) {
     </aside>
   )
 }
+
+export default memo(TrackList, (prev, next) =>
+  prev.project === next.project
+  && prev.selectedTrackId === next.selectedTrackId
+  && prev.globalTracksVisible === next.globalTracksVisible
+  && prev.chordTrackVisible === next.chordTrackVisible
+  && prev.videoTrackVisible === next.videoTrackVisible
+  && prev.voicePlacementVoiceId === next.voicePlacementVoiceId,
+)

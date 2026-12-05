@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Clock, Plus, X } from 'lucide-react'
 import type { Project, RenderJob } from '../types'
 import { tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { api, renderFileUrl } from '../api'
 import { videoClipTiming } from '../video'
+import { DawCheckbox, DawSelect } from './daw'
 
 interface VideoComposerMessage {
   id: string
@@ -140,7 +142,7 @@ export default function VideoMonitor(props: Props) {
         <div className="video-monitor-title">
           <strong>{clip.label || 'Video monitor'}</strong>
           <span>{clip.width}×{clip.height} · {clip.audio_detached ? 'embedded audio detached' : clip.has_audio ? 'embedded audio' : 'no embedded audio'}</span>
-          <button aria-label="Close video monitor" onClick={props.onClose}>×</button>
+          <button aria-label="Close video monitor" onClick={props.onClose}><X size={13} aria-hidden="true" /></button>
         </div>
         {src ? <video ref={videoRef} src={src} playsInline preload="auto" controls={false} /> : <div className="inline-error">Video media is outside the served uploads store</div>}
         {blocked && <button className="video-audio-unblock" onClick={() => videoRef.current?.play().then(() => setBlocked(false)).catch(() => setBlocked(true))}>Enable video playback</button>}
@@ -149,26 +151,50 @@ export default function VideoMonitor(props: Props) {
         <details className="video-composer" open>
           <summary><span>Video Composer</span><em>local music scoring</em></summary>
           <div className="video-composer-toolbar">
-            <button type="button" className="video-composer-new" title="Start a new scoring session" onClick={() => void createSession()}>+</button>
-            <button type="button" className={showHistory ? 'video-composer-history-toggle active' : 'video-composer-history-toggle'} title="Reopen an earlier scoring session" onClick={() => setShowHistory(current => !current)}>◷</button>
+            <button type="button" className="video-composer-new" title="Start a new scoring session" onClick={() => void createSession()}><Plus size={12} aria-hidden="true" /></button>
+            <button type="button" className={showHistory ? 'video-composer-history-toggle active' : 'video-composer-history-toggle'} title="Reopen an earlier scoring session" onClick={() => setShowHistory(current => !current)}><Clock size={12} aria-hidden="true" /></button>
             <strong>{activeSession?.title || 'New session'}</strong>
-            <select value="music" title="OpenACE currently exposes only real ACE-Step music scoring; third-party sound-effect generation is not faked">
-              <option value="music">Music</option>
-              <option value="sfx" disabled>Sound effects unavailable locally</option>
-            </select>
+            <DawSelect
+              compact
+              ariaLabel="Video composer mode"
+              title="OpenACE currently exposes only real ACE-Step music scoring; third-party sound-effect generation is not faked"
+              value="music"
+              onChange={() => {}}
+              options={[
+                { value: 'music', label: 'Music' },
+                { value: 'sfx', label: 'Sound effects unavailable locally', disabled: true },
+              ]}
+            />
           </div>
           {showHistory && (
-            <select className="video-composer-history" value={activeSession?.id || ''} onChange={event => setActiveSessionId(event.target.value)} title="Video Composer session history">
-              {sessions.length === 0 && <option value="">No sessions yet</option>}
-              {sessions.map(session => <option key={session.id} value={session.id}>{session.title} · {session.messages?.length || 0} messages</option>)}
-            </select>
+            <DawSelect
+              compact
+              className="video-composer-history-wrap"
+              selectClassName="video-composer-history"
+              ariaLabel="Video Composer session history"
+              title="Video Composer session history"
+              value={activeSession?.id || ''}
+              onChange={setActiveSessionId}
+              options={
+                sessions.length === 0
+                  ? [{ value: '', label: 'No sessions yet' }]
+                  : sessions.map(session => ({
+                      value: session.id,
+                      label: `${session.title} · ${session.messages?.length || 0} messages`,
+                    }))
+              }
+            />
           )}
           <div className="video-composer-range">
             <span>{rangeText}</span>
-            <label title="OpenACE uses the visible loop/time range as the documented selected range; ACE does not document exact selection boundaries">
-              <input type="checkbox" className="video-composer-loop-toggle" checked={useLoop && Boolean(props.loopRange)} disabled={!props.loopRange} onChange={event => setUseLoop(event.target.checked)} />
-              use loop range
-            </label>
+            <DawCheckbox
+              title="OpenACE uses the visible loop/time range as the documented selected range; ACE does not document exact selection boundaries"
+              inputClassName="video-composer-loop-toggle"
+              checked={useLoop && Boolean(props.loopRange)}
+              disabled={!props.loopRange}
+              onChange={setUseLoop}
+              label="use loop range"
+            />
           </div>
           <div className="video-composer-messages" ref={messagesRef}>
             {(activeSession?.messages || []).length === 0 && <div className="video-composer-empty">Describe the cue. Generation uses measurable local brightness/color/motion signals plus real ACE-Step text2music; semantic frame understanding and third-party sound effects are not faked.</div>}

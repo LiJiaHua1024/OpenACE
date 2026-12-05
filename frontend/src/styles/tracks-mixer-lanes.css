@@ -805,7 +805,7 @@
   inset: 0;
   z-index: 130;
   background: rgba(4, 5, 8, 0.72);
-  backdrop-filter: blur(4px);
+  backdrop-filter: none;
 }
 
 .fx-library-modal {
@@ -1004,8 +1004,7 @@
 .chord-editor-panel {
   border: 1px solid var(--oa-border-strong);
   border-radius: var(--oa-radius-lg);
-  background: rgba(35, 39, 50, 0.94);
-  backdrop-filter: blur(12px);
+  background: var(--oa-bg-elevated);
   box-shadow: var(--oa-shadow-float);
   color: var(--oa-text-primary);
 }
