@@ -6,6 +6,7 @@ import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, Tim
 import { gridStepTicks, snapTicksToStep, sliceMidiControllerCurves, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
+import { DawSelect } from './daw'
 
 const LABEL_WIDTH = 64
 const RULER_HEIGHT = 24
@@ -769,30 +770,30 @@ export default function ArrangementView(props: Props) {
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
       const height = rect.height
-      ctx.fillStyle = '#08090a'; ctx.fillRect(0, 0, width, height)
+      ctx.fillStyle = '#14161b'; ctx.fillRect(0, 0, width, height)
       const barTicks = musicalBarTicks(props.project, scrollTicks)
       const endTicks = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + barTicks
       for (let t = Math.floor(scrollTicks / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
-        const x = xForTick(t)
+        const x = Math.floor(xForTick(t)) + 0.5
         const measureStart = isMeasureStart(props.project, t)
-        ctx.strokeStyle = measureStart ? '#3f4449' : isBeatStart(props.project, t) ? '#2b2f34' : '#202327'
+        ctx.strokeStyle = measureStart ? '#2d3140' : isBeatStart(props.project, t) ? '#222633' : '#1b1e28'
         ctx.beginPath(); ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, height); ctx.stroke()
       }
-      ctx.fillStyle = '#101112'; ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
-      ctx.fillStyle = '#101112'; ctx.fillRect(0, 0, LABEL_WIDTH, height)
-      ctx.strokeStyle = '#2b2e33'; ctx.beginPath(); ctx.moveTo(0, arrangementScrollTop + RULER_HEIGHT - .5); ctx.lineTo(width, arrangementScrollTop + RULER_HEIGHT - .5); ctx.stroke()
+      ctx.fillStyle = '#1c1f27'; ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
+      ctx.fillStyle = '#1c1f27'; ctx.fillRect(0, 0, LABEL_WIDTH, height)
+      ctx.strokeStyle = '#2d3140'; ctx.beginPath(); ctx.moveTo(0, arrangementScrollTop + RULER_HEIGHT - .5); ctx.lineTo(width, arrangementScrollTop + RULER_HEIGHT - .5); ctx.stroke()
       ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, height); ctx.stroke()
 
       props.project.tracks.forEach((track, index) => {
         const y = RULER_HEIGHT + index * ROW_HEIGHT
-        ctx.fillStyle = index % 2 ? '#0d0e10' : '#101214'
+        ctx.fillStyle = index % 2 ? '#14161b' : '#181b22'
         ctx.fillRect(0, y, width, ROW_HEIGHT)
-        ctx.strokeStyle = '#202327'; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
+        ctx.strokeStyle = '#222633'; ctx.beginPath(); ctx.moveTo(0, Math.floor(y) + 0.5); ctx.lineTo(width, Math.floor(y) + 0.5); ctx.stroke()
         if (track.id === props.selectedTrackId) {
-          ctx.fillStyle = '#ffffff10'; ctx.fillRect(0, y, width, ROW_HEIGHT)
+          ctx.fillStyle = 'rgba(59, 130, 246, 0.08)'; ctx.fillRect(0, y, width, ROW_HEIGHT)
         }
         ctx.fillStyle = track.color; ctx.fillRect(0, y + 5, 4, ROW_HEIGHT - 10)
-        ctx.fillStyle = '#dbe3f6d9'; ctx.font = '9px Inter'
+        ctx.fillStyle = '#e2e8f0d9'; ctx.font = '500 9px Inter, system-ui, sans-serif'
         ctx.fillText(track.name, 8, y + 20, 50)
 
         if (track.type === 'vocal') {
@@ -1101,12 +1102,12 @@ export default function ArrangementView(props: Props) {
         ctx.strokeRect(x1 + .5, y1 + .5, x2 - x1, y2 - y1)
         ctx.setLineDash([])
       }
-      ctx.fillStyle = '#151927'
+      ctx.fillStyle = '#1c1f27'
       ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
-      ctx.strokeStyle = '#333b54'
+      ctx.strokeStyle = '#2d3140'
       ctx.beginPath(); ctx.moveTo(0, arrangementScrollTop + RULER_HEIGHT - .5); ctx.lineTo(width, arrangementScrollTop + RULER_HEIGHT - .5); ctx.stroke()
-      ctx.fillStyle = '#9aa5c5'
-      ctx.font = '10px Inter'
+      ctx.fillStyle = '#9ea6b8'
+      ctx.font = '500 10px Inter, system-ui, sans-serif'
       for (let bar = barForTick(props.project, scrollTicks); ticksForBar(props.project, bar) < endTicks; bar++) {
         const tick = ticksForBar(props.project, bar)
         if (tick >= scrollTicks - barTicks) ctx.fillText(String(bar + 1), xForTick(tick) + 4, arrangementScrollTop + 16)
@@ -1115,19 +1116,19 @@ export default function ArrangementView(props: Props) {
         const sx = xForTick(props.loopRange.start)
         const ex = xForTick(props.loopRange.end)
         if (ex >= LABEL_WIDTH && sx < width) {
-          ctx.fillStyle = props.loopEnabled ? '#55c7ff18' : '#55c7ff0c'
+          ctx.fillStyle = props.loopEnabled ? 'rgba(59, 130, 246, 0.14)' : 'rgba(59, 130, 246, 0.06)'
           ctx.fillRect(sx, RULER_HEIGHT, ex - sx, height - RULER_HEIGHT)
           const rulerTop = arrangementScrollTop + 2
           const rulerBottom = arrangementScrollTop + RULER_HEIGHT - 2
-          ctx.fillStyle = props.loopEnabled ? '#245f78' : '#26394a'
+          ctx.fillStyle = props.loopEnabled ? '#1d4ed8' : '#252f46'
           ctx.fillRect(sx, rulerTop, ex - sx, rulerBottom - rulerTop)
-          ctx.strokeStyle = props.loopEnabled ? '#61d5ff' : '#61d5ff66'
+          ctx.strokeStyle = props.loopEnabled ? '#60a5fa' : '#60a5fa66'
           ctx.lineWidth = 1.5
           ctx.strokeRect(sx, rulerTop, ex - sx, rulerBottom - rulerTop)
-          ctx.fillStyle = props.loopEnabled ? '#a8eaff' : '#7c9bad'
+          ctx.fillStyle = props.loopEnabled ? '#93c5fd' : '#64748b'
           ctx.fillRect(sx - 2, rulerTop, 4, rulerBottom - rulerTop)
           ctx.fillRect(ex - 2, rulerTop, 4, rulerBottom - rulerTop)
-          ctx.font = '10px Inter'
+          ctx.font = '600 9.5px Inter, system-ui, sans-serif'
           if (ex - sx > 42) ctx.fillText(props.loopEnabled ? 'loop' : 'loop off', Math.max(LABEL_WIDTH + 5, sx + 6), arrangementScrollTop + 16)
         }
       }
@@ -4470,21 +4471,29 @@ export default function ArrangementView(props: Props) {
           </div>}
           <div className="arrangement-grid-menu" onClick={event => event.stopPropagation()}>
             <span>Grid & Snap</span>
-            <select value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(props.timeline.gridDivision ?? 4) : (props.timeline.gridMode ?? 'fixed')} onChange={event => {
-              const value = event.target.value
-              if (value === 'off' || value.startsWith('auto-')) {
-                window.localStorage.setItem('openace_grid_mode', value)
-                props.onTimelineChange({ ...props.timeline, gridMode: value as GridSnapMode })
-              } else {
-                const division = Number(value)
-                window.localStorage.setItem('openace_grid_mode', 'fixed')
-                window.localStorage.setItem('openace_grid_division', String(division))
-                props.onTimelineChange({ ...props.timeline, gridMode: 'fixed', gridDivision: division })
-              }
-            }}>
-              <option value="auto-narrow">Auto-Narrow</option><option value="auto-medium">Auto-Medium</option><option value="auto-wide">Auto-Wide</option><option value="off">Snap off</option>
-              {Array.from({ length: 16 }, (_, index) => index + 1).map(division => <option key={division} value={division}>{division} Cell/Beat</option>)}
-            </select>
+            <DawSelect
+              compact
+              ariaLabel="Arrangement grid and snap"
+              value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(props.timeline.gridDivision ?? 4) : (props.timeline.gridMode ?? 'fixed')}
+              onChange={value => {
+                if (value === 'off' || value.startsWith('auto-')) {
+                  window.localStorage.setItem('openace_grid_mode', value)
+                  props.onTimelineChange({ ...props.timeline, gridMode: value as GridSnapMode })
+                } else {
+                  const division = Number(value)
+                  window.localStorage.setItem('openace_grid_mode', 'fixed')
+                  window.localStorage.setItem('openace_grid_division', String(division))
+                  props.onTimelineChange({ ...props.timeline, gridMode: 'fixed', gridDivision: division })
+                }
+              }}
+              options={[
+                { value: 'auto-narrow', label: 'Auto-Narrow' },
+                { value: 'auto-medium', label: 'Auto-Medium' },
+                { value: 'auto-wide', label: 'Auto-Wide' },
+                { value: 'off', label: 'Snap off' },
+                ...Array.from({ length: 16 }, (_, index) => ({ value: String(index + 1), label: `${index + 1} Cell/Beat` })),
+              ]}
+            />
           </div>
         </div>
       )}
@@ -4612,12 +4621,12 @@ export default function ArrangementView(props: Props) {
               <label>Speed %<input key={`panel-speed-${clip.id}`} ref={stretchInputRef} type="number" min="50" max="200" step="1" defaultValue="125" /><button disabled={busy} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? 'Stretching…' : 'Apply'}</button></label>
               <button disabled={busy} onClick={() => { void applyWarp(target, { enabled: !clip.warp_active }, 'warp_toggle') }}>{clipProcessing === 'warp_toggle' ? 'Warping…' : (clip.warp_active ? 'Warp on' : 'Warp off')}</button>
               <button disabled={busy || !(clip.warp_markers || []).length} onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset') }}>{clipProcessing === 'warp_reset' ? 'Resetting…' : 'Reset warp'}</button>
-              <label>Warp mode<select className="clip-warp-mode-select" value={clip.warp_mode || 'crisp'} onChange={event => { void applyWarp(target, { mode: event.target.value }, 'warp_mode') }}><option value="crisp">crisp</option><option value="mixed">mixed</option><option value="smooth">smooth</option></select></label>
+              <label>Warp mode<DawSelect compact className="clip-warp-mode-select" selectClassName="clip-warp-mode-select" ariaLabel="Warp mode" value={clip.warp_mode || 'crisp'} options={[{ value: 'crisp', label: 'crisp' }, { value: 'mixed', label: 'mixed' }, { value: 'smooth', label: 'smooth' }]} onChange={value => { void applyWarp(target, { mode: value }, 'warp_mode') }} /></label>
               <button disabled={busy || !(clip.downbeat_times || []).length} onClick={() => {
                 const custom = (clip.warp_markers || []).some(item => Math.abs(item.source_seconds - item.target_seconds) > 0.0005)
                 if (!custom || window.confirm('Sync to Project overwrites existing warp marker positions. Continue?')) void applyWarp(target, { sync_project: true }, 'warp_sync')
               }}>{clipProcessing === 'warp_sync' ? 'Syncing…' : 'Sync to Project'}</button>
-              <label>Stem<select className="clip-extract-stem-select" value={clipExtractTrack} onChange={event => setClipExtractTrack(event.target.value)}>{ACESTEP_STEM_TRACKS.map(name => <option key={name} value={name}>{name.replace('_', ' ')}</option>)}</select><button disabled={busy} onClick={() => { void extractStemFromClip(target, clip) }}>{clipProcessing === 'extract_stem' ? 'Queueing…' : 'Extract'}</button></label>
+              <label>Stem<DawSelect compact className="clip-extract-stem-select" selectClassName="clip-extract-stem-select" ariaLabel="Extract stem" value={clipExtractTrack} options={ACESTEP_STEM_TRACKS.map(name => ({ value: name, label: name.replace('_', ' ') }))} onChange={value => setClipExtractTrack(value)} /><button disabled={busy} onClick={() => { void extractStemFromClip(target, clip) }}>{clipProcessing === 'extract_stem' ? 'Queueing…' : 'Extract'}</button></label>
             </div>
             <div className="audio-clip-editor-note">Warp is non-destructive proxy warping: use the ruler to pan/zoom, double-click the waveform or press Ctrl/⌘+I at the marker line to add markers, drag them horizontally, drag a lone start marker to slide the whole unwarped audio without stretching, drag the end marker to change the rendered clip boundary, and double-click an interior marker to delete. Other bake operations are blocked while warp is active. Double-click creation is exact; click a beat suggestion above the waveform or use the right-click menu to insert/delete/reset markers or set the clicked position as clip start. Marker drags snap to the project grid; hold Ctrl/⌘ while dragging to disable snapping, click/Ctrl-click/Shift-click to select markers, and press Delete/Backspace to delete selected interior markers. Sync to Project maps analyzed downbeats onto project bars inside the visible clip boundaries. Warp mode selects real Rubber Band crisp/mixed/smooth transient handling (not a claim of proprietary ACE algorithm parity). Stem extraction sends the exact currently audible clip segment to the ACE-Step extract job and creates a separate aligned lane.</div>
             {clipEditorMenu && clipEditorMenu.clipId === clip.id && clipEditorMenu.trackId === track.id ? <div className="warp-context-menu" style={{ left: clipEditorMenu.x, top: clipEditorMenu.y }} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>

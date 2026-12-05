@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { SCALE_ROOT_NAMES, SCALE_TYPES, scaleTypeLabel } from '../scales'
+import { DawCheckbox, DawSelect } from './daw'
 
 interface Props {
   enabled: boolean
@@ -33,33 +35,53 @@ export default function ScaleKeyControls(props: Props) {
   return (
     <div className="scale-key-controls" ref={rootRef}>
       <button type="button" aria-label="Scale background" className={props.enabled ? 'scale-key-toggle active' : 'scale-key-toggle'} title="Toggle scale/chord background highlighting" onClick={props.onToggleEnabled}>{label}</button>
-      <button type="button" aria-label="Scale background settings" className={open ? 'scale-settings-toggle active' : 'scale-settings-toggle'} title="Open scale/chord background settings" onClick={() => setOpen(current => !current)}>{open ? '▾' : '▸'}</button>
+      <button type="button" aria-label="Scale background settings" className={open ? 'scale-settings-toggle active' : 'scale-settings-toggle'} title="Open scale/chord background settings" onClick={() => setOpen(current => !current)}>{open ? <ChevronDown size={10} aria-hidden="true" /> : <ChevronRight size={10} aria-hidden="true" />}</button>
       {open && (
         <div className="scale-settings-popover">
           <label>View
-            <select aria-label="Scale mode" value={props.mode} onChange={event => props.onModeChange(event.target.value)}>
-              <option value="scale">Scale</option>
-              <option value="chord">Chord</option>
-            </select>
+            <DawSelect
+              compact
+              ariaLabel="Scale mode"
+              value={props.mode}
+              options={[
+                { value: 'scale', label: 'Scale' },
+                { value: 'chord', label: 'Chord' },
+              ]}
+              onChange={value => props.onModeChange(value)}
+            />
           </label>
           {props.mode === 'scale' && (
             <>
               <label>Key
-                <select aria-label="Scale root" value={props.root} onChange={event => props.onRootChange(Number(event.target.value))}>
-                  {SCALE_ROOT_NAMES.map((name, index) => <option key={name} value={index}>{name}</option>)}
-                </select>
+                <DawSelect
+                  compact
+                  ariaLabel="Scale root"
+                  value={String(props.root)}
+                  options={SCALE_ROOT_NAMES.map((name, index) => ({ value: String(index), label: name }))}
+                  onChange={value => props.onRootChange(Number(value))}
+                />
               </label>
               <label>Scale
-                <select aria-label="Scale type" value={props.scaleType} onChange={event => props.onScaleTypeChange(event.target.value)}>
-                  {SCALE_TYPES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-                </select>
+                <DawSelect
+                  compact
+                  ariaLabel="Scale type"
+                  value={props.scaleType}
+                  options={SCALE_TYPES.map(([id, name]) => ({ value: id, label: name }))}
+                  onChange={value => props.onScaleTypeChange(value)}
+                />
               </label>
             </>
           )}
           {props.onToggleFold && (
-            <label className="scale-fold-row" title={props.foldDisabled ? props.foldDisabledTitle || 'Folding is unavailable' : 'Compress visible rows to the active scale/chord pitch classes'}>Fold
-              <input aria-label="Fold scale rows" type="checkbox" checked={!!props.foldEnabled} disabled={!!props.foldDisabled} onChange={props.onToggleFold} />
-            </label>
+            <DawCheckbox
+              className="scale-fold-row"
+              title={props.foldDisabled ? props.foldDisabledTitle || 'Folding is unavailable' : 'Compress visible rows to the active scale/chord pitch classes'}
+              ariaLabel="Fold scale rows"
+              checked={!!props.foldEnabled}
+              disabled={!!props.foldDisabled}
+              onChange={() => props.onToggleFold?.()}
+              label="Fold"
+            />
           )}
         </div>
       )}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { api, importAudio, importMidi, importMusicXML, importUfdata, importUstx, renderFileUrl } from './api'
 import ArrangementView from './components/ArrangementView'
 import AutomationLane from './components/AutomationLane'
@@ -970,7 +970,7 @@ export default function App() {
 
   const scheduleSave = useCallback((next: Project) => {
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
-    saveTimer.current = window.setTimeout(() => { void saveProjectNow(next) }, 350)
+    saveTimer.current = window.setTimeout(() => { void saveProjectNow(next) }, 220)
   }, [saveProjectNow])
 
   const applyLoopFromProject = useCallback((target: Project) => {
@@ -3544,7 +3544,10 @@ export default function App() {
             voicePlacement={voicePlacement}
             onVoicePlacementChange={setVoicePlacement}
           />
-          <div className="clip-editor-control-strip">
+          <div
+            className="clip-editor-control-strip"
+            style={{ '--oa-clip-track-color': clipEditorTrack?.color || 'var(--oa-accent)' } as CSSProperties}
+          >
             <button
               type="button"
               className="editor-visibility-toggle"

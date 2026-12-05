@@ -1,0 +1,579 @@
+/* OpenACE Phase 3 — Floating Clip Editor Shell, 3-Capsule Toolbar Dock, Popovers & Canvas Chrome */
+
+/* === Floating Rounded Clip Editor Top Strip & Audio Dock === */
+.center-workspace {
+  background: var(--oa-bg-void);
+}
+
+.clip-editor-control-strip {
+  flex: none;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-top: 1px solid var(--oa-border-strong);
+  border-bottom: 1px solid var(--oa-border-subtle);
+  border-left: 3px solid var(--oa-clip-track-color, var(--oa-accent));
+  border-radius: 10px 10px 0 0;
+  background: var(--oa-bg-elevated);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.34);
+  overflow: hidden;
+}
+
+.editor-visibility-toggle {
+  flex: 1 1 auto;
+  min-width: 86px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--oa-radius-sm);
+  background: transparent;
+  color: var(--oa-text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  text-align: center;
+  padding: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.editor-visibility-toggle:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--oa-text-primary);
+}
+
+.editor-visibility-toggle:disabled {
+  color: var(--oa-text-muted);
+  cursor: default;
+}
+
+.clip-editor-owner-hint {
+  flex: 0 1 auto;
+  min-width: 120px;
+  max-width: 58%;
+  height: 18px;
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-sm);
+  background: var(--oa-bg-surface);
+  color: var(--oa-text-secondary);
+  padding: 0 8px;
+  font-size: 9.5px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clip-editor-owner-hint:not(:disabled):hover {
+  border-color: var(--oa-accent-border);
+  color: var(--oa-text-primary);
+}
+
+.audio-editor-dock:not(:empty) {
+  height: 238px;
+  border-top: 1px solid var(--oa-border-strong);
+  border-radius: 10px 10px 0 0;
+  background: var(--oa-bg-surface);
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+}
+
+.audio-clip-editor {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px 10px 0 0;
+  background: var(--oa-bg-surface);
+  color: var(--oa-text-primary);
+  font-size: 11px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.audio-clip-editor-header span {
+  color: var(--oa-text-muted);
+}
+
+.audio-clip-editor-meta {
+  color: var(--oa-accent-hover);
+}
+
+.audio-clip-ruler {
+  border: 1px solid var(--oa-border-default);
+  border-bottom: 0;
+  background: repeating-linear-gradient(90deg, #181b23 0, #181b23 39px, #2d3140 39px, #2d3140 40px);
+  color: var(--oa-text-muted);
+}
+
+.audio-clip-waveform {
+  border: 1px solid var(--oa-border-default);
+  background: var(--oa-bg-canvas);
+}
+
+.audio-clip-waveform i {
+  background: linear-gradient(180deg, var(--oa-accent-hover), var(--oa-accent));
+}
+
+.audio-clip-editor-controls button,
+.audio-clip-editor-header button {
+  background: var(--oa-bg-elevated);
+  color: var(--oa-text-primary);
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-sm);
+  padding: 3px 8px;
+  font-size: 10.5px;
+}
+
+.audio-clip-editor-controls button:hover:not(:disabled),
+.audio-clip-editor-header button:hover:not(:disabled) {
+  background: var(--oa-bg-control);
+  border-color: var(--oa-border-strong);
+}
+
+.audio-clip-editor-controls input {
+  background: var(--oa-bg-void);
+  color: var(--oa-text-primary);
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-sm);
+}
+
+.audio-clip-editor-controls .oa-select.clip-warp-mode-select,
+.audio-clip-editor-controls .clip-warp-mode-select {
+  min-width: 72px;
+  max-width: 84px;
+  height: 22px;
+}
+
+.audio-clip-editor-controls .oa-select.clip-extract-stem-select,
+.audio-clip-editor-controls .clip-extract-stem-select {
+  min-width: 96px;
+  max-width: 112px;
+  height: 22px;
+}
+
+.audio-clip-editor-controls .oa-select-face {
+  padding: 0 5px;
+  font-size: 10px;
+}
+
+.audio-clip-editor-controls .oa-select-native {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+}
+
+.audio-clip-editor-note {
+  color: var(--oa-text-muted);
+}
+
+/* === 3-Capsule Floating Dock: Piano Roll Toolbar & General MIDI Toolbar === */
+.piano-roll-shell,
+.general-midi-editor,
+.automation-panel,
+.arrangement-view {
+  background: var(--oa-bg-canvas);
+  border-color: var(--oa-border-subtle);
+}
+
+.piano-roll-shell .editor-toolbar {
+  min-height: 28px;
+  height: auto;
+  display: flex;
+  align-items: center;
+  align-content: center;
+  flex-wrap: wrap;
+  gap: 2px 5px;
+  padding: 2px 6px;
+  overflow-x: hidden;
+  background: var(--oa-bg-surface);
+  border-bottom: 1px solid var(--oa-border-subtle);
+  color: var(--oa-text-secondary);
+  font-size: 10px;
+}
+
+.piano-roll-shell .editor-toolbar .tool-group,
+.piano-roll-shell .editor-toolbar .editor-toolbar-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 1px 4px;
+  background: var(--oa-bg-elevated);
+  border: 1px solid var(--oa-border-default);
+  border-radius: 7px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+.piano-roll-shell .editor-toolbar .editor-toolbar-controls {
+  gap: 5px;
+  padding: 1px 6px;
+}
+
+.piano-roll-shell .editor-toolbar .tool {
+  height: 20px;
+  min-width: 24px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--oa-radius-sm);
+  background: transparent;
+  color: var(--oa-text-secondary);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.piano-roll-shell .editor-toolbar .tool:hover:not(:disabled) {
+  background: var(--oa-bg-control);
+  border-color: var(--oa-border-default);
+  color: var(--oa-text-primary);
+}
+
+.piano-roll-shell .editor-toolbar .tool.active {
+  background: var(--oa-accent);
+  border-color: var(--oa-accent-hover);
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(59, 130, 246, 0.35);
+}
+
+.piano-roll-shell .editor-toolbar .editor-toolbar-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  color: var(--oa-text-muted);
+  flex: none;
+}
+
+.piano-roll-shell .editor-toolbar .oa-select {
+  height: 20px;
+  min-width: 78px;
+  border-radius: var(--oa-radius-sm);
+}
+
+.piano-roll-shell .editor-toolbar .oa-select-face {
+  padding: 0 5px;
+  gap: 3px;
+  font-size: 9.5px;
+}
+
+.piano-roll-shell .editor-toolbar .oa-select-native {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+}
+
+.piano-roll-shell .editor-toolbar .oa-slider {
+  width: 44px;
+  min-width: 44px;
+}
+
+.piano-roll-shell .editor-toolbar .oa-slider-track-wrap {
+  height: 14px;
+}
+
+.piano-roll-shell .editor-toolbar .oa-slider-thumb {
+  width: 8px;
+  height: 10px;
+}
+
+.piano-roll-shell .editor-toolbar .selection-count,
+.piano-roll-shell .editor-toolbar .pitch-readout {
+  font-size: 9.5px;
+  font-family: var(--oa-font-mono);
+  min-width: 0;
+}
+
+.piano-roll-shell .editor-toolbar .editor-hint {
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
+  border-color: var(--oa-border-default);
+  color: var(--oa-text-muted);
+}
+
+@media (max-width: 1400px) {
+  .piano-roll-shell .editor-toolbar .edit-actions .tool {
+    min-width: 24px;
+    padding: 0 4px;
+    font-size: 9.5px;
+  }
+}
+
+@media (max-width: 1150px) {
+  .piano-roll-shell .editor-toolbar {
+    gap: 2px 4px;
+    padding: 2px 5px;
+  }
+  .piano-roll-shell .editor-toolbar .editor-toolbar-controls label {
+    font-size: 9px;
+    gap: 3px;
+  }
+}
+
+/* General MIDI Toolbar */
+.general-midi-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: 30px;
+  height: auto;
+  padding: 3px 8px;
+  gap: 3px 4px;
+  overflow-x: hidden;
+  background: var(--oa-bg-surface);
+  border-bottom: 1px solid var(--oa-border-subtle);
+}
+
+.general-midi-toolbar button {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-sm);
+  background: var(--oa-bg-elevated);
+  color: var(--oa-text-secondary);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.general-midi-toolbar button:hover:not(:disabled) {
+  background: var(--oa-bg-control);
+  color: var(--oa-text-primary);
+}
+
+.general-midi-toolbar button.active {
+  background: var(--oa-accent);
+  border-color: var(--oa-accent-hover);
+  color: #ffffff;
+}
+
+.general-midi-toolbar input {
+  width: 96px;
+  min-width: 68px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-sm);
+  background: var(--oa-bg-void);
+  color: var(--oa-text-primary);
+  font-size: 10px;
+}
+
+.general-midi-toolbar .oa-select {
+  height: 22px;
+  min-width: 96px;
+}
+
+.general-midi-toolbar .oa-select-face {
+  padding: 0 5px;
+  font-size: 10px;
+}
+
+.midi-editor-title {
+  color: var(--oa-text-primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.midi-editor-truth {
+  color: var(--oa-text-muted);
+  font-size: 9px;
+}
+
+/* Automation Header & Breath Inspector */
+.automation-header {
+  min-height: 34px;
+  padding: 3px 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  align-content: center;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  overflow-x: hidden;
+  background: var(--oa-bg-surface);
+  border-bottom: 1px solid var(--oa-border-subtle);
+}
+
+.automation-header .tool-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+
+.automation-header .param-tab,
+.automation-header .tiny-button,
+.automation-header .tool {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-sm);
+  background: var(--oa-bg-elevated);
+  color: var(--oa-text-secondary);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.automation-header .param-tab:hover,
+.automation-header .tiny-button:hover,
+.automation-header .tool:hover {
+  background: var(--oa-bg-control);
+  color: var(--oa-text-primary);
+}
+
+.automation-header .param-tab.active,
+.automation-header .tool.active {
+  background: var(--oa-accent-soft);
+  border-color: var(--oa-accent-border);
+  color: var(--oa-text-primary);
+}
+
+.breath-inspector {
+  background: rgba(30, 34, 43, 0.94);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--oa-border-strong);
+  border-radius: var(--oa-radius-md);
+  box-shadow: var(--oa-shadow-menu);
+  color: var(--oa-text-secondary);
+}
+
+.breath-inspector .breath-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  width: 88px;
+}
+
+.breath-inspector .oa-select {
+  height: 22px;
+  min-width: 78px;
+}
+
+.breath-inspector .oa-select-face {
+  padding: 0 5px;
+  font-size: 10px;
+}
+
+/* === Floating Menus, Popovers & Scale Gutter Controls === */
+.piano-context-menu,
+.arrangement-context-menu,
+.warp-context-menu,
+.batch-lyric-editor,
+.phoneme-editor,
+.vibrato-editor,
+.scale-settings-popover {
+  background: rgba(30, 34, 43, 0.96);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--oa-border-strong);
+  border-radius: var(--oa-radius-lg);
+  box-shadow: var(--oa-shadow-float);
+  color: var(--oa-text-primary);
+}
+
+.piano-context-menu button:hover:not(:disabled),
+.warp-context-menu button:hover:not(:disabled) {
+  background: var(--oa-bg-control);
+}
+
+.arrangement-grid-menu .oa-select {
+  width: 100%;
+  height: 24px;
+}
+
+.vibrato-header button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--oa-radius-xs);
+  color: var(--oa-text-muted);
+}
+
+.vibrato-header button:hover {
+  background: var(--oa-bg-control);
+  color: var(--oa-text-primary);
+}
+
+.vibrato-editor label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 5px 0;
+  color: var(--oa-text-secondary);
+  font-size: 10.5px;
+}
+
+.vibrato-editor .vibrato-enable {
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  margin: 4px 0 6px;
+  color: var(--oa-text-primary);
+}
+
+.vibrato-editor .oa-slider-track-wrap {
+  height: 16px;
+}
+
+.batch-lyric-editor textarea,
+.phoneme-editor input {
+  background: var(--oa-bg-void);
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-md);
+  color: var(--oa-text-primary);
+}
+
+.lyrics-panel-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 6px;
+  color: var(--oa-text-primary);
+}
+
+.lyrics-panel-option span {
+  color: var(--oa-text-muted);
+  font-size: 10px;
+}
+
+.phoneme-actions button {
+  background: var(--oa-bg-control);
+  color: var(--oa-text-primary);
+  border: 1px solid var(--oa-border-default);
+  border-radius: var(--oa-radius-sm);
+}
+
+.scale-settings-popover .oa-select {
+  width: 106px;
+  height: 22px;
+}
+
+.scale-settings-popover .oa-select-face {
+  padding: 0 5px;
+  font-size: 10px;
+}
+
+.scale-fold-row {
+  justify-content: space-between;
+  width: 100%;
+  margin: 2px 0 0;
+}
+
+.audition-key-toggle.active,
+.scale-key-toggle.active,
+.scale-settings-toggle.active {
+  color: var(--oa-accent-hover);
+}

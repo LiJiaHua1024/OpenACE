@@ -4,6 +4,7 @@ import { gridStepTicks, snapTicksToStep } from '../types'
 import { barTicks as musicalBarTicks, isBeatStart, isMeasureStart, tickDurationSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { vocalAutomationTargetForLane } from '../vocalAutomation'
+import { DawSelect, DawSlider } from './daw'
 
 const LANE_HEIGHT = 148
 const KEY_WIDTH = 64
@@ -275,19 +276,19 @@ export default function AutomationLane(props: Props) {
       ctx.scale(dpr, dpr)
       const width = rect.width
       const height = rect.height
-      ctx.fillStyle = '#11131d'
+      ctx.fillStyle = '#14161b'
       ctx.fillRect(0, 0, width, height)
       const barTicks = musicalBarTicks(props.project, props.timeline.scrollTicks)
       const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq + barTicks
       const firstTick = Math.floor(props.timeline.scrollTicks / snapGrid) * snapGrid
       for (let t = firstTick; t < endTick; t += snapGrid) {
-        const x = xForTick(t)
-        ctx.strokeStyle = isMeasureStart(props.project, t) ? '#414964' : isBeatStart(props.project, t) ? '#2c3248' : '#202536'
+        const x = Math.floor(xForTick(t)) + 0.5
+        ctx.strokeStyle = isMeasureStart(props.project, t) ? '#313646' : isBeatStart(props.project, t) ? '#232734' : '#1b1e28'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
       }
-      ctx.fillStyle = '#171a27'
+      ctx.fillStyle = '#1c1f27'
       ctx.fillRect(0, 0, KEY_WIDTH, height)
-      ctx.strokeStyle = '#394056'
+      ctx.strokeStyle = '#2d3140'
       ctx.beginPath(); ctx.moveTo(KEY_WIDTH - .5, 0); ctx.lineTo(KEY_WIDTH - .5, height); ctx.stroke()
 
       if (!props.track) {
@@ -896,22 +897,31 @@ export default function AutomationLane(props: Props) {
         {tab === 'breath' && selectedBreath && (
           <div className="breath-inspector" title="Honest post-render shaping of real donor aspiration; not neural breath synthesis">
             <span>Intensity</span>
-            <input
-              type="range"
-              min="0"
-              max="2"
-              step="0.05"
-              value={selectedBreath.intensity ?? 1}
-              onPointerDown={props.beginTransaction}
-              onPointerUp={props.endTransaction}
-              onChange={event => updateSelectedBreath(breath => { breath.intensity = Number(event.target.value) })}
-            />
+            <span className="breath-slider-wrap" onPointerDown={props.beginTransaction} onPointerUp={props.endTransaction}>
+              <DawSlider
+                ariaLabel="Breath intensity"
+                min={0}
+                max={2}
+                step={0.05}
+                defaultValue={1}
+                value={selectedBreath.intensity ?? 1}
+                showValue={false}
+                onChange={value => updateSelectedBreath(breath => { breath.intensity = value })}
+                onCommit={() => props.endTransaction()}
+              />
+            </span>
             <span className="breath-value">{Math.round((selectedBreath.intensity ?? 1) * 100)}%</span>
-            <select value={selectedBreath.timbre || 'natural'} onChange={event => setSelectedTimbre(event.target.value as BreathTimbre)}>
-              <option value="soft">Soft</option>
-              <option value="natural">Natural</option>
-              <option value="strong">Strong</option>
-            </select>
+            <DawSelect
+              compact
+              ariaLabel="Breath timbre"
+              value={selectedBreath.timbre || 'natural'}
+              onChange={value => setSelectedTimbre(value as BreathTimbre)}
+              options={[
+                { value: 'soft', label: 'Soft' },
+                { value: 'natural', label: 'Natural' },
+                { value: 'strong', label: 'Strong' },
+              ]}
+            />
           </div>
         )}
       </div>

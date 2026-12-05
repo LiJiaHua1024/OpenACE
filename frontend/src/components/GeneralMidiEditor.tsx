@@ -9,6 +9,7 @@ import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
+import { DawSelect } from './daw'
 
 const KEY_WIDTH = 58
 const RULER_HEIGHT = 26
@@ -837,39 +838,40 @@ export default function GeneralMidiEditor(props: Props) {
       canvas.style.height = `${height}px`
       const ctx = canvas.getContext('2d')!
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      ctx.fillStyle = '#0b0f18'
+      ctx.fillStyle = '#14161b'
       ctx.fillRect(0, 0, width, height)
       const noteAreaBottom = height - controlLanes.length * VELOCITY_HEIGHT
       const rowHeight = 12
       const visibleRows = Math.max(1, Math.floor((noteAreaBottom - RULER_HEIGHT) / rowHeight))
-      ctx.fillStyle = '#111722'
+      ctx.fillStyle = '#1c1f27'
       ctx.fillRect(0, 0, width, RULER_HEIGHT)
-      ctx.fillStyle = '#0d1420'
+      ctx.fillStyle = '#1c1f27'
       ctx.fillRect(0, RULER_HEIGHT, KEY_WIDTH, noteAreaBottom - RULER_HEIGHT)
       if (!clip) {
-        ctx.fillStyle = '#8fa0c5'
-        ctx.font = '13px Inter'
+        ctx.fillStyle = '#9ea6b8'
+        ctx.font = '500 13px Inter, system-ui, sans-serif'
         ctx.fillText(props.track.type === 'ai_instrument' ? 'No AI instrument clip selected' : 'No General MIDI clip selected', KEY_WIDTH + 30, 92)
         return
       }
       const clipStartX = absoluteX(clip.start_ticks)
       const clipEndX = absoluteX(clip.start_ticks + clip.duration_ticks)
-      ctx.fillStyle = '#5aa7ff10'
+      ctx.fillStyle = '#3b82f610'
       ctx.fillRect(Math.max(KEY_WIDTH, clipStartX), RULER_HEIGHT, Math.max(0, Math.min(width, clipEndX) - Math.max(KEY_WIDTH, clipStartX)), noteAreaBottom - RULER_HEIGHT)
-      ctx.strokeStyle = '#5aa7ff66'
+      ctx.strokeStyle = '#3b82f655'
       ctx.beginPath(); ctx.moveTo(clipStartX, RULER_HEIGHT); ctx.lineTo(clipStartX, noteAreaBottom); ctx.moveTo(clipEndX, RULER_HEIGHT); ctx.lineTo(clipEndX, noteAreaBottom); ctx.stroke()
       for (let row = 0; row <= visibleRows; row++) {
         const pitch = pitchForRow(row)
         if (!Number.isFinite(pitch) || pitch < MIN_PITCH) break
         const y = RULER_HEIGHT + row * rowHeight
-        ctx.fillStyle = blackKey(pitch) ? '#101522' : '#151b2a'
+        ctx.fillStyle = blackKey(pitch) ? '#12141a' : '#171a21'
         ctx.fillRect(KEY_WIDTH, y, width - KEY_WIDTH, rowHeight)
-        ctx.strokeStyle = '#242c40'
-        ctx.beginPath(); ctx.moveTo(KEY_WIDTH, y); ctx.lineTo(width, y); ctx.stroke()
-        ctx.fillStyle = blackKey(pitch) ? '#0a0d14' : '#f4f6fb'
+        const rowY = Math.floor(y) + 0.5
+        ctx.strokeStyle = pitch % 12 === 0 ? '#2f3545' : '#1f232e'
+        ctx.beginPath(); ctx.moveTo(KEY_WIDTH, rowY); ctx.lineTo(width, rowY); ctx.stroke()
+        ctx.fillStyle = blackKey(pitch) ? '#1a1d24' : '#e2e6ef'
         ctx.fillRect(0, y, KEY_WIDTH - 1, rowHeight)
-        ctx.fillStyle = blackKey(pitch) ? '#dfe5f4' : '#111827'
-        ctx.font = '9px Inter'
+        ctx.fillStyle = blackKey(pitch) ? '#c6cedd' : '#14161b'
+        ctx.font = '500 9px Inter, system-ui, sans-serif'
         if (pitch % 12 === 0 || rowHeight >= 12) ctx.fillText(noteName(pitch), 5, y + rowHeight - 3)
       }
       if (scaleBackgroundEnabled && scaleMode === 'scale') {
@@ -899,29 +901,29 @@ export default function GeneralMidiEditor(props: Props) {
       }
       const startBar = barForTick(props.project, Math.max(0, props.timeline.scrollTicks))
       const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq
-      ctx.font = '9px Inter'
+      ctx.font = '500 9px Inter, system-ui, sans-serif'
       for (let bar = startBar; ticksForBar(props.project, bar) < endTick + ppq * 4; bar++) {
         const barTick = ticksForBar(props.project, bar)
-        const x = absoluteX(barTick)
-        ctx.strokeStyle = '#46516d'
+        const x = Math.floor(absoluteX(barTick)) + 0.5
+        ctx.strokeStyle = 'rgba(155, 170, 205, 0.22)'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, noteAreaBottom); ctx.stroke()
-        ctx.fillStyle = '#93a0c3'
+        ctx.fillStyle = '#9ea6b8'
         if (x >= KEY_WIDTH - 2) ctx.fillText(String(bar + 1), x + 4, 16)
         const signature = signatureAtTick(props.project, barTick)
         const beatUnit = beatUnitTicks(props.project, barTick)
         for (let beat = 1; beat < signature.numerator; beat++) {
-          const bx = absoluteX(barTick + beat * beatUnit)
+          const bx = Math.floor(absoluteX(barTick + beat * beatUnit)) + 0.5
           if (bx < x + 3 || bx > width) continue
-          ctx.strokeStyle = '#293147'
+          ctx.strokeStyle = 'rgba(135, 150, 185, 0.11)'
           ctx.beginPath(); ctx.moveTo(bx, RULER_HEIGHT); ctx.lineTo(bx, noteAreaBottom); ctx.stroke()
         }
       }
-      ctx.fillStyle = '#0a0e15'
+      ctx.fillStyle = '#12141a'
       ctx.fillRect(KEY_WIDTH, noteAreaBottom, width - KEY_WIDTH, height - noteAreaBottom)
-      ctx.fillStyle = '#0d1420'
+      ctx.fillStyle = '#1c1f27'
       ctx.fillRect(0, noteAreaBottom, KEY_WIDTH, height - noteAreaBottom)
-      ctx.strokeStyle = '#313a52'
-      ctx.beginPath(); ctx.moveTo(KEY_WIDTH, noteAreaBottom + .5); ctx.lineTo(width, noteAreaBottom + .5); ctx.stroke()
+      ctx.strokeStyle = '#2d3140'
+      ctx.beginPath(); ctx.moveTo(KEY_WIDTH, Math.floor(noteAreaBottom) + .5); ctx.lineTo(width, Math.floor(noteAreaBottom) + .5); ctx.stroke()
       const velocityLaneIndex = controlLanes.findIndex(lane => lane.key === 'velocity')
       const displayedNoteIds = new Set(displayedNoteSelection(height))
       for (const note of visibleNotes()) {
@@ -1672,16 +1674,26 @@ export default function GeneralMidiEditor(props: Props) {
       <div className="piano-toolbar general-midi-toolbar">
         <span className="midi-editor-title">{props.track.type === 'ai_instrument' ? 'AI instrument' : 'General MIDI'} {clip ? `— ${clip.name}` : ''}</span>
         {(['select', 'pencil', 'erase'] as Tool[]).map(item => <button key={item} className={tool === item ? 'active' : ''} title={item === 'select' ? 'Note Mover (V)' : item === 'pencil' ? 'Note Brush (B)' : 'Erase (E)'} onClick={() => setTool(item)}>{item === 'select' ? 'Mover' : item === 'pencil' ? 'Brush' : 'Erase'}</button>)}
-        <select aria-label="MIDI controller lane" value={laneKey} onChange={event => updateActiveLaneKey(controlKeyForKind(event.target.value as LaneKey, otherController))}>
-          <option value="velocity">Velocity</option>
-          <option value="pitch_bend">Pitch Bend</option>
-          <option value="cc1">Modulation</option>
-          {props.track.type === 'ai_instrument' && <option value="vibrato">Vibrato (Expression)</option>}
-          {props.track.type === 'ai_instrument' && <option value="brightness">Brightness (Expression)</option>}
-          {props.track.type === 'ai_instrument' && <option value="volume">Volume (Expression)</option>}
-          {props.track.type === 'ai_instrument' && <option value="attack">Attack (Expression)</option>}
-          <option value="other">Other CC</option>
-        </select>
+        <DawSelect
+          compact
+          ariaLabel="MIDI controller lane"
+          value={laneKey}
+          onChange={value => updateActiveLaneKey(controlKeyForKind(value as LaneKey, otherController))}
+          options={[
+            { value: 'velocity', label: 'Velocity' },
+            { value: 'pitch_bend', label: 'Pitch Bend' },
+            { value: 'cc1', label: 'Modulation' },
+            ...(props.track.type === 'ai_instrument'
+              ? [
+                  { value: 'vibrato', label: 'Vibrato (Expression)' },
+                  { value: 'brightness', label: 'Brightness (Expression)' },
+                  { value: 'volume', label: 'Volume (Expression)' },
+                  { value: 'attack', label: 'Attack (Expression)' },
+                ]
+              : []),
+            { value: 'other', label: 'Other CC' },
+          ]}
+        />
         {laneKey === 'other' && <input aria-label="Other MIDI CC" type="number" min={0} max={127} value={otherController} onChange={event => {
           const value = Math.max(0, Math.min(127, Math.round(Number(event.target.value) || 0)))
           if (value !== 1) updateActiveLaneKey(`cc${value}`)
@@ -1702,25 +1714,27 @@ export default function GeneralMidiEditor(props: Props) {
         {clip && laneKey !== 'velocity' && <button title={controllerPasteProblem() || 'Paste copied anchors at the playhead, replacing existing anchors in the pasted span (Ctrl/⌘+V)'} onClick={() => void pasteGmControllersFromControls()}>Paste anchors</button>}
         {clip && laneKey !== 'velocity' && <button title="Delete selected controller anchors" disabled={!selectedControlIds.length} onClick={() => deleteSelectedControlPoints()}>Delete anchors</button>}
         {clip && props.track.type === 'ai_instrument' && (
-          <select
-            className="articulation-select"
-            aria-label="Articulation"
+          <DawSelect
+            compact
+            selectClassName="articulation-select"
+            ariaLabel="Articulation"
             title="Assign articulation to selected notes. OpenACE renders glissando/scoop as bounded continuous q_pitch contours through its custom MIDI-DDSP driver, keeps arp-fall as a stepped note series, uses deterministic performance transforms for the other bounded subset, and fails loudly if the custom driver cannot honor continuous pitch. Smart is unchanged upstream-neutral default, not fake intelligence."
             disabled={!selectedNoteIds.length}
             value={selectedArticulation}
-            onChange={event => setSelectedArticulation(event.target.value as NonNullable<MidiNote['articulation']>)}
-          >
-            {selectedArticulation === 'mixed' && <option value="mixed" disabled>Mixed articulations</option>}
-            <option value="smart">Smart / neutral</option>
-            <option value="general">General</option>
-            <option value="legato">Legato</option>
-            <option value="glissando">Glissando</option>
-            <option value="pizzicato">Pizzicato</option>
-            <option value="tremolo">Tremolo</option>
-            <option value="scoop">Scoop</option>
-            <option value="arp-fall">Arp-fall (stepped)</option>
-            <option value="mute">Mute</option>
-          </select>
+            onChange={value => setSelectedArticulation(value as NonNullable<MidiNote['articulation']>)}
+            options={[
+              ...(selectedArticulation === 'mixed' ? [{ value: 'mixed', label: 'Mixed articulations', disabled: true }] : []),
+              { value: 'smart', label: 'Smart / neutral' },
+              { value: 'general', label: 'General' },
+              { value: 'legato', label: 'Legato' },
+              { value: 'glissando', label: 'Glissando' },
+              { value: 'pizzicato', label: 'Pizzicato' },
+              { value: 'tremolo', label: 'Tremolo' },
+              { value: 'scoop', label: 'Scoop' },
+              { value: 'arp-fall', label: 'Arp-fall (stepped)' },
+              { value: 'mute', label: 'Mute' },
+            ]}
+          />
         )}
         {!clip && <button className="primary" onClick={() => props.onCreateClip(props.track.id, props.playheadTicks)}>Create clip at playhead</button>}
         {clip && <input aria-label="MIDI clip name" value={clip.name} onChange={event => mutateClip(mutable => { mutable.name = event.target.value }, false)} />}
