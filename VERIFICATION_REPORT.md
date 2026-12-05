@@ -3404,4 +3404,3 @@ Validation: focused backend tests passed explicit rc0 (4/4) for independent audi
 Truth boundary: this is local user-defined template infrastructure only, not ACE community Creative Library parity. Community catalog, preview, cloud collection/download state, author/download metrics, community distribution, and proprietary template curation remain absent/unclaimed.
 
 Final exact full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -o addopts='' -q` completed with explicit exit 0: `690 passed, 2 skipped, 18 warnings in 1214.41s (0:20:14)`.
-
