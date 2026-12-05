@@ -1000,6 +1000,6 @@
     grid-template-columns: 176px minmax(340px, 1fr) 268px;
   }
   .workspace-grid.mixer-open {
-    grid-template-columns: 176px 220px minmax(320px, 1fr) 268px;
+    grid-template-columns: 176px 212px minmax(300px, 1fr) 256px;
   }
 }

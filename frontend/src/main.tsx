@@ -1,8 +1,9 @@
 import ReactDOM from 'react-dom/client'
 import App from './App'
 import './styles/tokens.css'
-import './styles/primitives.css'
 import './styles.css'
+import './styles/primitives.css'
 import './styles/transport.css'
+import './styles/tracks-mixer-lanes.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<App />)

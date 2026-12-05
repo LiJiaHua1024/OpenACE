@@ -4,6 +4,7 @@ import { barForTick, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { videoTrack } from '../video'
 import { api } from '../api'
+import { DawSlider } from './daw'
 
 const HEIGHT = 58
 const LABEL_WIDTH = 64
@@ -52,24 +53,24 @@ export default function VideoLane(props: Props) {
       if (!ctx) return
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
-      ctx.fillStyle = '#0d1119'; ctx.fillRect(0, 0, width, HEIGHT)
+      ctx.fillStyle = '#14161b'; ctx.fillRect(0, 0, width, HEIGHT)
       const endTick = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
       for (let bar = Math.max(0, barForTick(props.project, scrollTicks) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
-        const x = xForTick(ticksForBar(props.project, bar))
-        ctx.strokeStyle = '#30394f'; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
-        ctx.fillStyle = '#6e799a'; ctx.font = '8px Inter'; ctx.fillText(String(bar + 1), x + 3, 10)
+        const x = Math.floor(xForTick(ticksForBar(props.project, bar))) + 0.5
+        ctx.strokeStyle = '#2a2f3e'; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
+        ctx.fillStyle = '#6b7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(String(bar + 1), x + 3, 10)
       }
       if (clip) {
         const x = xForTick(clip.start_ticks)
         const w = Math.max(8, (clip.duration_ticks / ppq) * pxPerBeat)
         if (x + w >= LABEL_WIDTH && x <= width) {
-          ctx.fillStyle = clip.audio_detached ? '#25334acc' : '#46316ccc'
-          ctx.strokeStyle = clip.audio_detached ? '#6d82aa' : '#b48cff'
-          ctx.lineWidth = 1.2
+          ctx.fillStyle = clip.audio_detached ? '#1f2633cc' : '#262c42cc'
+          ctx.strokeStyle = clip.audio_detached ? '#64748b' : '#818cf8'
+          ctx.lineWidth = 1.1
           ctx.beginPath(); ctx.roundRect(x + 1, CLIP_TOP, w - 2, CLIP_HEIGHT, 5); ctx.fill(); ctx.stroke()
-          ctx.fillStyle = '#e8ddff'; ctx.font = 'bold 10px Inter'
-          ctx.fillText(`▶ ${clip.label || 'Video'}`, x + 8, CLIP_TOP + 14)
-          ctx.fillStyle = '#aeb9dc'; ctx.font = '8px Inter'
+          ctx.fillStyle = '#e2e8f0'; ctx.font = '600 10px Inter, system-ui, sans-serif'
+          ctx.fillText(`▸ ${clip.label || 'Video'}`, x + 8, CLIP_TOP + 14)
+          ctx.fillStyle = '#94a3b8'; ctx.font = '500 8px Inter, system-ui, sans-serif'
           ctx.fillText(`${clip.width}×${clip.height} · ${clip.has_audio ? (clip.audio_detached ? 'audio detached' : 'embedded audio') : 'no audio'}`, x + 8, CLIP_TOP + 26)
           if ((clip.fade_in_ticks || 0) > 0) {
             const fw = (clip.fade_in_ticks! / ppq) * pxPerBeat
@@ -81,10 +82,15 @@ export default function VideoLane(props: Props) {
           }
         }
       } else {
-        ctx.fillStyle = '#59637c'; ctx.font = '10px Inter'; ctx.fillText('Import a video file onto the Video Track', LABEL_WIDTH + 12, 34)
+        ctx.fillStyle = '#6b7280'; ctx.font = '500 10px Inter, system-ui, sans-serif'; ctx.fillText('Import a video file onto the Video Track', LABEL_WIDTH + 12, 34)
       }
-      const px = xForTick(props.playheadTicks)
-      ctx.strokeStyle = '#f8f8ffaa'; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, HEIGHT); ctx.stroke()
+      const px = Math.floor(xForTick(props.playheadTicks)) + 0.5
+      if (px >= LABEL_WIDTH && px < width) {
+        ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, HEIGHT); ctx.stroke(); ctx.lineWidth = 1
+      }
+      ctx.fillStyle = '#1c1f27'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
+      ctx.strokeStyle = '#2d3140'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
+      ctx.fillStyle = '#7b8499'; ctx.font = '600 8px Inter, system-ui, sans-serif'; ctx.fillText('VIDEO', 6, 52)
       ctx.restore()
     }
     draw()
@@ -213,7 +219,16 @@ export default function VideoLane(props: Props) {
       <div className="video-lane-controls" onPointerDown={event => event.stopPropagation()}>
         <button className={state.mute ? 'toggle active' : 'toggle'} title="Mute video audio" onClick={() => props.updateProject(project => { videoTrack(project).mute = !videoTrack(project).mute }, false)}>M</button>
         <button className={state.solo ? 'toggle active solo' : 'toggle solo'} title="Solo video audio" onClick={() => props.updateProject(project => { const state = videoTrack(project); state.solo = !state.solo; if (state.solo) project.tracks.forEach(track => { track.solo = false }) }, false)}>S</button>
-        <input title="Video volume" type="range" min="0" max="2" step="0.01" value={state.volume} onChange={event => props.updateProject(project => { videoTrack(project).volume = Number(event.target.value) }, false, undefined, 'video-volume')} />
+        <DawSlider
+          title="Video volume"
+          min={0}
+          max={2}
+          step={0.01}
+          defaultValue={1}
+          value={state.volume}
+          showValue={false}
+          onChange={value => props.updateProject(project => { videoTrack(project).volume = value }, false, undefined, 'video-volume')}
+        />
       </div>
       <input ref={importInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) importVideo(file); event.target.value = '' }} />
       <input ref={replaceInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) replaceVideo(file); event.target.value = '' }} />

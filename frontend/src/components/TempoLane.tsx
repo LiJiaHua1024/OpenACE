@@ -3,6 +3,7 @@ import { barTicks as musicalBarTicks, bpmAt, curveBpmAt, isBeatStart, isMeasureS
 import { zoomTimelineAt } from '../timelineZoom'
 import type { Project, TimelineState } from '../types'
 import { gridStepTicks, snapTicksToStep } from '../types'
+import { DawSelect, PitchCurveIcon } from './daw'
 
 const HEIGHT = 42
 const LABEL_WIDTH = 64
@@ -172,28 +173,28 @@ export default function TempoLane(props: Props) {
       if (!ctx) return
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
-      ctx.fillStyle = '#0e111a'; ctx.fillRect(0, 0, width, HEIGHT)
+      ctx.fillStyle = '#14161b'; ctx.fillRect(0, 0, width, HEIGHT)
       const visibleEnd = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq
       const barTicks = musicalBarTicks(props.project, scrollTicks)
       for (let t = Math.floor(scrollTicks / grid) * grid; t < visibleEnd; t += grid) {
-        const x = xForTick(t)
-        ctx.strokeStyle = isMeasureStart(props.project, t) ? '#3c4563' : isBeatStart(props.project, t) ? '#283046' : '#202638'
+        const x = Math.floor(xForTick(t)) + 0.5
+        ctx.strokeStyle = isMeasureStart(props.project, t) ? '#313646' : isBeatStart(props.project, t) ? '#232734' : '#1b1e28'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
       }
-      ctx.strokeStyle = '#343d59'
+      ctx.strokeStyle = '#2d3344'
       ctx.setLineDash([3, 4])
       for (const bpm of [minimum, maximum]) {
-        const y = yForBpm(bpm)
+        const y = Math.floor(yForBpm(bpm)) + 0.5
         ctx.beginPath(); ctx.moveTo(LABEL_WIDTH, y); ctx.lineTo(width, y); ctx.stroke()
       }
       ctx.setLineDash([])
-      ctx.strokeStyle = '#4b5575'
+      ctx.strokeStyle = '#252934'
       ctx.beginPath(); ctx.moveTo(0, HEIGHT - .5); ctx.lineTo(width, HEIGHT - .5); ctx.stroke()
 
       const start = Math.max(0, scrollTicks - ppq)
       const end = visibleEnd
-      ctx.strokeStyle = '#ffbe55'
-      ctx.lineWidth = 1.8
+      ctx.strokeStyle = '#3b82f6'
+      ctx.lineWidth = 2
       ctx.beginPath()
       const boundaries = [start, ...points.map(point => point.ticks).filter(tick => tick > start && tick < end), end]
       for (let index = 0; index < boundaries.length - 1; index++) {
@@ -214,8 +215,8 @@ export default function TempoLane(props: Props) {
       for (const handle of curveHandles()) {
         const active = hoverHandleTick === handle.endTick || dragRef.current?.endTick === handle.endTick || normalizedTempoMap(props.project).find(point => point.ticks === handle.endTick)?.curve_mid_bpm != null
         if (!active) continue
-        ctx.fillStyle = '#f7fbff'
-        ctx.strokeStyle = '#4b556f'
+        ctx.fillStyle = '#eff6ff'
+        ctx.strokeStyle = '#3b82f6'
         ctx.beginPath()
         ctx.moveTo(handle.x, handle.y - 5); ctx.lineTo(handle.x + 5, handle.y); ctx.lineTo(handle.x, handle.y + 5); ctx.lineTo(handle.x - 5, handle.y); ctx.closePath()
         ctx.fill(); ctx.stroke()
@@ -227,29 +228,29 @@ export default function TempoLane(props: Props) {
         if (x < LABEL_WIDTH - 8 || x > width + 8) continue
         const y = yForBpm(point.bpm)
         const selected = selectedTicks.includes(point.ticks)
-        ctx.fillStyle = point.ticks === 0 ? '#71dcff' : '#ffbe55'
-        ctx.strokeStyle = selected ? '#ffffff' : '#161a26'
-        ctx.beginPath(); ctx.arc(x, y, selected ? 5.5 : 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+        ctx.fillStyle = point.ticks === 0 ? '#60a5fa' : '#3b82f6'
+        ctx.strokeStyle = selected ? '#ffffff' : '#14161b'
+        ctx.beginPath(); ctx.arc(x, y, selected ? 5 : 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
         if (selected || x - lastLabelX > 42) {
-          ctx.fillStyle = selected ? '#ffffff' : '#ffd58a'
-          ctx.font = '9px Inter'
+          ctx.fillStyle = selected ? '#ffffff' : '#bfdbfe'
+          ctx.font = '600 9px Inter, system-ui, sans-serif'
           ctx.fillText(`${point.bpm.toFixed(1)}`, x + 7, y + 3)
           lastLabelX = x
         }
       }
 
-      const playheadX = xForTick(props.playheadTicks)
+      const playheadX = Math.floor(xForTick(props.playheadTicks)) + 0.5
       if (playheadX >= LABEL_WIDTH && playheadX < width) {
-        ctx.strokeStyle = '#ff4f78'
+        ctx.strokeStyle = '#f43f5e'
         ctx.lineWidth = 1.4
         ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke()
         ctx.lineWidth = 1
       }
 
-      ctx.fillStyle = '#151927'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
-      ctx.strokeStyle = '#333b54'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#aeb7d4'; ctx.font = '10px Inter'; ctx.fillText('TEMPO', 8, 14)
-      ctx.fillStyle = '#6f7b9d'; ctx.font = '8px Inter'; ctx.fillText(`${props.project.bpm.toFixed(1)} BPM`, 8, 25)
+      ctx.fillStyle = '#1c1f27'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
+      ctx.strokeStyle = '#2d3140'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
+      ctx.fillStyle = '#c6cedd'; ctx.font = '600 9px Inter, system-ui, sans-serif'; ctx.fillText('TEMPO', 7, 11)
+      ctx.fillStyle = '#7b8499'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.bpm.toFixed(1)} BPM`, 7, 20)
       ctx.restore()
     }
     draw()
@@ -613,7 +614,7 @@ export default function TempoLane(props: Props) {
     <div className="tempo-lane" onContextMenu={event => event.preventDefault()}>
       <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onWheel={onWheel} />
       <div className="tempo-track-controls">
-        <button className={brushActive ? 'active' : ''} title="Tempo Brush — draw fine-grained tempo points" aria-label="Tempo Brush" onClick={() => setBrushActive(active => !active)}>∿</button>
+        <button className={brushActive ? 'active' : ''} title="Tempo Brush — draw fine-grained tempo points" aria-label="Tempo Brush" onClick={() => setBrushActive(active => !active)}><PitchCurveIcon size={12} /></button>
         <button title="Tempo display range" aria-label="Tempo display range" onClick={() => setRangeOpen(open => !open)}>{Math.round(minimum)}-{Math.round(maximum)}</button>
       </div>
       {rangeOpen && (
@@ -643,7 +644,7 @@ export default function TempoLane(props: Props) {
           <label>Tick<input type="number" min={selectedPoint.ticks === 0 ? 0 : minimumPointStep} step={minimumPointStep} value={selectedPoint.ticks} disabled={selectedPoint.ticks === 0} onChange={event => editSelected(Number(event.target.value) || selectedPoint.ticks, selectedPoint.bpm)} /></label>
           <label>BPM<input type="number" min={MIN_BPM} max={MAX_BPM} step="0.1" value={selectedPoint.bpm} onChange={event => editSelected(selectedPoint.ticks, Number(event.target.value) || selectedPoint.bpm)} /></label>
           {selectedPoint.ticks > 0 && (
-            <label>Curve<select value={selectedPoint.curve || 'step'} onChange={event => editSelectedCurve(event.target.value as CurveKind)}><option value="step">step</option><option value="linear">linear</option></select></label>
+            <label>Curve<DawSelect compact ariaLabel="Tempo point curve" value={selectedPoint.curve || 'step'} options={[{ value: 'step', label: 'step' }, { value: 'linear', label: 'linear' }]} onChange={val => editSelectedCurve(val as CurveKind)} /></label>
           )}
           {positiveSelectedPoints.length > 1 && <div className="tempo-selection-count">{positiveSelectedPoints.length} selected</div>}
           {positiveSelectedPoints.length > 0 && <button onClick={copySelectedPoints}>Copy{positiveSelectedPoints.length > 1 ? ` ${positiveSelectedPoints.length}` : ''}</button>}

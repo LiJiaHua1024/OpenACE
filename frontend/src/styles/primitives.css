@@ -13,6 +13,7 @@
   color: var(--oa-text-primary);
   transition: border-color 0.12s ease, background 0.12s ease;
   user-select: none;
+  overflow: hidden;
 }
 
 .oa-select.compact {
@@ -229,9 +230,11 @@
 .oa-slider-track-wrap {
   position: relative;
   flex: 1 1 auto;
+  min-width: 0;
   height: 16px;
   display: flex;
   align-items: center;
+  overflow: hidden;
   cursor: ew-resize;
 }
 

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import type { ChordClip, ChordEvent, Project, TimelineState } from '../types'
+import { DawSelect, DawSlider } from './daw'
 import { gridStepTicks, snapTicksToStep } from '../types'
 import { barForTick, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
@@ -74,13 +76,13 @@ export default function ChordLane(props: Props) {
       if (!ctx) return
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
-      ctx.fillStyle = '#0d1119'; ctx.fillRect(0, 0, width, HEIGHT)
+      ctx.fillStyle = '#14161b'; ctx.fillRect(0, 0, width, HEIGHT)
       const endTick = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
       for (let bar = Math.max(0, barForTick(props.project, scrollTicks) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
-        const x = xForTick(ticksForBar(props.project, bar))
-        ctx.strokeStyle = '#30394f'
+        const x = Math.floor(xForTick(ticksForBar(props.project, bar))) + 0.5
+        ctx.strokeStyle = '#2a2f3e'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
-        ctx.fillStyle = '#6e799a'; ctx.font = '8px Inter'; ctx.fillText(String(bar + 1), x + 3, 10)
+        ctx.fillStyle = '#6b7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(String(bar + 1), x + 3, 10)
       }
       for (const clip of state.clips) {
         const repetitions = (clip.loop_count || 0) + 1
@@ -90,49 +92,49 @@ export default function ChordLane(props: Props) {
         if (baseX + totalW < LABEL_WIDTH || baseX > width) continue
         for (let repeat = 0; repeat < repetitions; repeat++) {
           const x = baseX + repeat * cycleW
-          ctx.fillStyle = repeat ? '#31534288' : '#285d69cc'
-          ctx.strokeStyle = repeat ? '#65c49f88' : '#6be0d0'
-          ctx.lineWidth = 1.2
+          ctx.fillStyle = repeat ? '#1b2b3488' : '#183442cc'
+          ctx.strokeStyle = repeat ? '#38bdf866' : '#38bdf8'
+          ctx.lineWidth = 1.1
           ctx.beginPath(); ctx.roundRect(x + 1, CLIP_TOP, cycleW - 2, CLIP_HEIGHT, 5); ctx.fill(); ctx.stroke()
           if (repeat) {
-            ctx.setLineDash([4, 3]); ctx.strokeStyle = '#8ee7c580'; ctx.strokeRect(x + 3.5, CLIP_TOP + 3.5, cycleW - 7, CLIP_HEIGHT - 7); ctx.setLineDash([])
+            ctx.setLineDash([4, 3]); ctx.strokeStyle = '#7dd3fc70'; ctx.strokeRect(x + 3.5, CLIP_TOP + 3.5, cycleW - 7, CLIP_HEIGHT - 7); ctx.setLineDash([])
           }
           for (const chord of sortedChords(clip)) {
             const cx = x + (chord.start_ticks / clip.duration_ticks) * cycleW
             const cw = Math.max(3, (chord.duration_ticks / clip.duration_ticks) * cycleW)
             const isSelected = selected?.clipId === clip.id && selected.chordId === chord.id
-            ctx.fillStyle = isSelected ? '#8cf5e7cc' : '#b9fff033'
+            ctx.fillStyle = isSelected ? 'rgba(56, 189, 248, 0.42)' : 'rgba(56, 189, 248, 0.12)'
             ctx.fillRect(cx + 1, CLIP_TOP + 4, Math.max(1, cw - 2), CLIP_HEIGHT - 8)
-            ctx.strokeStyle = isSelected ? '#ffffff' : '#d1fff54c'
-            ctx.strokeRect(cx + .5, CLIP_TOP + 4.5, Math.max(1, cw - 1), CLIP_HEIGHT - 9)
+            ctx.strokeStyle = isSelected ? '#ffffff' : 'rgba(186, 230, 253, 0.25)'
+            ctx.strokeRect(Math.floor(cx) + .5, CLIP_TOP + 4.5, Math.max(1, cw - 1), CLIP_HEIGHT - 9)
             if (cw > 26 && repeat === 0) {
-              ctx.fillStyle = isSelected ? '#062a2b' : '#dbfff6'
-              ctx.font = 'bold 9px Inter'
+              ctx.fillStyle = isSelected ? '#ffffff' : '#e0f2fe'
+              ctx.font = '600 9px Inter, system-ui, sans-serif'
               ctx.fillText(chordLabel(chord), cx + 5, CLIP_TOP + 21, cw - 8)
             }
             const boundary = cx + cw
             const next = sortedChords(clip).find(item => item.start_ticks >= boundary)
             if (cw > 18 && (!next || next.start_ticks > boundary + 1) && repeat === 0) {
-              ctx.fillStyle = '#ffffffaa'; ctx.font = 'bold 10px Inter'; ctx.fillText('+', boundary + 2, CLIP_TOP + 15)
+              ctx.fillStyle = '#bae6fd99'; ctx.font = '600 10px Inter, system-ui, sans-serif'; ctx.fillText('+', boundary + 2, CLIP_TOP + 15)
             }
           }
         }
         const loopX = Math.min(baseX + totalW - 35, width - 45)
         if ((clip.loop_count || 0) === 0 && totalW > 52) {
-          ctx.fillStyle = '#17202e'; ctx.strokeStyle = '#6be0d0aa'
+          ctx.fillStyle = '#1c1f27'; ctx.strokeStyle = '#38bdf888'
           ctx.beginPath(); ctx.roundRect(loopX, 2, 34, 12, 4); ctx.fill(); ctx.stroke()
-          ctx.fillStyle = '#a6fff1'; ctx.font = '7px Inter'; ctx.fillText('Loop +', loopX + 4, 11)
+          ctx.fillStyle = '#bae6fd'; ctx.font = '600 7px Inter, system-ui, sans-serif'; ctx.fillText('Loop +', loopX + 4, 10)
         } else if ((clip.loop_count || 0) > 0) {
-          ctx.fillStyle = '#a6fff1'; ctx.font = '7px Inter'; ctx.fillText(`×${(clip.loop_count || 0) + 1}`, baseX + totalW - 18, 11)
+          ctx.fillStyle = '#bae6fd'; ctx.font = '600 7px Inter, system-ui, sans-serif'; ctx.fillText(`×${(clip.loop_count || 0) + 1}`, baseX + totalW - 18, 10)
         }
       }
-      const playheadX = xForTick(props.playheadTicks)
+      const playheadX = Math.floor(xForTick(props.playheadTicks)) + 0.5
       if (playheadX >= LABEL_WIDTH && playheadX < width) {
-        ctx.strokeStyle = '#ff4f78'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke(); ctx.lineWidth = 1
+        ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke(); ctx.lineWidth = 1
       }
-      ctx.fillStyle = '#151927'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
-      ctx.strokeStyle = '#333b54'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#aee9df'; ctx.font = '9px Inter'; ctx.fillText('CHORD', 8, 16)
+      ctx.fillStyle = '#1c1f27'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
+      ctx.strokeStyle = '#2d3140'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
+      ctx.fillStyle = '#c6cedd'; ctx.font = '600 9px Inter, system-ui, sans-serif'; ctx.fillText('CHORD', 7, 13)
       ctx.restore()
     }
     draw()
@@ -443,7 +445,16 @@ export default function ChordLane(props: Props) {
       <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} onWheel={onWheel} />
       <div className="chord-lane-controls" onPointerDown={event => event.stopPropagation()}>
         <button className={state.mute ? 'toggle active' : 'toggle'} title="Mute chord track" onClick={() => props.updateProject(project => { chordTrack(project).mute = !chordTrack(project).mute }, false)}>M</button>
-        <input title="Chord volume" type="range" min="0" max="2" step="0.01" value={state.volume} onChange={event => props.updateProject(project => { chordTrack(project).volume = Number(event.target.value) }, false, undefined, 'chord-volume')} />
+        <DawSlider
+          title="Chord volume"
+          min={0}
+          max={2}
+          step={0.01}
+          defaultValue={1}
+          value={state.volume}
+          showValue={false}
+          onChange={value => props.updateProject(project => { chordTrack(project).volume = value }, false, undefined, 'chord-volume')}
+        />
       </div>
       {menu && <div className="piano-context-menu chord-context-menu" style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 150) }} onClick={event => event.stopPropagation()}>
         {menu.clipId && <button onClick={() => copyChordClip(menu.clipId!)}>Copy chord clip</button>}
@@ -454,31 +465,45 @@ export default function ChordLane(props: Props) {
       {error && <div className="chord-lane-error" onClick={() => setError('')}>{error}</div>}
       {selectedClip && selectedChord && (
         <div className="chord-editor-panel">
-          <div className="chord-editor-title"><strong>Chord</strong><span>{chordLabel(selectedChord)}</span><button onClick={() => setSelected(null)}>×</button></div>
+          <div className="chord-editor-title"><strong>Chord</strong><span>{chordLabel(selectedChord)}</span><button aria-label="Close chord editor" onClick={() => setSelected(null)}><X size={13} /></button></div>
           <label>Root
-            <select aria-label="Chord root" value={selectedChord.root} onChange={event => props.updateProject(project => {
-              const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
-              if (chord) chord.root = Number(event.target.value)
-            }, false)}>
-              {CHORD_ROOT_NAMES.map((name, index) => <option key={name} value={index}>{name}</option>)}
-            </select>
+            <DawSelect
+              compact
+              ariaLabel="Chord root"
+              value={String(selectedChord.root)}
+              options={CHORD_ROOT_NAMES.map((name, index) => ({ value: String(index), label: name }))}
+              onChange={value => props.updateProject(project => {
+                const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
+                if (chord) chord.root = Number(value)
+              }, false)}
+            />
           </label>
           <label>Quality
-            <select aria-label="Chord quality" value={selectedChord.quality} onChange={event => props.updateProject(project => {
-              const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
-              if (chord) chord.quality = event.target.value
-            }, false)}>
-              {Object.keys(CHORD_QUALITY_INTERVALS).map(quality => <option key={quality} value={quality}>{quality}</option>)}
-            </select>
+            <DawSelect
+              compact
+              ariaLabel="Chord quality"
+              value={selectedChord.quality}
+              options={Object.keys(CHORD_QUALITY_INTERVALS).map(quality => ({ value: quality, label: quality }))}
+              onChange={value => props.updateProject(project => {
+                const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
+                if (chord) chord.quality = value
+              }, false)}
+            />
           </label>
           <label>Bass
-            <select aria-label="Chord bass" value={selectedChord.bass_pc ?? ''} onChange={event => props.updateProject(project => {
-              const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
-              if (chord) chord.bass_pc = event.target.value === '' ? null : Number(event.target.value)
-            }, false)}>
-              <option value="">Root position</option>
-              {CHORD_ROOT_NAMES.map((name, index) => <option key={name} value={index}>{name}</option>)}
-            </select>
+            <DawSelect
+              compact
+              ariaLabel="Chord bass"
+              value={String(selectedChord.bass_pc ?? '')}
+              options={[
+                { value: '', label: 'Root position' },
+                ...CHORD_ROOT_NAMES.map((name, index) => ({ value: String(index), label: name })),
+              ]}
+              onChange={value => props.updateProject(project => {
+                const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
+                if (chord) chord.bass_pc = value === '' ? null : Number(value)
+              }, false)}
+            />
           </label>
           <button className={showBassKeyboard ? 'toggle active chord-bass-toggle' : 'toggle chord-bass-toggle'} aria-expanded={showBassKeyboard} onClick={() => setShowBassKeyboard(value => !value)}>Bass</button>
           {showBassKeyboard && <div className="chord-bass-picker" aria-label="Bass keyboard">

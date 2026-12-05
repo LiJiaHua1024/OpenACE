@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import { Heart, Info, MoreHorizontal, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '../api'
 import type { LoudnessReading, Project, Track, VoiceLibraryState, VoiceProfile } from '../types'
 import LevelMeter from './LevelMeter'
 import LoudnessMeter from './LoudnessMeter'
 import { vocalRenderIsStale } from '../renderFingerprint'
+import { DawCheckbox, DawSelect, DawSlider } from './daw'
 
 interface Props {
   project: Project
@@ -430,8 +432,12 @@ export default function TrackList(props: Props) {
         <div className="voice-library-card-title">
           <b>{voice.name}</b>
           <span className="voice-card-tools">
-            <button aria-label={`${liked ? 'Unlike' : 'Like'} ${voice.name}`} className={liked ? 'voice-like active' : 'voice-like'} title={liked ? 'Unlike voice' : 'Like voice'} onClick={event => toggleVoiceLike(event, voice)}>♥</button>
-            <button aria-label={`${infoOpen ? 'Hide' : 'Show'} info for ${voice.name}`} className={infoOpen ? 'voice-info-toggle active' : 'voice-info-toggle'} title="Voice info" onClick={event => toggleVoiceInfo(event, voice)}>i</button>
+            <button type="button" aria-label={`${liked ? 'Unlike' : 'Like'} ${voice.name}`} className={liked ? 'voice-like active' : 'voice-like'} title={liked ? 'Unlike voice' : 'Like voice'} onClick={event => toggleVoiceLike(event, voice)}>
+              <Heart size={11} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" />
+            </button>
+            <button type="button" aria-label={`${infoOpen ? 'Hide' : 'Show'} info for ${voice.name}`} className={infoOpen ? 'voice-info-toggle active' : 'voice-info-toggle'} title="Voice info" onClick={event => toggleVoiceInfo(event, voice)}>
+              <Info size={11} aria-hidden="true" />
+            </button>
           </span>
         </div>
         <span>{voice.duration_seconds.toFixed(1)}s · {voice.channels}ch{voice.native_language ? ` · ${voice.native_language}` : ''}{voice.quality_warnings.length ? ` · ${voice.quality_warnings.length} warning${voice.quality_warnings.length === 1 ? '' : 's'}` : ''}</span>
@@ -490,10 +496,14 @@ export default function TrackList(props: Props) {
                 {track.type === 'vocal' ? <button className={`track-type-icon type-${track.type} track-voice-entry`} title="Open Voice Library for this vocal track" onClick={event => { event.stopPropagation(); setVoiceLibraryOpen(true) }}>V</button> : <span className={`track-type-icon type-${track.type}`} title={`${track.type} track`}>{track.type === 'midi' ? 'M' : track.type === 'ai_instrument' ? 'AI' : 'A'}</span>}
                 {track.id === (selectionAnchorRef.current || props.selectedTrackId) && <span className="record-arm-dot" title="First selected track is armed for recording" />}
                 <input ref={element => { nameInputs.current[track.id] = element }} className="track-name" value={track.name} onMouseDown={e => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); applyTrackSelection(track.id, e.shiftKey) }} onClick={e => e.stopPropagation()} onChange={e => props.onPatchTrack(track.id, { name: e.target.value })} />
-                <button className={track.mute ? 'track-mute active' : 'track-mute'} title={track.mute ? 'Unmute track' : 'Mute track'} onClick={event => { event.stopPropagation(); props.onPatchTrack(track.id, { mute: !track.mute }) }}>▶</button>
-                <button className={track.solo ? 'track-solo active' : 'track-solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => { event.stopPropagation(); props.onSoloTrack ? props.onSoloTrack(track.id, event.ctrlKey || event.metaKey) : props.onPatchTrack(track.id, { solo: !track.solo }) }}>S</button>
-                <button className="track-fx" title="Open mixer for track effects and level control" onClick={event => { event.stopPropagation(); props.onOpenMixer?.() }}>fx</button>
-                <button className="track-menu-button" title="Track operations" onClick={event => openMenu(event, track.id)}>⋯</button>
+                <button type="button" className={track.mute ? 'track-mute active' : 'track-mute'} title={track.mute ? 'Unmute track' : 'Mute track'} onClick={event => { event.stopPropagation(); props.onPatchTrack(track.id, { mute: !track.mute }) }}>
+                  {track.mute ? <VolumeX size={11} aria-hidden="true" /> : <Volume2 size={11} aria-hidden="true" />}
+                </button>
+                <button type="button" className={track.solo ? 'track-solo active' : 'track-solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => { event.stopPropagation(); props.onSoloTrack ? props.onSoloTrack(track.id, event.ctrlKey || event.metaKey) : props.onPatchTrack(track.id, { solo: !track.solo }) }}>S</button>
+                <button type="button" className="track-fx" title="Open mixer for track effects and level control" onClick={event => { event.stopPropagation(); props.onOpenMixer?.() }}>fx</button>
+                <button type="button" className="track-menu-button" title="Track operations" aria-label="Track operations" onClick={event => openMenu(event, track.id)}>
+                  <MoreHorizontal size={12} aria-hidden="true" />
+                </button>
               </div>
               <div className="track-meta">{track.type === 'midi' || track.type === 'ai_instrument' ? `${track.type} · ${(track.midi_clips || []).length} clips · ${(track.midi_clips || []).reduce((count, clip) => count + (clip.notes || []).length, 0)} notes` : (track.type === 'vocal' ? `${track.type} · ${track.language} · ${track.notes.length} notes` : `${track.type} · ${(track.clips || []).length} clips`)} {vocalRenderIsStale(props.project, track) && <span className="stale-render-badge" title="Notes/expression/tempo/voice changed after this render">stale render</span>}</div>
               {props.getTrackLevel && <LevelMeter compact getLevel={() => props.getTrackLevel!(track.id)} />}
@@ -504,18 +514,36 @@ export default function TrackList(props: Props) {
       </div>
       {voiceLibraryOpen && (
         <div className="voice-library-popover" onClick={event => event.stopPropagation()}>
-          <div className="voice-library-head"><strong>Voice Library</strong><span>local</span><button onClick={() => { setVoiceLibraryOpen(false); props.onVoicePlacementChange?.(null) }}>×</button></div>
+          <div className="voice-library-head">
+            <strong>Voice Library</strong>
+            <span>local</span>
+            <button type="button" aria-label="Close voice library" onClick={() => { setVoiceLibraryOpen(false); props.onVoicePlacementChange?.(null) }}>
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
           <div className="voice-library-controls">
             <input aria-label="Search voices" placeholder="Search voices" value={voiceLibraryQuery} onChange={event => setVoiceLibraryQuery(event.target.value)} />
-            <select aria-label="Voice language filter" value={voiceLanguageFilter} onChange={event => setVoiceLanguageFilter(event.target.value)}>
-              <option value="all">All languages</option>
-              {voiceLanguages.map(language => <option key={language} value={language}>{language === 'unknown' ? 'Unknown language' : language}</option>)}
-            </select>
-            <select aria-label="Voice quality filter" value={voiceQualityFilter} onChange={event => setVoiceQualityFilter(event.target.value)}>
-              <option value="all">All quality</option>
-              <option value="clean">No warnings</option>
-              <option value="warnings">Has warnings</option>
-            </select>
+            <DawSelect
+              compact
+              ariaLabel="Voice language filter"
+              value={voiceLanguageFilter}
+              onChange={setVoiceLanguageFilter}
+              options={[
+                { value: 'all', label: 'All languages' },
+                ...voiceLanguages.map(language => ({ value: language, label: language === 'unknown' ? 'Unknown language' : language })),
+              ]}
+            />
+            <DawSelect
+              compact
+              ariaLabel="Voice quality filter"
+              value={voiceQualityFilter}
+              onChange={setVoiceQualityFilter}
+              options={[
+                { value: 'all', label: 'All quality' },
+                { value: 'clean', label: 'No warnings' },
+                { value: 'warnings', label: 'Has warnings' },
+              ]}
+            />
           </div>
           <div className="voice-library-tabs" role="tablist" aria-label="Voice sources">
             {([
@@ -560,8 +588,14 @@ export default function TrackList(props: Props) {
           <button disabled={menuSelection.length !== 1 || menuIndex <= 0} title={menuSelection.length !== 1 ? 'Move one track at a time' : undefined} onClick={() => moveTrack(menuTrack.id, -1)}>Move up</button>
           <button disabled={menuSelection.length !== 1 || menuIndex < 0 || menuIndex >= props.project.tracks.length - 1} title={menuSelection.length !== 1 ? 'Move one track at a time' : undefined} onClick={() => moveTrack(menuTrack.id, 1)}>Move down</button>
           <div className="track-menu-mixing" onClick={event => event.stopPropagation()}>
-            <label>Volume <input aria-label="Track volume" type="range" min="0" max="1" step="0.01" value={menuTrack.volume} onChange={event => props.onPatchTrack(menuTrack.id, { volume: Number(event.target.value) })} /></label>
-            <label>Pan <input aria-label="Track pan" type="range" min="-1" max="1" step="0.01" value={menuTrack.pan} onChange={event => props.onPatchTrack(menuTrack.id, { pan: Number(event.target.value) })} /></label>
+            <label>
+              <span>Volume</span>
+              <DawSlider ariaLabel="Track volume" min={0} max={1} step={0.01} defaultValue={0.8} value={menuTrack.volume} onChange={val => props.onPatchTrack(menuTrack.id, { volume: val })} />
+            </label>
+            <label>
+              <span>Pan</span>
+              <DawSlider ariaLabel="Track pan" min={-1} max={1} step={0.01} defaultValue={0} bipolar value={menuTrack.pan} onChange={val => props.onPatchTrack(menuTrack.id, { pan: val })} />
+            </label>
           </div>
           {menuTrack.type === 'vocal' && (
             <div className="track-menu-host" onClick={event => event.stopPropagation()}>
@@ -587,25 +621,30 @@ export default function TrackList(props: Props) {
       {doublesTrackId && (
         <div className="modal-backdrop" onClick={() => !doublesBusy && setDoublesTrackId(null)}>
           <div className="doubles-dialog" onClick={event => event.stopPropagation()}>
-            <h3>Create vocal doubles</h3>
+            <div className="doubles-head">
+              <h3>Create vocal doubles</h3>
+              <button type="button" className="popover-close" aria-label="Close vocal doubles" disabled={doublesBusy} onClick={() => setDoublesTrackId(null)}>
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
             <p className="hint">Creates editable humanized vocal tracks. ACE does not document exact count, panning, or random distributions; OpenACE uses deterministic ±50%/±75% pan placement as an explicit interpretation.</p>
-            <label>
-              <span>Double tracks</span>
+            <div className="doubles-field">
+              <span className="doubles-field-label">Double tracks</span>
               <input aria-label="Double track count" type="number" min="1" max="4" value={doublesCount} onChange={event => setDoublesCount(Math.max(1, Math.min(4, Number(event.target.value) || 1)))} />
-            </label>
-            <label>
-              <span>Similarity {doublesSimilarity.toFixed(1)}%</span>
-              <input aria-label="Doubles similarity" type="range" min="50" max="100" step="0.5" value={doublesSimilarity} onChange={event => setDoublesSimilarity(Number(event.target.value))} />
-            </label>
-            <label className="checkbox-row">
-              <input type="checkbox" checked={doublesRandomPitch} onChange={event => setDoublesRandomPitch(event.target.checked)} />
-              Randomize user-drawn pitch
-            </label>
+            </div>
+            <div className="doubles-field">
+              <span className="doubles-field-label">Similarity {doublesSimilarity.toFixed(1)}%</span>
+              <DawSlider ariaLabel="Doubles similarity" min={50} max={100} step={0.5} defaultValue={87.5} value={doublesSimilarity} onChange={setDoublesSimilarity} />
+            </div>
+            <div className="doubles-field">
+              <span className="doubles-field-label">Variation</span>
+              <DawCheckbox checked={doublesRandomPitch} onChange={setDoublesRandomPitch} label="Randomize user-drawn pitch" />
+            </div>
             <p className="hint">Humanizes note position/duration and consonant durations while preserving first-vowel anchors. VoiceMix randomization is not exposed because OpenACE has no upstream voice-blending interface.</p>
             {doublesError && <div className="error-text">{doublesError}</div>}
             <div className="dialog-actions">
-              <button disabled={doublesBusy} onClick={() => setDoublesTrackId(null)}>Cancel</button>
-              <button className="primary" disabled={doublesBusy} onClick={() => void submitDoubles()}>{doublesBusy ? 'Creating…' : 'Create doubles'}</button>
+              <button type="button" disabled={doublesBusy} onClick={() => setDoublesTrackId(null)}>Cancel</button>
+              <button type="button" className="primary" disabled={doublesBusy} onClick={() => void submitDoubles()}>{doublesBusy ? 'Creating…' : 'Create doubles'}</button>
             </div>
           </div>
         </div>

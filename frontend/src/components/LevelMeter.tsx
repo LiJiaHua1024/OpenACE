@@ -6,7 +6,8 @@ interface Props {
 }
 
 export default function LevelMeter(props: Props) {
-  const fillRef = useRef<HTMLDivElement | null>(null)
+  const fillLeftRef = useRef<HTMLDivElement | null>(null)
+  const fillRightRef = useRef<HTMLDivElement | null>(null)
   const getLevelRef = useRef(props.getLevel)
   getLevelRef.current = props.getLevel
 
@@ -17,11 +18,13 @@ export default function LevelMeter(props: Props) {
       const raw = Math.max(0, Math.min(1, getLevelRef.current()))
       smoothed = raw > smoothed ? raw : smoothed * 0.84
       const width = Math.pow(smoothed, 0.68)
-      const fill = fillRef.current
-      if (fill) {
+      const isHot = smoothed > 0.88
+      const isWarm = smoothed > 0.62 && !isHot
+      for (const fill of [fillLeftRef.current, fillRightRef.current]) {
+        if (!fill) continue
         fill.style.transform = `scaleX(${width})`
-        fill.classList.toggle('hot', smoothed > 0.88)
-        fill.classList.toggle('warm', smoothed > 0.62 && smoothed <= 0.88)
+        fill.classList.toggle('hot', isHot)
+        fill.classList.toggle('warm', isWarm)
       }
       raf = requestAnimationFrame(tick)
     }
@@ -29,9 +32,22 @@ export default function LevelMeter(props: Props) {
     return () => cancelAnimationFrame(raf)
   }, [])
 
+  if (props.compact) {
+    return (
+      <div className="level-meter compact" aria-hidden="true">
+        <div ref={fillLeftRef} className="level-meter-fill" />
+      </div>
+    )
+  }
+
   return (
-    <div className={`level-meter ${props.compact ? 'compact' : ''}`} aria-hidden="true">
-      <div ref={fillRef} className="level-meter-fill" />
+    <div className="level-meter stereo" aria-hidden="true">
+      <div className="level-meter-channel">
+        <div ref={fillLeftRef} className="level-meter-fill" />
+      </div>
+      <div className="level-meter-channel">
+        <div ref={fillRightRef} className="level-meter-fill" />
+      </div>
     </div>
   )
 }

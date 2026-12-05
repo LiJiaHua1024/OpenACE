@@ -78,54 +78,54 @@ export default function SignatureLane(props: Props) {
       if (!ctx) return
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
-      ctx.fillStyle = '#0e111a'; ctx.fillRect(0, 0, width, HEIGHT)
+      ctx.fillStyle = '#14161b'; ctx.fillRect(0, 0, width, HEIGHT)
       const endTick = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
       for (let bar = Math.max(0, barForTick(props.project, scrollTicks) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
         const tick = ticksForBar(props.project, bar)
-        const x = xForTick(tick)
-        ctx.strokeStyle = '#414964'
+        const x = Math.floor(xForTick(tick)) + 0.5
+        ctx.strokeStyle = '#2a2f3e'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
-        ctx.fillStyle = '#7784aa'
-        ctx.font = '8px Inter'
+        ctx.fillStyle = '#6b7280'
+        ctx.font = '500 8px Inter, system-ui, sans-serif'
         ctx.fillText(String(bar + 1), x + 3, 10)
       }
       for (const point of markers) {
         const x = xForTick(ticksForBar(props.project, point.bar))
         if (x + CARD_WIDTH < LABEL_WIDTH || x > width + 8) continue
         const selected = selectedBar === point.bar
-        ctx.fillStyle = point.bar === 0 ? '#23465c' : '#3b2d55'
-        ctx.strokeStyle = selected ? '#ffffff' : point.bar === 0 ? '#67d4ff' : '#9c78ff'
-        ctx.lineWidth = selected ? 1.7 : 1.2
+        ctx.fillStyle = point.bar === 0 ? 'rgba(59, 130, 246, 0.22)' : '#252936'
+        ctx.strokeStyle = selected ? '#ffffff' : point.bar === 0 ? '#3b82f6' : '#60a5fa'
+        ctx.lineWidth = selected ? 1.6 : 1.1
         ctx.beginPath()
         ctx.roundRect(x + 1, CARD_TOP, CARD_WIDTH, CARD_HEIGHT, 4)
         ctx.fill(); ctx.stroke()
-        ctx.fillStyle = selected ? '#ffffff' : '#dfe6ff'
-        ctx.font = 'bold 11px Inter'
+        ctx.fillStyle = selected ? '#ffffff' : '#e2e8f0'
+        ctx.font = '600 10.5px Inter, system-ui, sans-serif'
         ctx.fillText(`${point.numerator}/${point.denominator}`, x + 9, CARD_TOP + 16)
         ctx.lineWidth = 1
       }
       if (hoverBar !== null && !markerBars.has(hoverBar)) {
         const x = xForTick(ticksForBar(props.project, hoverBar))
         if (x >= LABEL_WIDTH && x < width) {
-          ctx.fillStyle = '#ffffff28'
-          ctx.strokeStyle = '#ffffff66'
+          ctx.fillStyle = 'rgba(59, 130, 246, 0.16)'
+          ctx.strokeStyle = 'rgba(96, 165, 250, 0.45)'
           ctx.beginPath(); ctx.roundRect(x + 5, CARD_TOP + 1, 22, 22, 4); ctx.fill(); ctx.stroke()
-          ctx.fillStyle = '#dbe7ff'
-          ctx.font = 'bold 15px Inter'
+          ctx.fillStyle = '#dbeafe'
+          ctx.font = '600 14px Inter, system-ui, sans-serif'
           ctx.fillText('+', x + 11, CARD_TOP + 17)
         }
       }
-      const playheadX = xForTick(props.playheadTicks)
+      const playheadX = Math.floor(xForTick(props.playheadTicks)) + 0.5
       if (playheadX >= LABEL_WIDTH && playheadX < width) {
-        ctx.strokeStyle = '#ff4f78'
+        ctx.strokeStyle = '#f43f5e'
         ctx.lineWidth = 1.4
         ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke()
         ctx.lineWidth = 1
       }
-      ctx.fillStyle = '#151927'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
-      ctx.strokeStyle = '#333b54'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#aeb7d4'; ctx.font = '10px Inter'; ctx.fillText('SIG', 11, 18)
-      ctx.fillStyle = '#6f7b9d'; ctx.font = '8px Inter'; ctx.fillText(`${props.project.time_signature.numerator}/${props.project.time_signature.denominator}`, 9, 34)
+      ctx.fillStyle = '#1c1f27'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
+      ctx.strokeStyle = '#2d3140'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
+      ctx.fillStyle = '#c6cedd'; ctx.font = '600 9px Inter, system-ui, sans-serif'; ctx.fillText('SIG', 10, 17)
+      ctx.fillStyle = '#7b8499'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.time_signature.numerator}/${props.project.time_signature.denominator}`, 9, 32)
       ctx.restore()
     }
     draw()

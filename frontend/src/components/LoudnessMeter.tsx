@@ -36,15 +36,15 @@ export default function LoudnessMeter(props: Props) {
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
           ctx.clearRect(0, 0, width, height)
-          ctx.fillStyle = '#090d16'
+          ctx.fillStyle = '#08090c'
           ctx.fillRect(0, 0, width, height)
           const yFor = (loudness: number) => height - 4 - Math.max(0, Math.min(1, (Math.max(-60, loudness) + 60) / 60)) * (height - 8)
-          ctx.strokeStyle = '#263044'
+          ctx.strokeStyle = '#252934'
           ctx.lineWidth = 1
           for (const target of [-40, -23, -14]) {
-            const y = yFor(target)
+            const y = Math.floor(yFor(target)) + 0.5
             ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
-            ctx.fillStyle = '#59637c'
+            ctx.fillStyle = '#6e778c'
             ctx.font = '8px sans-serif'
             ctx.fillText(String(target), 3, Math.max(8, y - 2))
           }
@@ -62,14 +62,14 @@ export default function LoudnessMeter(props: Props) {
             })
             ctx.stroke()
           }
-          drawLine('momentary', '#6fb7ff99')
-          drawLine('shortTerm', '#ffd27d')
+          drawLine('momentary', '#3b82f699')
+          drawLine('shortTerm', '#f59e0b')
           if (momentaryRef.current) momentaryRef.current.textContent = `M ${format(reading.momentary)}`
           if (shortTermRef.current) shortTermRef.current.textContent = `S ${format(reading.shortTerm)}`
           if (maximumRef.current) maximumRef.current.textContent = `max ${format(reading.maxShortTerm)}`
           if (unitRef.current) unitRef.current.textContent = `Loudness ${reading.available ? (reading.exact48k ? 'LUFS' : 'LUFS≈') : 'unavailable'}`
           if (!points.length) {
-            ctx.fillStyle = '#667089'
+            ctx.fillStyle = '#6e778c'
             ctx.font = '9px sans-serif'
             ctx.fillText('No playback loudness history', 38, 25)
           }
