@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import subprocess
 from pathlib import Path
@@ -61,9 +62,52 @@ def normalize_loudness(samples: np.ndarray, sample_rate: int, target_lufs: float
     return np.asarray(gained, dtype=np.float32)
 
 
+def _read_audio_with_ffmpeg(path: Path) -> Tuple[np.ndarray, int]:
+    probe = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-print_format", "json",
+            "-show_entries", "stream=codec_type,sample_rate,channels", str(path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if probe.returncode != 0:
+        raise ValueError((probe.stderr or "ffprobe failed").strip())
+    payload = json.loads(probe.stdout or "{}")
+    stream = next((item for item in payload.get("streams") or [] if item.get("codec_type") == "audio"), None)
+    sample_rate = int(stream.get("sample_rate") or 0) if stream else 0
+    channels = int(stream.get("channels") or 0) if stream else 0
+    if not stream or sample_rate <= 0 or channels <= 0:
+        raise ValueError("audio file has no decodable audio stream")
+    decoded = subprocess.run(
+        [
+            "ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-vn", "-map", "0:a:0",
+            "-f", "f32le", "-acodec", "pcm_f32le", "-ac", str(channels), "-",
+        ],
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    if decoded.returncode != 0 or not decoded.stdout:
+        raise ValueError((decoded.stderr or b"ffmpeg could not decode audio").decode("utf-8", "replace").strip())
+    flat = np.frombuffer(decoded.stdout, dtype="<f4")
+    frames = flat.size // channels
+    if frames <= 0:
+        raise ValueError("audio file has no decoded samples")
+    return np.asarray(flat[:frames * channels].reshape(frames, channels), dtype=np.float32), sample_rate
+
+
 def read_audio(path: Path) -> Tuple[np.ndarray, int]:
-    data, sr = sf.read(str(path), always_2d=True)
-    return np.asarray(data, dtype=np.float32), int(sr)
+    try:
+        data, sr = sf.read(str(path), always_2d=True)
+        return np.asarray(data, dtype=np.float32), int(sr)
+    except Exception as soundfile_error:
+        try:
+            return _read_audio_with_ffmpeg(path)
+        except Exception as ffmpeg_error:
+            raise ValueError(f"unsupported or invalid audio file {path}: {soundfile_error}; {ffmpeg_error}") from ffmpeg_error
 
 
 def write_wav(path: Path, samples: np.ndarray, sample_rate: int, normalize: bool = True) -> None:

@@ -1,0 +1,121 @@
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import numpy as np
+import pytest
+import soundfile as sf
+
+from openace.core.models import AudioClip, Project, Track, TrackType
+from openace.core.project_store import ProjectStore
+
+ROOT = Path(__file__).resolve().parent.parent
+ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "template_library_qa"
+
+
+def wait_health(base: str):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+                return
+        except Exception:
+            time.sleep(0.1)
+    raise RuntimeError("server did not start")
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_local_template_library_browser(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    data = tmp_path / "data"
+    source = tmp_path / "browser-template-source.wav"
+    sr = 22050
+    t = np.arange(sr) / sr
+    sf.write(str(source), 0.2 * np.sin(2 * np.pi * 440 * t), sr, subtype="PCM_24")
+    project = Project(title="Template Browser Source")
+    track = Track(name="Audio", type=TrackType.AUDIO)
+    track.clips.append(AudioClip(path=str(source), start_ticks=0, duration_ticks=960))
+    project.tracks.append(track)
+    store = ProjectStore(data / "projects")
+    store.save(project)
+
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(data)
+    env["OPENACE_PORT"] = "8844"
+    env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8844"
+    results = {"console_errors": []}
+    try:
+        wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.goto(base + "/?qa=template-library", wait_until="networkidle")
+            page.wait_for_timeout(900)
+
+            page.locator("button.project-action").click()
+            page.locator(".template-name-input").fill("Browser Template")
+            page.locator(".template-description-input").fill("local browser verification")
+            page.locator(".template-tags-input").fill("browser, local")
+            page.locator(".template-save-button").click()
+            row = page.locator(".template-library-row", has_text="Browser Template")
+            row.wait_for(timeout=5000)
+            assert "KB assets" in row.inner_text()
+            page.screenshot(path=str(ARTIFACTS / "01_template_saved.png"), full_page=True)
+
+            row.locator(".template-instantiate-button").click()
+            page.wait_for_timeout(1000)
+            projects = httpx.get(f"{base}/api/projects", timeout=3).json()
+            instance_summary = next(item for item in projects if item["title"] == "Browser Template")
+            instance = httpx.get(f"{base}/api/projects/{instance_summary['id']}", timeout=3).json()
+            assert instance["id"] != project.id
+            assert instance["metadata"]["template_instance_of"]
+            clip_path = Path(instance["tracks"][0]["clips"][0]["path"])
+            assert clip_path.is_file()
+            assert clip_path != source
+            assert page.locator(".title-input").input_value() == "Browser Template"
+
+            # Original mutable media may disappear; the instantiated template copy remains durable.
+            source.unlink()
+            assert clip_path.is_file()
+            page.reload(wait_until="networkidle")
+            page.wait_for_timeout(800)
+            assert page.locator(".title-input").input_value() == "Browser Template"
+            page.screenshot(path=str(ARTIFACTS / "02_template_instantiated.png"), full_page=True)
+
+            page.locator("button.project-action").click()
+            row = page.locator(".template-library-row", has_text="Browser Template")
+            row.wait_for(timeout=5000)
+            row.locator(".template-delete-button").click()
+            page.wait_for_timeout(700)
+            assert page.locator(".template-library-row", has_text="Browser Template").count() == 0
+            assert clip_path.is_file(), "template deletion must not delete instantiated project assets"
+            assert httpx.get(f"{base}/api/templates", timeout=3).json() == []
+            page.screenshot(path=str(ARTIFACTS / "03_template_deleted_instance_persistent.png"), full_page=True)
+            overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+            assert overflow <= 1
+            results.update({"instance_id": instance["id"], "clip_path": str(clip_path), "clip_exists": clip_path.is_file()})
+            browser.close()
+        results["console_errors"] = [error for error in errors if "/api/events" not in error and "favicon" not in error]
+        assert results["console_errors"] == []
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
+    (ARTIFACTS / "results.json").write_text(json.dumps(results, indent=2))

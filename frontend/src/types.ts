@@ -1,4 +1,4 @@
-export type TrackType = 'vocal' | 'accompaniment' | 'audio'
+export type TrackType = 'vocal' | 'accompaniment' | 'audio' | 'midi' | 'ai_instrument'
 
 export interface Phoneme {
   symbol: string
@@ -14,17 +14,23 @@ export interface Note {
   duration_ticks: number
   pitch: number
   lyric: string
+  language?: string | null
   velocity: number
   phonemes: Phoneme[]
   pitch_curve: { offset_ms: number; cents: number }[]
-  vibrato?: { start_ratio: number; depth_cents: number; frequency_hz: number; phase: number } | null
+  pitch_snap_first?: boolean
+  pitch_modulation?: number
+  vibrato?: { start_ratio: number; depth_cents: number; frequency_hz: number; phase: number; attack_ratio?: number; release_ratio?: number } | null
   techniques: string[]
+  clip_id?: string | null
 }
 
 export interface EnvelopePoint {
   ticks: number
   value: number
   curve: string
+  voiced?: boolean | null
+  absolute_pitch?: number | null
 }
 
 export interface VocalAutomation {
@@ -34,6 +40,215 @@ export interface VocalAutomation {
   falsetto: EnvelopePoint[]
   tension: EnvelopePoint[]
   energy: EnvelopePoint[]
+  volume: EnvelopePoint[]
+  pan: EnvelopePoint[]
+}
+
+
+export interface TimedLyric {
+  text: string
+  start: number
+  end: number
+}
+
+export interface WarpMarker {
+  id: string
+  source_seconds: number
+  target_seconds: number
+  target_ticks?: number | null
+}
+
+export interface AudioClip {
+  id: string
+  path: string
+  start_ticks: number
+  duration_ticks?: number | null
+  offset_ticks?: number
+  fade_in_ticks?: number
+  fade_out_ticks?: number
+  gain_db?: number
+  disabled?: boolean
+  label?: string
+  color?: string | null
+  transcribed_lyrics?: TimedLyric[]
+  analyzed_bpm?: number | null
+  beat_times?: number[]
+  downbeat_times?: number[]
+  processing_history?: Record<string, unknown>[]
+  warp_active?: boolean
+  warp_mode?: string
+  warp_slide_seconds?: number
+  warp_slide_ticks?: number | null
+  warp_markers?: WarpMarker[]
+  warp_source?: Record<string, unknown> | null
+  created_by_job_id?: string | null
+  updated_by_job_id?: string | null
+}
+
+export type MidiArticulation = 'smart' | 'general' | 'legato' | 'glissando' | 'pizzicato' | 'tremolo' | 'scoop' | 'arp-fall' | 'mute'
+
+export interface MidiNote {
+  id: string
+  start_ticks: number
+  duration_ticks: number
+  pitch: number
+  velocity: number
+  articulation?: MidiArticulation
+}
+
+export interface MidiControlPoint {
+  id: string
+  tick: number
+  value: number
+}
+
+export interface VocalClip {
+  id: string
+  name: string
+  start_ticks: number
+  duration_ticks: number
+  disabled?: boolean
+  color?: string | null
+  render_path?: string | null
+  render_revision?: number
+  render_fingerprint?: string | null
+  automation?: VocalAutomation
+}
+
+export interface MidiClip {
+  id: string
+  name: string
+  start_ticks: number
+  duration_ticks: number
+  notes: MidiNote[]
+  controller_curves?: Record<string, MidiControlPoint[]>
+  disabled?: boolean
+  color?: string | null
+  fade_in_ticks?: number
+  fade_out_ticks?: number
+}
+
+export function cloneMidiControllerCurves(curves: Record<string, MidiControlPoint[]> | undefined) {
+  const output: Record<string, MidiControlPoint[]> = {}
+  for (const [key, points] of Object.entries(curves || {})) {
+    output[key] = (points || []).map(point => ({ ...point, id: `midicc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}` })).sort((a, b) => a.tick - b.tick || a.id.localeCompare(b.id))
+  }
+  return output
+}
+
+export function midiControllerValueAt(points: MidiControlPoint[] | undefined, tick: number) {
+  const ordered = (points || []).slice().sort((a, b) => a.tick - b.tick || a.id.localeCompare(b.id))
+  if (!ordered.length) return 0
+  if (tick <= ordered[0].tick) return ordered[0].value
+  if (tick >= ordered[ordered.length - 1].tick) return ordered[ordered.length - 1].value
+  let before = ordered[0]
+  let after = ordered[ordered.length - 1]
+  for (const point of ordered) {
+    if (point.tick <= tick) before = point
+    if (point.tick >= tick) { after = point; break }
+  }
+  if (after.tick === before.tick) return after.value
+  return before.value + (after.value - before.value) * ((tick - before.tick) / (after.tick - before.tick))
+}
+
+export function sliceMidiControllerCurves(curves: Record<string, MidiControlPoint[]> | undefined, startTick: number, endTick: number) {
+  const output: Record<string, MidiControlPoint[]> = {}
+  const start = Math.max(0, Math.round(startTick))
+  const end = Math.max(start, Math.round(endTick))
+  if (end <= start) return output
+  for (const [key, rawPoints] of Object.entries(curves || {})) {
+    const byTick = new Map<number, number>()
+    byTick.set(0, Math.round(midiControllerValueAt(rawPoints, start)))
+    byTick.set(end - start, Math.round(midiControllerValueAt(rawPoints, end)))
+    for (const point of rawPoints || []) {
+      if (point.tick >= start && point.tick <= end) byTick.set(point.tick - start, point.value)
+    }
+    const points = [...byTick.entries()]
+      .filter(([tick]) => tick >= 0 && tick <= end - start)
+      .sort((a, b) => a[0] - b[0])
+      .map(([tick, value]) => ({ id: `midicc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`, tick, value }))
+    if (points.length) output[key] = points
+  }
+  return output
+}
+
+export type BreathTimbre = 'soft' | 'natural' | 'strong'
+
+export interface Breath {
+  id: string
+  start_ticks: number
+  duration_ticks: number
+  intensity: number
+  timbre: BreathTimbre
+}
+
+export interface EQ3Band {
+  frequency_hz: number
+  gain_db: number
+  q: number
+}
+
+export interface EQ3Settings {
+  low: EQ3Band
+  mid: EQ3Band
+  high: EQ3Band
+}
+
+export interface CompressorSettings {
+  threshold_db: number
+  ratio: number
+  attack_ms: number
+  release_ms: number
+  makeup_db: number
+  knee_db: number
+}
+
+export interface LimiterSettings {
+  gain_db: number
+  ceiling_db: number
+  attack_ms: number
+  release_ms: number
+}
+
+export interface VocalEQSettings {
+  preset: 'choir' | 'backing' | 'lead' | 'bright'
+}
+
+export interface DeEsserSettings {
+  threshold_db: number
+  frequency_hz: number
+  listen: boolean
+}
+
+export interface ReverbSettings {
+  preset: 'room' | 'hall' | 'church' | 'cinematic'
+  wet_percent: number
+}
+
+export interface EffectInstance {
+  id: string
+  type: 'eq3' | 'little_compressor' | 'little_reverb' | 'little_deesser' | 'vocal_eq' | 'little_limiter'
+  active: boolean
+  bypassed: boolean
+  eq3?: EQ3Settings | null
+  little_compressor?: CompressorSettings | null
+  little_reverb?: ReverbSettings | null
+  little_deesser?: DeEsserSettings | null
+  vocal_eq?: VocalEQSettings | null
+  little_limiter?: LimiterSettings | null
+}
+
+export interface UnisonVoice {
+  id: string
+  voice_id: string
+  reference_voice_path?: string | null
+  gain: number
+}
+
+export interface InstrumentUnisonLayer {
+  id: string
+  instrument_name: string
+  gain: number
 }
 
 export interface Track {
@@ -43,22 +258,131 @@ export interface Track {
   color: string
   voice_id: string
   reference_voice_path?: string | null
+  unison_enabled?: boolean
+  unison_offset_ms?: number
+  unison_spread?: number
+  unison_voices?: UnisonVoice[]
+  openutau_singer?: string
+  openutau_phonemizer?: string
   language: string
   notes: Note[]
-  clips: any[]
+  clips: AudioClip[]
+  midi_clips?: MidiClip[]
+  vocal_clips?: VocalClip[]
   automation: VocalAutomation
-  breaths: any[]
+  breaths: Breath[]
   mute: boolean
   solo: boolean
   volume: number
   pan: number
+  effects?: EffectInstance[]
+  midi_channel?: number | null
+  midi_program?: number | null
+  midi_input_device_id?: string | null
+  midi_input_device_name?: string | null
+  midi_input_channel?: number | null
+  midi_input_mode?: 'monophonic' | 'polyphonic'
+  midi_monitor_enabled?: boolean
+  instrument_name?: string
+  instrument_backend?: string
+  instrument_unison_enabled?: boolean
+  instrument_unison_offset_ms?: number
+  instrument_unison_spread?: number
+  instrument_unison_layers?: InstrumentUnisonLayer[]
+  room_x?: number
+  room_distance?: number
+  created_by_job_id?: string | null
   render_path?: string | null
   render_revision: number
+  render_fingerprint?: string | null
+  vocal_render_mode?: 'clip_local' | 'whole_track' | null
 }
+
+export type GridSnapMode = 'fixed' | 'auto-narrow' | 'auto-medium' | 'auto-wide' | 'off'
 
 export interface TimelineState {
   scrollTicks: number
   pxPerBeat: number
+  gridDivision?: number
+  gridMode?: GridSnapMode
+}
+
+export function manualGridDivision(timeline: TimelineState): number {
+  return Math.max(1, Math.min(16, Math.round(timeline.gridDivision ?? 4)))
+}
+
+export function effectiveGridDivision(timeline: TimelineState, forSnapping = true): number | null {
+  const manual = manualGridDivision(timeline)
+  const mode = timeline.gridMode ?? 'fixed'
+  if (mode === 'off') return forSnapping ? null : manual
+  if (mode === 'fixed') return manual
+  const targetPx = mode === 'auto-narrow' ? 12 : mode === 'auto-wide' ? 48 : 24
+  const candidates = [1, 2, 3, 4, 6, 8, 12, 16]
+  return candidates.reduce((best, division) => {
+    const spacing = timeline.pxPerBeat / division
+    const bestSpacing = timeline.pxPerBeat / best
+    return Math.abs(spacing - targetPx) < Math.abs(bestSpacing - targetPx) ? division : best
+  }, candidates[0])
+}
+
+export function gridStepTicks(timeline: TimelineState, ppq: number, forSnapping = true): number | null {
+  const division = effectiveGridDivision(timeline, forSnapping)
+  return division === null ? null : Math.max(1, Math.round(ppq / division))
+}
+
+export function snapTicksToStep(ticks: number, step: number | null): number {
+  if (step === null) return Math.max(0, Math.round(ticks))
+  return Math.max(0, Math.round(ticks / step) * step)
+}
+
+
+export interface ChordEvent {
+  id: string
+  start_ticks: number
+  duration_ticks: number
+  root: number
+  quality: string
+  bass_pc?: number | null
+}
+
+export interface ChordClip {
+  id: string
+  start_ticks: number
+  duration_ticks: number
+  chords: ChordEvent[]
+  loop_count: number
+}
+
+export interface ChordTrackState {
+  visible: boolean
+  mute: boolean
+  volume: number
+  clips: ChordClip[]
+}
+
+export interface VideoClip {
+  id: string
+  path: string
+  start_ticks: number
+  duration_ticks: number
+  fade_in_ticks?: number
+  fade_out_ticks?: number
+  gain_db?: number
+  audio_detached?: boolean
+  detached_clip_id?: string | null
+  duration_seconds?: number
+  width?: number
+  height?: number
+  has_audio?: boolean
+  label?: string
+}
+
+export interface VideoTrackState {
+  visible: boolean
+  mute: boolean
+  solo: boolean
+  volume: number
+  clip?: VideoClip | null
 }
 
 export interface Project {
@@ -67,11 +391,151 @@ export interface Project {
   title: string
   ppq: number
   bpm: number
+  tempo_map?: { ticks: number; bpm: number; curve?: 'step' | 'linear'; curve_mid_bpm?: number | null }[]
   time_signature: { numerator: number; denominator: number }
+  signature_map?: { bar: number; numerator: number; denominator: number }[]
+  chord_track?: ChordTrackState
+  video_track?: VideoTrackState
   tracks: Track[]
+  master_effects?: EffectInstance[]
+  room_size?: 'studio_8' | 'choir_16' | 'church_30'
   created_at: number
   updated_at: number
+  render_job_awareness?: Record<string, number>
   metadata: Record<string, any>
+}
+
+
+export interface UnisonPresetVoice {
+  voice_id: string
+  reference_voice_path?: string | null
+  gain: number
+}
+
+export interface InstrumentUnisonPresetLayer {
+  instrument_name: string
+  gain: number
+}
+
+export interface InstrumentUnisonPreset {
+  id: string
+  name: string
+  tags: string[]
+  offset_ms: number
+  spread: number
+  layers: InstrumentUnisonPresetLayer[]
+  created_at: number
+  updated_at: number
+  storage_scope: string
+}
+
+export interface UnisonPreset {
+  id: string
+  name: string
+  tags: string[]
+  language: string
+  created_at: number
+  updated_at: number
+  offset_ms: number
+  spread: number
+  voices: UnisonPresetVoice[]
+  storage_scope: string
+}
+
+export interface VoiceProfile {
+  id: string
+  name: string
+  path: string
+  created_at: number
+  duration_seconds: number
+  sample_rate: number
+  channels: number
+  size_bytes: number
+  peak_level: number
+  clipping_ratio: number
+  rms_dbfs: number
+  silence_ratio: number
+  voiced_seconds: number
+  quality_warnings: string[]
+  source_voice_id?: string | null
+  trim_start_seconds?: number | null
+  trim_end_seconds?: number | null
+  origin?: string
+  native_language?: string | null
+  tags?: string[]
+  license_label?: string | null
+}
+
+export interface VoiceRecentEntry {
+  voice_id: string
+  at: number
+}
+
+export interface VoiceLibraryState {
+  voices: VoiceProfile[]
+  likes: string[]
+  recent: VoiceRecentEntry[]
+  path: string
+  truth: string
+}
+
+export interface MediaFile {
+  id: string
+  name: string
+  file_name: string
+  path: string
+  size: number
+  modified_at: number
+  valid: boolean
+  duration_seconds?: number
+  sample_rate?: number
+  channels?: number
+  error?: string
+  tags?: string[]
+  folders?: string[]
+  display_name?: string
+}
+
+export interface FxLibraryEffect {
+  key: EffectInstance['type']
+  name: string
+  vendor: string
+  category: string
+}
+
+export interface FxChainPreset {
+  id: string
+  name: string
+  vendor: string
+  source: 'openace' | 'user'
+  description?: string
+  created_at?: number
+  updated_at?: number
+  effects: EffectInstance[]
+}
+
+export interface FxLibraryState {
+  effects: FxLibraryEffect[]
+  likes: string[]
+  recent: { key: EffectInstance['type']; at: number }[]
+  chains: FxChainPreset[]
+  truth?: string
+  path?: string
+}
+
+export interface SmartMediaRule {
+  field: 'name' | 'file_name' | 'tag' | 'folder' | 'duration_seconds' | 'sample_rate' | 'channels' | 'size' | 'valid'
+  operator: string
+  value: string
+}
+
+export interface SmartMediaCollection {
+  id: string
+  name: string
+  match: 'all' | 'any'
+  rules: SmartMediaRule[]
+  created_at?: number
+  updated_at?: number
 }
 
 export interface RenderJob {
@@ -79,14 +543,67 @@ export interface RenderJob {
   project_id: string
   track_id?: string | null
   mode: string
-  status: 'queued' | 'running' | 'completed' | 'failed'
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'canceled'
   progress: number
   message: string
   output_path?: string | null
   diagnostic_path?: string | null
+  acoustic_metrics_path?: string | null
+  acoustic_metrics?: {
+    onset?: { measured_count?: number; unmeasured_count?: number; median_abs_error_ms?: number | null; max_abs_error_ms?: number | null }
+    pitch?: { measured_frame_count?: number; median_abs_error_cents?: number | null; p95_abs_error_cents?: number | null }
+  } | null
   error?: string | null
   engine?: string | null
   fixture?: boolean
   created_at: number
   finished_at?: number | null
+  clip_id?: string | null
+  source_start_s?: number | null
+  source_end_s?: number | null
+  arrangement_start_ticks?: number | null
+  duration_seconds?: number | null
+  lyrics?: string
+  music_track_classes?: string[]
+  music_track?: string
+  cover_strength?: number | null
+  sound_pitch_shift?: number
+  sound_loudness?: number
+  speech_voice?: string
+  speech_voices?: string[]
+  speech_speed?: number
+  speech_pitch?: number
+  speech_loudness?: number
+  pitch_shift?: number
+  auto_shift?: boolean
+}
+
+export interface LoudnessHistoryPoint {
+  time: number
+  momentary: number
+  shortTerm: number
+}
+
+export interface LoudnessReading {
+  available: boolean
+  exact48k: boolean
+  sampleRate: number
+  momentary: number
+  shortTerm: number
+  maxMomentary: number
+  maxShortTerm: number
+  history: LoudnessHistoryPoint[]
+}
+
+export function projectMasterVolume(project: Project): number {
+  const raw = Number(project.metadata?.master_volume ?? 1)
+  if (!Number.isFinite(raw)) return 1
+  return Math.max(0, Math.min(2, raw))
+}
+
+export interface ArrangementScoreSelection {
+  startTicks: number
+  endTicks: number
+  trackIds: string[]
+  coveredTrackIds?: string[]
 }

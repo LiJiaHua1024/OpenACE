@@ -5,6 +5,7 @@ import zipfile
 from pathlib import Path
 
 from openace.core.models import Project, TrackType
+from openace.core.timing import stepped_tempo_events
 
 TICKS_PER_QUARTER_VPR = 480
 
@@ -25,7 +26,7 @@ def export_vpr(project: Project, output_path: Path) -> Path:
         voices.append({"vVoiceId": voice_id, "name": track.voice_id, "parameter": {"breathiness": 0, "brightness": 0, "clearness": 0, "genderFactor": 0, "opening": 0}})
         notes = []
         controllers = []
-        for note in track.sorted_notes():
+        for note in track.active_vocal_notes():
             notes.append(
                 {
                     "posTick": _vpr_ticks(project, note.start_ticks),
@@ -65,8 +66,14 @@ def export_vpr(project: Project, output_path: Path) -> Path:
         "masterTrack": {
             "samplingRate": 48000,
             "loop": {"isEnabled": False, "startTick": 0, "endTick": 0},
-            "tempo": {"events": [{"posTick": 0, "bpm": int(round(project.bpm * 100))}]},
-            "timeSig": {"events": [{"posTick": 0, "numerator": project.time_signature.numerator, "denominator": project.time_signature.denominator}]},
+            "tempo": {"events": [
+                {"posTick": _vpr_ticks(project, ticks), "bpm": int(round(bpm * 100))}
+                for ticks, bpm in stepped_tempo_events(project)
+            ]},
+            "timeSig": {"events": [
+                {"posTick": _vpr_ticks(project, project.ticks_for_bar(point.bar)), "numerator": point.numerator, "denominator": point.denominator}
+                for point in project.normalized_signature_map()
+            ]},
             "volume": {"events": [{"posTick": 0, "value": 100}]},
         },
         "voices": voices,

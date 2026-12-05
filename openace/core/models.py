@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import math
+import re
 import time
 import uuid
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 PPQ = 480
 MIN_PITCH = 41  # F2, lower guard for malformed MIDI input only
@@ -18,18 +20,38 @@ def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
+def optional_hex_color(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    color = str(value).strip().lower()
+    if not re.fullmatch(r"#[0-9a-f]{6}", color):
+        raise ValueError("clip color must be a #RRGGBB hex color")
+    return color
+
+
 class TrackType(str, Enum):
     VOCAL = "vocal"
     ACCOMPANIMENT = "accompaniment"
     AUDIO = "audio"
+    MIDI = "midi"
+    AI_INSTRUMENT = "ai_instrument"
 
 
 class RenderMode(str, Enum):
     SVS_SCORE = "svs_score"
     SVS_MELODY = "svs_melody"
     SVC = "svc"
+    SEPARATE = "separate"
     VOCAL2BGM = "vocal2bgm"
     REPAINT = "repaint"
+    TEXT2MUSIC = "text2music"
+    INSTRUMENT_LAYER = "instrument_layer"
+    INSTRUMENT_RENDER = "instrument_render"
+    EXTRACT_STEM = "extract_stem"
+    COVER = "cover"
+    MUSIC_ENHANCE = "music_enhance"
+    SOUND_GENERATE = "sound_generate"
+    SPEECH_GENERATE = "speech_generate"
 
 
 class Phoneme(BaseModel):
@@ -50,6 +72,8 @@ class Vibrato(BaseModel):
     depth_cents: float = 35.0
     frequency_hz: float = 5.4
     phase: float = 0.0
+    attack_ratio: float = 0.0
+    release_ratio: float = 0.0
 
 
 class Note(BaseModel):
@@ -58,11 +82,18 @@ class Note(BaseModel):
     duration_ticks: int
     pitch: int
     lyric: str = ""
+    # Optional ACE-style per-note language override; null inherits the track language.
+    language: Optional[str] = None
     velocity: int = 90
     phonemes: List[Phoneme] = Field(default_factory=list)
     pitch_curve: List[PitchPoint] = Field(default_factory=list)
+    pitch_snap_first: bool = True
+    pitch_modulation: float = 1.0
     vibrato: Optional[Vibrato] = None
     techniques: List[str] = Field(default_factory=list)
+    # Durable vocal-clip membership. Null exists only for legacy/in-flight projects;
+    # save/load integrity migration assigns a real clip deterministically.
+    clip_id: Optional[str] = None
 
     @field_validator("duration_ticks")
     @classmethod
@@ -83,10 +114,22 @@ class Note(BaseModel):
         return self.start_ticks + self.duration_ticks
 
 
+def effective_note_language(note: Note, track: "Track") -> str:
+    return str(note.language or track.language)
+
+
 class EnvelopePoint(BaseModel):
     ticks: int
     value: float
     curve: str = "linear"
+    # Only pitch_cents uses these. `voiced=None` means default voiced behavior.
+    # `absolute_pitch` is an explicit MIDI-space reference for strokes authored outside
+    # a written note; legacy relative points leave it null and remain note-relative.
+    voiced: Optional[bool] = None
+    absolute_pitch: Optional[float] = None
+
+
+CLIP_VOCAL_CONTROL_LANES = ("pitch_cents", "dynamic", "air", "falsetto", "tension", "energy")
 
 
 class VocalAutomation(BaseModel):
@@ -102,12 +145,220 @@ class VocalAutomation(BaseModel):
     falsetto: List[EnvelopePoint] = Field(default_factory=list)
     tension: List[EnvelopePoint] = Field(default_factory=list)
     energy: List[EnvelopePoint] = Field(default_factory=list)
+    volume: List[EnvelopePoint] = Field(default_factory=list)
+    pan: List[EnvelopePoint] = Field(default_factory=list)
+
+
+class EQ3Band(BaseModel):
+    frequency_hz: float = Field(gt=0.0)
+    gain_db: float = 0.0
+    q: float = Field(default=0.707, gt=0.0)
+
+    @field_validator("frequency_hz")
+    @classmethod
+    def frequency_in_audio_range(cls, value: float) -> float:
+        if not 20.0 <= float(value) <= 20000.0:
+            raise ValueError("EQ3 frequency must be within 20–20000 Hz")
+        return float(value)
+
+    @field_validator("gain_db")
+    @classmethod
+    def gain_in_safe_range(cls, value: float) -> float:
+        if not -24.0 <= float(value) <= 24.0:
+            raise ValueError("EQ3 gain must be within ±24 dB")
+        return float(value)
+
+    @field_validator("q")
+    @classmethod
+    def q_in_stable_range(cls, value: float) -> float:
+        if not 0.1 <= float(value) <= 18.0:
+            raise ValueError("EQ3 Q must be within 0.1–18")
+        return float(value)
+
+
+class EQ3Settings(BaseModel):
+    low: EQ3Band = Field(default_factory=lambda: EQ3Band(frequency_hz=200.0, gain_db=0.0, q=0.707))
+    mid: EQ3Band = Field(default_factory=lambda: EQ3Band(frequency_hz=1000.0, gain_db=0.0, q=0.9))
+    high: EQ3Band = Field(default_factory=lambda: EQ3Band(frequency_hz=6000.0, gain_db=0.0, q=0.707))
+
+
+class CompressorSettings(BaseModel):
+    threshold_db: float = -18.0
+    ratio: float = 3.0
+    attack_ms: float = 12.0
+    release_ms: float = 180.0
+    makeup_db: float = 0.0
+    # ACE documents no knee control. Keep a fixed moderate knee so playback/export
+    # behavior is explicit instead of pretending proprietary internal curves are known.
+    knee_db: float = 12.0
+
+    @field_validator("threshold_db")
+    @classmethod
+    def threshold_in_range(cls, value: float) -> float:
+        if not -60.0 <= float(value) <= 0.0:
+            raise ValueError("compressor threshold must be within -60–0 dB")
+        return float(value)
+
+    @field_validator("ratio")
+    @classmethod
+    def ratio_in_range(cls, value: float) -> float:
+        if not 1.0 <= float(value) <= 20.0:
+            raise ValueError("compressor ratio must be within 1–20:1")
+        return float(value)
+
+    @field_validator("attack_ms")
+    @classmethod
+    def attack_in_range(cls, value: float) -> float:
+        if not 0.1 <= float(value) <= 250.0:
+            raise ValueError("compressor attack must be within 0.1–250 ms")
+        return float(value)
+
+    @field_validator("release_ms")
+    @classmethod
+    def release_in_range(cls, value: float) -> float:
+        if not 10.0 <= float(value) <= 1000.0:
+            raise ValueError("compressor release must be within 10–1000 ms")
+        return float(value)
+
+    @field_validator("makeup_db")
+    @classmethod
+    def makeup_in_range(cls, value: float) -> float:
+        if not 0.0 <= float(value) <= 24.0:
+            raise ValueError("compressor makeup gain must be within 0–24 dB")
+        return float(value)
+
+    @field_validator("knee_db")
+    @classmethod
+    def knee_in_range(cls, value: float) -> float:
+        if not 0.0 <= float(value) <= 40.0:
+            raise ValueError("compressor knee must be within 0–40 dB")
+        return float(value)
+
+
+class LimiterSettings(BaseModel):
+    gain_db: float = 0.0
+    ceiling_db: float = -0.3
+    attack_ms: float = 1.0
+    release_ms: float = 100.0
+
+    @field_validator("gain_db")
+    @classmethod
+    def limiter_gain_in_range(cls, value: float) -> float:
+        if not 0.0 <= float(value) <= 24.0:
+            raise ValueError("limiter gain must be within 0–24 dB")
+        return float(value)
+
+    @field_validator("ceiling_db")
+    @classmethod
+    def limiter_ceiling_in_range(cls, value: float) -> float:
+        if not -12.0 <= float(value) <= 0.0:
+            raise ValueError("limiter ceiling must be within -12–0 dB")
+        return float(value)
+
+    @field_validator("attack_ms")
+    @classmethod
+    def limiter_attack_in_range(cls, value: float) -> float:
+        if not 0.1 <= float(value) <= 30.0:
+            raise ValueError("limiter attack must be within 0.1–30 ms")
+        return float(value)
+
+    @field_validator("release_ms")
+    @classmethod
+    def limiter_release_in_range(cls, value: float) -> float:
+        if not 10.0 <= float(value) <= 1000.0:
+            raise ValueError("limiter release must be within 10–1000 ms")
+        return float(value)
+
+
+class VocalEQSettings(BaseModel):
+    preset: Literal["choir", "backing", "lead", "bright"] = "lead"
+
+
+class DeEsserSettings(BaseModel):
+    threshold_db: float = -30.0
+    frequency_hz: float = 6000.0
+    listen: bool = False
+
+    @field_validator("threshold_db")
+    @classmethod
+    def deesser_threshold_in_range(cls, value: float) -> float:
+        if not -60.0 <= float(value) <= 0.0:
+            raise ValueError("de-esser threshold must be within -60–0 dB")
+        return float(value)
+
+    @field_validator("frequency_hz")
+    @classmethod
+    def deesser_frequency_in_range(cls, value: float) -> float:
+        if not 2000.0 <= float(value) <= 12000.0:
+            raise ValueError("de-esser crossover must be within 2000–12000 Hz")
+        return float(value)
+
+
+class ReverbSettings(BaseModel):
+    preset: Literal["room", "hall", "church", "cinematic"] = "room"
+    wet_percent: float = 20.0
+
+    @field_validator("wet_percent")
+    @classmethod
+    def wet_in_range(cls, value: float) -> float:
+        if not 0.0 <= float(value) <= 100.0:
+            raise ValueError("reverb dry/wet must be within 0–100%")
+        return float(value)
+
+
+class EffectInstance(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("fx"))
+    type: Literal["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"] = "eq3"
+    active: bool = True
+    bypassed: bool = False
+    eq3: Optional[EQ3Settings] = None
+    little_compressor: Optional[CompressorSettings] = None
+    little_reverb: Optional[ReverbSettings] = None
+    little_deesser: Optional[DeEsserSettings] = None
+    vocal_eq: Optional[VocalEQSettings] = None
+    little_limiter: Optional[LimiterSettings] = None
+
+    @model_validator(mode="after")
+    def settings_match_type(self):
+        if self.type == "eq3" and self.eq3 is None:
+            self.eq3 = EQ3Settings()
+        if self.type == "little_compressor" and self.little_compressor is None:
+            self.little_compressor = CompressorSettings()
+        if self.type == "little_reverb" and self.little_reverb is None:
+            self.little_reverb = ReverbSettings()
+        if self.type == "little_deesser" and self.little_deesser is None:
+            self.little_deesser = DeEsserSettings()
+        if self.type == "vocal_eq" and self.vocal_eq is None:
+            self.vocal_eq = VocalEQSettings()
+        if self.type == "little_limiter" and self.little_limiter is None:
+            self.little_limiter = LimiterSettings()
+        return self
 
 
 class Breath(BaseModel):
     id: str = Field(default_factory=lambda: new_id("br"))
     start_ticks: int
     duration_ticks: int = 120
+    intensity: float = Field(default=1.0, ge=0.0, le=2.0)
+    timbre: Literal["soft", "natural", "strong"] = "natural"
+
+
+class TimedLyric(BaseModel):
+    text: str
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+
+
+class WarpMarker(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("warp"))
+    # Seconds relative to the unwarped input crop and rendered output clip start.
+    # Values outside the active crop/range may be negative after Set-as-clip-start;
+    # they are preserved for editing continuity but ignored by playback rendering.
+    source_seconds: float
+    target_seconds: float
+    # Musical output-graph position relative to the uncropped warped graph origin.
+    # Seconds are a runtime/rendering representation; ticks are the durable musical reference.
+    target_ticks: Optional[float] = None
 
 
 class AudioClip(BaseModel):
@@ -116,8 +367,163 @@ class AudioClip(BaseModel):
     start_ticks: int = 0
     duration_ticks: Optional[int] = None
     offset_ticks: int = 0
+    fade_in_ticks: int = 0
+    fade_out_ticks: int = 0
     gain_db: float = 0.0
+    disabled: bool = False
     label: str = ""
+    color: Optional[str] = None
+    transcribed_lyrics: List[TimedLyric] = Field(default_factory=list)
+    analyzed_bpm: Optional[float] = None
+    beat_times: List[float] = Field(default_factory=list)
+    downbeat_times: List[float] = Field(default_factory=list)
+    processing_history: List[dict] = Field(default_factory=list)
+    warp_active: bool = False
+    warp_mode: str = "crisp"
+    # Positive values slide the unwarped source later inside fixed clip bounds by
+    # extracting an earlier zero-padded source window before marker warping.
+    warp_slide_seconds: float = 0.0
+    # Musical output-graph position of that slide. Seconds are runtime geometry;
+    # ticks let the slide follow project tempo like other warp targets.
+    warp_slide_ticks: Optional[float] = None
+    warp_markers: List[WarpMarker] = Field(default_factory=list)
+    # Snapshot of the unwarped clip reference used to re-render proxy audio truthfully.
+    warp_source: Optional[dict] = None
+    created_by_job_id: Optional[str] = None
+    updated_by_job_id: Optional[str] = None
+
+    @field_validator("color")
+    @classmethod
+    def valid_audio_clip_color(cls, value: Optional[str]) -> Optional[str]:
+        return optional_hex_color(value)
+
+
+MidiArticulation = Literal["smart", "general", "legato", "glissando", "pizzicato", "tremolo", "scoop", "arp-fall", "mute"]
+
+
+class MidiNote(BaseModel):
+    """A General MIDI note stored in clip-local ticks.
+
+    Unlike vocal Note, this deliberately carries no lyrics/phonemes/vocal expression.
+    AI-instrument tracks may use the bounded OpenACE articulation subset; General MIDI
+    conversion resets it because ACE documents instrument-specific payload loss.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("midinote"))
+    start_ticks: int = Field(ge=0)
+    duration_ticks: int = Field(gt=0)
+    pitch: int = Field(ge=0, le=127)
+    velocity: int = Field(default=90, ge=1, le=127)
+    articulation: MidiArticulation = "smart"
+
+    @property
+    def end_ticks(self) -> int:
+        return self.start_ticks + self.duration_ticks
+
+
+class MidiControlPoint(BaseModel):
+    """A clip-local controller anchor.
+
+    Keys are `pitch_bend`, `cc<0-127>`, or the AI-instrument `vibrato`/`brightness`/`volume`/`attack`
+    expression-control lanes. Pitch-bend values use the standard signed 14-bit range;
+    CC and expression-control values use 0–127. MIDI anchors are linearly interpolated
+    in the editor and exported as discrete MIDI events; vibrato/brightness/volume/attack
+    are project-local performance conditioning and are never exported as MIDI controllers.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("midicc"))
+    tick: int = Field(ge=0)
+    value: int
+
+
+class MidiClip(BaseModel):
+    """A non-source/General MIDI clip.
+
+    Notes are clip-local. If a clip is shortened, notes beyond the visible end remain
+    in project data so re-extension can restore them; playback/export uses the visible
+    intersection and cuts sustained notes at the clip boundary as an explicit OpenACE
+    interpretation because ACE does not document exact MIDI trim edge behavior.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("midiclip"))
+    name: str = "MIDI Clip"
+    start_ticks: int = Field(ge=0)
+    duration_ticks: int = Field(gt=0)
+    notes: List[MidiNote] = Field(default_factory=list)
+    controller_curves: Dict[str, List[MidiControlPoint]] = Field(default_factory=dict)
+    disabled: bool = False
+    color: Optional[str] = None
+    fade_in_ticks: int = Field(default=0, ge=0)
+    fade_out_ticks: int = Field(default=0, ge=0)
+
+    @field_validator("color")
+    @classmethod
+    def valid_midi_clip_color(cls, value: Optional[str]) -> Optional[str]:
+        return optional_hex_color(value)
+
+    @model_validator(mode="after")
+    def valid_controller_curves(self):
+        for key, points in self.controller_curves.items():
+            if key == "pitch_bend":
+                low, high = -8192, 8191
+            elif key in {"vibrato", "brightness", "volume", "attack"} or re.fullmatch(r"cc(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])", key or ""):
+                low, high = 0, 127
+            else:
+                raise ValueError(f"unsupported MIDI controller curve key: {key}")
+            for point in points:
+                if point.value < low or point.value > high:
+                    raise ValueError(f"{key} value {point.value} outside {low}..{high}")
+            points.sort(key=lambda item: (item.tick, item.id))
+        return self
+
+    @property
+    def end_ticks(self) -> int:
+        return self.start_ticks + self.duration_ticks
+
+
+class VocalClip(BaseModel):
+    """Durable vocal MIDI clip boundary.
+
+    Notes stay in absolute arrangement ticks for compatibility; `Note.clip_id` is
+    the durable membership link. ACE does not document overlap/trim semantics, so
+    this first integrity rule is explicit: non-empty clips expand to contain member
+    notes, while empty user-created clips keep their length.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("vocalclip"))
+    name: str = "Vocal Clip"
+    start_ticks: int = Field(ge=0)
+    duration_ticks: int = Field(gt=0)
+    disabled: bool = False
+    color: Optional[str] = None
+    render_path: Optional[str] = None
+    render_revision: int = 0
+    render_fingerprint: Optional[str] = None
+    # Vocal Control points owned by this durable clip. Ticks are absolute arrangement
+    # ticks for compatibility with the existing track-global editor/render model.
+    automation: VocalAutomation = Field(default_factory=VocalAutomation)
+
+    @field_validator("color")
+    @classmethod
+    def valid_vocal_clip_color(cls, value: Optional[str]) -> Optional[str]:
+        return optional_hex_color(value)
+
+    @property
+    def end_ticks(self) -> int:
+        return self.start_ticks + self.duration_ticks
+
+
+class UnisonVoice(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("unisonvoice"))
+    voice_id: str = "zero-shot-reference"
+    reference_voice_path: Optional[str] = None
+    gain: float = Field(default=1.0, ge=0.0, le=2.0)
+
+
+class InstrumentUnisonLayer(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("instrumentlayer"))
+    instrument_name: str = "violin"
+    gain: float = Field(default=1.0, ge=0.0, le=2.0)
 
 
 class Track(BaseModel):
@@ -127,20 +533,94 @@ class Track(BaseModel):
     color: str = "#7c5cff"
     voice_id: str = "zero-shot-reference"
     reference_voice_path: Optional[str] = None
+    unison_enabled: bool = False
+    unison_offset_ms: float = Field(default=12.0, ge=0.0, le=50.0)
+    unison_spread: float = Field(default=0.5, ge=0.0, le=1.0)
+    unison_voices: List[UnisonVoice] = Field(default_factory=list)
+    openutau_singer: str = ""
+    openutau_phonemizer: str = ""
     language: str = "zh"
     notes: List[Note] = Field(default_factory=list)
     clips: List[AudioClip] = Field(default_factory=list)
+    midi_clips: List[MidiClip] = Field(default_factory=list)
+    vocal_clips: List[VocalClip] = Field(default_factory=list)
     automation: VocalAutomation = Field(default_factory=VocalAutomation)
     breaths: List[Breath] = Field(default_factory=list)
     mute: bool = False
     solo: bool = False
     volume: float = 0.8
     pan: float = 0.0
+    effects: List[EffectInstance] = Field(default_factory=list)
+    midi_channel: Optional[int] = Field(default=None, ge=0, le=15)
+    midi_program: Optional[int] = Field(default=None, ge=0, le=127)
+    midi_input_device_id: Optional[str] = None
+    midi_input_device_name: Optional[str] = None
+    midi_input_channel: Optional[int] = Field(default=None, ge=0, le=15)
+    midi_input_mode: Literal["monophonic", "polyphonic"] = "monophonic"
+    midi_monitor_enabled: bool = True
+    instrument_name: str = ""
+    instrument_backend: str = ""
+    instrument_unison_enabled: bool = False
+    instrument_unison_offset_ms: float = Field(default=12.0, ge=0.0, le=50.0)
+    instrument_unison_spread: float = Field(default=0.5, ge=0.0, le=1.0)
+    instrument_unison_layers: List[InstrumentUnisonLayer] = Field(default_factory=list)
+    # ACE Room Effect marker position. Distance is normalized upward from the
+    # dashed microphone line: 0 is close/dry, 1 is the farthest back wall.
+    room_x: float = Field(default=0.0, ge=-1.0, le=1.0)
+    room_distance: float = Field(default=0.0, ge=0.0, le=1.0)
+    created_by_job_id: Optional[str] = None
     render_path: Optional[str] = None
     render_revision: int = 0
+    render_fingerprint: Optional[str] = None
+    vocal_render_mode: Optional[Literal["clip_local", "whole_track"]] = None
+
+    @model_validator(mode="after")
+    def unison_invariants(self):
+        if self.unison_enabled and not 1 <= len(self.unison_voices) <= 8:
+            raise ValueError("enabled vocal unison requires 1-8 voices")
+        if self.instrument_unison_enabled and not 1 <= len(self.instrument_unison_layers) <= 8:
+            raise ValueError("enabled instrument unison requires 1-8 layers")
+        return self
 
     def sorted_notes(self) -> List[Note]:
         return sorted(self.notes, key=lambda n: (n.start_ticks, n.pitch))
+
+    def active_vocal_notes(self) -> List[Note]:
+        """Notes in non-deactivated durable vocal clips; legacy orphan notes stay active."""
+        disabled = {clip.id for clip in self.vocal_clips or [] if clip.disabled}
+        return sorted((note for note in self.notes if note.clip_id not in disabled), key=lambda n: (n.start_ticks, n.pitch))
+
+    def active_breaths(self):
+        """Breaths whose start is outside deactivated vocal-clip spans (explicit OpenACE interpretation)."""
+        disabled_spans = [(int(clip.start_ticks), int(clip.start_ticks) + int(clip.duration_ticks)) for clip in self.vocal_clips or [] if clip.disabled]
+        return [breath for breath in self.breaths if not any(start <= int(breath.start_ticks) < end for start, end in disabled_spans)]
+
+    def active_vocal_automation(self) -> VocalAutomation:
+        """Effective sounding Vocal Control lanes.
+
+        Track-level lanes are legacy/orphan ownership. Clip-owned points sound only
+        while their owning clip is active and the point remains inside that clip's
+        current shell; this explicit boundary avoids hidden automation leaking into
+        neighboring clips after resize/split.
+        """
+        effective = self.automation.model_copy(deep=True)
+        lanes = list(CLIP_VOCAL_CONTROL_LANES)
+        # End-boundary vertices are interpolation context, not extra sounding time.
+        # Later clips win exact shared boundaries because the preceding shell is
+        # half-open for audible ownership while still contributing its end vertex.
+        boundary_sorted_clips = sorted(self.vocal_clips or [], key=lambda item: (item.start_ticks, item.id))
+        for lane in lanes:
+            by_tick = {int(point.ticks): point.model_copy(deep=True) for point in getattr(effective, lane)}
+            for clip in boundary_sorted_clips:
+                if clip.disabled:
+                    continue
+                clip_start = int(clip.start_ticks)
+                clip_end = clip_start + int(clip.duration_ticks)
+                for point in getattr(clip.automation, lane):
+                    if clip_start <= int(point.ticks) <= clip_end:
+                        by_tick[int(point.ticks)] = point.model_copy(deep=True)
+            setattr(effective, lane, sorted(by_tick.values(), key=lambda point: point.ticks))
+        return effective
 
     def add_note(self, note: Note) -> Note:
         self.notes.append(note)
@@ -159,14 +639,190 @@ class Track(BaseModel):
         raise KeyError(f"note not found: {note_id}")
 
 
+def ensure_track_vocal_clip_integrity(track: Track, ppq: int = PPQ) -> None:
+    """Assign durable vocal-clip membership and keep clip bounds truthful.
+
+    Legacy projects predate vocal clips and use track-global notes. For migration only,
+    contiguous/near-contiguous notes are grouped with the same <=2-beat heuristic that
+    the old arrangement pseudo-clip view used. This is a compatibility migration, not
+    a claim about ACE's undocumented grouping semantics.
+    """
+    if track.type != TrackType.VOCAL:
+        return
+    clips = list(track.vocal_clips or [])
+    clip_ids = {clip.id for clip in clips}
+    orphans: List[Note] = []
+    for note in sorted(track.notes, key=lambda item: (item.start_ticks, item.pitch, item.id)):
+        if note.clip_id in clip_ids:
+            continue
+        containing = [clip for clip in clips if clip.start_ticks <= note.start_ticks < clip.end_ticks]
+        if containing:
+            note.clip_id = containing[-1].id
+        else:
+            note.clip_id = None
+            orphans.append(note)
+
+    groups: List[List[Note]] = []
+    for note in orphans:
+        if groups:
+            previous_end = max(item.end_ticks for item in groups[-1])
+            if note.start_ticks - previous_end <= ppq * 2:
+                groups[-1].append(note)
+                continue
+        groups.append([note])
+    for group in groups:
+        start = min(note.start_ticks for note in group)
+        end = max(note.end_ticks for note in group)
+        clip = VocalClip(name="Vocal Clip", start_ticks=start, duration_ticks=max(1, end - start))
+        for note in group:
+            note.clip_id = clip.id
+        clips.append(clip)
+
+    for clip in clips:
+        members = [note for note in track.notes if note.clip_id == clip.id]
+        if not members:
+            continue
+        start = min(clip.start_ticks, min(note.start_ticks for note in members))
+        end = max(clip.end_ticks, max(note.end_ticks for note in members))
+        clip.start_ticks = start
+        clip.duration_ticks = max(1, end - start)
+    track.vocal_clips = sorted(clips, key=lambda item: (item.start_ticks, item.id))
+
+    # Migrate legacy track-global Vocal Control points into the durable clip whose
+    # shell contains each point. Points outside every clip intentionally remain
+    # track-level legacy/orphan automation instead of being silently discarded.
+    for lane in CLIP_VOCAL_CONTROL_LANES:
+        remaining = []
+        for point in list(getattr(track.automation, lane)):
+            containing = [clip for clip in track.vocal_clips if int(clip.start_ticks) <= int(point.ticks) < int(clip.start_ticks) + int(clip.duration_ticks)]
+            if containing:
+                target = containing[-1]
+                # Clip-local ownership is the newer explicit ownership layer. If a
+                # legacy/orphan point lands at the same tick during migration or a
+                # later paste, keep the clip-owned point authoritative rather than
+                # creating ambiguous duplicate automation at one tick.
+                if not any(existing.ticks == point.ticks for existing in getattr(target.automation, lane)):
+                    getattr(target.automation, lane).append(point.model_copy(deep=True))
+            else:
+                remaining.append(point)
+        setattr(track.automation, lane, remaining)
+        for clip in track.vocal_clips:
+            setattr(clip.automation, lane, sorted(getattr(clip.automation, lane), key=lambda point: point.ticks))
+
+
+def ensure_vocal_clip_integrity(project: "Project") -> None:
+    for track in project.tracks:
+        ensure_track_vocal_clip_integrity(track, project.ppq)
+
+
 class TimeSignature(BaseModel):
-    numerator: int = 4
-    denominator: int = 4
+    numerator: int = Field(default=4, ge=1, le=32)
+    denominator: int = Field(default=4, ge=1, le=32)
+
+    @field_validator("denominator")
+    @classmethod
+    def denominator_is_power_of_two(cls, value: int) -> int:
+        if value & (value - 1):
+            raise ValueError("time signature denominator must be a power of two")
+        return value
+
+
+class TimeSignaturePoint(BaseModel):
+    """A signature marker addressed by measure index, not absolute ticks.
+
+    Measure addresses remain stable when an earlier marker's length changes;
+    absolute tick positions are derived through normalized_signature_map().
+    Bar zero is represented canonically by Project.time_signature, so stored
+    points are positive-bar section changes.
+    """
+
+    bar: int = Field(ge=1)
+    numerator: int = Field(ge=1, le=32)
+    denominator: int = Field(default=4, ge=1, le=32)
+
+    @field_validator("denominator")
+    @classmethod
+    def denominator_is_power_of_two(cls, value: int) -> int:
+        if value & (value - 1):
+            raise ValueError("time signature denominator must be a power of two")
+        return value
 
 
 class TempoPoint(BaseModel):
-    ticks: int = 0
-    bpm: float = 120.0
+    ticks: int = Field(default=0, ge=0)
+    bpm: float = Field(default=120.0, ge=1.0, le=360.0)
+    # `linear` means the tempo ramps into this point across the preceding segment.
+    # Step remains the schema default for backward compatibility with pre-curve
+    # projects; newly drawn lane points explicitly opt into ACE's linear default.
+    curve: str = "step"
+    # Optional midpoint tempo of a curved linear transition. ACE does not publish
+    # its proprietary interpolation, so OpenACE uses an explicit quadratic Bezier
+    # approximation whose midpoint exactly matches this value.
+    curve_mid_bpm: float | None = Field(default=None, ge=1.0, le=360.0)
+
+    @field_validator("curve")
+    @classmethod
+    def supported_curve(cls, value: str) -> str:
+        if value not in {"step", "linear"}:
+            raise ValueError("tempo point curve must be 'step' or 'linear'")
+        return value
+
+
+class ChordEvent(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("chord"))
+    # Musical position relative to the owning chord clip.
+    start_ticks: int = Field(ge=0)
+    duration_ticks: int = Field(gt=0)
+    # Pitch class: C=0 through B=11.
+    root: int = Field(ge=0, le=11)
+    quality: str = "major"
+    # Optional inversion bass pitch class; null means root position.
+    bass_pc: Optional[int] = Field(default=None, ge=0, le=11)
+
+
+class ChordClip(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("chordclip"))
+    start_ticks: int = Field(ge=0)
+    # One progression cycle. Repeated loops use this exact length as documented.
+    duration_ticks: int = Field(gt=0)
+    chords: List[ChordEvent] = Field(default_factory=list)
+    # Number of additional repetitions after the base progression; Loop+ creates 1.
+    loop_count: int = Field(default=0, ge=0, le=128)
+
+
+class ChordTrackState(BaseModel):
+    visible: bool = True
+    mute: bool = False
+    volume: float = Field(default=0.8, ge=0.0, le=2.0)
+    clips: List[ChordClip] = Field(default_factory=list)
+
+
+
+class VideoClip(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("videoclip"))
+    path: str
+    start_ticks: int = Field(ge=0)
+    duration_ticks: int = Field(gt=0)
+    fade_in_ticks: int = Field(default=0, ge=0)
+    fade_out_ticks: int = Field(default=0, ge=0)
+    gain_db: float = Field(default=0.0, ge=-60.0, le=12.0)
+    audio_detached: bool = False
+    detached_clip_id: Optional[str] = None
+    duration_seconds: float = Field(default=0.0, ge=0.0)
+    width: int = Field(default=0, ge=0)
+    height: int = Field(default=0, ge=0)
+    has_audio: bool = False
+    label: str = ""
+
+
+class VideoTrackState(BaseModel):
+    # ACE does not publish the initial visibility default. OpenACE keeps the
+    # specialized scoring lane hidden until shown or until a video is imported.
+    visible: bool = False
+    mute: bool = False
+    solo: bool = False
+    volume: float = Field(default=0.8, ge=0.0, le=2.0)
+    clip: Optional[VideoClip] = None
 
 
 class Project(BaseModel):
@@ -176,12 +832,18 @@ class Project(BaseModel):
     schema_version: int = 1
     title: str = "Untitled OpenACE Project"
     ppq: int = PPQ
-    bpm: float = 120.0
+    bpm: float = Field(default=120.0, ge=1.0, le=360.0)
     tempo_map: List[TempoPoint] = Field(default_factory=lambda: [TempoPoint()])
     time_signature: TimeSignature = Field(default_factory=TimeSignature)
+    signature_map: List[TimeSignaturePoint] = Field(default_factory=list)
+    chord_track: ChordTrackState = Field(default_factory=ChordTrackState)
+    video_track: VideoTrackState = Field(default_factory=VideoTrackState)
     tracks: List[Track] = Field(default_factory=list)
+    master_effects: List[EffectInstance] = Field(default_factory=list)
+    room_size: Literal["studio_8", "choir_16", "church_30"] = "studio_8"
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
+    render_job_awareness: Dict[str, float] = Field(default_factory=dict)
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
     def touch(self) -> None:
@@ -203,10 +865,16 @@ class Project(BaseModel):
 
     def duration_ticks(self) -> int:
         ends = [note.end_ticks for track in self.tracks for note in track.notes]
+        for clip in self.chord_track.clips:
+            ends.append(clip.start_ticks + clip.duration_ticks * (clip.loop_count + 1))
+        if self.video_track.clip is not None:
+            ends.append(self.video_track.clip.start_ticks + self.video_track.clip.duration_ticks)
         for track in self.tracks:
             for clip in track.clips:
                 if clip.duration_ticks is not None:
                     ends.append(clip.start_ticks + clip.duration_ticks)
+            for clip in track.midi_clips:
+                ends.append(clip.end_ticks)
         return max(ends, default=self.ppq * 16)
 
     def beats_to_ticks(self, beats: float) -> int:
@@ -215,24 +883,293 @@ class Project(BaseModel):
     def ticks_to_beats(self, ticks: float) -> float:
         return ticks / self.ppq
 
+    def normalized_signature_map(self) -> List[TimeSignaturePoint]:
+        """Return sorted measure-addressed signature markers including bar zero."""
+        initial = TimeSignaturePoint.model_construct(
+            bar=0,
+            numerator=self.time_signature.numerator,
+            denominator=self.time_signature.denominator,
+        )
+        deduped: dict[int, TimeSignaturePoint] = {}
+        for point in self.signature_map or []:
+            if point.bar > 0:
+                deduped[int(point.bar)] = TimeSignaturePoint(bar=int(point.bar), numerator=point.numerator, denominator=point.denominator)
+        return [initial] + [deduped[bar] for bar in sorted(deduped)]
+
+    @staticmethod
+    def _signature_bar_ticks(ppq: int, signature: TimeSignaturePoint) -> int:
+        return max(1, int(round(ppq * 4 / signature.denominator * signature.numerator)))
+
+    def signature_at_bar(self, bar: int) -> TimeSignaturePoint:
+        active = self.normalized_signature_map()[0]
+        for point in self.normalized_signature_map()[1:]:
+            if bar < point.bar:
+                break
+            active = point
+        return active
+
+    def ticks_for_bar(self, bar: int) -> int:
+        """Return the absolute tick at the start of a measure through variable meters."""
+        bar = max(0, int(bar))
+        points = self.normalized_signature_map()
+        elapsed = 0
+        current_bar = 0
+        current = points[0]
+        for point in points[1:]:
+            if bar <= point.bar:
+                break
+            elapsed += (point.bar - current_bar) * self._signature_bar_ticks(self.ppq, current)
+            current_bar = point.bar
+            current = point
+        return int(round(elapsed + (bar - current_bar) * self._signature_bar_ticks(self.ppq, current)))
+
+    def bar_at_tick(self, ticks: float) -> int:
+        """Return the zero-based measure containing an absolute musical tick."""
+        if ticks <= 0:
+            return 0
+        points = self.normalized_signature_map()
+        elapsed = 0
+        current_bar = 0
+        current = points[0]
+        for point in points[1:]:
+            unit = self._signature_bar_ticks(self.ppq, current)
+            segment_ticks = (point.bar - current_bar) * unit
+            if ticks < elapsed + segment_ticks:
+                return int(current_bar + math.floor((ticks - elapsed) / unit))
+            elapsed += segment_ticks
+            current_bar = point.bar
+            current = point
+        unit = self._signature_bar_ticks(self.ppq, current)
+        return int(current_bar + math.floor((ticks - elapsed) / unit))
+
+    def signature_at_tick(self, ticks: float) -> TimeSignaturePoint:
+        return self.signature_at_bar(self.bar_at_tick(ticks))
+
+    def beat_unit_ticks_at(self, ticks: float) -> float:
+        signature = self.signature_at_tick(ticks)
+        return self.ppq * 4 / signature.denominator
+
+    def bar_ticks_at(self, ticks: float) -> int:
+        signature = self.signature_at_tick(ticks)
+        return self._signature_bar_ticks(self.ppq, signature)
+
+    def measure_position(self, ticks: float) -> tuple[int, int, int]:
+        """Return one-based bar/beat/subdivision position through variable meters."""
+        tick = max(0.0, float(ticks))
+        bar_index = self.bar_at_tick(tick)
+        signature = self.signature_at_bar(bar_index)
+        bar_start = self.ticks_for_bar(bar_index)
+        unit = self.ppq * 4 / signature.denominator
+        within = max(0.0, tick - bar_start)
+        beat_index = min(signature.numerator - 1, int(math.floor(within / unit)))
+        subdivision = int(math.floor((within - beat_index * unit) / max(1e-9, unit / 4))) + 1
+        return bar_index + 1, beat_index + 1, min(4, max(1, subdivision))
+
+    def normalized_tempo_map(self) -> List[TempoPoint]:
+        """Return sorted tempo points with a deterministic anchor at tick zero."""
+        points = sorted((point for point in (self.tempo_map or []) if point.ticks > 0), key=lambda point: point.ticks)
+        deduped: List[TempoPoint] = []
+        for point in points:
+            bpm = min(360.0, max(1.0, float(point.bpm)))
+            if deduped and deduped[-1].ticks == point.ticks:
+                deduped[-1] = TempoPoint(ticks=int(point.ticks), bpm=bpm, curve=point.curve, curve_mid_bpm=point.curve_mid_bpm)
+            else:
+                deduped.append(TempoPoint(ticks=int(point.ticks), bpm=bpm, curve=point.curve, curve_mid_bpm=point.curve_mid_bpm))
+        # Project.bpm is the editing surface's canonical tick-zero tempo. Later
+        # tempo points automate after that anchor; this preserves existing projects
+        # whose default tempo map was not updated when the BPM transport changed.
+        return [TempoPoint(ticks=0, bpm=min(360.0, max(1.0, float(self.bpm))))] + deduped
+
+    @staticmethod
+    def _raw_curve_bpm_at(start_bpm: float, end_bpm: float, ratio: float, curve_mid_bpm: float) -> float:
+        # Quadratic Bezier whose value at ratio 0.5 is exactly curve_mid_bpm.
+        control = 2.0 * curve_mid_bpm - 0.5 * (start_bpm + end_bpm)
+        control = min(360.0, max(1.0, control))
+        curved = (1.0 - ratio) ** 2 * start_bpm + 2.0 * (1.0 - ratio) * ratio * control + ratio ** 2 * end_bpm
+        return float(min(360.0, max(1.0, curved)))
+
+    @staticmethod
+    def _curve_bpm_at(start_bpm: float, end_bpm: float, ratio: float, curve_mid_bpm: float | None) -> float:
+        ratio = max(0.0, min(1.0, ratio))
+        linear = start_bpm + (end_bpm - start_bpm) * ratio
+        if curve_mid_bpm is None:
+            return float(linear)
+        # The public curve is the same 64-piece linear approximation that timing
+        # integrates, so BPM display/export and seconds conversion cannot diverge.
+        pieces = 64
+        position = ratio * pieces
+        index = min(pieces - 1, int(math.floor(position)))
+        local = position - index
+        piece_start = Project._raw_curve_bpm_at(start_bpm, end_bpm, index / pieces, curve_mid_bpm)
+        piece_end = Project._raw_curve_bpm_at(start_bpm, end_bpm, (index + 1) / pieces, curve_mid_bpm)
+        return float(piece_start + (piece_end - piece_start) * local)
+
+    def _linear_piece_seconds(self, tick_span: float, start_bpm: float, end_bpm: float) -> float:
+        if tick_span == 0:
+            return 0.0
+        if abs(end_bpm - start_bpm) < 1e-9:
+            return tick_span / self.ppq * 60.0 / start_bpm
+        return (60.0 / self.ppq) * tick_span / (end_bpm - start_bpm) * math.log(end_bpm / start_bpm)
+
+    def _segment_shape_seconds(self, start_ticks: float, end_ticks: float, start_bpm: float, end_bpm: float, linear: bool, curve_mid_bpm: float | None = None, start_ratio: float = 0.0, end_ratio: float = 1.0) -> float:
+        full_span = end_ticks - start_ticks
+        if full_span == 0 or end_ratio <= start_ratio:
+            return 0.0
+        if not linear:
+            return full_span * (end_ratio - start_ratio) / self.ppq * 60.0 / start_bpm
+        if curve_mid_bpm is None:
+            ratio_span = end_ratio - start_ratio
+            piece_start = start_bpm + (end_bpm - start_bpm) * start_ratio
+            piece_end = start_bpm + (end_bpm - start_bpm) * end_ratio
+            return self._linear_piece_seconds(full_span * ratio_span, piece_start, piece_end)
+        # Integrate the explicit quadratic approximation as 64 fixed exactly integrated
+        # linear pieces across the full segment. Partial ranges stay aligned to the
+        # same global pieces so inversion is piecewise-exact.
+        pieces = 64
+        total = 0.0
+        for index in range(pieces):
+            piece_start_ratio = index / pieces
+            piece_end_ratio = (index + 1) / pieces
+            overlap_start = max(start_ratio, piece_start_ratio)
+            overlap_end = min(end_ratio, piece_end_ratio)
+            if overlap_end <= overlap_start:
+                continue
+            boundary_start = self._curve_bpm_at(start_bpm, end_bpm, piece_start_ratio, curve_mid_bpm)
+            boundary_end = self._curve_bpm_at(start_bpm, end_bpm, piece_end_ratio, curve_mid_bpm)
+            local_start = (overlap_start - piece_start_ratio) * pieces
+            local_end = (overlap_end - piece_start_ratio) * pieces
+            piece_start_bpm = boundary_start + (boundary_end - boundary_start) * local_start
+            piece_end_bpm = boundary_start + (boundary_end - boundary_start) * local_end
+            total += self._linear_piece_seconds(full_span * (overlap_end - overlap_start), piece_start_bpm, piece_end_bpm)
+        return total
+
+    def _segment_seconds(self, start_ticks: float, end_ticks: float, start_bpm: float, end_bpm: float, linear: bool, curve_mid_bpm: float | None = None) -> float:
+        return self._segment_shape_seconds(start_ticks, end_ticks, start_bpm, end_bpm, linear, curve_mid_bpm)
+
+    def _invert_linear_segment(self, seconds: float, start_ticks: float, end_ticks: float, start_bpm: float, end_bpm: float) -> float:
+        span = end_ticks - start_ticks
+        if abs(end_bpm - start_bpm) < 1e-9:
+            return start_ticks + seconds * start_bpm / 60.0 * self.ppq
+        # Invert the exact logarithmic integral of reciprocal linear BPM.
+        bpm = start_bpm * math.exp(seconds * self.ppq / 60.0 * (end_bpm - start_bpm) / span)
+        return start_ticks + span * (bpm - start_bpm) / (end_bpm - start_bpm)
+
+    def _invert_curved_segment(self, seconds: float, start_ticks: float, end_ticks: float, start_bpm: float, end_bpm: float, curve_mid_bpm: float) -> float:
+        pieces = 64
+        full_span = end_ticks - start_ticks
+        elapsed = 0.0
+        previous_bpm = self._curve_bpm_at(start_bpm, end_bpm, 0.0, curve_mid_bpm)
+        for index in range(1, pieces + 1):
+            ratio = index / pieces
+            bpm = self._curve_bpm_at(start_bpm, end_bpm, ratio, curve_mid_bpm)
+            piece_seconds = self._linear_piece_seconds(full_span / pieces, previous_bpm, bpm)
+            if seconds <= elapsed + piece_seconds + 1e-12:
+                if abs(bpm - previous_bpm) < 1e-9:
+                    offset = (seconds - elapsed) * previous_bpm / 60.0 * self.ppq
+                else:
+                    local_bpm = previous_bpm * math.exp((seconds - elapsed) * self.ppq / 60.0 * (bpm - previous_bpm) / (full_span / pieces))
+                    offset = (full_span / pieces) * (local_bpm - previous_bpm) / (bpm - previous_bpm)
+                return start_ticks + full_span * (index - 1) / pieces + offset
+            elapsed += piece_seconds
+            previous_bpm = bpm
+        return end_ticks
+
+    def bpm_at(self, ticks: float) -> float:
+        """Return active tempo, linearly interpolating across ramp segments."""
+        points = self.normalized_tempo_map()
+        if ticks <= points[0].ticks:
+            return points[0].bpm
+        for index, point in enumerate(points[1:], 1):
+            if ticks <= point.ticks:
+                previous = points[index - 1]
+                if ticks < point.ticks:
+                    if point.curve == "linear" and point.ticks > previous.ticks:
+                        ratio = (ticks - previous.ticks) / (point.ticks - previous.ticks)
+                        return self._curve_bpm_at(previous.bpm, point.bpm, ratio, point.curve_mid_bpm)
+                    return float(previous.bpm)
+                return float(point.bpm)
+        return float(points[-1].bpm)
+
     def ticks_to_seconds(self, ticks: float) -> float:
-        # The current project model supports a tempo map for export but intentionally
-        # uses the project base tempo for editing until multiple tempo automation lands.
-        return self.ticks_to_beats(ticks) * 60.0 / self.bpm
+        """Convert absolute musical ticks to seconds through step/linear tempo segments."""
+        points = self.normalized_tempo_map()
+        first = points[0]
+        if ticks <= first.ticks:
+            return (ticks - first.ticks) / self.ppq * 60.0 / first.bpm
+        elapsed = 0.0
+        previous = first
+        for point in points[1:]:
+            if ticks <= point.ticks:
+                if point.curve == "linear":
+                    ratio = (ticks - previous.ticks) / max(1e-9, point.ticks - previous.ticks)
+                    return elapsed + self._segment_shape_seconds(previous.ticks, point.ticks, previous.bpm, point.bpm, True, point.curve_mid_bpm, 0.0, ratio)
+                return elapsed + (ticks - previous.ticks) / self.ppq * 60.0 / previous.bpm
+            elapsed += self._segment_seconds(previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve == "linear", point.curve_mid_bpm)
+            previous = point
+        return elapsed + (ticks - previous.ticks) / self.ppq * 60.0 / previous.bpm
+
+    def seconds_to_ticks_float(self, seconds: float) -> float:
+        """Invert absolute seconds through step/linear tempo segments without rounding."""
+        points = self.normalized_tempo_map()
+        first = points[0]
+        if seconds <= 0.0:
+            return first.ticks + seconds * first.bpm / 60.0 * self.ppq
+        elapsed = 0.0
+        previous = first
+        for point in points[1:]:
+            segment_seconds = self._segment_seconds(previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve == "linear", point.curve_mid_bpm)
+            if seconds <= elapsed + segment_seconds:
+                if point.curve == "linear":
+                    if point.curve_mid_bpm is None:
+                        return float(self._invert_linear_segment(seconds - elapsed, previous.ticks, point.ticks, previous.bpm, point.bpm))
+                    return float(self._invert_curved_segment(seconds - elapsed, previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve_mid_bpm))
+                return previous.ticks + (seconds - elapsed) * previous.bpm / 60.0 * self.ppq
+            elapsed += segment_seconds
+            previous = point
+        return previous.ticks + (seconds - elapsed) * previous.bpm / 60.0 * self.ppq
 
     def seconds_to_ticks(self, seconds: float) -> int:
-        return int(round(seconds * self.bpm / 60.0 * self.ppq))
+        return int(round(self.seconds_to_ticks_float(seconds)))
+
+    def seconds_between_ticks(self, start_ticks: float, end_ticks: float) -> float:
+        return self.ticks_to_seconds(end_ticks) - self.ticks_to_seconds(start_ticks)
+
+    def tick_duration_seconds(self, start_ticks: float, duration_ticks: float) -> float:
+        return self.seconds_between_ticks(start_ticks, start_ticks + duration_ticks)
+
+    def seconds_to_ticks_from(self, start_ticks: float, seconds: float) -> int:
+        """Convert a duration in seconds starting at a timeline position into ticks."""
+        start_seconds = self.ticks_to_seconds(start_ticks)
+        return int(round(self.seconds_to_ticks_float(start_seconds + seconds) - start_ticks))
 
     def dump_json(self) -> str:
         return self.model_dump_json(indent=2)
 
     @classmethod
     def load_json(cls, text: str) -> "Project":
-        return cls.model_validate_json(text)
+        project = cls.model_validate_json(text)
+        ensure_vocal_clip_integrity(project)
+        return project
 
     def save(self, path: Path) -> None:
+        """Persist project JSON atomically so concurrent readers never see partial writes."""
+        import os
+        import tempfile
+
+        ensure_vocal_clip_integrity(self)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.dump_json() + "\n", encoding="utf-8")
+        payload = self.dump_json() + "\n"
+        temporary_name = None
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False) as handle:
+            temporary_name = handle.name
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.replace(temporary_name, path)
+        finally:
+            if temporary_name and os.path.exists(temporary_name):
+                os.unlink(temporary_name)
 
     @classmethod
     def load(cls, path: Path) -> "Project":
@@ -244,6 +1181,7 @@ class RenderJobStatus(str, Enum):
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELED = "canceled"
 
 
 class RenderJob(BaseModel):
@@ -256,11 +1194,66 @@ class RenderJob(BaseModel):
     message: str = "queued"
     output_path: Optional[str] = None
     diagnostic_path: Optional[str] = None
+    acoustic_metrics_path: Optional[str] = None
+    acoustic_metrics: Optional[dict] = None
     created_at: float = Field(default_factory=time.time)
     finished_at: Optional[float] = None
     error: Optional[str] = None
     engine: Optional[str] = None
     fixture: bool = False
+    source_audio: Optional[str] = None
+    reference_voice: Optional[str] = None
+    caption: str = ""
+    lyrics: str = ""
+    start_s: Optional[float] = None
+    end_s: Optional[float] = None
+    clip_id: Optional[str] = None
+    source_start_s: Optional[float] = None
+    source_end_s: Optional[float] = None
+    arrangement_start_ticks: Optional[int] = None
+    duration_seconds: Optional[float] = None
+    music_track_classes: List[str] = Field(default_factory=list)
+    music_track: str = ""
+    cover_strength: Optional[float] = None
+    repaint_strength: Optional[float] = None
+    sound_pitch_shift: float = 0.0
+    sound_loudness: float = 1.0
+    speech_voice: str = ""
+    speech_voices: List[str] = Field(default_factory=list)
+    speech_speed: float = 1.0
+    speech_pitch: float = 0.0
+    speech_loudness: float = 1.0
+    pitch_shift: int = 0
+    auto_shift: bool = False
+
+
+def project_master_volume(project: "Project") -> float:
+    raw = (project.metadata or {}).get("master_volume", 1.0)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(value):
+        return 1.0
+    return max(0.0, min(2.0, value))
+
+
+def set_project_room_size(project: "Project", room_size: str) -> str:
+    if room_size not in {"studio_8", "choir_16", "church_30"}:
+        raise ValueError("room_size must be studio_8, choir_16, or church_30")
+    project.room_size = room_size  # type: ignore[assignment]
+    project.touch()
+    return room_size
+
+
+def set_project_master_volume(project: "Project", volume: float) -> float:
+    value = float(volume)
+    if not math.isfinite(value) or value < 0.0 or value > 2.0:
+        raise ValueError("master volume must be finite within 0.0–2.0")
+    metadata = dict(project.metadata or {})
+    metadata["master_volume"] = round(value, 4)
+    project.metadata = metadata
+    return metadata["master_volume"]
 
 
 def project_to_yaml(project: Project) -> str:

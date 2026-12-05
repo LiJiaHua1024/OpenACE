@@ -1,0 +1,656 @@
+import { useEffect, useRef, useState } from 'react'
+import { barTicks as musicalBarTicks, bpmAt, curveBpmAt, isBeatStart, isMeasureStart, normalizedTempoMap } from '../tempo'
+import { zoomTimelineAt } from '../timelineZoom'
+import type { Project, TimelineState } from '../types'
+import { gridStepTicks, snapTicksToStep } from '../types'
+
+const HEIGHT = 42
+const LABEL_WIDTH = 64
+const MIN_BPM = 1
+const MAX_BPM = 360
+const DEFAULT_MIN_DISPLAY = 60
+const DEFAULT_MAX_DISPLAY = 180
+
+type CurveKind = 'step' | 'linear'
+
+interface Props {
+  project: Project
+  timeline: TimelineState
+  playheadTicks: number
+  onTimelineChange(timeline: TimelineState): void
+  beginTransaction(): void
+  endTransaction(): void
+  updateProject(mutator: (project: Project) => void, transient?: boolean): void
+}
+
+interface LanePoint {
+  ticks: number
+  bpm: number
+  curve: CurveKind
+  curve_mid_bpm?: number | null
+}
+
+interface DragState {
+  kind: 'point' | 'curve' | 'brush'
+  originalTick: number
+  originalBpm: number
+  originalCurve: CurveKind
+  originalCurveMid?: number | null
+  startX: number
+  startY: number
+  anchor?: boolean
+  minTick?: number
+  maxTick?: number
+  endTick?: number
+  currentTick?: number
+  lastBrushTick?: number
+  lastBrushBpm?: number
+}
+
+interface CurveHandle {
+  endTick: number
+  midTick: number
+  x: number
+  y: number
+}
+
+function clampBpm(value: number) {
+  return Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(value * 10) / 10))
+}
+
+function sortedPositivePoints(project: Project): LanePoint[] {
+  return (project.tempo_map || [])
+    .filter(point => point.ticks > 0 && point.bpm > 0)
+    .map(point => ({ ticks: Math.round(point.ticks), bpm: point.bpm, curve: point.curve || 'step', curve_mid_bpm: point.curve_mid_bpm ?? null }))
+    .sort((a, b) => a.ticks - b.ticks)
+}
+
+function writePositivePoints(project: Project, points: LanePoint[]) {
+  const deduped = new Map<number, LanePoint>()
+  for (const point of points) {
+    if (point.ticks > 0 && point.bpm > 0) {
+      deduped.set(Math.round(point.ticks), {
+        ticks: Math.round(point.ticks),
+        bpm: clampBpm(point.bpm),
+        curve: point.curve || 'step',
+        curve_mid_bpm: point.curve_mid_bpm ?? null,
+      })
+    }
+  }
+  project.tempo_map = Array.from(deduped.values()).sort((a, b) => a.ticks - b.ticks)
+}
+
+function displayLimits(project: Project, points: LanePoint[]): { minimum: number; maximum: number; manual: boolean } {
+  const rawMin = Number(project.metadata?.tempo_display_min)
+  const rawMax = Number(project.metadata?.tempo_display_max)
+  if (Number.isFinite(rawMin) && Number.isFinite(rawMax) && rawMax > rawMin) {
+    return { minimum: Math.max(MIN_BPM, rawMin), maximum: Math.min(MAX_BPM, rawMax), manual: true }
+  }
+  let minimum = DEFAULT_MIN_DISPLAY
+  let maximum = DEFAULT_MAX_DISPLAY
+  const allPoints = [{ ticks: 0, bpm: project.bpm, curve: 'step' as const, curve_mid_bpm: null }, ...points]
+  for (const point of allPoints) {
+    minimum = Math.min(minimum, point.bpm)
+    maximum = Math.max(maximum, point.bpm)
+    if (point.curve_mid_bpm != null) {
+      minimum = Math.min(minimum, point.curve_mid_bpm)
+      maximum = Math.max(maximum, point.curve_mid_bpm)
+    }
+  }
+  for (let index = 0; index < allPoints.length - 1; index++) {
+    const start = allPoints[index]
+    const end = allPoints[index + 1]
+    if (end.curve !== 'linear') continue
+    for (let sample = 0; sample <= 16; sample++) {
+      const bpm = curveBpmAt(start.bpm, end.bpm, sample / 16, end.curve_mid_bpm)
+      minimum = Math.min(minimum, bpm)
+      maximum = Math.max(maximum, bpm)
+    }
+  }
+  minimum = Math.max(MIN_BPM, Math.floor(minimum))
+  maximum = Math.min(MAX_BPM, Math.ceil(maximum))
+  if (maximum <= minimum) maximum = Math.min(MAX_BPM, minimum + 20)
+  return { minimum, maximum, manual: false }
+}
+
+export default function TempoLane(props: Props) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const dragRef = useRef<DragState | null>(null)
+  const clipboardRef = useRef<{ deltaTicks: number; bpm: number; curve: CurveKind; curveMid?: number | null }[]>([])
+  const [clipboardVersion, setClipboardVersion] = useState(0)
+  const [selectedTicks, setSelectedTicks] = useState<number[]>([])
+  const selectionAnchorRef = useRef<number | null>(null)
+  const [brushActive, setBrushActive] = useState(false)
+  const [rangeOpen, setRangeOpen] = useState(false)
+  const [menu, setMenu] = useState<{ x: number; y: number; tick: number } | null>(null)
+  const [hoverHandleTick, setHoverHandleTick] = useState<number | null>(null)
+  const ppq = props.project.ppq
+  const scrollTicks = props.timeline.scrollTicks
+  const pxPerBeat = props.timeline.pxPerBeat
+  const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
+  const tickForX = (x: number) => Math.max(0, scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
+  const grid = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
+  const musicalSnapStep = gridStepTicks(props.timeline, ppq, true)
+  const minimumPointStep = musicalSnapStep ?? 1
+  const brushStep = Math.max(1, Math.round(ppq / 16))
+  const snap = (value: number) => snapTicksToStep(value, musicalSnapStep)
+
+  const points = normalizedTempoMap(props.project)
+  const lanePoints = sortedPositivePoints(props.project)
+  const limits = displayLimits(props.project, lanePoints)
+  const minimum = limits.minimum
+  const maximum = limits.maximum
+  const yForBpm = (bpm: number) => 8 + (maximum - bpm) / Math.max(1, maximum - minimum) * (HEIGHT - 18)
+  const bpmForY = (y: number) => clampBpm(maximum - ((Math.max(3, Math.min(HEIGHT - 5, y)) - 8) / (HEIGHT - 18)) * Math.max(1, maximum - minimum))
+
+  function curveHandles(): CurveHandle[] {
+    const handles: CurveHandle[] = []
+    for (let index = 0; index < points.length - 1; index++) {
+      const start = points[index]
+      const end = points[index + 1]
+      if (end.curve !== 'linear' || end.ticks <= start.ticks) continue
+      const midTick = (start.ticks + end.ticks) / 2
+      const x = xForTick(midTick)
+      const y = yForBpm(bpmAt(props.project, midTick - 0.001))
+      if (x > LABEL_WIDTH - 8) handles.push({ endTick: end.ticks, midTick, x, y })
+    }
+    return handles
+  }
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const parent = canvas.parentElement!
+    const draw = () => {
+      const rect = parent.getBoundingClientRect()
+      const dpr = window.devicePixelRatio || 1
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr))
+      canvas.height = Math.max(1, Math.floor(HEIGHT * dpr))
+      canvas.style.width = `${rect.width}px`
+      canvas.style.height = `${HEIGHT}px`
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.save(); ctx.scale(dpr, dpr)
+      const width = rect.width
+      ctx.fillStyle = '#0e111a'; ctx.fillRect(0, 0, width, HEIGHT)
+      const visibleEnd = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq
+      const barTicks = musicalBarTicks(props.project, scrollTicks)
+      for (let t = Math.floor(scrollTicks / grid) * grid; t < visibleEnd; t += grid) {
+        const x = xForTick(t)
+        ctx.strokeStyle = isMeasureStart(props.project, t) ? '#3c4563' : isBeatStart(props.project, t) ? '#283046' : '#202638'
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
+      }
+      ctx.strokeStyle = '#343d59'
+      ctx.setLineDash([3, 4])
+      for (const bpm of [minimum, maximum]) {
+        const y = yForBpm(bpm)
+        ctx.beginPath(); ctx.moveTo(LABEL_WIDTH, y); ctx.lineTo(width, y); ctx.stroke()
+      }
+      ctx.setLineDash([])
+      ctx.strokeStyle = '#4b5575'
+      ctx.beginPath(); ctx.moveTo(0, HEIGHT - .5); ctx.lineTo(width, HEIGHT - .5); ctx.stroke()
+
+      const start = Math.max(0, scrollTicks - ppq)
+      const end = visibleEnd
+      ctx.strokeStyle = '#ffbe55'
+      ctx.lineWidth = 1.8
+      ctx.beginPath()
+      const boundaries = [start, ...points.map(point => point.ticks).filter(tick => tick > start && tick < end), end]
+      for (let index = 0; index < boundaries.length - 1; index++) {
+        const segmentStart = boundaries[index]
+        const segmentEnd = boundaries[index + 1]
+        const steps = Math.max(2, Math.ceil((segmentEnd - segmentStart) / Math.max(1, ppq / 16)))
+        for (let step = 0; step <= steps; step++) {
+          const tick = segmentStart + (segmentEnd - segmentStart) * step / steps
+          const x = xForTick(tick)
+          const y = yForBpm(bpmAt(props.project, Math.min(tick, segmentEnd - 0.001)))
+          if (index === 0 && step === 0) ctx.moveTo(x, y)
+          else ctx.lineTo(x, y)
+        }
+      }
+      ctx.stroke()
+      ctx.lineWidth = 1
+
+      for (const handle of curveHandles()) {
+        const active = hoverHandleTick === handle.endTick || dragRef.current?.endTick === handle.endTick || normalizedTempoMap(props.project).find(point => point.ticks === handle.endTick)?.curve_mid_bpm != null
+        if (!active) continue
+        ctx.fillStyle = '#f7fbff'
+        ctx.strokeStyle = '#4b556f'
+        ctx.beginPath()
+        ctx.moveTo(handle.x, handle.y - 5); ctx.lineTo(handle.x + 5, handle.y); ctx.lineTo(handle.x, handle.y + 5); ctx.lineTo(handle.x - 5, handle.y); ctx.closePath()
+        ctx.fill(); ctx.stroke()
+      }
+
+      let lastLabelX = Number.NEGATIVE_INFINITY
+      for (const point of points) {
+        const x = xForTick(point.ticks)
+        if (x < LABEL_WIDTH - 8 || x > width + 8) continue
+        const y = yForBpm(point.bpm)
+        const selected = selectedTicks.includes(point.ticks)
+        ctx.fillStyle = point.ticks === 0 ? '#71dcff' : '#ffbe55'
+        ctx.strokeStyle = selected ? '#ffffff' : '#161a26'
+        ctx.beginPath(); ctx.arc(x, y, selected ? 5.5 : 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+        if (selected || x - lastLabelX > 42) {
+          ctx.fillStyle = selected ? '#ffffff' : '#ffd58a'
+          ctx.font = '9px Inter'
+          ctx.fillText(`${point.bpm.toFixed(1)}`, x + 7, y + 3)
+          lastLabelX = x
+        }
+      }
+
+      const playheadX = xForTick(props.playheadTicks)
+      if (playheadX >= LABEL_WIDTH && playheadX < width) {
+        ctx.strokeStyle = '#ff4f78'
+        ctx.lineWidth = 1.4
+        ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke()
+        ctx.lineWidth = 1
+      }
+
+      ctx.fillStyle = '#151927'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
+      ctx.strokeStyle = '#333b54'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
+      ctx.fillStyle = '#aeb7d4'; ctx.font = '10px Inter'; ctx.fillText('TEMPO', 8, 14)
+      ctx.fillStyle = '#6f7b9d'; ctx.font = '8px Inter'; ctx.fillText(`${props.project.bpm.toFixed(1)} BPM`, 8, 25)
+      ctx.restore()
+    }
+    draw()
+    const observer = new ResizeObserver(draw)
+    observer.observe(parent)
+    return () => observer.disconnect()
+  }, [props.project, props.playheadTicks, scrollTicks, pxPerBeat, selectedTicks, ppq, grid, points, minimum, maximum, hoverHandleTick, brushActive])
+
+  function pointer(event: React.PointerEvent | React.MouseEvent) {
+    const rect = canvasRef.current!.getBoundingClientRect()
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+  }
+
+  function pointHit(x: number, y: number): (LanePoint & { distance: number }) | null {
+    let best: (LanePoint & { distance: number }) | null = null
+    for (const point of normalizedTempoMap(props.project)) {
+      const lanePoint = { ticks: point.ticks, bpm: point.bpm, curve: point.curve || 'step' as CurveKind, curve_mid_bpm: point.curve_mid_bpm ?? null }
+      const distance = Math.hypot(xForTick(point.ticks) - x, yForBpm(point.bpm) - y)
+      if (distance <= 9 && (!best || distance < best.distance)) best = { ...lanePoint, distance }
+    }
+    return best
+  }
+
+  function curveHandleHit(x: number, y: number) {
+    let best: (CurveHandle & { distance: number }) | null = null
+    for (const handle of curveHandles()) {
+      const distance = Math.hypot(handle.x - x, handle.y - y)
+      if (distance <= 8 && (!best || distance < best.distance)) best = { ...handle, distance }
+    }
+    return best
+  }
+
+  function curveLineHit(x: number, y: number) {
+    if (x < LABEL_WIDTH) return null
+    let best: { endTick: number; distance: number } | null = null
+    for (let index = 0; index < points.length - 1; index++) {
+      const start = points[index]
+      const end = points[index + 1]
+      if (end.curve !== 'linear') continue
+      const sx = xForTick(start.ticks)
+      const ex = xForTick(end.ticks)
+      if (x < Math.min(sx, ex) - 2 || x > Math.max(sx, ex) + 2 || Math.abs(ex - sx) < 18) continue
+      for (let sample = 0; sample <= 12; sample++) {
+        const tick = start.ticks + (end.ticks - start.ticks) * sample / 12
+        const distance = Math.hypot(xForTick(tick) - x, yForBpm(bpmAt(props.project, Math.min(tick, end.ticks - .001))) - y)
+        if (distance < 5 && (!best || distance < best.distance)) best = { endTick: end.ticks, distance }
+      }
+    }
+    return best?.endTick ?? null
+  }
+
+  function upsertPoint(project: Project, originalTick: number | null, ticks: number, bpm: number, curve?: CurveKind, curveMid?: number | null) {
+    const prior = sortedPositivePoints(project).find(point => point.ticks === (originalTick ?? ticks))
+    const next = sortedPositivePoints(project).filter(point => point.ticks !== originalTick && point.ticks !== ticks)
+    next.push({
+      ticks,
+      bpm: clampBpm(bpm),
+      curve: curve || prior?.curve || 'linear',
+      curve_mid_bpm: curveMid !== undefined ? curveMid : prior?.curve_mid_bpm ?? null,
+    })
+    writePositivePoints(project, next)
+  }
+
+  function deleteTicks(project: Project, targets: number[]) {
+    writePositivePoints(project, sortedPositivePoints(project).filter(point => !targets.includes(point.ticks)))
+  }
+
+  function writeBrushPoint(tick: number, bpm: number) {
+    props.updateProject(project => {
+      if (tick <= 0) project.bpm = clampBpm(bpm)
+      else upsertPoint(project, null, tick, bpm, 'linear', null)
+    }, true)
+  }
+
+  function onPointerDown(event: React.PointerEvent) {
+    const pos = pointer(event)
+    if (pos.x < LABEL_WIDTH) return
+    setMenu(null)
+    const hit = pointHit(pos.x, pos.y)
+    const curveHit = curveHandleHit(pos.x, pos.y)
+    if (event.button === 2) {
+      if (hit) {
+        if (!selectedTicks.includes(hit.ticks)) {
+          setSelectedTicks([hit.ticks])
+          selectionAnchorRef.current = hit.ticks
+        }
+        setMenu({ x: event.clientX, y: event.clientY, tick: hit.ticks })
+      }
+      return
+    }
+    if (event.button !== 0) return
+
+    if (brushActive) {
+      const tick = Math.max(0, Math.round(tickForX(pos.x)))
+      const bpm = clampBpm(bpmForY(pos.y))
+      props.beginTransaction()
+      writeBrushPoint(tick, bpm)
+      dragRef.current = { kind: 'brush', originalTick: tick, originalBpm: bpm, originalCurve: 'linear', startX: pos.x, startY: pos.y, lastBrushTick: tick, lastBrushBpm: bpm }
+      canvasRef.current?.setPointerCapture(event.pointerId)
+      return
+    }
+
+    if (curveHit) {
+      props.beginTransaction()
+      dragRef.current = { kind: 'curve', originalTick: curveHit.endTick, originalBpm: 0, originalCurve: 'linear', startX: pos.x, startY: pos.y, endTick: curveHit.endTick }
+      canvasRef.current?.setPointerCapture(event.pointerId)
+      return
+    }
+
+    if (hit && hit.ticks > 0 && (event.ctrlKey || event.metaKey)) {
+      setSelectedTicks(current => {
+        const without = current.filter(tick => tick !== hit.ticks)
+        return current.includes(hit.ticks) ? without : [...without, hit.ticks]
+      })
+      selectionAnchorRef.current = hit.ticks
+      return
+    }
+    if (hit && hit.ticks > 0 && event.shiftKey) {
+      const anchor = selectionAnchorRef.current ?? selectedTicks[selectedTicks.length - 1] ?? hit.ticks
+      const low = Math.min(anchor, hit.ticks)
+      const high = Math.max(anchor, hit.ticks)
+      const range = sortedPositivePoints(props.project).map(point => point.ticks).filter(tick => tick >= low && tick <= high)
+      setSelectedTicks([...range.filter(tick => tick !== hit.ticks), hit.ticks])
+      return
+    }
+
+    props.beginTransaction()
+    if (hit) {
+      const ordered = sortedPositivePoints(props.project)
+      const index = ordered.findIndex(point => point.ticks === hit.ticks)
+      const previous = index > 0 ? ordered[index - 1] : null
+      const next = index >= 0 && index < ordered.length - 1 ? ordered[index + 1] : null
+      dragRef.current = {
+        kind: 'point', originalTick: hit.ticks, originalBpm: hit.bpm, originalCurve: hit.curve, originalCurveMid: hit.curve_mid_bpm,
+        startX: pos.x, startY: pos.y, anchor: hit.ticks === 0, currentTick: hit.ticks,
+        minTick: hit.ticks === 0 ? 0 : Math.max(1, (previous?.ticks ?? 0) + 1),
+        maxTick: next ? next.ticks - 1 : Number.MAX_SAFE_INTEGER,
+      }
+      setSelectedTicks([hit.ticks])
+      selectionAnchorRef.current = hit.ticks
+    } else {
+      const ticks = Math.max(minimumPointStep, snap(tickForX(pos.x)))
+      const bpm = clampBpm(bpmForY(pos.y))
+      props.updateProject(project => upsertPoint(project, null, ticks, bpm, 'linear', null), true)
+      dragRef.current = { kind: 'point', originalTick: ticks, originalBpm: bpm, originalCurve: 'linear', originalCurveMid: null, startX: pos.x, startY: pos.y, currentTick: ticks, minTick: 1, maxTick: Number.MAX_SAFE_INTEGER }
+      setSelectedTicks([ticks])
+      selectionAnchorRef.current = ticks
+    }
+    canvasRef.current?.setPointerCapture(event.pointerId)
+  }
+
+  function onPointerMove(event: React.PointerEvent) {
+    const pos = pointer(event)
+    const drag = dragRef.current
+    if (!drag) {
+      const handle = curveHandleHit(pos.x, pos.y)
+      const line = handle?.endTick ?? curveLineHit(pos.x, pos.y)
+      setHoverHandleTick(line)
+      if (canvasRef.current) canvasRef.current.style.cursor = brushActive ? 'crosshair' : pointHit(pos.x, pos.y) || handle ? 'grab' : pos.x >= LABEL_WIDTH ? 'copy' : 'default'
+      return
+    }
+    if (canvasRef.current) canvasRef.current.style.cursor = drag.kind === 'brush' ? 'crosshair' : 'grabbing'
+    if (drag.kind === 'brush') {
+      const targetTick = Math.max(0, Math.round(tickForX(pos.x)))
+      const targetBpm = clampBpm(bpmForY(pos.y))
+      const lastTick = drag.lastBrushTick ?? targetTick
+      const lastBpm = drag.lastBrushBpm ?? targetBpm
+      if (targetTick !== lastTick) {
+        const direction = targetTick > lastTick ? 1 : -1
+        const step = brushStep * direction
+        const count = Math.min(512, Math.floor(Math.abs(targetTick - lastTick) / Math.abs(step)))
+        for (let index = 1; index <= count; index++) {
+          const tick = lastTick + step * index
+          const ratio = (tick - lastTick) / (targetTick - lastTick)
+          writeBrushPoint(tick, lastBpm + (targetBpm - lastBpm) * ratio)
+        }
+        writeBrushPoint(targetTick, targetBpm)
+        drag.lastBrushTick = targetTick
+        drag.lastBrushBpm = targetBpm
+      } else {
+        writeBrushPoint(targetTick, targetBpm)
+        drag.lastBrushBpm = targetBpm
+      }
+      return
+    }
+    if (drag.kind === 'curve') {
+      const endTick = drag.endTick || drag.originalTick
+      const endPoint = normalizedTempoMap(props.project).find(point => point.ticks === endTick)
+      if (!endPoint) return
+      const mid = clampBpm(bpmForY(pos.y))
+      props.updateProject(project => {
+        upsertPoint(project, endTick, endTick, endPoint.bpm, 'linear', mid)
+      }, true)
+      return
+    }
+
+    const deltaTicks = ((pos.x - drag.startX) / pxPerBeat) * ppq
+    const deltaBpm = -(pos.y - drag.startY) * 0.45
+    const nextBpm = clampBpm(drag.originalBpm + deltaBpm)
+    props.updateProject(project => {
+      if (drag.anchor) {
+        project.bpm = nextBpm
+        writePositivePoints(project, sortedPositivePoints(project))
+      } else {
+        const currentTick = drag.currentTick ?? drag.originalTick
+        const ordered = sortedPositivePoints(project).filter(point => point.ticks !== currentTick)
+        const previous = ordered.filter(point => point.ticks < currentTick).pop()
+        const nextNeighbor = ordered.find(point => point.ticks > currentTick)
+        const rawTick = drag.originalTick + deltaTicks
+        const snapped = event.ctrlKey || event.metaKey ? Math.round(rawTick) : snap(rawTick)
+        const bypassingSnap = event.ctrlKey || event.metaKey
+        let minTick = Math.max(1, (previous?.ticks ?? 0) + 1)
+        let maxTick = nextNeighbor ? nextNeighbor.ticks - 1 : Number.MAX_SAFE_INTEGER
+        if (!bypassingSnap) {
+          minTick = Math.ceil(minTick / minimumPointStep) * minimumPointStep
+          if (Number.isFinite(maxTick)) maxTick = Math.floor(maxTick / minimumPointStep) * minimumPointStep
+        }
+        const ticks = maxTick < minTick ? currentTick : Math.max(minTick, Math.min(maxTick, snapped))
+        upsertPoint(project, currentTick, ticks, nextBpm, drag.originalCurve, drag.originalCurveMid)
+        drag.currentTick = ticks
+        setSelectedTicks([ticks])
+        selectionAnchorRef.current = ticks
+      }
+    }, true)
+  }
+
+  function onPointerUp(event: React.PointerEvent) {
+    if (dragRef.current) {
+      dragRef.current = null
+      props.endTransaction()
+    }
+    canvasRef.current?.releasePointerCapture(event.pointerId)
+  }
+
+  function onDoubleClick(event: React.MouseEvent) {
+    const pos = pointer(event)
+    const curveHit = curveHandleHit(pos.x, pos.y)
+    if (curveHit) {
+      props.updateProject(project => {
+        const point = sortedPositivePoints(project).find(item => item.ticks === curveHit.endTick)
+        if (point) upsertPoint(project, point.ticks, point.ticks, point.bpm, 'linear', null)
+      }, false)
+      return
+    }
+    const hit = pointHit(pos.x, pos.y)
+    if (hit && hit.ticks > 0) {
+      props.updateProject(project => deleteTicks(project, [hit.ticks]), false)
+      setSelectedTicks(current => current.filter(tick => tick !== hit.ticks))
+    }
+  }
+
+  const selectedTick = selectedTicks.length ? selectedTicks[selectedTicks.length - 1] : null
+  const positiveSelectedPoints = sortedPositivePoints(props.project).filter(point => selectedTicks.includes(point.ticks))
+  const selectedPoint = selectedTick === 0
+    ? { ticks: 0, bpm: props.project.bpm, curve: 'step' as CurveKind, curve_mid_bpm: null }
+    : sortedPositivePoints(props.project).find(point => point.ticks === selectedTick) || null
+
+  function copySelectedPoints() {
+    if (!positiveSelectedPoints.length) return
+    const baseTick = positiveSelectedPoints[0].ticks
+    clipboardRef.current = positiveSelectedPoints.map(point => ({ deltaTicks: point.ticks - baseTick, bpm: point.bpm, curve: point.curve, curveMid: point.curve_mid_bpm }))
+    setClipboardVersion(version => version + 1)
+  }
+
+  function pasteCopiedPoints() {
+    const clipboard = clipboardRef.current
+    if (!clipboard.length) return
+    const baseTargetTick = Math.max(minimumPointStep, snap(props.playheadTicks))
+    const pasted = clipboard.map(item => ({ ticks: Math.max(minimumPointStep, baseTargetTick + item.deltaTicks), bpm: clampBpm(item.bpm), curve: item.curve, curve_mid_bpm: item.curveMid ?? null }))
+    const pastedTicks = pasted.map(point => point.ticks)
+    props.updateProject(project => {
+      const next = sortedPositivePoints(project).filter(point => !pastedTicks.includes(point.ticks))
+      next.push(...pasted)
+      writePositivePoints(project, next)
+    }, false)
+    setSelectedTicks(pastedTicks)
+    selectionAnchorRef.current = pastedTicks[pastedTicks.length - 1] ?? null
+  }
+
+  function editSelectedCurve(curve: CurveKind) {
+    if (!selectedPoint || selectedPoint.ticks === 0) return
+    props.updateProject(project => {
+      upsertPoint(project, selectedPoint.ticks, selectedPoint.ticks, selectedPoint.bpm, curve, curve === 'linear' ? selectedPoint.curve_mid_bpm ?? null : null)
+    }, false)
+  }
+
+  function editSelected(ticks: number, bpm: number) {
+    if (!selectedPoint) return
+    const originalTick = selectedPoint.ticks
+    const nextTick = Math.max(minimumPointStep, snap(ticks))
+    props.updateProject(project => {
+      if (selectedPoint.ticks === 0) project.bpm = clampBpm(bpm)
+      else upsertPoint(project, selectedPoint.ticks, nextTick, clampBpm(bpm), selectedPoint.curve, selectedPoint.curve_mid_bpm ?? null)
+    }, false)
+    if (originalTick !== 0) {
+      setSelectedTicks(current => current.map(tick => tick === originalTick ? nextTick : tick))
+      selectionAnchorRef.current = nextTick
+    }
+  }
+
+  function deleteSelectedPoints() {
+    if (!positiveSelectedPoints.length) return
+    const targets = positiveSelectedPoints.map(point => point.ticks)
+    props.updateProject(project => deleteTicks(project, targets), false)
+    setSelectedTicks([])
+    selectionAnchorRef.current = null
+    setMenu(null)
+  }
+
+  function writeDisplayLimit(key: 'tempo_display_min' | 'tempo_display_max', value: number) {
+    if (!Number.isFinite(value)) return
+    props.updateProject(project => {
+      project.metadata = { ...(project.metadata || {}), [key]: Math.max(MIN_BPM, Math.min(MAX_BPM, value)) }
+    }, false)
+  }
+
+  function resetDisplayLimits() {
+    props.updateProject(project => {
+      const metadata = { ...(project.metadata || {}) }
+      delete metadata.tempo_display_min
+      delete metadata.tempo_display_max
+      project.metadata = metadata
+    }, false)
+  }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) && event.key !== 'Delete' && event.key !== 'Backspace') return
+      const target = event.target as HTMLElement | null
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
+      const key = event.key.toLowerCase()
+      if ((event.ctrlKey || event.metaKey) && key === 'c' && positiveSelectedPoints.length) {
+        event.preventDefault()
+        copySelectedPoints()
+      } else if ((event.ctrlKey || event.metaKey) && key === 'v' && clipboardRef.current.length) {
+        event.preventDefault()
+        pasteCopiedPoints()
+      } else if ((event.key === 'Delete' || event.key === 'Backspace') && positiveSelectedPoints.length) {
+        event.preventDefault()
+        deleteSelectedPoints()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
+
+  function onWheel(event: React.WheelEvent) {
+    if (event.ctrlKey || event.metaKey) {
+      const rect = event.currentTarget.getBoundingClientRect()
+      props.onTimelineChange(zoomTimelineAt(props.timeline, event.clientX - rect.left, LABEL_WIDTH, event.deltaY > 0 ? .9 : 1.1, props.project.ppq))
+    } else {
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
+    }
+  }
+
+  const laneWidth = canvasRef.current?.parentElement?.clientWidth || 800
+  const editorOnLeft = selectedPoint ? xForTick(selectedPoint.ticks) > laneWidth / 2 : false
+  const menuPoint = menu ? (menu.tick === 0 ? { ticks: 0, bpm: props.project.bpm, curve: 'step' as CurveKind, curve_mid_bpm: null } : sortedPositivePoints(props.project).find(point => point.ticks === menu.tick) || null) : null
+
+  return (
+    <div className="tempo-lane" onContextMenu={event => event.preventDefault()}>
+      <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick} onWheel={onWheel} />
+      <div className="tempo-track-controls">
+        <button className={brushActive ? 'active' : ''} title="Tempo Brush — draw fine-grained tempo points" aria-label="Tempo Brush" onClick={() => setBrushActive(active => !active)}>∿</button>
+        <button title="Tempo display range" aria-label="Tempo display range" onClick={() => setRangeOpen(open => !open)}>{Math.round(minimum)}-{Math.round(maximum)}</button>
+      </div>
+      {rangeOpen && (
+        <div className="tempo-range-popover">
+          <label>Min<input key={`min-${minimum}`} aria-label="Tempo display minimum" type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={minimum} onBlur={event => writeDisplayLimit('tempo_display_min', Number(event.target.value))} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
+          <label>Max<input key={`max-${maximum}`} aria-label="Tempo display maximum" type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={maximum} onBlur={event => writeDisplayLimit('tempo_display_max', Number(event.target.value))} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
+          <button onClick={resetDisplayLimits}>Auto</button>
+        </div>
+      )}
+      {menu && menuPoint && (
+        <>
+          <div className="tempo-menu-backdrop" onClick={() => setMenu(null)} />
+          <div className="tempo-context-menu" style={{ left: menu.x, top: menu.y }} onClick={event => event.stopPropagation()}>
+            <label>BPM<input aria-label="Context tempo BPM" type="number" min={MIN_BPM} max={MAX_BPM} step="0.1" value={menuPoint.bpm} onChange={event => {
+              const value = clampBpm(Number(event.target.value) || menuPoint.bpm)
+              props.updateProject(project => {
+                if (menuPoint.ticks === 0) project.bpm = value
+                else upsertPoint(project, menuPoint.ticks, menuPoint.ticks, value, menuPoint.curve, menuPoint.curve_mid_bpm ?? null)
+              }, false)
+            }} /></label>
+            {menuPoint.ticks > 0 && <button className="danger" onClick={deleteSelectedPoints}>Delete{positiveSelectedPoints.length > 1 ? ` ${positiveSelectedPoints.length}` : ''}</button>}
+          </div>
+        </>
+      )}
+      {selectedPoint && (
+        <div className={`tempo-editor ${editorOnLeft ? 'left' : ''}`}>
+          <label>Tick<input type="number" min={selectedPoint.ticks === 0 ? 0 : minimumPointStep} step={minimumPointStep} value={selectedPoint.ticks} disabled={selectedPoint.ticks === 0} onChange={event => editSelected(Number(event.target.value) || selectedPoint.ticks, selectedPoint.bpm)} /></label>
+          <label>BPM<input type="number" min={MIN_BPM} max={MAX_BPM} step="0.1" value={selectedPoint.bpm} onChange={event => editSelected(selectedPoint.ticks, Number(event.target.value) || selectedPoint.bpm)} /></label>
+          {selectedPoint.ticks > 0 && (
+            <label>Curve<select value={selectedPoint.curve || 'step'} onChange={event => editSelectedCurve(event.target.value as CurveKind)}><option value="step">step</option><option value="linear">linear</option></select></label>
+          )}
+          {positiveSelectedPoints.length > 1 && <div className="tempo-selection-count">{positiveSelectedPoints.length} selected</div>}
+          {positiveSelectedPoints.length > 0 && <button onClick={copySelectedPoints}>Copy{positiveSelectedPoints.length > 1 ? ` ${positiveSelectedPoints.length}` : ''}</button>}
+          {positiveSelectedPoints.length > 0 && <button disabled={!clipboardRef.current.length && clipboardVersion >= 0} onClick={pasteCopiedPoints}>Paste at playhead</button>}
+          {positiveSelectedPoints.length > 0 && <button onClick={deleteSelectedPoints}>Delete{positiveSelectedPoints.length > 1 ? ` ${positiveSelectedPoints.length}` : ''}</button>}
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,12 +1,24 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Tuple
+import json
+import math
+import re
+import subprocess
+import tempfile
+import zipfile
+from typing import List, Optional, Tuple
 
 import numpy as np
 
 from openace.core.audio import export_video_with_lyrics, mix_tracks, read_audio, resample_linear, write_wav
-from openace.core.models import AudioClip, Project
+from openace.core.crossfade import apply_automatic_crossfades
+from openace.core.midi_clips import control_value_at, midi_crossfade_intervals
+from openace.core.expression import _seconds_to_ticks_array
+from openace.core.effects import apply_effect_chain, apply_room_effect
+from openace.core.chords import render_chord_track_audio
+from openace.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
+from openace.core.vocal_rendering import independent_vocal_clip_render_sources, independent_vocal_mix_audio
 
 
 def _resolve(path_value: str) -> Path:
@@ -14,44 +26,684 @@ def _resolve(path_value: str) -> Path:
     return path if path.is_absolute() else Path.cwd() / path
 
 
-def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48000) -> Path:
-    buffers: List[Tuple[np.ndarray, int]] = []
-    for track in project.tracks:
-        if track.mute:
+
+def _apply_clip_fades(data: np.ndarray, project: Project, clip: AudioClip, sample_rate: int) -> np.ndarray:
+    """Apply linear clip edge fades in the exported source slice."""
+    if not len(data):
+        return data
+    processed = np.array(data, dtype=np.float32, copy=True)
+    half = len(processed) // 2
+    fade_in_seconds = project.tick_duration_seconds(clip.start_ticks, max(0, clip.fade_in_ticks))
+    if clip.duration_ticks is not None:
+        end_ticks = clip.start_ticks + clip.duration_ticks
+        fade_out_seconds = project.tick_duration_seconds(end_ticks - max(0, clip.fade_out_ticks), max(0, clip.fade_out_ticks))
+    else:
+        fade_out_seconds = project.tick_duration_seconds(clip.start_ticks, max(0, clip.fade_out_ticks))
+    fade_in = min(half, int(round(fade_in_seconds * sample_rate)))
+    fade_out = min(half, int(round(fade_out_seconds * sample_rate)))
+    if fade_in > 1:
+        processed[:fade_in] *= np.linspace(0.0, 1.0, fade_in, dtype=np.float32)[:, None]
+    if fade_out > 1:
+        processed[-fade_out:] *= np.linspace(1.0, 0.0, fade_out, dtype=np.float32)[:, None]
+    return processed
+
+
+
+LOUDNESS_TARGET_LUFS = -14.0
+# Export slightly below the user-facing -1 dBTP ceiling so codec/quantization
+# rounding cannot produce an exactly-at-ceiling master.
+LOUDNESS_TRUE_PEAK_TARGET_DBTP = -1.1
+LOUDNESS_LRA_TARGET = 11.0
+
+
+def _ffmpeg_loudness_measurement(path: Path) -> dict[str, float]:
+    """Measure integrated loudness/true peak through ffmpeg's EBU R128 loudnorm filter."""
+    cmd = [
+        "ffmpeg", "-hide_banner", "-nostdin", "-i", str(path),
+        "-af", f"loudnorm=I={LOUDNESS_TARGET_LUFS}:TP={LOUDNESS_TRUE_PEAK_TARGET_DBTP}:LRA={LOUDNESS_LRA_TARGET}:print_format=json", "-f", "null", "-",
+    ]
+    try:
+        result = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    except FileNotFoundError as exc:
+        raise RuntimeError("ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export") from exc
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f"ffmpeg loudness measurement failed: {exc.stderr[-500:]}") from exc
+    match = re.search(r'\{\s*"input_i"\s*:.*?\}', result.stderr, re.S)
+    if not match:
+        raise RuntimeError("ffmpeg loudness measurement did not emit machine-readable statistics")
+    raw = json.loads(match.group(0))
+    return {
+        "input_i": float(raw["input_i"]),
+        "input_tp": float(raw["input_tp"]),
+        "input_lra": float(raw["input_lra"]),
+        "input_thresh": float(raw["input_thresh"]),
+        "target_offset": float(raw.get("target_offset", 0.0)),
+    }
+
+
+def _measurement_is_compliant(measurement: dict[str, float]) -> bool:
+    return (
+        abs(measurement["input_i"] - LOUDNESS_TARGET_LUFS) <= 0.3
+        and measurement["input_tp"] < -1.0
+    )
+
+
+def _write_linear_master(input_path: Path, samples: np.ndarray, output_path: Path, sample_rate: int) -> dict[str, float]:
+    """Apply transparent constant-gain loudness normalization when peak headroom permits."""
+    measured = _ffmpeg_loudness_measurement(input_path)
+    if not all(np.isfinite(value) for value in measured.values()):
+        raise RuntimeError("cannot loudness-normalize a silent or invalid master")
+    gain_db = LOUDNESS_TARGET_LUFS - measured["input_i"]
+    if measured["input_tp"] + gain_db > LOUDNESS_TRUE_PEAK_TARGET_DBTP:
+        gain_db = LOUDNESS_TRUE_PEAK_TARGET_DBTP - measured["input_tp"]
+    write_wav(output_path, samples * (10.0 ** (gain_db / 20.0)), sample_rate, normalize=False)
+    return _ffmpeg_loudness_measurement(output_path)
+
+
+def _run_two_pass_loudnorm(input_path: Path, output_path: Path, sample_rate: int) -> dict[str, float]:
+    measured = _ffmpeg_loudness_measurement(input_path)
+    if not all(np.isfinite(value) for value in measured.values()):
+        raise RuntimeError("cannot loudness-normalize a silent or invalid master")
+    loudnorm = (
+        f"loudnorm=I={LOUDNESS_TARGET_LUFS}:TP={LOUDNESS_TRUE_PEAK_TARGET_DBTP}:LRA={LOUDNESS_LRA_TARGET}:"
+        f"measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:"
+        f"measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}:"
+        f"offset={measured['target_offset']}:linear=true"
+    )
+    cmd = [
+        "ffmpeg", "-hide_banner", "-nostdin", "-y", "-i", str(input_path),
+        "-af", loudnorm, "-ar", str(sample_rate), "-c:a", "pcm_s24le", str(output_path),
+    ]
+    try:
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    except FileNotFoundError as exc:
+        raise RuntimeError("ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export") from exc
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f"ffmpeg loudness normalization failed: {exc.stderr[-700:]}") from exc
+    output = _ffmpeg_loudness_measurement(output_path)
+    if not _measurement_is_compliant(output):
+        raise RuntimeError(
+            "ffmpeg loudness normalization validation failed: "
+            f"{output['input_i']:.2f} LUFS, {output['input_tp']:.2f} dBTP"
+        )
+    return output
+
+
+def write_standards_compliant_master(samples: np.ndarray, output_path: Path, sample_rate: int) -> Path:
+    """Write a master whose loudness is validated with ffmpeg rather than approximation."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if not len(samples) or float(np.max(np.abs(samples))) < 1e-8:
+        write_wav(output_path, samples, sample_rate, normalize=False)
+        return output_path
+    temporary_name = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="openace-premaster-", suffix=".wav", dir=output_path.parent, delete=False) as handle:
+            temporary_name = handle.name
+        temporary = Path(temporary_name)
+        write_wav(temporary, samples, sample_rate, normalize=False)
+        linear_measurement = _write_linear_master(temporary, samples, output_path, sample_rate)
+        if _measurement_is_compliant(linear_measurement):
+            return output_path
+        _run_two_pass_loudnorm(temporary, output_path, sample_rate)
+    finally:
+        if temporary_name:
+            Path(temporary_name).unlink(missing_ok=True)
+    return output_path
+
+
+
+def audible_tracks(project: Project):
+    """Tracks audible in the current mixer state under standard solo/mute semantics."""
+    video_solo = bool(project.video_track.clip is not None and project.video_track.solo)
+    soloed = video_solo or any(track.solo for track in project.tracks)
+    return [track for track in project.tracks if not track.mute and (not soloed or track.solo)]
+
+
+def embedded_video_audio_audible(project: Project) -> bool:
+    """Whether the Video Track's embedded audio participates in the project mix."""
+    state = project.video_track
+    clip = state.clip
+    if clip is None or not clip.has_audio or clip.audio_detached or state.mute:
+        return False
+    soloed = state.solo or any(track.solo for track in project.tracks)
+    return not soloed or state.solo
+
+
+def _decode_embedded_video_audio(path: Path, sample_rate: int) -> np.ndarray:
+    """Decode video-embedded audio through ffmpeg because soundfile cannot read MP4/MOV."""
+    with tempfile.TemporaryDirectory(prefix="openace-video-audio-") as temporary:
+        wav = Path(temporary) / "embedded.wav"
+        cmd = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(path), "-vn", "-ac", "2", "-ar", str(sample_rate),
+            "-c:a", "pcm_s16le", str(wav),
+        ]
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if result.returncode != 0 or not wav.exists():
+            raise RuntimeError(f"ffmpeg embedded-video audio decode failed: {(result.stderr or result.stdout)[-500:]}")
+        data, _ = read_audio(wav)
+        return data
+
+
+def _embedded_video_audio_buffer(project: Project, sample_rate: int) -> Optional[Tuple[np.ndarray, int]]:
+    """Decode and position embedded video audio with the same audible state as transport."""
+    if not embedded_video_audio_audible(project):
+        return None
+    state = project.video_track
+    clip = state.clip
+    if clip is None:
+        return None
+    path = _resolve(clip.path)
+    if not path.exists():
+        return None
+    data = _decode_embedded_video_audio(path, sample_rate)
+    if data.ndim == 1:
+        data = data[:, None]
+    duration_seconds = project.tick_duration_seconds(clip.start_ticks, clip.duration_ticks)
+    data = data[:max(0, int(round(duration_seconds * sample_rate)))]
+    if not len(data):
+        return None
+    proxy = AudioClip(
+        path=str(path),
+        start_ticks=clip.start_ticks,
+        duration_ticks=clip.duration_ticks,
+        fade_in_ticks=clip.fade_in_ticks,
+        fade_out_ticks=clip.fade_out_ticks,
+        gain_db=clip.gain_db,
+    )
+    data = _apply_clip_fades(data, project, proxy, sample_rate)
+    timeline_offset = int(round(project.ticks_to_seconds(clip.start_ticks) * sample_rate))
+    if timeline_offset:
+        padding = np.zeros((timeline_offset, data.shape[1]), dtype=data.dtype)
+        data = np.concatenate([padding, data], axis=0)
+    gain = (10.0 ** (clip.gain_db / 20.0)) * state.volume
+    return data * gain, sample_rate
+
+
+
+def _apply_stereo_panner(data: np.ndarray, pan_value: float) -> np.ndarray:
+    """Apply the WebAudio StereoPannerNode algorithm to mono or stereo samples."""
+    if not len(data):
+        return data
+    pan = max(-1.0, min(1.0, float(pan_value)))
+    mono = data.ndim == 1 or data.shape[1] == 1
+    x = (pan + 1.0) / 2.0 if mono else (pan + 1.0 if pan <= 0.0 else pan)
+    gain_left = math.cos(x * math.pi / 2.0)
+    gain_right = math.sin(x * math.pi / 2.0)
+    if mono:
+        source = data if data.ndim == 1 else data[:, 0]
+        return np.stack([source * gain_left, source * gain_right], axis=1).astype(np.float32)
+    stereo = np.array(data[:, :2], dtype=np.float32, copy=True)
+    left = stereo[:, 0]
+    right = stereo[:, 1]
+    if pan <= 0.0:
+        return np.stack([left + right * gain_left, right * gain_right], axis=1).astype(np.float32)
+    return np.stack([left * gain_left, right + left * gain_right], axis=1).astype(np.float32)
+
+
+def _envelope_series(project: Project, points: list[EnvelopePoint], length: int, sample_rate: int, default: float) -> np.ndarray:
+    """Sample musical-tick automation at exact timeline positions for export."""
+    if length <= 0:
+        return np.zeros(0, dtype=np.float32)
+    if not points:
+        return np.full(length, default, dtype=np.float32)
+    ordered = sorted(points, key=lambda point: point.ticks)
+    seconds = (np.arange(length, dtype=np.float64) + 0.5) / sample_rate
+    ticks = _seconds_to_ticks_array(project, seconds)
+    xp = np.asarray([point.ticks for point in ordered], dtype=np.float64)
+    fp = np.asarray([point.value for point in ordered], dtype=np.float64)
+    return np.interp(ticks, xp, fp, left=fp[0], right=fp[-1]).astype(np.float32)
+
+
+def _apply_stereo_panner_series(data: np.ndarray, pans: np.ndarray) -> np.ndarray:
+    """Apply time-varying WebAudio StereoPannerNode semantics."""
+    if not len(data):
+        return data
+    pan = np.clip(np.asarray(pans, dtype=np.float64), -1.0, 1.0)
+    mono = data.ndim == 1 or data.shape[1] == 1
+    if mono:
+        x = (pan + 1.0) / 2.0
+        gain_left = np.cos(x * math.pi / 2.0)
+        gain_right = np.sin(x * math.pi / 2.0)
+        source = data if data.ndim == 1 else data[:, 0]
+        return np.stack([source * gain_left, source * gain_right], axis=1).astype(np.float32)
+    stereo = np.asarray(data[:, :2], dtype=np.float32)
+    x = np.where(pan <= 0.0, pan + 1.0, pan)
+    gain_left = np.cos(x * math.pi / 2.0)
+    gain_right = np.sin(x * math.pi / 2.0)
+    left = stereo[:, 0]
+    right = stereo[:, 1]
+    out_left = np.where(pan <= 0.0, left + right * gain_left, left * gain_left)
+    out_right = np.where(pan <= 0.0, right * gain_right, right + left * gain_right)
+    return np.stack([out_left, out_right], axis=1).astype(np.float32)
+
+
+def _apply_track_mix(project: Project, track, data: np.ndarray, sample_rate: int) -> np.ndarray:
+    """Apply static or automated track volume/pan at timeline sample positions."""
+    if track.automation.volume:
+        volume = _envelope_series(project, track.automation.volume, len(data), sample_rate, track.volume)
+    else:
+        volume = np.full(len(data), track.volume, dtype=np.float32)
+    if track.automation.pan:
+        pans = _envelope_series(project, track.automation.pan, len(data), sample_rate, track.pan)
+    else:
+        pans = np.full(len(data), track.pan, dtype=np.float32)
+    panned = _apply_stereo_panner_series(data, pans)
+    return panned * volume[:, None]
+
+
+def _apply_midi_clip_fades(data: np.ndarray, project: Project, clip, sample_rate: int) -> np.ndarray:
+    """Apply manual MIDI fades with gain clamped at the exact clip edge.
+
+    MIDI note oscillators may carry a short synthesis tail past the visible clip end;
+    a fade-out nevertheless reaches zero at the clip edge rather than at the tail end.
+    """
+    if not len(data) or clip.duration_ticks <= 0:
+        return data
+    processed = np.array(data, dtype=np.float32, copy=True)
+    clip_start = clip.start_ticks
+    clip_duration_seconds = project.tick_duration_seconds(clip_start, clip.duration_ticks)
+    if clip_duration_seconds <= 0:
+        return processed
+    positions = np.minimum(np.arange(len(processed), dtype=np.float64) / sample_rate, clip_duration_seconds)
+    gain = np.ones(len(processed), dtype=np.float32)
+    fade_in_seconds = project.tick_duration_seconds(clip_start, clip.fade_in_ticks)
+    fade_out_seconds = project.tick_duration_seconds(clip.end_ticks - clip.fade_out_ticks, clip.fade_out_ticks)
+    if fade_in_seconds > 0:
+        gain *= np.clip(positions / fade_in_seconds, 0.0, 1.0).astype(np.float32)
+    if fade_out_seconds > 0:
+        gain *= np.clip((clip_duration_seconds - positions) / fade_out_seconds, 0.0, 1.0).astype(np.float32)
+    processed *= gain[:, None]
+    return processed
+
+
+def _apply_midi_automatic_crossfades(data: np.ndarray, project: Project, track, clip, sample_rate: int) -> np.ndarray:
+    """Apply equal-power same-track overlap envelopes to one exported MIDI clip."""
+    if not len(data) or clip.duration_ticks <= 0:
+        return data
+    intervals = midi_crossfade_intervals(track, clip)
+    if not intervals:
+        return data
+    processed = np.array(data, dtype=np.float32, copy=True)
+    clip_start = clip.start_ticks
+    clip_end = clip.end_ticks
+    clip_start_seconds = project.ticks_to_seconds(clip_start)
+    clip_duration_seconds = project.tick_duration_seconds(clip_start, clip.duration_ticks)
+    for interval in intervals:
+        local_start = max(0.0, project.seconds_between_ticks(clip_start, interval.start_ticks))
+        local_end = min(clip_duration_seconds, project.seconds_between_ticks(clip_start, min(interval.end_ticks, clip_end)))
+        first = max(0, int(math.floor(local_start * sample_rate)))
+        last = min(len(processed), int(math.ceil(local_end * sample_rate)))
+        if last <= first:
             continue
-        clip_paths = {str(_resolve(clip.path)) for clip in track.clips}
-        sources: List[Tuple[Path, AudioClip | None]] = []
-        if track.render_path:
-            render_path = _resolve(track.render_path)
-            if str(render_path) not in clip_paths:
-                sources.append((render_path, None))
-        sources.extend((_resolve(clip.path), clip) for clip in track.clips)
-        for path, clip in sources:
-            if not path.exists():
+        local_seconds = (first + np.arange(last - first, dtype=np.float64)) / sample_rate
+        positions = np.asarray([project.seconds_to_ticks_float(clip_start_seconds + float(offset)) for offset in local_seconds])
+        progress = np.clip((positions - interval.start_ticks) / max(1e-9, interval.end_ticks - interval.start_ticks), 0.0, 1.0)
+        shape = np.cos(progress * np.pi / 2.0) if interval.role == "outgoing" else np.sin(progress * np.pi / 2.0)
+        processed[first:last] *= shape[:, None].astype(np.float32)
+    return processed
+
+
+def _midi_track_buffer(project: Project, track, sample_rate: int, apply_track_mixdown: bool = True) -> Optional[Tuple[np.ndarray, int]]:
+    """Render non-source MIDI clips with the same transparent approximation used by browser playback.
+
+    This is deliberately not represented as ACE's proprietary piano library: it is a deterministic
+    triangle-plus-octave performance approximation so exports do not silently omit audible MIDI.
+    Manual MIDI clip fades and equal-power overlap crossfades are applied per clip before summing.
+    """
+    if getattr(track, "type", None) is None or track.type.value != "midi":
+        return None
+    clip_renderings: List[Tuple[float, np.ndarray]] = []
+    latest_end = 0.0
+    for clip in sorted(track.midi_clips, key=lambda item: (item.start_ticks, item.id)):
+        if clip.disabled:
+            continue
+        clip_start_seconds = project.ticks_to_seconds(clip.start_ticks)
+        clip_end_seconds = project.ticks_to_seconds(clip.end_ticks)
+        events = []
+        for note in clip.notes:
+            local_start = max(0, note.start_ticks)
+            local_end = min(clip.duration_ticks, note.start_ticks + note.duration_ticks)
+            if local_end <= local_start:
                 continue
+            absolute_start = clip.start_ticks + local_start
+            absolute_end = clip.start_ticks + local_end
+            start_seconds = project.ticks_to_seconds(absolute_start) - clip_start_seconds
+            end_seconds = project.ticks_to_seconds(absolute_end) - clip_start_seconds
+            if end_seconds <= start_seconds:
+                continue
+            events.append((start_seconds, end_seconds, int(note.pitch), int(note.velocity)))
+        if not events:
+            continue
+        length = max(1, int(math.ceil((clip_end_seconds - clip_start_seconds + 0.07) * sample_rate)) + 1)
+        output = np.zeros(length, dtype=np.float32)
+        for start_seconds, end_seconds, pitch, velocity in events:
+            note_seconds = max(0.001, end_seconds - start_seconds)
+            render_seconds = note_seconds + 0.07
+            count = max(1, int(round(render_seconds * sample_rate)))
+            start_sample = max(0, int(round(start_seconds * sample_rate)))
+            end_sample = min(length, start_sample + count)
+            if end_sample <= start_sample:
+                continue
+            count = end_sample - start_sample
+            time = np.arange(count, dtype=np.float32) / sample_rate
+            frequency = 440.0 * (2.0 ** ((pitch - 69) / 12.0))
+            bend_points = (clip.controller_curves or {}).get("pitch_bend", [])
+            if bend_points:
+                control_step = 0.01
+                control_times = np.arange(0.0, render_seconds + control_step, control_step, dtype=np.float32)
+                control_freqs = np.empty_like(control_times)
+                for index, control_time in enumerate(control_times):
+                    absolute_seconds = clip_start_seconds + start_seconds + float(control_time)
+                    absolute_tick = project.seconds_to_ticks_float(absolute_seconds)
+                    bend = control_value_at(bend_points, absolute_tick - clip.start_ticks, "pitch_bend")
+                    ratio = 2.0 ** (((bend / 8192.0) * 2.0) / 12.0)
+                    control_freqs[index] = frequency * ratio
+                instantaneous_frequency = np.interp(time, control_times, control_freqs)
+                phase = 2.0 * np.pi * np.cumsum(instantaneous_frequency) / sample_rate
+            else:
+                phase = 2.0 * np.pi * frequency * time
+            triangle = (2.0 / np.pi) * np.arcsin(np.sin(phase))
+            harmonic = np.sin(2.0 * phase) * 0.18
+            velocity_gain = 0.055 + (max(1, min(127, velocity)) / 127.0) * 0.12
+            attack_end = 0.008
+            decay_end = min(0.42, max(0.08, (note_seconds + 0.07) * 0.45))
+            release_start = max(0.01, note_seconds - 0.018)
+            envelope = np.full(count, 0.0001, dtype=np.float32)
+            attack = time <= min(attack_end, count / sample_rate)
+            if np.any(attack):
+                envelope[attack] = 0.0001 * np.power(velocity_gain / 0.0001, np.clip(time[attack] / attack_end, 0.0, 1.0))
+            if decay_end > attack_end:
+                decay = (time > attack_end) & (time <= decay_end)
+                envelope[decay] = velocity_gain * np.power(0.38, (time[decay] - attack_end) / (decay_end - attack_end))
+            sustain = (time > decay_end) & (time < release_start)
+            envelope[sustain] = velocity_gain * 0.38
+            release = time >= release_start
+            if np.any(release):
+                if release_start <= attack_end:
+                    release_level = 0.0001 * ((velocity_gain / 0.0001) ** min(1.0, release_start / attack_end))
+                elif release_start <= decay_end and decay_end > attack_end:
+                    release_level = velocity_gain * (0.38 ** ((release_start - attack_end) / (decay_end - attack_end)))
+                else:
+                    release_level = velocity_gain * 0.38
+                envelope[release] = 0.0001 + (release_level - 0.0001) * np.exp(-(time[release] - release_start) / 0.018)
+            output[start_sample:end_sample] += (triangle + harmonic) * envelope
+        stereo = output[:, None]
+        stereo = _apply_midi_clip_fades(stereo, project, clip, sample_rate)
+        stereo = _apply_midi_automatic_crossfades(stereo, project, track, clip, sample_rate)
+        clip_renderings.append((clip_start_seconds, stereo))
+        latest_end = max(latest_end, clip_start_seconds + len(stereo) / sample_rate)
+    if not clip_renderings:
+        return None
+    length = max(1, int(math.ceil(latest_end * sample_rate)) + 1)
+    stereo_source = np.zeros((length, 1), dtype=np.float32)
+    for clip_start_seconds, stereo in clip_renderings:
+        start_sample = max(0, int(round(clip_start_seconds * sample_rate)))
+        end_sample = min(length, start_sample + len(stereo))
+        if end_sample > start_sample:
+            stereo_source[start_sample:end_sample] += stereo[:end_sample - start_sample]
+    effected = apply_effect_chain(stereo_source, sample_rate, track.effects)
+    processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
+    return processed.astype(np.float32), sample_rate
+
+
+def _apply_disabled_vocal_clip_mutes(data: np.ndarray, project: Project, track, sample_rate: int) -> np.ndarray:
+    """Mute deactivated vocal-clip spans in a whole-track rendered vocal source.
+
+    This guard keeps playback/export truthful even when the referenced whole-track
+    render is stale. Fresh renders already omit those notes, so applying the same
+    span gate is idempotent. The short edge ramps avoid playback clicks.
+    """
+    disabled = [clip for clip in getattr(track, "vocal_clips", []) or [] if clip.disabled]
+    if not disabled or not len(data):
+        return data
+    gain = np.ones((len(data), 1), dtype=np.float32)
+    ramp = max(1, int(round(0.008 * sample_rate)))
+    for clip in disabled:
+        start_seconds = project.ticks_to_seconds(int(clip.start_ticks))
+        end_seconds = project.ticks_to_seconds(int(clip.start_ticks) + int(clip.duration_ticks))
+        start = max(0, min(len(data), int(round(start_seconds * sample_rate))))
+        end = max(0, min(len(data), int(round(end_seconds * sample_rate))))
+        if end <= start:
+            continue
+        down_start = max(0, start - ramp)
+        up_end = min(len(data), end + ramp)
+        if start > down_start:
+            gain[down_start:start] *= np.linspace(1.0, 0.0, start - down_start, dtype=np.float32)[:, None]
+        gain[start:end] = 0.0
+        if up_end > end:
+            gain[end:up_end] *= np.linspace(0.0, 1.0, up_end - end, dtype=np.float32)[:, None]
+    return (data * gain).astype(data.dtype, copy=False)
+
+
+def _independent_vocal_clip_sources(project: Project, track) -> Optional[List[Tuple[Path, int]]]:
+    """Return fresh independently rendered vocal clips, or None when any input is stale/unsupported."""
+    sources = independent_vocal_clip_render_sources(project, track)
+    if sources is None:
+        return None
+    return [(path, int(clip.start_ticks)) for clip, path in sources]
+
+def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_mixdown: bool = True, clip_ids: Optional[set[str]] = None) -> List[Tuple[np.ndarray, int]]:
+    """Decode one track's render/clips into timeline-positioned export buffers."""
+    buffers: List[Tuple[np.ndarray, int]] = []
+    midi_buffer = _midi_track_buffer(project, track, sample_rate, apply_track_mixdown) if clip_ids is None else None
+    if midi_buffer is not None:
+        buffers.append(midi_buffer)
+    clip_paths = {str(_resolve(clip.path)) for clip in track.clips}
+    sources: List[Tuple[Path, AudioClip | None, int | None]] = []
+    independent_vocal_sources = _independent_vocal_clip_sources(project, track) if clip_ids is None else None
+    independent_overlay_mix = None
+    if independent_vocal_sources is None and clip_ids is None and track.type == "vocal":
+        independent_overlay_mix = independent_vocal_mix_audio(project, track)
+    if independent_vocal_sources is not None:
+        combined: Optional[np.ndarray] = None
+        for path, start_ticks in independent_vocal_sources:
             data, sr = read_audio(path)
             if sr != sample_rate:
                 data = resample_linear(data, sr, sample_rate)
                 sr = sample_rate
             if data.ndim == 1:
                 data = data[:, None]
-            start_ticks = getattr(clip, "start_ticks", 0) if clip is not None else 0
-            source_offset_ticks = getattr(clip, "offset_ticks", 0) if clip is not None else 0
-            duration_ticks = getattr(clip, "duration_ticks", None) if clip is not None else None
-            source_start = int(round(project.ticks_to_seconds(source_offset_ticks) * sample_rate))
-            source_end = len(data)
-            if duration_ticks is not None:
-                source_end = min(source_end, source_start + int(round(project.ticks_to_seconds(duration_ticks) * sample_rate)))
-            data = data[max(0, source_start):max(0, source_end)]
-            if not len(data):
-                continue
             timeline_offset = int(round(project.ticks_to_seconds(start_ticks) * sample_rate))
-            if timeline_offset:
-                padding = np.zeros((timeline_offset, data.shape[1]), dtype=data.dtype)
-                data = np.concatenate([padding, data], axis=0)
-            buffers.append((data * track.volume, sr))
+            end = timeline_offset + len(data)
+            channels = max(data.shape[1], combined.shape[1] if combined is not None else 0)
+            if combined is None or len(combined) < end or combined.shape[1] < channels:
+                next_combined = np.zeros((max(end, len(combined) if combined is not None else 0), channels), dtype=np.float32)
+                if combined is not None:
+                    next_combined[:len(combined), :combined.shape[1]] = combined
+                combined = next_combined
+            if data.shape[1] < channels:
+                widened = np.zeros((len(data), channels), dtype=data.dtype)
+                widened[:, :data.shape[1]] = data
+                data = widened
+            combined[timeline_offset:end] += data.astype(np.float32, copy=False)
+        if combined is not None and len(combined):
+            roomed = apply_room_effect(combined, sample_rate, project.room_size, track.room_x, track.room_distance, track.type)
+            effected = apply_effect_chain(roomed, sample_rate, track.effects)
+            processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
+            buffers.append((processed, sample_rate))
+    elif independent_overlay_mix is not None:
+        data, source_rate = independent_overlay_mix
+        if source_rate != sample_rate:
+            data = resample_linear(data, source_rate, sample_rate)
+        if data.ndim == 1:
+            data = data[:, None]
+        roomed = apply_room_effect(data, sample_rate, project.room_size, track.room_x, track.room_distance, track.type)
+        effected = apply_effect_chain(roomed, sample_rate, track.effects)
+        processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
+        buffers.append((processed, sample_rate))
+    elif track.render_path and clip_ids is None:
+        render_path = _resolve(track.render_path)
+        if str(render_path) not in clip_paths:
+            sources.append((render_path, None, None))
+    sources.extend((_resolve(clip.path), clip, None) for clip in track.clips if not clip.disabled and (clip_ids is None or clip.id in clip_ids))
+    for path, clip, vocal_source_start_ticks in sources:
+        if not path.exists():
+            continue
+        data, sr = read_audio(path)
+        if sr != sample_rate:
+            data = resample_linear(data, sr, sample_rate)
+            sr = sample_rate
+        if data.ndim == 1:
+            data = data[:, None]
+        start_ticks = getattr(clip, "start_ticks", 0) if clip is not None else (vocal_source_start_ticks or 0)
+        source_offset_ticks = getattr(clip, "offset_ticks", 0) if clip is not None else 0
+        duration_ticks = getattr(clip, "duration_ticks", None) if clip is not None else None
+        source_offset_seconds = project.seconds_between_ticks(start_ticks - source_offset_ticks, start_ticks) if clip is not None else project.ticks_to_seconds(source_offset_ticks)
+        source_start = int(round(source_offset_seconds * sample_rate))
+        source_end = len(data)
+        if duration_ticks is not None:
+            duration_seconds = project.tick_duration_seconds(start_ticks, duration_ticks) if clip is not None else project.ticks_to_seconds(duration_ticks)
+            source_end = min(source_end, source_start + int(round(duration_seconds * sample_rate)))
+        data = data[max(0, source_start):max(0, source_end)]
+        if not len(data):
+            continue
+        if clip is not None:
+            data = _apply_clip_fades(data, project, clip, sample_rate)
+            data = apply_automatic_crossfades(data, project, track, clip, sample_rate)
+        elif track.type == "vocal" and vocal_source_start_ticks is None:
+            data = _apply_disabled_vocal_clip_mutes(data, project, track, sample_rate)
+        timeline_offset = int(round(project.ticks_to_seconds(start_ticks) * sample_rate))
+        if timeline_offset:
+            padding = np.zeros((timeline_offset, data.shape[1]), dtype=data.dtype)
+            data = np.concatenate([padding, data], axis=0)
+        clip_gain = 10.0 ** ((getattr(clip, "gain_db", 0.0) if clip is not None else 0.0) / 20.0)
+        roomed = apply_room_effect(data * clip_gain, sample_rate, project.room_size, track.room_x, track.room_distance, track.type)
+        effected = apply_effect_chain(roomed, sample_rate, track.effects)
+        processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
+        buffers.append((processed, sr))
+    return buffers
+
+def _validated_export_range_seconds(project: Project, start_ticks: Optional[int], end_ticks: Optional[int]) -> Optional[Tuple[float, float, int, int]]:
+    """Validate a musical export range and convert it through the project tempo map."""
+    if start_ticks is None and end_ticks is None:
+        return None
+    if start_ticks is None or end_ticks is None:
+        raise ValueError("export range requires both start_ticks and end_ticks")
+    start = int(start_ticks)
+    end = int(end_ticks)
+    if start < 0:
+        raise ValueError("export range start_ticks must be nonnegative")
+    if end <= start:
+        raise ValueError("export range end_ticks must be greater than start_ticks")
+    return project.ticks_to_seconds(start), project.ticks_to_seconds(end), start, end
+
+
+def _slice_timeline_mix(samples: np.ndarray, sample_rate: int, range_seconds: Optional[Tuple[float, float, int, int]]) -> np.ndarray:
+    """Slice an absolute-timeline mix, preserving trailing silence inside the requested range."""
+    if range_seconds is None:
+        return samples
+    start_seconds, end_seconds, _, _ = range_seconds
+    start = int(round(start_seconds * sample_rate))
+    end = int(round(end_seconds * sample_rate))
+    if end <= start:
+        raise ValueError("export range resolves to an empty audio segment")
+    channels = samples.shape[1] if samples.ndim == 2 else 2
+    if len(samples) < end:
+        padding = np.zeros((end - len(samples), channels), dtype=np.float32)
+        samples = np.concatenate([samples, padding], axis=0) if len(samples) else padding
+    return samples[start:end]
+
+
+def _project_master_mix(project: Project, sample_rate: int) -> np.ndarray:
+    """Render the pre-mastering project mix including master effects."""
+    buffers: List[Tuple[np.ndarray, int]] = []
+    for track in audible_tracks(project):
+        buffers.extend(_track_audio_buffers(project, track, sample_rate))
+    video_buffer = _embedded_video_audio_buffer(project, sample_rate)
+    if video_buffer is not None:
+        buffers.append(video_buffer)
+    if not project.chord_track.mute and project.chord_track.clips:
+        chord_audio = render_chord_track_audio(project, sample_rate)
+        if len(chord_audio):
+            buffers.append((chord_audio * project.chord_track.volume, sample_rate))
     mixed = mix_tracks(buffers, sample_rate=sample_rate)
-    write_wav(output_path, mixed, sample_rate, normalize=True)
+    return apply_effect_chain(mixed, sample_rate, project.master_effects)
+
+
+
+def render_master_range_input(project: Project, output_path: Path, start_ticks: int, end_ticks: int, sample_rate: int = 48000) -> Path:
+    """Write a non-loudness-normalized exact master-range mixture for use as model input."""
+    mixed = _project_master_mix(project, sample_rate)
+    mixed = _slice_timeline_mix(mixed, sample_rate, _validated_export_range_seconds(project, start_ticks, end_ticks))
+    mixed = mixed * project_master_volume(project)
+    if not len(mixed) or not np.isfinite(mixed).all() or float(np.max(np.abs(mixed))) <= 1e-7:
+        raise ValueError("music enhancement selection contains no audible audio")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    write_wav(output_path, mixed, sample_rate, normalize=False)
+    return output_path
+
+
+
+def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48000, start_ticks: Optional[int] = None, end_ticks: Optional[int] = None) -> Path:
+    mixed = _project_master_mix(project, sample_rate)
+    mixed = _slice_timeline_mix(mixed, sample_rate, _validated_export_range_seconds(project, start_ticks, end_ticks))
+    write_standards_compliant_master(mixed, output_path, sample_rate)
+    master_volume = project_master_volume(project)
+    if abs(master_volume - 1.0) > 1e-9:
+        rendered, rendered_sr = read_audio(output_path)
+        write_wav(output_path, rendered * master_volume, rendered_sr, normalize=False)
+    return output_path
+
+
+
+def export_compressed_master(project: Project, output_path: Path, fmt: str, sample_rate: int = 48000, start_ticks: Optional[int] = None, end_ticks: Optional[int] = None) -> Path:
+    """Encode the same standards-compliant master as a distribution audio file."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    codec_args = {
+        "mp3": ["-codec:a", "libmp3lame", "-b:a", "320k"],
+        "flac": ["-codec:a", "flac", "-compression_level", "8"],
+        "ogg": ["-codec:a", "libvorbis", "-q:a", "6"],
+    }
+    if fmt not in codec_args:
+        raise ValueError(f"unsupported compressed master format: {fmt}")
+    with tempfile.TemporaryDirectory(prefix="openace-encode-", dir=output_path.parent) as temporary:
+        wav = Path(temporary) / "master.wav"
+        export_master_wav(project, wav, sample_rate=sample_rate, start_ticks=start_ticks, end_ticks=end_ticks)
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav), *codec_args[fmt], str(output_path)]
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(f"ffmpeg {fmt.upper()} encode failed:\n{(result.stderr or result.stdout)[-4000:]}")
+    if not output_path.exists() or output_path.stat().st_size < 100:
+        raise RuntimeError(f"ffmpeg produced no valid {fmt.upper()} output at {output_path}")
+    return output_path
+
+def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 48000, start_ticks: Optional[int] = None, end_ticks: Optional[int] = None) -> Path:
+    """Export audible tracks as individual post-volume WAV stems plus a truthful manifest."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = tempfile.TemporaryDirectory(prefix="openace-stems-", dir=output_path.parent)
+    stem_dir = Path(temporary.name)
+    range_seconds = _validated_export_range_seconds(project, start_ticks, end_ticks)
+    manifest = {"sample_rate": sample_rate, "format": "pcm_s24le wav", "processing": "active track insert effects, clip gain, clip fades, automatic same-track crossfades, static/automated track volume/pan; no master effects or per-stem loudness normalization", "range_ticks": {"start": start_ticks, "end": end_ticks} if range_seconds is not None else None, "tracks": [], "skipped": []}
+    used_names: set[str] = set()
+    for index, track in enumerate(audible_tracks(project), 1):
+        buffers = _track_audio_buffers(project, track, sample_rate)
+        mixed = mix_tracks(buffers, sample_rate=sample_rate)
+        mixed = _slice_timeline_mix(mixed, sample_rate, range_seconds)
+        peak = float(np.max(np.abs(mixed))) if mixed.size else 0.0
+        if not len(mixed) or peak < 1e-8:
+            manifest["skipped"].append({"track_id": track.id, "track_name": track.name, "reason": "no audible decoded audio"})
+            continue
+        base = re.sub(r"[^A-Za-z0-9._-]+", "_", track.name).strip("._") or f"track_{index}"
+        name = f"{index:02d}_{base}.wav"
+        while name in used_names:
+            name = f"{index:02d}_{base}_{len(used_names)}.wav"
+        used_names.add(name)
+        path = stem_dir / name
+        write_wav(path, mixed, sample_rate, normalize=False)
+        rms = float(np.sqrt(np.mean(np.square(mixed)))) if mixed.size else 0.0
+        manifest["tracks"].append({"track_id": track.id, "track_name": track.name, "type": track.type.value, "file": name, "peak": peak, "rms": rms, "volume": track.volume, "pan": track.pan, "solo": track.solo, "mute": track.mute})
+    if not manifest["tracks"]:
+        raise RuntimeError("no audible track audio available for stem export")
+    manifest_path = stem_dir / "stems_manifest.json"
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.write(manifest_path, "stems_manifest.json")
+            for item in manifest["tracks"]:
+                archive.write(stem_dir / item["file"], item["file"])
+    finally:
+        temporary.cleanup()
     return output_path
 
 
@@ -72,21 +724,124 @@ def _ass_escape(text: str) -> str:
     )
 
 
+KARAOKE_THEMES = {
+    "midnight": ("0x080C18", "0x191536", "0x05070D"),
+    "ember": ("0x160806", "0x3B1512", "0x070404"),
+    "forest": ("0x06130D", "0x123326", "0x030806"),
+    "monochrome": ("0x080808", "0x202020", "0x030303"),
+}
+
+
+def _hex_color(value: object, default: str) -> str:
+    text = str(value or "").strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", text):
+        return text.lower()
+    return default
+
+
+def _ass_color(hex_color: str) -> str:
+    red = int(hex_color[1:3], 16)
+    green = int(hex_color[3:5], 16)
+    blue = int(hex_color[5:7], 16)
+    return f"&H00{blue:02X}{green:02X}{red:02X}"
+
+
+def _bounded_int(value: object, default: int, minimum: int, maximum: int) -> int:
+    try:
+        number = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        number = default
+    return max(minimum, min(maximum, number))
+
+
+def _bounded_float(value: object, default: float, minimum: float, maximum: float) -> float:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        number = default
+    if not math.isfinite(number):
+        number = default
+    return max(minimum, min(maximum, number))
+
+
+def _font_family(value: object) -> str:
+    text = str(value or "Noto Sans CJK SC").strip()
+    text = "".join(ch for ch in text if ch not in ",\r\n\t" and ord(ch) >= 32)
+    return (text or "Noto Sans CJK SC")[:80]
+
+
+def karaoke_style_settings(project: Project) -> dict[str, object]:
+    raw = (project.metadata or {}).get("karaoke_style") or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    theme = str(raw.get("background_theme") or "midnight")
+    return {
+        "font_size": _bounded_int(raw.get("font_size", 66), 66, 36, 96),
+        "lane_spacing": _bounded_int(raw.get("lane_spacing", 76), 76, 52, 112),
+        "sung_color": _hex_color(raw.get("sung_color"), "#ffb000"),
+        "unsung_color": _hex_color(raw.get("unsung_color"), "#d9d9d9"),
+        "background_theme": theme if theme in KARAOKE_THEMES else "midnight",
+        "background_motion": bool(raw.get("background_motion", True)),
+        "show_title": bool(raw.get("show_title", True)),
+        "show_brand": bool(raw.get("show_brand", True)),
+        "font_family": _font_family(raw.get("font_family")),
+        "lyric_position": str(raw.get("lyric_position") or "bottom") if str(raw.get("lyric_position") or "bottom") in {"bottom", "center", "top"} else "bottom",
+        "lyric_bold": bool(raw.get("lyric_bold", True)),
+        "outline_width": _bounded_int(raw.get("outline_width", 4), 4, 0, 8),
+        "shadow_depth": _bounded_int(raw.get("shadow_depth", 1), 1, 0, 6),
+        "letter_spacing": _bounded_int(raw.get("letter_spacing", 1), 1, 0, 8),
+        "lane_font_step": _bounded_int(raw.get("lane_font_step", 5), 5, 0, 12),
+        "background_effect": str(raw.get("background_effect") or "clean") if str(raw.get("background_effect") or "clean") in {"clean", "texture", "grid", "stage", "aurora", "broadcast"} else "clean",
+        "visualizer": str(raw.get("visualizer") or "off") if str(raw.get("visualizer") or "off") in {"off", "waveform", "spectrum"} else "off",
+        "visualizer_color": _hex_color(raw.get("visualizer_color"), "#58a6ff"),
+        "visualizer_height": _bounded_int(raw.get("visualizer_height", 140), 140, 72, 240),
+        "visualizer_opacity": _bounded_float(raw.get("visualizer_opacity", 0.55), 0.55, 0.2, 0.9),
+        "visualizer_position": str(raw.get("visualizer_position") or "bottom") if str(raw.get("visualizer_position") or "bottom") in {"bottom", "center", "top"} else "bottom",
+    }
+
+
 def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -> Path:
-    """Render a real subtitle-burned lyric video rather than displaying raw LRC tags."""
+    """Render a subtitle-burned karaoke lyric video with timed lyric sweeps."""
     import subprocess
 
     from openace.core.audio import read_audio
 
-    events = []
+    audio, sr = read_audio(master_wav)
+    duration = len(audio) / sr
+
+    phrases = []
     for track in project.vocal_tracks():
-        for note in track.sorted_notes():
+        current = []
+        previous_end = None
+        for note in track.active_vocal_notes():
             if not note.lyric.strip():
                 continue
-            start = project.ticks_to_seconds(note.start_ticks)
-            end = project.ticks_to_seconds(note.end_ticks)
-            events.append((start, end, note.lyric.strip()))
-    events.sort()
+            note_start = project.ticks_to_seconds(note.start_ticks)
+            note_end = project.ticks_to_seconds(note.end_ticks)
+            if current and previous_end is not None and note_start - previous_end <= 0.02:
+                current.append((note_start, note_end, note.lyric.strip()))
+            else:
+                if current:
+                    phrases.append((track.id, current))
+                current = [(note_start, note_end, note.lyric.strip())]
+            previous_end = note_end
+        if current:
+            phrases.append((track.id, current))
+    phrases.sort(key=lambda item: item[1][0][0])
+    lane_ends: list[float] = []
+    laned_phrases = []
+    for track_id, phrase in phrases:
+        phrase_start = phrase[0][0]
+        phrase_end = phrase[-1][1]
+        lane = next((index for index, end in enumerate(lane_ends) if end <= phrase_start + 0.001), len(lane_ends))
+        if lane == len(lane_ends):
+            lane_ends.append(phrase_end)
+        else:
+            lane_ends[lane] = phrase_end
+        laned_phrases.append((lane, track_id, phrase))
+    lane_count = max(1, max((lane for lane, _track_id, _phrase in laned_phrases), default=0) + 1)
+    style = karaoke_style_settings(project)
+
     ass = output_path.with_suffix(".ass")
     lines = [
         "[Script Info]",
@@ -96,25 +851,127 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: Lyrics,Noto Sans CJK SC,62,&H00FFFFFF,&H000000FF,&HAA111111,&H66000000,-1,0,0,0,100,100,0,0,1,3,0,2,90,90,92,1",
+        f"Style: Title,Noto Sans CJK SC,{max(20, int(style['font_size'] * 0.46))},&H00E8EFFF,&H00E8EFFF,&HAA07101E,&H66000000,-1,0,0,0,100,100,1,0,1,2,0,7,72,72,44,1",
+        f"Style: Brand,Noto Sans CJK SC,{max(16, int(style['font_size'] * 0.34))},&H00908EC8,&H00908EC8,&HAA07101E,&H66000000,0,0,0,0,100,100,1.5,0,1,1.5,0,9,72,72,42,1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
-    for start, end, lyric in events:
-        lines.append(f"Dialogue: 0,{_ass_timestamp(start)},{_ass_timestamp(end)},Lyrics,,0,0,0,,{_ass_escape(lyric)}")
+    lyric_style_names = []
+    for lane in range(lane_count):
+        style_name = "Lyrics" if lane == 0 else f"LyricsLane{lane}"
+        lyric_style_names.append(style_name)
+        font_size = max(30, int(style['font_size']) - lane * int(style['lane_font_step']))
+        margin_v = 96 + lane * int(style['lane_spacing'])
+        alignment = {"bottom": 2, "center": 5, "top": 8}[str(style["lyric_position"])]
+        bold = -1 if style["lyric_bold"] else 0
+        lines.insert(8 + lane, f"Style: {style_name},{style['font_family']},{font_size},{_ass_color(str(style['sung_color']))},{_ass_color(str(style['unsung_color']))},&HCC07101E,&H66000000,{bold},0,0,0,100,100,{style['letter_spacing']},0,1,{style['outline_width']},{style['shadow_depth']},{alignment},100,100,{margin_v},1")
+    video_end = _ass_timestamp(duration)
+    if style["show_title"]:
+        lines.append(f"Dialogue: 0,0:00:00.00,{video_end},Title,,0,0,0,,{_ass_escape(project.title)}")
+    if style["show_brand"]:
+        lines.append(f"Dialogue: 0,0:00:00.00,{video_end},Brand,,0,0,0,,OPENACE")
+    for lane, _track_id, phrase in laned_phrases:
+        phrase_start = phrase[0][0]
+        phrase_end = phrase[-1][1]
+        chunks = ["{\\fad(160,140)}"]
+        for note_start, note_end, lyric in phrase:
+            duration_cs = max(1, int(round((note_end - note_start) * 100)))
+            chunks.append(f"{{\\kf{duration_cs}}}{_ass_escape(lyric)}")
+        lines.append(
+            f"Dialogue: 0,{_ass_timestamp(phrase_start)},{_ass_timestamp(phrase_end)},{lyric_style_names[lane]},,0,0,0,,{''.join(chunks)}"
+        )
     ass.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    audio, sr = read_audio(master_wav)
-    duration = len(audio) / sr
     filter_path = str(ass).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    c0, c1, c2 = KARAOKE_THEMES[str(style["background_theme"])]
+    gradient = (
+        f"gradients=s=1920x1080:r=30:c0={c0}:c1={c1}:c2={c2}:"
+        f"nb_colors=3:x0=0:y0=0:x1=1920:y1=1080:speed={0.025 if style['background_motion'] else 0.00001}"
+    )
+    background_filters = []
+    if style["background_effect"] == "texture":
+        background_filters.extend(["noise=alls=5:allf=t+u", "vignette=PI/6"])
+    elif style["background_effect"] == "grid":
+        background_filters.extend(["drawgrid=w=120:h=120:t=1:c=white@0.04", "vignette=PI/6"])
+    background_chain = "[0:v]format=rgba" + ("," + ",".join(background_filters) if background_filters else "") + "[bg]"
+    filter_chains = [background_chain]
+    composite = "[bg]"
+    extra_inputs: list[str] = []
+    motion = bool(style["background_motion"])
+    effect = str(style["background_effect"])
+
+    def add_scene_layer(width: int, height: int, color: str) -> str:
+        input_index = len(extra_inputs) // 4 + 2
+        extra_inputs.extend(["-f", "lavfi", "-i", f"color=c={color}:s={width}x{height}:r=30:d={duration:.3f}"])
+        label = f"scene{input_index}"
+        filter_chains.append(f"[{input_index}:v]format=rgba[{label}]")
+        return label
+
+    if effect == "stage":
+        first = add_scene_layer(190, 1080, "0x67D8FF@0.085")
+        second = add_scene_layer(150, 1080, "0xFFB36B@0.075")
+        first_x = r"'mod(t*155\,2110)-190'" if motion else "260"
+        second_x = r"'1920-mod(t*112\,2070)+150'" if motion else "1390"
+        filter_chains.extend([
+            f"{composite}[{first}]overlay=x={first_x}:y=0:format=auto[stagea]",
+            f"[stagea][{second}]overlay=x={second_x}:y=0:format=auto[stageb]",
+            "[stageb]noise=alls=3:allf=t+u,vignette=PI/5.5[scenebg]",
+        ])
+        composite = "[scenebg]"
+    elif effect == "aurora":
+        first = add_scene_layer(1920, 126, "0x42FFC8@0.070")
+        second = add_scene_layer(1920, 96, "0x7AA8FF@0.060")
+        third = add_scene_layer(1920, 74, "0xD77AFF@0.045")
+        first_y = "'245+105*sin(t*0.52)'" if motion else "270"
+        second_y = "'430+135*sin(t*0.37+1.8)'" if motion else "450"
+        third_y = "'610+115*sin(t*0.44+3.4)'" if motion else "610"
+        filter_chains.extend([
+            f"{composite}[{first}]overlay=x=0:y={first_y}:format=auto[auroraa]",
+            f"[auroraa][{second}]overlay=x=0:y={second_y}:format=auto[aurorab]",
+            f"[aurorab][{third}]overlay=x=0:y={third_y}:format=auto[aurorac]",
+            "[aurorac]noise=alls=2:allf=t+u,vignette=PI/6[scenebg]",
+        ])
+        composite = "[scenebg]"
+    elif effect == "broadcast":
+        scan = add_scene_layer(1920, 4, "0xFFFFFF@0.075")
+        scan_y = r"'mod(t*96\,1160)-40'" if motion else "520"
+        filter_chains.extend([
+            f"{composite}drawbox=x=0:y=0:w=1920:h=64:color=black@0.28:t=fill,drawbox=x=0:y=1016:w=1920:h=64:color=black@0.28:t=fill,drawgrid=w=160:h=160:t=1:c=white@0.018[broadcastbase]",
+            f"[broadcastbase][{scan}]overlay=x=0:y={scan_y}:format=auto[scenebg]",
+        ])
+        composite = "[scenebg]"
+    visualizer = str(style["visualizer"])
+    if visualizer != "off":
+        height = int(style["visualizer_height"])
+        color = "0x" + str(style["visualizer_color"])[1:]
+        opacity = float(style["visualizer_opacity"])
+        if visualizer == "waveform":
+            source = f"showwaves=s=1920x{height}:mode=cline:rate=30:colors={color}|{color}:scale=sqrt"
+        else:
+            source = f"showfreqs=s=1920x{height}:mode=bar:ascale=sqrt:fscale=log:colors={color}|{color}:cmode=combined"
+        filter_chains.append(
+            f"[1:a]{source},fps=30,format=rgba,colorkey=0x000000:0.01:0.0,colorchannelmixer=aa={opacity:.2f}[visualizer]"
+        )
+        if style["visualizer_position"] == "top":
+            overlay_y = 72
+        elif style["visualizer_position"] == "center":
+            overlay_y = (1080 - height) // 2
+        else:
+            overlay_y = 1080 - height - 72
+        filter_chains.append(f"[bg][visualizer]overlay=0:{overlay_y}[scene]")
+        composite = "[scene]"
+    filter_chains.append(f"{composite}subtitles='{filter_path}',format=yuv420p[vout]")
     cmd = [
         "ffmpeg", "-y",
-        "-f", "lavfi", "-i", "color=c=0x111118:s=1920x1080",
+        "-f", "lavfi", "-i", gradient,
         "-i", str(master_wav),
+        *extra_inputs,
         "-t", f"{duration:.3f}",
-        "-vf", f"subtitles='{filter_path}'",
+        "-filter_complex", ";".join(filter_chains),
+        "-map", "[vout]", "-map", "1:a",
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
+        "-metadata", f"title={project.title}",
         str(output_path),
     ]
     try:
@@ -122,3 +979,11 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
         raise RuntimeError("ffmpeg MP4 export failed; install ffmpeg with libx264/libass") from exc
     return output_path
+
+
+def export_lyrics_video_master(project: Project, output_path: Path) -> Path:
+    """Render a karaoke MP4 directly from the project master for CLI/MCP export atoms."""
+    with tempfile.TemporaryDirectory(prefix="openace_mp4_") as temporary:
+        master = Path(temporary) / "master.wav"
+        export_master_wav(project, master)
+        return export_lyrics_video(project, master, output_path)

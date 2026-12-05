@@ -1,36 +1,276 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, renderFileUrl, uploadFile } from '../api'
-import type { Project, RenderJob, Track } from '../types'
+import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
+import { barForTick, tickDurationSeconds, ticksToSeconds } from '../tempo'
+import type { ArrangementScoreSelection, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
+import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 
 interface Props {
   project: Project
   track?: Track
+  playheadTicks: number
   jobs: RenderJob[]
   repaintRange: { start: number; end: number }
   onRepaintRange(range: { start: number; end: number }): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
+  updateProject(mutator: (project: Project) => void, transient?: boolean): void
+  beginTransaction?(): void
+  endTransaction?(): void
   onJobCreated(job: RenderJob): void
+  arrangementScoreSelection?: ArrangementScoreSelection | null
+  sourceAudio: string
+  sourceClipId?: string
+  onSourceAudioChange(path: string, clipId?: string): void
 }
 
+function sourceClipForPath(project: Project, path: string, playheadTicks: number) {
+  if (!path) return null
+  const matches = project.tracks.flatMap(track => track.clips).filter(clip => clip.path === path)
+  if (!matches.length) return null
+  return matches.find(clip => clip.duration_ticks && playheadTicks >= clip.start_ticks && playheadTicks < clip.start_ticks + clip.duration_ticks) || matches[0]
+}
+
+function overlappingRepaintClip(project: Project, startS: number, endS: number, preferredPath: string) {
+  let best: { clip: import('../types').AudioClip; overlap: number; pathMatch: boolean } | null = null
+  for (const track of project.tracks) {
+    if (track.type !== 'accompaniment') continue
+    for (const clip of track.clips) {
+      if (!clip.duration_ticks) continue
+      const clipStart = ticksToSeconds(project, clip.start_ticks)
+      const clipEnd = clipStart + tickDurationSeconds(project, clip.start_ticks, clip.duration_ticks)
+      const overlap = Math.min(endS, clipEnd) - Math.max(startS, clipStart)
+      if (overlap <= 0) continue
+      const pathMatch = Boolean(preferredPath) && clip.path === preferredPath
+      if (!best || (pathMatch && !best.pathMatch) || (pathMatch === best.pathMatch && overlap > best.overlap)) {
+        best = { clip, overlap, pathMatch }
+      }
+    }
+  }
+  return best?.clip || null
+}
+
+const ACESTEP_TRACK_NAMES = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
+const DEFAULT_BGM_TRACKS = ['drums', 'bass', 'keyboard', 'guitar']
+const ACESTEP_LAYER_TRACKS = ACESTEP_TRACK_NAMES.filter(name => name !== 'vocals' && name !== 'backing_vocals')
+const SOUND_PROMPT_EXAMPLES = [
+  'Heavy rain falling on a cobblestone street',
+  'A distant thunderstorm rolling over empty hills',
+  'Metallic impact with a short industrial echo',
+  'Cold wind moving through pine trees',
+  'Granular texture rising into a bright shimmer',
+  'Soft room ambience with occasional cloth movement',
+]
+
+const PIPER_SPEECH_VOICES = [
+  { id: 'en_US-lessac-medium', label: 'Lessac · US English' },
+  { id: 'en_US-ryan-medium', label: 'Ryan · US English' },
+  { id: 'en_US-amy-medium', label: 'Amy · US English' },
+  { id: 'zh_CN-huayan-medium', label: 'Huayan · Mandarin' },
+  { id: 'zh_CN-xiao_ya-medium', label: 'Xiao Ya · Mandarin' },
+  { id: 'zh_CN-chaowen-medium', label: 'Chaowen · Mandarin' },
+]
+
+const KARAOKE_SCENE_TEMPLATES = [
+  {
+    id: 'stage-lights',
+    label: 'Stage lights',
+    settings: { scene_template: 'stage-lights', background_theme: 'midnight', background_effect: 'stage', background_motion: true, sung_color: '#ffd166', unsung_color: '#eaf4ff', font_size: 72, lane_spacing: 82, lyric_position: 'bottom', lyric_bold: true, outline_width: 5, shadow_depth: 2, letter_spacing: 1, visualizer: 'waveform', visualizer_color: '#67d8ff', visualizer_height: 170, visualizer_opacity: 0.38, visualizer_position: 'center', show_title: true, show_brand: true },
+  },
+  {
+    id: 'aurora-pop',
+    label: 'Aurora pop',
+    settings: { scene_template: 'aurora-pop', background_theme: 'forest', background_effect: 'aurora', background_motion: true, sung_color: '#8cffd6', unsung_color: '#edf7ff', font_size: 64, lane_spacing: 78, lyric_position: 'bottom', lyric_bold: true, outline_width: 4, shadow_depth: 2, letter_spacing: 2, visualizer: 'spectrum', visualizer_color: '#7aa8ff', visualizer_height: 150, visualizer_opacity: 0.44, visualizer_position: 'top', show_title: true, show_brand: true },
+  },
+  {
+    id: 'broadcast-clean',
+    label: 'Broadcast clean',
+    settings: { scene_template: 'broadcast-clean', background_theme: 'monochrome', background_effect: 'broadcast', background_motion: true, sung_color: '#ffffff', unsung_color: '#d5d9e0', font_size: 58, lane_spacing: 64, lyric_position: 'bottom', lyric_bold: false, outline_width: 3, shadow_depth: 1, letter_spacing: 0, visualizer: 'off', visualizer_color: '#58a6ff', visualizer_height: 140, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: true, show_brand: true },
+  },
+  {
+    id: 'minimal-focus',
+    label: 'Minimal focus',
+    settings: { scene_template: 'minimal-focus', background_theme: 'midnight', background_effect: 'clean', background_motion: false, sung_color: '#ffffff', unsung_color: '#aeb8c8', font_size: 64, lane_spacing: 76, lyric_position: 'center', lyric_bold: true, outline_width: 0, shadow_depth: 0, letter_spacing: 1, visualizer: 'off', visualizer_color: '#58a6ff', visualizer_height: 140, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: false, show_brand: false },
+  },
+]
+
 export default function RenderPanel(props: Props) {
-  const [sourceAudio, setSourceAudio] = useState('')
+  const sourceAudio = props.sourceAudio
   const [caption, setCaption] = useState('lush modern pop accompaniment, tight drums, warm bass, cinematic polish')
+  const [repaintLyrics, setRepaintLyrics] = useState('')
+  const [repaintConsistency, setRepaintConsistency] = useState(0.5)
+  const [enhanceCaption, setEnhanceCaption] = useState('orchestral cinematic enhancement preserving the source structure')
+  const [enhanceLyrics, setEnhanceLyrics] = useState('')
+  const [enhanceConsistency, setEnhanceConsistency] = useState(1.0)
+  const [soundPrompt, setSoundPrompt] = useState('')
+  const [soundExampleOffset, setSoundExampleOffset] = useState(0)
+  const [soundReferenceAudio, setSoundReferenceAudio] = useState('')
+  const [soundReferenceName, setSoundReferenceName] = useState('')
+  const [soundPitch, setSoundPitch] = useState('0')
+  const [soundLoudness, setSoundLoudness] = useState('1')
+  const [speechScript, setSpeechScript] = useState('')
+  const [speechVoice, setSpeechVoice] = useState('en_US-lessac-medium')
+  const [speechSpeed, setSpeechSpeed] = useState('1')
+  const [speechPitch, setSpeechPitch] = useState('0')
+  const [speechLoudness, setSpeechLoudness] = useState('1')
+  const [samples, setSamples] = useState<any[]>([])
+  const [sampleSearch, setSampleSearch] = useState('')
+  const [sampleSource, setSampleSource] = useState('')
+  const [sampleName, setSampleName] = useState('')
+  const [sampleDescription, setSampleDescription] = useState('')
+  const [sampleTags, setSampleTags] = useState('')
+  const [sampleTargetTrackId, setSampleTargetTrackId] = useState('')
+  const [sampleMessage, setSampleMessage] = useState('')
   const repaintStart = props.repaintRange.start
   const repaintEnd = props.repaintRange.end
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [voices, setVoices] = useState<VoiceProfile[]>([])
+  const [unisonPresets, setUnisonPresets] = useState<UnisonPreset[]>([])
+  const [instrumentUnisonPresets, setInstrumentUnisonPresets] = useState<InstrumentUnisonPreset[]>([])
+  const [presetName, setPresetName] = useState('')
+  const [presetTags, setPresetTags] = useState('')
+  const [presetLanguage, setPresetLanguage] = useState('')
+  const [presetMessage, setPresetMessage] = useState('')
+  const [presetError, setPresetError] = useState('')
+  const [instrumentCatalog, setInstrumentCatalog] = useState<any | null>(null)
+  const [mediaFiles, setMediaFiles] = useState<MediaFile[]>([])
+  const [smartMediaCollections, setSmartMediaCollections] = useState<SmartMediaCollection[]>([])
+  const [smartEditor, setSmartEditor] = useState<{ id?: string; name: string; match: 'all' | 'any'; rules: SmartMediaRule[] } | null>(null)
+  const [mediaSearch, setMediaSearch] = useState('')
+  const [mediaFolderFilter, setMediaFolderFilter] = useState('')
+  const [mediaCollection, setMediaCollection] = useState('all')
+  const [batchLyrics, setBatchLyrics] = useState('')
+  const [trimStart, setTrimStart] = useState(0)
+  const [trimEnd, setTrimEnd] = useState(0)
+  const [lyricsError, setLyricsError] = useState('')
+  const [lyricsNotice, setLyricsNotice] = useState('')
+  const [lyricScrollTop, setLyricScrollTop] = useState(0)
+  const [clockNow, setClockNow] = useState(() => Date.now())
+  const [autoRender, setAutoRender] = useState(() => window.localStorage.getItem('openace.autoRender') === '1')
+  const [exportRangeMode, setExportRangeMode] = useState<'full' | 'loop' | 'arrangement'>('full')
+  const [ufdataIncludeLyrics, setUfdataIncludeLyrics] = useState(true)
+  const [ufdataIncludePhonemes, setUfdataIncludePhonemes] = useState(true)
+  const [ufdataMergeTracks, setUfdataMergeTracks] = useState(false)
+  const [videoRangeMode, setVideoRangeMode] = useState<'whole' | 'loop' | 'video'>('video')
+  const [videoFileType, setVideoFileType] = useState<'mp4' | 'mov' | 'webm'>('mp4')
+  const [videoCodec, setVideoCodec] = useState('h264')
+  const [videoAudioCodec, setVideoAudioCodec] = useState('aac')
+  const [videoResolution, setVideoResolution] = useState('source')
+  const [videoFrameRate, setVideoFrameRate] = useState('source')
+  const [videoBitrate, setVideoBitrate] = useState('8M')
+  const [videoAudioBitrate, setVideoAudioBitrate] = useState('320k')
+  const [useSourceCodecs, setUseSourceCodecs] = useState(false)
+  const [svcTransposeMode, setSvcTransposeMode] = useState<'preserve' | 'auto' | 'manual'>('preserve')
+  const [svcPitchShift, setSvcPitchShift] = useState('0')
+  const [instrumentalDuration, setInstrumentalDuration] = useState('8')
+  const [inspireLyrics, setInspireLyrics] = useState('')
+  const [inspireInstrumental, setInspireInstrumental] = useState(true)
+  const [selectedBgmTracks, setSelectedBgmTracks] = useState<string[]>(DEFAULT_BGM_TRACKS)
+  const [instrumentLayerTrack, setInstrumentLayerTrack] = useState('drums')
+  const [extractTrack, setExtractTrack] = useState('vocals')
+  const [coverStrength, setCoverStrength] = useState('1.0')
+  const autoRenderAttempts = useRef<Record<string, string>>({})
   const referenceInput = useRef<HTMLInputElement | null>(null)
+  const lyricListRef = useRef<HTMLDivElement | null>(null)
   const audioInput = useRef<HTMLInputElement | null>(null)
+  const clipInput = useRef<HTMLInputElement | null>(null)
 
+  useEffect(() => {
+    const refresh = () => {
+      api.listVoices().then(setVoices).catch(() => {})
+      api.instruments().then(setInstrumentCatalog).catch(() => setInstrumentCatalog(null))
+      api.listUnisonPresets().then(setUnisonPresets).catch(() => {})
+      api.listInstrumentUnisonPresets().then(setInstrumentUnisonPresets).catch(() => {})
+      api.listMedia().then(setMediaFiles).catch(() => {})
+      api.listSmartMediaCollections().then(setSmartMediaCollections).catch(() => {})
+      api.listSamples().then(setSamples).catch(() => {})
+    }
+    refresh()
+    const events = new EventSource('/api/events')
+    events.addEventListener('voice_library', refresh)
+    events.addEventListener('instrument_library', refresh)
+    events.addEventListener('media_library', refresh)
+  return () => events.close()
+  }, [])
+
+  const instrumentOptions = instrumentCatalog?.instruments?.length ? instrumentCatalog.instruments : [{ name: 'violin', category: 'Strings' }]
   const activeJobs = props.jobs.filter(j => j.project_id === props.project.id).slice(0, 8)
   const latestDiagnostic = activeJobs.find(j => j.diagnostic_path)?.diagnostic_path
+  const hasActiveJobs = activeJobs.some(job => job.status === 'queued' || job.status === 'running')
+  const queuedPositions = new Map(activeJobs.filter(job => job.status === 'queued').map((job, index) => [job.id, index + 1]))
+
+  useEffect(() => {
+    if (!hasActiveJobs) return
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [hasActiveJobs])
+
+  function jobTiming(job: RenderJob) {
+    const end = job.finished_at || clockNow / 1000
+    const seconds = Math.max(0, end - job.created_at)
+    const formatted = seconds < 10 ? seconds.toFixed(1) : Math.round(seconds).toString()
+    if (job.status === 'queued') return `queued ${formatted}s · FIFO #${queuedPositions.get(job.id) || 1}`
+    if (job.status === 'running') return `${formatted}s elapsed`
+    return `${formatted}s total`
+  }
+  const staleRender = props.track ? vocalRenderIsStale(props.project, props.track) : false
+  const independentVocalFresh = props.track ? hasFreshIndependentVocalRender(props.project, props.track) : false
+  const independentVocalGenerationFresh = props.track ? hasFreshIndependentVocalGenerationMix(props.project, props.track) : false
+  const repaintClip = overlappingRepaintClip(props.project, repaintStart, repaintEnd, sourceAudio)
+  const selectedVocalRender = props.track?.type === 'vocal' ? (props.track.render_path || '') : ''
+  const usesSelectedVocalRender = !sourceAudio && Boolean(selectedVocalRender)
+  const effectiveSourceAudio = sourceAudio || selectedVocalRender
+  const selectedVocalRenderBlocked = usesSelectedVocalRender && staleRender && !independentVocalGenerationFresh
+  const explicitSourceClip = props.sourceClipId ? props.project.tracks.flatMap(track => track.clips).find(clip => clip.id === props.sourceClipId) || null : null
+  const vocal2bgmClip = explicitSourceClip || (sourceAudio ? sourceClipForPath(props.project, sourceAudio, props.playheadTicks) : null)
+  const layerTimeSelection = repaintEnd > repaintStart ? { startS: repaintStart, endS: repaintEnd } : undefined
+
+  useEffect(() => {
+    window.localStorage.setItem('openace.autoRender', autoRender ? '1' : '0')
+  }, [autoRender])
+
+  useEffect(() => {
+    if (!autoRender) return
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        for (const track of props.project.tracks) {
+          if (track.type !== 'vocal' || !track.notes.length) continue
+          const fingerprint = vocalRenderInputHash(props.project, track)
+          const stale = !track.render_path || vocalRenderIsStale(props.project, track)
+          if (!stale || hasFreshIndependentVocalRender(props.project, track)) {
+            delete autoRenderAttempts.current[track.id]
+            continue
+          }
+          const active = props.jobs.some(job => job.project_id === props.project.id && job.track_id === track.id && job.mode === 'svs_score' && (job.status === 'queued' || job.status === 'running'))
+          if (active || autoRenderAttempts.current[track.id] === fingerprint) continue
+          autoRenderAttempts.current[track.id] = fingerprint
+          try {
+            props.onJobCreated(await api.renderVocal(props.project.id, track.id))
+          } catch (error: any) {
+            setError(`Auto render: ${readableError(error)}`)
+          }
+        }
+      })()
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [autoRender, props.project, props.jobs])
+
+  function renderVocalManually() {
+    if (!props.track) return
+    autoRenderAttempts.current[props.track.id] = vocalRenderInputHash(props.project, props.track)
+    void run('vocal', () => api.renderVocal(props.project.id, props.track!.id))
+  }
+
+  function renderInstrumentManually() {
+    if (!props.track) return
+    void run('instrument', () => api.renderInstrument(props.project.id, props.track!.id))
+  }
 
   async function run(name: string, fn: () => Promise<RenderJob>) {
     setBusy(name); setError('')
     try {
       props.onJobCreated(await fn())
     } catch (e: any) {
-      setError(e.message || String(e))
+      setError(readableError(e))
     } finally {
       setBusy(null)
     }
@@ -48,37 +288,949 @@ export default function RenderPanel(props: Props) {
     if (!props.track) return
     setError('')
     try {
-      const result = await uploadFile(file)
-      props.onPatchTrack(props.track.id, { reference_voice_path: result.path })
-    } catch (e: any) { setError(e.message || String(e)) }
+      const voice = await uploadVoice(file)
+      setVoices(current => [voice, ...current])
+      api.recordVoiceUse(voice.id).catch(() => {})
+      props.onPatchTrack(props.track.id, { reference_voice_path: voice.path, voice_id: voice.id })
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  function assignVoice(voiceId: string) {
+    if (!props.track) return
+    const voice = voices.find(item => item.id === voiceId)
+    if (voice) api.recordVoiceUse(voice.id).catch(() => {})
+    props.onPatchTrack(props.track.id, {
+      reference_voice_path: voice?.path || null,
+      voice_id: voice?.id || '',
+    })
+  }
+
+  function parsePresetTags(raw: string) {
+    return raw.split(',').map(item => item.trim()).filter(Boolean)
+  }
+
+  async function saveCurrentUnisonPreset() {
+    if (!props.track || !presetName.trim()) {
+      setPresetError('Enter a preset name before saving.')
+      return
+    }
+    setPresetError('')
+    setPresetMessage('')
+    try {
+      const preset = await api.saveUnisonPreset(props.project.id, props.track.id, {
+        name: presetName.trim(),
+        tags: parsePresetTags(presetTags),
+        language: presetLanguage || props.track.language || 'zh',
+      })
+      setUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
+      setPresetName('')
+      setPresetMessage(`Saved local Unison preset “${preset.name}”.`)
+    } catch (error: any) {
+      setPresetError(readableError(error))
+    }
+  }
+
+  async function applySavedUnisonPreset(presetId: string) {
+    if (!props.track) return
+    setPresetError('')
+    setPresetMessage('')
+    props.beginTransaction?.()
+    try {
+      const result = await api.applyUnisonPreset(props.project.id, props.track.id, presetId)
+      props.updateProject(project => {
+        const index = project.tracks.findIndex(item => item.id === result.track.id)
+        if (index >= 0) project.tracks[index] = result.track
+      }, true)
+      setPresetMessage(`Applied local Unison preset “${result.preset.name}”.`)
+    } catch (error: any) {
+      setPresetError(readableError(error))
+    } finally {
+      props.endTransaction?.()
+    }
+  }
+
+  async function renameSavedUnisonPreset(preset: UnisonPreset) {
+    const name = window.prompt('Rename local Unison preset', preset.name)?.trim()
+    if (!name || name === preset.name) return
+    setPresetError('')
+    try {
+      const updated = await api.updateUnisonPreset(preset.id, { name })
+      setUnisonPresets(current => current.map(item => item.id === preset.id ? updated : item))
+      setPresetMessage(`Renamed local Unison preset to “${updated.name}”.`)
+    } catch (error: any) {
+      setPresetError(readableError(error))
+    }
+  }
+
+  async function deleteSavedUnisonPreset(preset: UnisonPreset) {
+    if (!window.confirm(`Delete local Unison preset “${preset.name}”? Tracks already using it are unchanged.`)) return
+    setPresetError('')
+    try {
+      await api.deleteUnisonPreset(preset.id)
+      setUnisonPresets(current => current.filter(item => item.id !== preset.id))
+      setPresetMessage(`Deleted local Unison preset “${preset.name}”.`)
+    } catch (error: any) {
+      setPresetError(readableError(error))
+    }
+  }
+
+  async function saveCurrentInstrumentUnisonPreset() {
+    if (!props.track || !presetName.trim()) {
+      setPresetError('Enter a preset name before saving.')
+      return
+    }
+    setPresetError(''); setPresetMessage('')
+    try {
+      const preset = await api.saveInstrumentUnisonPreset(props.project.id, props.track.id, { name: presetName.trim(), tags: parsePresetTags(presetTags) })
+      setInstrumentUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
+      setPresetName('')
+      setPresetMessage(`Saved local instrument Unison preset “${preset.name}”.`)
+    } catch (error: any) { setPresetError(readableError(error)) }
+  }
+
+  async function applySavedInstrumentUnisonPreset(presetId: string) {
+    if (!props.track) return
+    setPresetError(''); setPresetMessage('')
+    props.beginTransaction?.()
+    try {
+      const result = await api.applyInstrumentUnisonPreset(props.project.id, props.track.id, presetId)
+      props.updateProject(project => {
+        const index = project.tracks.findIndex(item => item.id === result.track.id)
+        if (index >= 0) project.tracks[index] = result.track
+      }, true)
+      setPresetMessage(`Applied local instrument Unison preset “${result.preset.name}”.`)
+    } catch (error: any) { setPresetError(readableError(error)) } finally { props.endTransaction?.() }
+  }
+
+  async function renameSavedInstrumentUnisonPreset(preset: InstrumentUnisonPreset) {
+    const name = window.prompt('Rename local instrument Unison preset', preset.name)?.trim()
+    if (!name || name === preset.name) return
+    try {
+      const updated = await api.updateInstrumentUnisonPreset(preset.id, { name })
+      setInstrumentUnisonPresets(current => current.map(item => item.id === preset.id ? updated : item))
+    } catch (error: any) { setPresetError(readableError(error)) }
+  }
+
+  async function deleteSavedInstrumentUnisonPreset(preset: InstrumentUnisonPreset) {
+    if (!window.confirm(`Delete local instrument Unison preset “${preset.name}”? Tracks already using it are unchanged.`)) return
+    try {
+      await api.deleteInstrumentUnisonPreset(preset.id)
+      setInstrumentUnisonPresets(current => current.filter(item => item.id !== preset.id))
+    } catch (error: any) { setPresetError(readableError(error)) }
+  }
+
+  function patchUnison(mutator: (track: Track) => void) {
+    if (!props.track) return
+    props.updateProject(project => {
+      const track = project.tracks.find(item => item.id === props.track!.id)
+      if (track) mutator(track)
+    }, false)
+  }
+
+  function setUnisonEnabled(enabled: boolean) {
+    patchUnison(track => {
+      track.unison_enabled = enabled
+      if (enabled) {
+        if (!track.unison_voices?.length) {
+          track.unison_voices = [{ id: `uv_${crypto.randomUUID().slice(0, 12)}`, voice_id: track.voice_id || 'zero-shot-reference', reference_voice_path: track.reference_voice_path || null, gain: 1 }]
+        }
+      } else {
+        // ACE documents that disabling Unison clears its settings.
+        track.unison_voices = []
+        track.unison_offset_ms = 12
+        track.unison_spread = 0.5
+      }
+    })
+  }
+
+  function addUnisonVoice() {
+    const fallback = voices[0]
+    patchUnison(track => {
+      const voicesList = track.unison_voices || []
+      if (voicesList.length >= 8) return
+      voicesList.push({ id: `uv_${crypto.randomUUID().slice(0, 12)}`, voice_id: fallback?.id || track.voice_id || 'zero-shot-reference', reference_voice_path: fallback?.path || track.reference_voice_path || null, gain: 1 })
+      track.unison_voices = voicesList
+      track.unison_enabled = true
+    })
+  }
+
+  function patchUnisonVoice(rowId: string, patch: Record<string, unknown>) {
+    patchUnison(track => {
+      track.unison_voices = (track.unison_voices || []).map(voice => voice.id === rowId ? { ...voice, ...patch } : voice)
+    })
+  }
+
+  function assignUnisonVoice(rowId: string, voiceId: string) {
+    const voice = voices.find(item => item.id === voiceId)
+    if (voice) api.recordVoiceUse(voice.id).catch(() => {})
+    patchUnisonVoice(rowId, { voice_id: voice?.id || 'zero-shot-reference', reference_voice_path: voice?.path || null })
+  }
+
+  function moveUnisonVoice(rowId: string, direction: -1 | 1) {
+    patchUnison(track => {
+      const list = [...(track.unison_voices || [])]
+      const index = list.findIndex(voice => voice.id === rowId)
+      const target = index + direction
+      if (index < 0 || target < 0 || target >= list.length) return
+      ;[list[index], list[target]] = [list[target], list[index]]
+      track.unison_voices = list
+    })
+  }
+
+  function duplicateUnisonVoice(rowId: string) {
+    patchUnison(track => {
+      const list = [...(track.unison_voices || [])]
+      const index = list.findIndex(voice => voice.id === rowId)
+      if (index < 0 || list.length >= 8) return
+      const source = list[index]
+      list.splice(index + 1, 0, { ...source, id: `uv_${crypto.randomUUID().slice(0, 12)}` })
+      track.unison_voices = list
+    })
+  }
+
+  function deleteUnisonVoice(rowId: string) {
+    patchUnison(track => {
+      track.unison_voices = (track.unison_voices || []).filter(voice => voice.id !== rowId)
+      if (!track.unison_voices.length) track.unison_enabled = false
+    })
+  }
+
+  function setInstrumentUnisonEnabled(enabled: boolean) {
+    patchUnison(track => {
+      track.instrument_unison_enabled = enabled
+      if (enabled) {
+        if (!track.instrument_unison_layers?.length) {
+          track.instrument_unison_layers = [{ id: `iul_${crypto.randomUUID().slice(0, 12)}`, instrument_name: track.instrument_name || 'violin', gain: 1 }]
+        }
+      } else {
+        // ACE documents that disabling Unison clears its settings.
+        track.instrument_unison_layers = []
+        track.instrument_unison_offset_ms = 12
+        track.instrument_unison_spread = 0.5
+      }
+    })
+  }
+
+  function addInstrumentUnisonLayer() {
+    patchUnison(track => {
+      const layers = [...(track.instrument_unison_layers || [])]
+      if (layers.length >= 8) return
+      layers.push({ id: `iul_${crypto.randomUUID().slice(0, 12)}`, instrument_name: layers[layers.length - 1]?.instrument_name || track.instrument_name || 'violin', gain: 1 })
+      track.instrument_unison_layers = layers
+      track.instrument_unison_enabled = true
+    })
+  }
+
+  function patchInstrumentLayer(rowId: string, patch: Record<string, unknown>) {
+    patchUnison(track => {
+      track.instrument_unison_layers = (track.instrument_unison_layers || []).map(layer => layer.id === rowId ? { ...layer, ...patch } : layer)
+    })
+  }
+
+  function moveInstrumentLayer(rowId: string, direction: -1 | 1) {
+    patchUnison(track => {
+      const layers = [...(track.instrument_unison_layers || [])]
+      const index = layers.findIndex(layer => layer.id === rowId)
+      const target = index + direction
+      if (index < 0 || target < 0 || target >= layers.length) return
+      ;[layers[index], layers[target]] = [layers[target], layers[index]]
+      track.instrument_unison_layers = layers
+    })
+  }
+
+  function duplicateInstrumentLayer(rowId: string) {
+    patchUnison(track => {
+      const layers = [...(track.instrument_unison_layers || [])]
+      const index = layers.findIndex(layer => layer.id === rowId)
+      if (index < 0 || layers.length >= 8) return
+      layers.splice(index + 1, 0, { ...layers[index], id: `iul_${crypto.randomUUID().slice(0, 12)}` })
+      track.instrument_unison_layers = layers
+    })
+  }
+
+  function deleteInstrumentLayer(rowId: string) {
+    patchUnison(track => {
+      track.instrument_unison_layers = (track.instrument_unison_layers || []).filter(layer => layer.id !== rowId)
+      if (!track.instrument_unison_layers.length) track.instrument_unison_enabled = false
+    })
+  }
+
+  async function renameSelectedVoice() {
+    const voice = selectedVoice
+    if (!voice) return
+    const name = window.prompt('Rename reference voice', voice.name)?.trim()
+    if (!name) return
+    setError('')
+    try {
+      const updated = await api.renameVoice(voice.id, name)
+      setVoices(current => current.map(item => item.id === updated.id ? updated : item))
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  async function trimSelectedVoice() {
+    const voice = selectedVoice
+    if (!voice || !props.track) return
+    setError('')
+    try {
+      const trimmed = await api.trimVoice(voice.id, trimStart, trimEnd)
+      setVoices(current => [trimmed, ...current.filter(item => item.id !== trimmed.id)])
+      props.onPatchTrack(props.track.id, { reference_voice_path: trimmed.path, voice_id: trimmed.id })
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  async function deleteSelectedVoice() {
+    const voice = selectedVoice
+    if (!voice || !window.confirm(`Delete reference voice "${voice.name}" and unassign it from projects?`)) return
+    setError('')
+    try {
+      await api.deleteVoice(voice.id, true)
+      setVoices(current => current.filter(item => item.id !== voice.id))
+    } catch (e: any) { setError(readableError(e)) }
   }
 
   async function uploadSource(file: File) {
     setError('')
     try {
       const result = await uploadFile(file)
-      setSourceAudio(result.path)
-    } catch (e: any) { setError(e.message || String(e)) }
+      props.onSourceAudioChange(result.path)
+    } catch (e: any) { setError(readableError(e)) }
   }
 
+
+  const mediaFolders = Array.from(new Set(mediaFiles.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
+  const sampleSourceOptions = (() => {
+    const track = props.track
+    if (!track) return [] as { id: string; kind: 'midi' | 'vocal'; label: string }[]
+    if (track.type === 'vocal') return (track.vocal_clips || []).map(clip => ({ id: `vocal:${clip.id}`, kind: 'vocal' as const, label: `${clip.name || 'Vocal Clip'} · vocal` }))
+    if (track.type === 'midi' || track.type === 'ai_instrument') return (track.midi_clips || []).map(clip => ({ id: `midi:${clip.id}`, kind: 'midi' as const, label: `${clip.name || 'MIDI Clip'} · ${track.type === 'midi' ? 'General MIDI' : 'AI instrument'}` }))
+    return [] as { id: string; kind: 'midi' | 'vocal'; label: string }[]
+  })()
+  const activeSampleSource = sampleSourceOptions.find(item => item.id === sampleSource) || sampleSourceOptions[0] || null
+  const sampleTargetOptions = props.project.tracks.filter(track => track.type === 'vocal' || track.type === 'midi' || track.type === 'ai_instrument')
+  const activeSampleTarget = sampleTargetOptions.find(track => track.id === sampleTargetTrackId) || (props.track && sampleTargetOptions.some(track => track.id === props.track.id) ? props.track : sampleTargetOptions[0]) || null
+  const visibleSamples = samples.filter(item => {
+    const query = sampleSearch.trim().toLowerCase()
+    return !query || String(item.name || '').toLowerCase().includes(query) || String(item.description || '').toLowerCase().includes(query) || (item.tags || []).some((tag: string) => tag.toLowerCase().includes(query))
+  })
+
+  async function saveSelectedSample() {
+    if (!props.track || !activeSampleSource) {
+      setSampleMessage('Select a vocal or MIDI/AI-instrument track containing a durable clip')
+      return
+    }
+    const name = sampleName.trim() || activeSampleSource.label.replace(/ · .*/, '')
+    try {
+      await api.saveProject(props.project)
+      const common = { name, description: sampleDescription, tags: sampleTags.split(',').map(tag => tag.trim()).filter(Boolean) }
+      const clipId = activeSampleSource.id.slice(activeSampleSource.id.indexOf(':') + 1)
+      const saved = activeSampleSource.kind === 'vocal'
+        ? await api.saveVocalSample(props.project.id, { ...common, track_id: props.track.id, clip_id: clipId })
+        : await api.saveMidiSample(props.project.id, { ...common, clip_id: clipId })
+      setSamples(await api.listSamples())
+      setSampleName(''); setSampleDescription(''); setSampleTags('')
+      setSampleMessage(`Saved local sample “${saved.name}”`)
+    } catch (sampleError: any) {
+      setSampleMessage(sampleError?.message || String(sampleError))
+    }
+  }
+
+  async function saveArrangementSelectionSample() {
+    const selection = props.arrangementScoreSelection
+    if (!selection || selection.endTicks <= selection.startTicks) {
+      setSampleMessage('Drag an arrangement score marquee selection before saving a range sample')
+      return
+    }
+    const coveredTrackIds = selection.coveredTrackIds?.length ? selection.coveredTrackIds : selection.trackIds
+    if (coveredTrackIds.length !== 1) {
+      setSampleMessage('Bounded local range samples currently require exactly one vocal or MIDI/AI-instrument track; multi-track/audio/video capture is not flattened')
+      return
+    }
+    if (!selection.trackIds.length) {
+      setSampleMessage('Arrangement range samples support only vocal or MIDI/AI-instrument score tracks; audio/video content is unsupported')
+      return
+    }
+    const track = props.project.tracks.find(item => item.id === selection.trackIds[0])
+    if (!track || (track.type !== 'vocal' && track.type !== 'midi' && track.type !== 'ai_instrument')) {
+      setSampleMessage('Arrangement range samples support only vocal or MIDI/AI-instrument score tracks; audio/video content is unsupported')
+      return
+    }
+    try {
+      await api.saveProject(props.project)
+      const saved = await api.saveArrangementSample(props.project.id, {
+        track_id: track.id,
+        start_ticks: selection.startTicks,
+        end_ticks: selection.endTicks,
+        name: sampleName.trim() || `${track.name} selection ${selection.startTicks}–${selection.endTicks}`,
+        description: sampleDescription,
+        tags: sampleTags.split(',').map(tag => tag.trim()).filter(Boolean),
+      })
+      setSamples(await api.listSamples())
+      setSampleName(''); setSampleDescription(''); setSampleTags('')
+      setSampleMessage(`Saved arrangement range sample “${saved.name}”`)
+    } catch (sampleError: any) {
+      setSampleMessage(sampleError?.message || String(sampleError))
+    }
+  }
+
+  async function insertSampleAtPlayhead(sample: any) {
+    if (!activeSampleTarget) {
+      setSampleMessage('No compatible vocal or MIDI/AI-instrument target track exists')
+      return
+    }
+    const vocalSample = sample.kind === 'vocal' || sample.kind === 'vocal_arrangement'
+    const compatible = vocalSample ? activeSampleTarget.type === 'vocal' : activeSampleTarget.type === 'midi' || activeSampleTarget.type === 'ai_instrument'
+    if (!compatible) {
+      setSampleMessage(vocalSample ? 'Choose a vocal target track for this vocal sample' : 'Choose a MIDI or AI-instrument target track for this MIDI sample')
+      return
+    }
+    props.beginTransaction?.()
+    try {
+      await api.saveProject(props.project)
+      const result = await api.insertSample(props.project.id, sample.id, { target_track_id: activeSampleTarget.id, start_ticks: Math.max(0, Math.round(props.playheadTicks)) })
+      // The server may publish this mutation over SSE before the POST continuation
+      // resumes. Adopt the exact server project transiently, then close the
+      // transaction so the undo snapshot is the pre-insertion project rather than
+      // the already-inserted SSE state.
+      props.updateProject(project => {
+        for (const key of Object.keys(project)) delete (project as any)[key]
+        Object.assign(project, result.project)
+      }, true)
+      setSampleMessage(`Inserted “${sample.name}” at the playhead`)
+    } catch (sampleError: any) {
+      setSampleMessage(sampleError?.message || String(sampleError))
+    } finally {
+      props.endTransaction?.()
+    }
+  }
+
+  async function deleteSample(sample: any) {
+    if (!window.confirm(`Delete local sample “${sample.name}”? Inserted project clips are not affected.`)) return
+    try {
+      await api.deleteSample(sample.id)
+      setSamples(await api.listSamples())
+      setSampleMessage('Local sample deleted')
+    } catch (sampleError: any) {
+      setSampleMessage(sampleError?.message || String(sampleError))
+    }
+  }
+
+  const usedMediaPaths = new Set(props.project.tracks.flatMap(track => (track.clips || []).map(clip => clip.path)))
+  const mediaInUse = (item: MediaFile) => usedMediaPaths.has(item.path)
+  const mediaRuleMatches = (item: MediaFile, rule: SmartMediaRule): boolean => {
+    if (rule.field === 'name' || rule.field === 'file_name') {
+      const actual = String(item[rule.field] || '').toLowerCase()
+      const expected = rule.value.toLowerCase()
+      if (rule.operator === 'contains') return actual.includes(expected)
+      if (rule.operator === 'not_contains') return !actual.includes(expected)
+      return actual === expected
+    }
+    if (rule.field === 'tag' || rule.field === 'folder') {
+      const values = (rule.field === 'tag' ? item.tags : item.folders) || []
+      const present = values.some(value => value.toLowerCase() === rule.value.toLowerCase())
+      return rule.operator === 'includes' ? present : !present
+    }
+    if (rule.field === 'valid') return item.valid === (rule.value.toLowerCase() === 'true')
+    const actual = Number(item[rule.field] || 0)
+    const expected = Number(rule.value)
+    if (!Number.isFinite(expected)) return false
+    if (rule.operator === 'eq') return actual === expected
+    if (rule.operator === 'gt') return actual > expected
+    if (rule.operator === 'gte') return actual >= expected
+    if (rule.operator === 'lt') return actual < expected
+    return actual <= expected
+  }
+  const smartRuleCollectionMatches = (item: MediaFile, collection: SmartMediaCollection): boolean => {
+    const results = collection.rules.map(rule => mediaRuleMatches(item, rule))
+    return collection.match === 'any' ? results.some(Boolean) : results.every(Boolean)
+  }
+  const builtInSmartCollections = [
+    { id: 'all', label: 'All media', match: (_item: MediaFile) => true },
+    { id: 'valid', label: 'Valid audio', match: (item: MediaFile) => item.valid },
+    { id: 'invalid', label: 'Invalid files', match: (item: MediaFile) => !item.valid },
+    { id: 'in-use', label: 'In use', match: mediaInUse },
+    { id: 'unused', label: 'Unused', match: (item: MediaFile) => !mediaInUse(item) },
+    { id: 'long', label: 'Long-form ≥60s', match: (item: MediaFile) => item.valid && (item.duration_seconds || 0) >= 60 },
+    { id: 'short', label: 'Short clips <60s', match: (item: MediaFile) => item.valid && (item.duration_seconds || 0) < 60 },
+    { id: 'tagged', label: 'Tagged', match: (item: MediaFile) => Boolean(item.tags?.length) },
+    { id: 'untagged', label: 'Untagged', match: (item: MediaFile) => !item.tags?.length },
+  ]
+  const userSmartCollections = smartMediaCollections.map(collection => ({
+    id: `custom:${collection.id}`,
+    label: collection.name,
+    match: (item: MediaFile) => smartRuleCollectionMatches(item, collection),
+    source: collection,
+  }))
+  const smartCollections = [...builtInSmartCollections, ...userSmartCollections]
+  const activeCollection = smartCollections.find(item => item.id === mediaCollection) || smartCollections[0]
+  const activeUserCollection = (activeCollection as { source?: SmartMediaCollection }).source || null
+  const collectionMedia = mediaFiles.filter(item => activeCollection.match(item))
+  const visibleMedia = collectionMedia.filter(item => {
+    const query = mediaSearch.trim().toLowerCase()
+    const matchesFolder = !mediaFolderFilter || (item.folders || []).includes(mediaFolderFilter)
+    return matchesFolder && (!query || item.name.toLowerCase().includes(query) || item.file_name.toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query)) || (item.folders || []).some(folder => folder.toLowerCase().includes(query)))
+  })
+
+  async function renameMedia(item: MediaFile) {
+    const name = window.prompt('Media display name (blank restores file name)', item.name)
+    if (name === null) return
+    setError('')
+    try {
+      const updated = await api.updateMediaOrganization(item.file_name, { display_name: name.trim() })
+      setMediaFiles(current => current.map(candidate => candidate.file_name === item.file_name ? updated : candidate))
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  async function editMediaOrganization(item: MediaFile) {
+    const tags = window.prompt('Comma-separated media tags', (item.tags || []).join(', '))
+    if (tags === null) return
+    const folders = window.prompt('Comma-separated media folders', (item.folders || []).join(', '))
+    if (folders === null) return
+    setError('')
+    try {
+      const updated = await api.updateMediaOrganization(item.file_name, {
+        tags: tags.split(',').map(value => value.trim()).filter(Boolean),
+        folders: folders.split(',').map(value => value.trim()).filter(Boolean),
+      })
+      setMediaFiles(current => current.map(candidate => candidate.file_name === item.file_name ? updated : candidate))
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  function newSmartEditor() {
+    setSmartEditor({ name: '', match: 'all', rules: [{ field: 'duration_seconds', operator: 'gte', value: '60' }] })
+  }
+
+  function editSmartCollection(collection: SmartMediaCollection) {
+    setSmartEditor({ id: collection.id, name: collection.name, match: collection.match, rules: collection.rules.map(rule => ({ ...rule })) })
+  }
+
+  async function saveSmartEditor() {
+    if (!smartEditor) return
+    setError('')
+    try {
+      const saved = await api.saveSmartMediaCollection({ name: smartEditor.name, match: smartEditor.match, rules: smartEditor.rules.filter(rule => rule.value.trim()) }, smartEditor.id)
+      setSmartMediaCollections(current => smartEditor.id ? current.map(item => item.id === saved.id ? saved : item) : [...current, saved])
+      setMediaCollection(`custom:${saved.id}`)
+      setSmartEditor(null)
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  async function deleteActiveSmartCollection() {
+    if (!activeUserCollection || !window.confirm(`Delete smart collection "${activeUserCollection.name}"?`)) return
+    setError('')
+    try {
+      await api.deleteSmartMediaCollection(activeUserCollection.id)
+      setSmartMediaCollections(current => current.filter(item => item.id !== activeUserCollection.id))
+      setMediaCollection('all')
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  function updateSmartRule(index: number, patch: Partial<SmartMediaRule>) {
+    setSmartEditor(current => current ? { ...current, rules: current.rules.map((rule, ruleIndex) => ruleIndex === index ? { ...rule, ...patch } : rule) } : current)
+  }
+
+  function toggleBgmTrack(name: string) {
+    setSelectedBgmTracks(current => current.includes(name) ? current.filter(item => item !== name) : [...current, name])
+  }
+
+  function readableError(error: unknown): string {
+    const raw = error instanceof Error ? error.message : String(error)
+    return raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
+  }
+
+  async function placeMedia(item: MediaFile) {
+    setError('')
+    try {
+      await api.placeMediaClip(props.project.id, item.file_name, props.playheadTicks, props.track?.type !== 'vocal' ? props.track?.id : undefined)
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  async function cancelRenderJob(job: RenderJob) {
+    setError('')
+    try {
+      await api.cancelJob(job.id)
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  async function deleteMedia(item: MediaFile) {
+    if (!window.confirm(`Delete media file "${item.name}"?`)) return
+    setError('')
+    try {
+      await api.deleteMedia(item.file_name)
+      setMediaFiles(current => current.filter(candidate => candidate.file_name !== item.file_name))
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  const sortedNotes = props.track?.type === 'vocal' ? [...props.track.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch) : []
+  const missingLyrics = sortedNotes.filter(note => !note.lyric.trim()).length
+  const lyricRowHeight = 34
+  const lyricViewportHeight = 220
+  const lyricStart = Math.max(0, Math.floor(lyricScrollTop / lyricRowHeight) - 4)
+  const lyricEnd = Math.min(sortedNotes.length, lyricStart + Math.ceil(lyricViewportHeight / lyricRowHeight) + 8)
+  const visibleLyricNotes = sortedNotes.slice(lyricStart, lyricEnd)
+
+  useEffect(() => {
+    setLyricScrollTop(0)
+    if (lyricListRef.current) lyricListRef.current.scrollTop = 0
+  }, [props.project.id, props.track?.id, sortedNotes.length])
+
+  function lyricTokens(text: string): string[] {
+    const source = text.replace(/\r/g, ' ').trim()
+    if (!source) return []
+    if (props.track?.language.toLowerCase().startsWith('en')) return source.split(/\s+/).filter(Boolean)
+    const tokens: string[] = []
+    let latin = ''
+    const flushLatin = () => {
+      if (latin) tokens.push(latin)
+      latin = ''
+    }
+    for (const char of Array.from(source)) {
+      if (/\s/u.test(char)) {
+        flushLatin()
+        continue
+      }
+      if (char === '-' || char === '_') {
+        flushLatin()
+        tokens.push(char)
+        continue
+      }
+      if (/[\u3400-\u9fff]/u.test(char)) {
+        flushLatin()
+        tokens.push(char)
+        continue
+      }
+      if (/[\p{Script=Latin}\p{Number}']/u.test(char)) {
+        latin += char
+        continue
+      }
+      flushLatin()
+    }
+    flushLatin()
+    return tokens
+  }
+
+  function commitLyric(note: Note, value: string) {
+    if (!props.track || value.trim() === note.lyric) return
+    const noteId = note.id
+    const lyric = value.trim()
+    props.onPatchTrack(props.track.id, {
+      notes: props.track.notes.map(item => item.id === noteId ? { ...item, lyric, phonemes: [] } : item),
+    })
+    setLyricsError('')
+  }
+
+  function applyBatchLyrics() {
+    if (!props.track) return
+    const tokens = lyricTokens(batchLyrics)
+    if (!tokens.length) {
+      setLyricsError('Paste lyrics before applying line-by-line correction.')
+      setLyricsNotice('')
+      return
+    }
+    const syllabicTargets = sortedNotes.filter(note => note.lyric !== '-')
+    const melismaticTargets = sortedNotes.filter(note => note.lyric === '-')
+    const targets = [...syllabicTargets, ...melismaticTargets]
+    if (!targets.length) return
+    const targetIds = new Map(targets.map((note, index) => [note.id, index]))
+    const trackId = props.track.id
+    props.onPatchTrack(trackId, {
+      notes: props.track.notes.map(note => {
+        const targetIndex = targetIds.get(note.id)
+        return targetIndex !== undefined && targetIndex < tokens.length
+          ? { ...note, lyric: tokens[targetIndex] === '_' ? '' : tokens[targetIndex], phonemes: [] }
+          : note
+      }),
+    })
+    const discarded = Math.max(0, tokens.length - targets.length)
+    setBatchLyrics('')
+    setLyricsError('')
+    setLyricsNotice(discarded ? `${discarded} excess syllable${discarded === 1 ? '' : 's'} discarded after using all syllabic and existing melismatic notes.` : '')
+  }
+
+  function updateClipLyric(clipId: string, index: number, patch: Partial<{ text: string; start: number; end: number }>) {
+    if (!props.track) return
+    const trackId = props.track.id
+    let invalid = ''
+    const clips = props.track.clips.map(clip => {
+      if (clip.id !== clipId) return clip
+      const words = (clip.transcribed_lyrics || []).map((word, wordIndex) => {
+        if (wordIndex !== index) return word
+        const next = { ...word, ...patch }
+        if (!next.text.trim()) invalid = 'Lyric text cannot be empty.'
+        if (!(next.end > next.start)) invalid = 'Lyric end must be after its start.'
+        return next
+      })
+      return { ...clip, transcribed_lyrics: words }
+    })
+    if (invalid) {
+      setLyricsError(invalid)
+      return
+    }
+    props.onPatchTrack(trackId, { clips })
+    setLyricsError('')
+  }
+
+  function deleteClipLyric(clipId: string, index: number) {
+    if (!props.track) return
+    props.onPatchTrack(props.track.id, {
+      clips: props.track.clips.map(clip => clip.id === clipId ? {
+        ...clip,
+        transcribed_lyrics: (clip.transcribed_lyrics || []).filter((_word, wordIndex) => wordIndex !== index),
+      } : clip),
+    })
+  }
+
+  async function convertCorrectedClipToMidi(clipId: string) {
+    if (!props.track) return
+    setBusy('corrected-vocal-midi')
+    setLyricsError('')
+    setLyricsNotice('')
+    props.beginTransaction?.()
+    try {
+      const result = await api.clipVocalToMidi(props.project.id, props.track.id, clipId)
+      props.updateProject(project => {
+        project.metadata = result.project.metadata
+        const index = project.tracks.findIndex(item => item.id === result.track.id)
+        if (index >= 0) project.tracks[index] = result.track
+        else project.tracks.push(result.track)
+      }, true)
+      const noteCount = Number(result.provenance.note_count || result.track.notes.length)
+      const assigned = Number(result.provenance.assigned_word_count || 0)
+      const source = String(result.provenance.lyric_source || '')
+      setLyricsNotice(source === 'corrected_clip_words'
+        ? `Created ${noteCount} editable notes from corrected clip words; ${assigned} word${assigned === 1 ? '' : 's'} assigned and phonemes will regenerate from the corrected lyrics.`
+        : `Created ${noteCount} editable notes; corrected words were unavailable, so fresh ASR was used.`)
+    } catch (error: any) {
+      setLyricsError(error?.message || String(error))
+    } finally {
+      props.endTransaction?.()
+      setBusy(null)
+    }
+  }
+
+  function addClipLyric(clipId: string, index: number) {
+    if (!props.track) return
+    props.onPatchTrack(props.track.id, {
+      clips: props.track.clips.map(clip => {
+        if (clip.id !== clipId) return clip
+        const words = [...(clip.transcribed_lyrics || [])]
+        const anchor = words[index]
+        const text = window.prompt('New lyric word')?.trim()
+        if (!text) return clip
+        const start = anchor ? anchor.end + 0.02 : 0
+        words.splice(index + 1, 0, { text, start, end: start + 0.3 })
+        return { ...clip, transcribed_lyrics: words }
+      }),
+    })
+  }
+
+  async function importClipFile(file: File) {
+    setError('')
+    try {
+      const targetTrackId = props.track && props.track.type !== 'vocal' ? props.track.id : undefined
+      const imported = await importAudioClip(props.project.id, file, props.playheadTicks, targetTrackId)
+      props.onSourceAudioChange(imported.clip.path, imported.clip.id)
+    } catch (e: any) { setError(readableError(e)) }
+  }
+
+  const transcribedClips = props.track?.clips.filter(clip => (clip.transcribed_lyrics || []).length) || []
+  const selectedVoice = voices.find(voice => voice.id === props.track?.voice_id) || voices.find(voice => voice.path === props.track?.reference_voice_path) || null
+
+  useEffect(() => {
+    setTrimStart(0)
+    setTrimEnd(selectedVoice?.duration_seconds || 0)
+  }, [selectedVoice?.id, selectedVoice?.duration_seconds])
+
+
+  useEffect(() => {
+    if (!presetLanguage && props.track?.language) setPresetLanguage(props.track.language)
+  }, [presetLanguage, props.track?.language])
+
+  const karaokeStyle = {
+    font_size: 66,
+    lane_spacing: 76,
+    sung_color: '#ffb000',
+    unsung_color: '#d9d9d9',
+    background_theme: 'midnight',
+    background_motion: true,
+    show_title: true,
+    show_brand: true,
+    font_family: 'Noto Sans CJK SC',
+    lyric_position: 'bottom',
+    lyric_bold: true,
+    outline_width: 4,
+    shadow_depth: 1,
+    letter_spacing: 1,
+    lane_font_step: 5,
+    background_effect: 'clean',
+    visualizer: 'off',
+    visualizer_color: '#58a6ff',
+    visualizer_height: 140,
+    visualizer_opacity: 0.55,
+    visualizer_position: 'bottom',
+    ...((props.project.metadata?.karaoke_style && typeof props.project.metadata.karaoke_style === 'object') ? props.project.metadata.karaoke_style : {}),
+  }
+
+  function updateKaraokeStyle(patch: Record<string, unknown>) {
+    const truthfulPatch = 'scene_template' in patch ? patch : { ...patch, scene_template: 'custom' }
+    props.updateProject(project => {
+      project.metadata = { ...(project.metadata || {}) }
+      project.metadata.karaoke_style = { ...karaokeStyle, ...truthfulPatch }
+    }, false)
+  }
+
+  const playbackLoop = (() => {
+    const raw = props.project.metadata?.playback_loop
+    if (!raw || typeof raw.start !== 'number' || typeof raw.end !== 'number' || raw.end <= raw.start) return null
+    return { start: Math.round(raw.start), end: Math.round(raw.end) }
+  })()
+  const arrangementScoreRange = props.arrangementScoreSelection && props.arrangementScoreSelection.endTicks > props.arrangementScoreSelection.startTicks && props.arrangementScoreSelection.trackIds.length
+    ? { start: props.arrangementScoreSelection.startTicks, end: props.arrangementScoreSelection.endTicks }
+    : null
+  const scoreExportRange = exportRangeMode === 'arrangement' && arrangementScoreRange ? arrangementScoreRange : exportRangeMode === 'loop' && playbackLoop ? playbackLoop : null
+  const audioExportRange = exportRangeMode === 'loop' && playbackLoop ? playbackLoop : null
+  const rangeAudioFormats = new Set(['wav', 'mp3', 'flac', 'ogg', 'stems', 'mid', 'ufdata'])
+  const rangeForExportFormat = (fmt: string) => {
+    if (!rangeAudioFormats.has(fmt)) return null
+    return fmt === 'mid' || fmt === 'ufdata' ? scoreExportRange : audioExportRange
+  }
+  const scoreTrackParam = exportRangeMode === 'arrangement' && props.arrangementScoreSelection?.trackIds.length ? props.arrangementScoreSelection.trackIds.join(',') : undefined
+  const videoClip = props.project.video_track?.clip || null
+
+  function changeVideoFileType(value: 'mp4' | 'mov' | 'webm') {
+    setVideoFileType(value)
+    if (value === 'webm') {
+      setVideoCodec('vp9')
+      setVideoAudioCodec('opus')
+    } else {
+      setVideoCodec('h264')
+      setVideoAudioCodec('aac')
+    }
+  }
+
+  function exportVideoHref() {
+    const [width, height] = videoResolution === 'source' ? [undefined, undefined] : videoResolution.split('x').map(Number)
+    return api.exportVideoUrl(props.project.id, {
+      range_mode: videoRangeMode,
+      file_type: videoFileType,
+      video_codec: videoCodec,
+      audio_codec: videoAudioCodec,
+      width,
+      height,
+      frame_rate: videoFrameRate === 'source' ? undefined : Number(videoFrameRate),
+      video_bitrate: videoBitrate,
+      audio_bitrate: videoAudioBitrate,
+      use_source_codecs: useSourceCodecs,
+    })
+  }
+
+  useEffect(() => {
+    if (exportRangeMode === 'loop' && !playbackLoop) setExportRangeMode('full')
+    if (exportRangeMode === 'arrangement' && !arrangementScoreRange) setExportRangeMode('full')
+  }, [exportRangeMode, playbackLoop?.start, playbackLoop?.end, arrangementScoreRange?.start, arrangementScoreRange?.end])
+
   return (
-    <aside className="right-panel">
+    <aside className={`right-panel ${props.track?.type === 'vocal' ? 'vocal-track-panel' : 'no-vocal-track'}`}>
       <section className="side-section">
         <div className="panel-title">Voice</div>
-        {props.track ? (
+        {props.track?.type === 'vocal' ? (
           <>
             <div className="voice-card">
-              <div className="voice-avatar">{props.track.name.slice(0, 1).toUpperCase()}</div>
+              <div className="voice-avatar">{(selectedVoice?.name || props.track.name).slice(0, 1).toUpperCase()}</div>
               <div>
-                <div className="voice-name">Zero-shot reference slot</div>
-                <div className="voice-sub">{props.track.reference_voice_path ? 'custom reference loaded' : 'no reference uploaded'}</div>
+                <div className="voice-name">{selectedVoice?.name || 'Zero-shot reference slot'}</div>
+                <div className="voice-sub">{selectedVoice ? `${selectedVoice.duration_seconds.toFixed(1)}s · ${(selectedVoice.sample_rate / 1000).toFixed(1)}kHz` : props.track.reference_voice_path ? 'project-local reference loaded' : 'no reference assigned'}</div>
               </div>
             </div>
-            <input ref={referenceInput} hidden type="file" accept="audio/*" onChange={e => e.target.files?.[0] && uploadReference(e.target.files[0])} />
-            <button className="wide-button" onClick={() => referenceInput.current?.click()}>Upload reference voice</button>
+            <select className="voice-select" value={selectedVoice?.id || ''} onChange={event => assignVoice(event.target.value)}>
+              <option value="">No reference assigned</option>
+              {voices.map(voice => <option key={voice.id} value={voice.id}>{voice.origin === 'premade-open-demo' ? '◎ ' : ''}{voice.name} · {voice.duration_seconds.toFixed(1)}s</option>)}
+            </select>
+            <input ref={referenceInput} hidden type="file" accept="audio/*" onChange={e => { const file = e.target.files?.[0]; if (file) uploadReference(file); e.target.value = '' }} />
+            {selectedVoice && (
+              <div className="voice-quality">
+                <audio controls preload="none" src={voiceAudioUrl(selectedVoice.id) || undefined} />
+                <div className="voice-metrics">
+                  peak {selectedVoice.peak_level.toFixed(2)} · RMS {selectedVoice.rms_dbfs.toFixed(1)}dB · voiced {selectedVoice.voiced_seconds.toFixed(1)}s
+                </div>
+                {selectedVoice.quality_warnings.map((warning, index) => <div key={index} className="voice-warning">{warning}</div>)}
+                <div className="voice-trim-row">
+                  <label>start<input type="number" min="0" max={selectedVoice.duration_seconds} step="0.05" value={trimStart} onChange={event => setTrimStart(Number(event.target.value))} /></label>
+                  <label>end<input type="number" min="0" max={selectedVoice.duration_seconds} step="0.05" value={trimEnd} onChange={event => setTrimEnd(Number(event.target.value))} /></label>
+                  <button disabled={trimEnd <= trimStart || trimEnd - trimStart <= 0.05} onClick={trimSelectedVoice}>Trim copy</button>
+                </div>
+                {selectedVoice.license_label && <div className="voice-metrics voice-license">{selectedVoice.license_label}</div>}
+                {selectedVoice.source_voice_id && <div className="voice-metrics">trimmed copy {selectedVoice.trim_start_seconds?.toFixed(2)}–{selectedVoice.trim_end_seconds?.toFixed(2)}s; original preserved</div>}
+              </div>
+            )}
+            <div className="voice-actions">
+              <button onClick={() => referenceInput.current?.click()}>Upload</button>
+              <button disabled={!selectedVoice || selectedVoice.origin === 'premade-open-demo'} title={selectedVoice?.origin === 'premade-open-demo' ? 'Built-in open demo voices cannot be renamed; trim a custom copy instead' : undefined} onClick={renameSelectedVoice}>Rename</button>
+              <button disabled={!selectedVoice || selectedVoice.origin === 'premade-open-demo'} title={selectedVoice?.origin === 'premade-open-demo' ? 'Built-in open demo voices cannot be deleted' : undefined} onClick={deleteSelectedVoice}>Delete</button>
+            </div>
+            <section className="unison-panel" aria-label="Vocal unison controls">
+              <label className="unison-toggle">
+                <input type="checkbox" checked={Boolean(props.track.unison_enabled)} onChange={event => setUnisonEnabled(event.target.checked)} />
+                Unison voices
+              </label>
+              {props.track.unison_enabled && (
+                <>
+                  <div className="unison-hint">Independent voice layers. ACE does not document exact Offset/Spread distributions or internals; OpenACE uses centered bounded approximations.</div>
+                  <label className="unison-slider">Offset {(props.track.unison_offset_ms ?? 12).toFixed(0)}ms
+                    <input aria-label="Unison offset" type="range" min="0" max="50" step="1" value={props.track.unison_offset_ms ?? 12} onChange={event => patchUnison(track => { track.unison_offset_ms = Number(event.target.value) })} />
+                  </label>
+                  <label className="unison-slider">Spread {Math.round((props.track.unison_spread ?? 0.5) * 100)}%
+                    <input aria-label="Unison spread" type="range" min="0" max="1" step="0.01" value={props.track.unison_spread ?? 0.5} onChange={event => patchUnison(track => { track.unison_spread = Number(event.target.value) })} />
+                  </label>
+                  {(props.track.unison_voices || []).map((voice, index) => (
+                    <div className="unison-voice-row" key={voice.id}>
+                      <select aria-label={`Unison voice ${index + 1}`} value={voice.voice_id} onChange={event => assignUnisonVoice(voice.id, event.target.value)}>
+                        {!voices.some(item => item.id === voice.voice_id) && <option value={voice.voice_id}>Project reference</option>}
+                        {voices.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                      </select>
+                      <input aria-label={`Unison voice ${index + 1} gain`} title={`Gain ${voice.gain.toFixed(2)}`} type="range" min="0" max="2" step="0.01" value={voice.gain} onChange={event => patchUnisonVoice(voice.id, { gain: Number(event.target.value) })} />
+                      <button title="Move voice up" disabled={index === 0} onClick={() => moveUnisonVoice(voice.id, -1)}>↑</button>
+                      <button title="Move voice down" disabled={index === (props.track!.unison_voices || []).length - 1} onClick={() => moveUnisonVoice(voice.id, 1)}>↓</button>
+                      <button className="icon-duplicate" aria-label="Duplicate voice" title="Duplicate voice" disabled={(props.track!.unison_voices || []).length >= 8} onClick={() => duplicateUnisonVoice(voice.id)} />
+                      <button title="Delete voice" onClick={() => deleteUnisonVoice(voice.id)}>×</button>
+                    </div>
+                  ))}
+                  <button className="wide-action secondary" disabled={(props.track.unison_voices || []).length >= 8} onClick={addUnisonVoice}>Add unison voice</button>
+
+
+                </>
+              )}
+              <div className="unison-preset-library" aria-label="Voice Library Unison presets">
+                    <div className="unison-preset-tab"><span>Voice Library</span><strong>Unison</strong><em>local</em></div>
+                    <div className="unison-hint">Custom presets are stored locally with name/tags/language. ACE cloud/account synchronization and exact preset schema are undocumented and are not faked.</div>
+                    <div className="unison-preset-save-grid">
+                      <input aria-label="Unison preset name" placeholder="Preset name" value={presetName} onChange={event => setPresetName(event.target.value)} />
+                      <input aria-label="Unison preset tags" placeholder="tags, comma-separated" value={presetTags} onChange={event => setPresetTags(event.target.value)} />
+                      <select aria-label="Unison preset language" value={presetLanguage || props.track.language || 'zh'} onChange={event => setPresetLanguage(event.target.value)}>
+                        <option value="zh">Mandarin</option><option value="en">English</option><option value="mixed">Mixed Mandarin/English</option><option value="mixed-yue">Mixed Cantonese/English</option><option value="yue">Cantonese</option>
+                      </select>
+                      <button type="button" className="unison-preset-save" disabled={!presetName.trim()} onClick={() => void saveCurrentUnisonPreset()}>Save preset</button>
+                    </div>
+                    {presetError && <div className="inline-error">{presetError}</div>}
+                    {presetMessage && <div className="batch-lyric-warning unison-preset-message">{presetMessage}</div>}
+                    <div className="unison-preset-list">
+                      {unisonPresets.map(preset => (
+                        <div className="unison-preset-row" key={preset.id}>
+                          <div className="unison-preset-meta">
+                            <strong>{preset.name}</strong>
+                            <span>{preset.voices.length} voices · {preset.offset_ms.toFixed(0)}ms · {Math.round(preset.spread * 100)}% · {preset.language}{preset.tags.length ? ` · ${preset.tags.join(', ')}` : ''}</span>
+                          </div>
+                          <button type="button" onClick={() => void applySavedUnisonPreset(preset.id)}>Apply</button>
+                          <button type="button" onClick={() => void renameSavedUnisonPreset(preset)}>Rename</button>
+                          <button type="button" className="danger" onClick={() => void deleteSavedUnisonPreset(preset)}>Delete</button>
+                        </div>
+                      ))}
+                      {!unisonPresets.length && <div className="unison-hint">No local Unison presets yet.</div>}
+                    </div>
+              </div>
+            </section>
             <label className="field-label">Language
               <select value={props.track.language} onChange={e => props.onPatchTrack(props.track!.id, { language: e.target.value })}>
-                <option value="zh">Mandarin</option><option value="en">English</option><option value="yue">Cantonese</option>
+                <option value="zh">Mandarin</option><option value="en">English</option><option value="mixed">Mixed Mandarin/English</option><option value="mixed-yue">Mixed Cantonese/English</option><option value="yue">Cantonese</option>
               </select>
             </label>
             <div className="transpose-row">
@@ -88,29 +1240,522 @@ export default function RenderPanel(props: Props) {
               <button onClick={() => transposeNotes(1)}>+1</button>
               <button onClick={() => transposeNotes(12)}>+12</button>
             </div>
-            <button disabled={!props.track.notes.length || busy === 'vocal'} className="render-button" onClick={() => run('vocal', () => api.renderVocal(props.project.id, props.track!.id))}>
+            {staleRender && <div className="stale-render-warning">Rendered audio is older than the current notes, expression, tempo, or voice. {independentVocalFresh ? 'Playback/export and generation inputs use fresh independent clip renders; render again only when you need refreshed assembled-track diagnostics/consumers.' : independentVocalGenerationFresh ? 'Playback/export and generation inputs use fresh independent clip mixes, including post-render breath overlays; render again only when you need refreshed assembled-track diagnostics/consumers.' : 'Playback/export still use the old render until you render again.'}</div>}
+            <button disabled={!props.track.notes.length || busy === 'vocal'} className="render-button" onClick={renderVocalManually}>
               {busy === 'vocal' ? 'Rendering…' : 'Render vocal'}
             </button>
+            <label className="auto-render-toggle" title="After edits settle for 1.5 seconds, queue stale or never-rendered vocal tracks through the normal FIFO render queue. Cancelled/failed jobs are not retried until the musical input changes.">
+              <input type="checkbox" checked={autoRender} onChange={event => setAutoRender(event.target.checked)} />
+              Auto render edits
+            </label>
           </>
-        ) : <div className="empty-state">Select a track</div>}
+        ) : <div className="empty-state">Select a vocal track</div>}
       </section>
+
+      {props.track && props.track.type !== 'vocal' && (
+        <section className="side-section track-context-section">
+          <div className="panel-title">{props.track.type === 'midi' ? 'MIDI track' : props.track.type === 'ai_instrument' ? 'AI instrument track' : props.track.type === 'audio' ? 'Audio track' : 'Accompaniment track'}</div>
+          <div className="track-context-card">
+            <strong>{props.track.name}</strong>
+            <span>{props.track.type === 'midi' || props.track.type === 'ai_instrument' ? `${(props.track.midi_clips || []).length} MIDI clips · ${(props.track.midi_clips || []).reduce((count, clip) => count + (clip.notes || []).length, 0)} notes` : `${(props.track.clips || []).length} audio clips`}</span>
+          </div>
+          {props.track.type === 'midi' && <div className="unison-hint">Non-source MIDI tracks use the transparent OpenACE piano-like playback approximation. Vocal voice, lyric, and vocal-render controls are intentionally hidden for this track type.</div>}
+          {props.track.type === 'ai_instrument' && (
+            <>
+              {!props.track.instrument_unison_enabled && (
+                <label className="field-label">Open instrument
+                  <select value={props.track.instrument_name || 'violin'} onChange={event => props.onPatchTrack(props.track!.id, { instrument_name: event.target.value } as Partial<Track>)}>
+                    {instrumentOptions.map((instrument: any) => <option key={instrument.name} value={instrument.name}>{instrument.name}</option>)}
+                  </select>
+                </label>
+              )}
+              <section className="unison-panel instrument-unison-panel" aria-label="Instrument unison controls">
+                <label className="unison-toggle">
+                  <input type="checkbox" checked={Boolean(props.track.instrument_unison_enabled)} onChange={event => setInstrumentUnisonEnabled(event.target.checked)} />
+                  Unison instruments
+                </label>
+                {props.track.instrument_unison_enabled && (
+                  <>
+                    <div className="unison-hint">Independent open-instrument layers. ACE does not document exact Offset/Spread distributions or internals; OpenACE uses centered bounded approximations.</div>
+                    <label className="unison-slider">Offset {(props.track.instrument_unison_offset_ms ?? 12).toFixed(0)}ms
+                      <input aria-label="Instrument unison offset" type="range" min="0" max="50" step="1" value={props.track.instrument_unison_offset_ms ?? 12} onChange={event => patchUnison(track => { track.instrument_unison_offset_ms = Number(event.target.value) })} />
+                    </label>
+                    <label className="unison-slider">Spread {Math.round((props.track.instrument_unison_spread ?? 0.5) * 100)}%
+                      <input aria-label="Instrument unison spread" type="range" min="0" max="1" step="0.01" value={props.track.instrument_unison_spread ?? 0.5} onChange={event => patchUnison(track => { track.instrument_unison_spread = Number(event.target.value) })} />
+                    </label>
+                    {(props.track.instrument_unison_layers || []).map((layer, index) => (
+                      <div className="unison-voice-row" key={layer.id}>
+                        <select aria-label={`Instrument unison layer ${index + 1}`} value={layer.instrument_name} onChange={event => patchInstrumentLayer(layer.id, { instrument_name: event.target.value })}>
+                          {instrumentOptions.map((instrument: any) => <option key={instrument.name} value={instrument.name}>{instrument.name}</option>)}
+                        </select>
+                        <input aria-label={`Instrument layer ${index + 1} gain`} title={`Gain ${layer.gain.toFixed(2)}`} type="range" min="0" max="2" step="0.01" value={layer.gain} onChange={event => patchInstrumentLayer(layer.id, { gain: Number(event.target.value) })} />
+                        <button title="Move instrument up" disabled={index === 0} onClick={() => moveInstrumentLayer(layer.id, -1)}>↑</button>
+                        <button title="Move instrument down" disabled={index === (props.track!.instrument_unison_layers || []).length - 1} onClick={() => moveInstrumentLayer(layer.id, 1)}>↓</button>
+                        <button className="icon-duplicate" aria-label={`Duplicate instrument layer ${index + 1}`} title="Duplicate instrument" disabled={(props.track!.instrument_unison_layers || []).length >= 8} onClick={() => duplicateInstrumentLayer(layer.id)} />
+                        <button title="Delete instrument" onClick={() => deleteInstrumentLayer(layer.id)}>×</button>
+                      </div>
+                    ))}
+                    <button className="wide-action secondary" disabled={(props.track.instrument_unison_layers || []).length >= 8} onClick={addInstrumentUnisonLayer}>Add unison instrument</button>
+                  </>
+                )}
+                <div className="unison-preset-library instrument-unison-preset-library" aria-label="Instrument Library Unison presets">
+                  <div className="unison-preset-tab"><span>Instrument Library</span><strong>Unison</strong><em>local</em></div>
+                  <div className="unison-hint">Custom presets are stored locally with name/tags. ACE cloud synchronization and proprietary premade presets are absent and not faked.</div>
+                  <div className="unison-preset-save-grid instrument-preset-grid">
+                    <input aria-label="Instrument unison preset name" placeholder="Preset name" value={presetName} onChange={event => setPresetName(event.target.value)} />
+                    <input aria-label="Instrument unison preset tags" placeholder="tags, comma-separated" value={presetTags} onChange={event => setPresetTags(event.target.value)} />
+                    <button type="button" className="unison-preset-save" disabled={!presetName.trim() || !props.track.instrument_unison_enabled} onClick={() => void saveCurrentInstrumentUnisonPreset()}>Save preset</button>
+                  </div>
+                  {presetError && <div className="inline-error">{presetError}</div>}
+                  {presetMessage && <div className="batch-lyric-warning unison-preset-message">{presetMessage}</div>}
+                  <div className="unison-preset-list">
+                    {instrumentUnisonPresets.map(preset => (
+                      <div className="unison-preset-row" key={preset.id}>
+                        <div className="unison-preset-meta">
+                          <strong>{preset.name}</strong>
+                          <span>{preset.layers.length} instruments · {preset.offset_ms.toFixed(0)}ms · {Math.round(preset.spread * 100)}%{preset.tags.length ? ` · ${preset.tags.join(', ')}` : ''}</span>
+                        </div>
+                        <button type="button" onClick={() => void applySavedInstrumentUnisonPreset(preset.id)}>Apply</button>
+                        <button type="button" onClick={() => void renameSavedInstrumentUnisonPreset(preset)}>Rename</button>
+                        <button type="button" className="danger" onClick={() => void deleteSavedInstrumentUnisonPreset(preset)}>Delete</button>
+                      </div>
+                    ))}
+                    {!instrumentUnisonPresets.length && <div className="unison-hint">No local instrument Unison presets yet.</div>}
+                  </div>
+                </div>
+              </section>
+              <button className="render-button" disabled={busy === 'instrument' || !(props.track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)} onClick={renderInstrumentManually}>
+                {busy === 'instrument' ? 'Rendering…' : 'Render instrument'}
+              </button>
+              <div className="unison-hint">Uses optional Apache-2.0 MIDI-DDSP/URMP at 16kHz. This is an open neural-instrument approximation, not ACE Studio proprietary instrument parity. Unison layers are synthesized independently and mixed with explicit bounded Offset/Spread approximations. Vibrato/brightness/volume/attack expression uses OpenACE's custom MIDI-DDSP driver; the upstream stock CLI cannot consume it and authored vibrato/brightness/volume/attack fails loudly instead of being silently ignored. {instrumentCatalog?.available === false ? `Backend unavailable: ${instrumentCatalog.availability_error}` : ''}</div>
+            </>
+          )}
+        </section>
+      )}
+
+      {props.track?.type === 'vocal' && (
+      <section className="side-section lyric-correction-section">
+        <div className="panel-title">Lyric correction</div>
+        {props.track?.type === 'vocal' && sortedNotes.length ? (
+          <>
+            <div className="lyric-summary"><strong>{sortedNotes.length}</strong> notes · <strong>{missingLyrics}</strong> missing lyrics</div>
+            <textarea
+              className="batch-lyrics-input"
+              rows={2}
+              value={batchLyrics}
+              placeholder="Paste line lyrics: syllables fill syllabic notes first; excess syllables use existing - notes; _ means empty"
+              onChange={event => setBatchLyrics(event.target.value)}
+            />
+            <button className="wide-action secondary" onClick={applyBatchLyrics}>Apply line lyrics</button>
+            {lyricsError && <div className="inline-error">{lyricsError}</div>}
+            {lyricsNotice && <div className="batch-lyric-warning">{lyricsNotice}</div>}
+            <div ref={lyricListRef} className="lyric-correction-list" onScroll={event => setLyricScrollTop((event.target as HTMLDivElement).scrollTop)}>
+              <div style={{ height: sortedNotes.length * lyricRowHeight, position: 'relative' }}>
+                <div className="lyric-correction-window" style={{ transform: `translateY(${lyricStart * lyricRowHeight}px)` }}>
+                  {visibleLyricNotes.map((note, visibleIndex) => {
+                    const index = lyricStart + visibleIndex
+                    const bar = barForTick(props.project, note.start_ticks) + 1
+                    return (
+                      <div key={`${note.id}:${note.lyric}`} className={`lyric-correction-row ${note.lyric.trim() ? '' : 'missing'}`}>
+                        <span className="lyric-index">{index + 1}</span>
+                        <span className="lyric-position" title={`${ticksToSeconds(props.project, note.start_ticks).toFixed(2)}s`}>{bar} · {note.pitch}</span>
+                        <input
+                          defaultValue={note.lyric}
+                          placeholder="missing"
+                          onBlur={event => commitLyric(note, event.target.value)}
+                          onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur() }}
+                        />
+                        <span className="lyric-phonemes">{note.phonemes.map(item => item.symbol).join(' ')}</span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+          </>
+        ) : <div className="empty-state">Select a vocal track with notes</div>}
+      </section>
+      )}
+
+      {transcribedClips.length > 0 && (
+        <section className="side-section clip-lyrics-section">
+          <div className="panel-title">SVC clip lyrics</div>
+          {transcribedClips.map(clip => (
+            <div className="clip-lyrics-card" key={clip.id}>
+              <div className="lyric-summary"><strong>{clip.transcribed_lyrics!.length}</strong> editable lyric words · {clip.label || 'audio clip'}</div>
+              <button className="wide-action secondary corrected-vocal-midi" disabled={busy === 'corrected-vocal-midi'} title="Convert the visible clip segment to editable vocal notes using these corrected words and timings instead of running a second ASR guess" onClick={() => void convertCorrectedClipToMidi(clip.id)}>{busy === 'corrected-vocal-midi' ? 'Converting…' : 'Use corrected words → Vocal MIDI'}</button>
+              {lyricsError && <div className="inline-error">{lyricsError}</div>}
+              {lyricsNotice && <div className="batch-lyric-warning clip-lyrics-notice">{lyricsNotice}</div>}
+              <div className="clip-lyrics-list">
+                {clip.transcribed_lyrics!.map((word, index) => (
+                  <div className="clip-lyric-row" key={`${clip.id}:${index}:${word.text}:${word.start}:${word.end}`}>
+                    <input className="clip-lyric-text" defaultValue={word.text} onBlur={event => updateClipLyric(clip.id, index, { text: event.target.value.trim() })} onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur() }} />
+                    <input className="clip-lyric-time" type="number" step="0.01" min="0" defaultValue={word.start} onBlur={event => updateClipLyric(clip.id, index, { start: Number(event.target.value) })} />
+                    <input className="clip-lyric-time" type="number" step="0.01" min="0" defaultValue={word.end} onBlur={event => updateClipLyric(clip.id, index, { end: Number(event.target.value) })} />
+                    <button title="Add word after" onClick={() => addClipLyric(clip.id, index)}>+</button>
+                    <button title="Delete word" onClick={() => deleteClipLyric(clip.id, index)}>×</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
 
       <section className="side-section">
         <div className="panel-title">ACE-Step music</div>
         <input ref={audioInput} hidden type="file" accept="audio/*" onChange={e => e.target.files?.[0] && uploadSource(e.target.files[0])} />
         <button className="wide-button" onClick={() => audioInput.current?.click()}>Upload vocal/audio source</button>
-        <div className="path-readout">{sourceAudio ? sourceAudio.split('/').pop() : 'no source selected'}</div>
+        <input ref={clipInput} hidden type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.aiff,.aif,.ape" onChange={e => { const file = e.target.files?.[0]; if (file) void importClipFile(file); e.target.value = '' }} />
+        <button className="wide-action secondary" onClick={() => clipInput.current?.click()}>Import audio as clip at playhead</button>
+        <div className="path-readout">{sourceAudio ? sourceAudio.split('/').pop() : (usesSelectedVocalRender ? 'selected vocal render' : 'no source selected')}</div>
         <label className="field-label">Style caption
           <textarea value={caption} onChange={e => setCaption(e.target.value)} rows={3} />
         </label>
-        <button disabled={!sourceAudio || busy === 'bgm'} className="wide-action" onClick={() => run('bgm', () => api.vocal2bgm(props.project.id, sourceAudio, caption))}>Vocal2BGM</button>
+        <div className="bgm-track-picker" aria-label="Vocal2BGM accompaniment instruments">
+          {ACESTEP_TRACK_NAMES.map(name => (
+            <button
+              key={name}
+              type="button"
+              className={`bgm-track-chip ${selectedBgmTracks.includes(name) ? 'active' : ''}`}
+              title={`${selectedBgmTracks.includes(name) ? 'Remove' : 'Add'} ${name.replace('_', ' ')} in the ACE-Step complete accompaniment`}
+              onClick={() => toggleBgmTrack(name)}
+            >{name.replace('_', ' ')}</button>
+          ))}
+        </div>
+        <button disabled={!effectiveSourceAudio || !selectedBgmTracks.length || selectedVocalRenderBlocked || busy === 'bgm'} className="wide-action" title={!selectedBgmTracks.length ? 'Choose at least one accompaniment instrument' : selectedVocalRenderBlocked ? 'Selected vocal render is stale; render it first' : usesSelectedVocalRender && independentVocalGenerationFresh ? 'Use fresh independent vocal clip mix as input' : usesSelectedVocalRender ? 'Use the selected vocal track render as input' : (vocal2bgmClip ? 'Use the matching arrangement clip segment as input' : 'Use the uploaded source file as input')} onClick={() => run('bgm', () => api.vocal2bgm(props.project.id, effectiveSourceAudio, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id, selectedBgmTracks))}>Vocal2BGM</button>
+        {usesSelectedVocalRender && <div className="hint vocal2bgm-source">input: {independentVocalGenerationFresh ? 'fresh independent vocal clip mix' : 'selected vocal render'}</div>}
+        {vocal2bgmClip && <div className="hint vocal2bgm-source">Vocal2BGM/SVC/separation input: visible clip segment · aligned to clip start</div>}
+        <div className="add-layer-panel">
+          <div className="inspire-me-title">Add a Layer <span>bounded ACE-Step lego slice</span></div>
+          <div className="repaint-grid instrument-layer-grid">
+            <label>Instrument layer
+              <select className="instrument-layer-select" value={instrumentLayerTrack} onChange={event => setInstrumentLayerTrack(event.target.value)}>
+                {ACESTEP_LAYER_TRACKS.map(name => <option key={name} value={name}>{name.replace('_', ' ')}</option>)}
+              </select>
+            </label>
+          </div>
+          <button
+            disabled={!effectiveSourceAudio || selectedVocalRenderBlocked || busy === 'instrument-layer'}
+            className="wide-action secondary instrument-layer-button"
+            title="Generate one isolated ACE-Step lego instrument track conditioned on the selected source segment; output is a separate accompaniment lane, not a full mix"
+            onClick={() => run('instrument-layer', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
+          >Generate instrument layer</button>
+          <button
+            disabled={!vocal2bgmClip || !layerTimeSelection || selectedVocalRenderBlocked || busy === 'instrument-layer-selection'}
+            className="wide-action secondary add-layer-selection-button"
+            title="Generate one isolated ACE-Step lego layer for the Alt-drag time selection; the selection must lie inside an unwarped source arrangement clip and the output is placed at the selection start"
+            onClick={() => vocal2bgmClip && layerTimeSelection && run('instrument-layer-selection', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip.id, layerTimeSelection))}
+          >Add layer to time selection</button>
+          {layerTimeSelection && <div className="hint layer-selection-source">time selection: {layerTimeSelection.startS.toFixed(2)}–{layerTimeSelection.endS.toFixed(2)}s · unwarped source clip required</div>}
+        </div>
+        <div className="repaint-grid extract-stem-grid">
+          <label>Extract stem
+            <select className="extract-stem-select" value={extractTrack} onChange={event => setExtractTrack(event.target.value)}>
+              {ACESTEP_TRACK_NAMES.map(name => <option key={name} value={name}>{name.replace('_', ' ')}</option>)}
+            </select>
+          </label>
+        </div>
+        <button
+          disabled={!effectiveSourceAudio || selectedVocalRenderBlocked || busy === 'extract-stem'}
+          className="wide-action secondary extract-stem-button"
+          title="Extract one isolated ACE-Step stem from the selected source segment; output is a separate audio lane, not a dry/wet Demucs pair"
+          onClick={() => run('extract-stem', () => api.extractStem(props.project.id, effectiveSourceAudio, extractTrack, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
+        >Extract stem</button>
+        <div className="repaint-grid cover-grid">
+          <label>Cover strength<input className="cover-strength-input" type="number" min="0" max="1" step="0.05" value={coverStrength} onChange={event => setCoverStrength(event.target.value)} /></label>
+        </div>
+        <button
+          disabled={!effectiveSourceAudio || !caption.trim() || selectedVocalRenderBlocked || busy === 'cover'}
+          className="wide-action secondary cover-button"
+          title="Generate a full-length ACE-Step cover from the selected source segment; output is a separate full cover lane, not SVC voice conversion or repaint"
+          onClick={() => run('cover', () => api.coverGenerate(props.project.id, effectiveSourceAudio, caption, Math.max(0, Math.min(1, Number(coverStrength) || 0)), usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
+        >Generate cover</button>
+        <div className="inspire-me-panel">
+          <div className="inspire-me-title">Inspire Me <span>local ACE-Step approximation</span></div>
+          <div className="repaint-grid instrumental-grid">
+            <label>Seconds<input className="instrumental-duration-input" type="number" min="1" max="180" step="1" value={instrumentalDuration} onChange={event => setInstrumentalDuration(event.target.value)} /></label>
+            <label className="inspire-instrumental-check"><input className="inspire-instrumental-input" type="checkbox" checked={inspireInstrumental} onChange={event => setInspireInstrumental(event.target.checked)} /> Instrumental</label>
+          </div>
+          {!inspireInstrumental && (
+            <textarea
+              className="inspire-lyrics-input"
+              rows={3}
+              placeholder="Lyrics for a lyric-guided ACE-Step song"
+              value={inspireLyrics}
+              onChange={event => setInspireLyrics(event.target.value)}
+            />
+          )}
+        </div>
+        <button
+          disabled={!caption.trim() || (!inspireInstrumental && !inspireLyrics.trim()) || busy === 'text2music'}
+          className="wide-action secondary instrumental-generate-button"
+          title="Generate music at the playhead with the real ACE-Step text2music task; optional lyrics are passed truthfully to ACE-Step, not interpreted by a fake cloud assistant"
+          onClick={() => run('text2music', () => api.text2music(props.project.id, caption, Math.max(1, Math.min(180, Number(instrumentalDuration) || 8)), props.playheadTicks, inspireInstrumental ? '[Instrumental]' : inspireLyrics))}
+        >{inspireInstrumental ? 'Generate instrumental at playhead' : 'Generate lyric-guided song'}</button>
         <p className="hint">Alt-drag on the arrangement timeline to draw the repaint region.</p>
         <div className="repaint-grid">
           <label>Start<input type="number" min="0" step="0.1" value={Number(repaintStart.toFixed(2))} onChange={e => props.onRepaintRange({ start: Number(e.target.value), end: repaintEnd })} /></label>
           <label>End<input type="number" min="0" step="0.1" value={Number(repaintEnd.toFixed(2))} onChange={e => props.onRepaintRange({ start: repaintStart, end: Number(e.target.value) })} /></label>
         </div>
-        <button disabled={!sourceAudio || repaintEnd <= repaintStart || busy === 'repaint'} className="wide-action secondary" onClick={() => run('repaint', () => api.repaint(props.project.id, sourceAudio, repaintStart, repaintEnd, caption))}>Repaint selection</button>
-        <button disabled={!sourceAudio || !props.track?.reference_voice_path || busy === 'svc'} className="wide-action secondary" onClick={() => run('svc', () => api.svc(props.project.id, sourceAudio, props.track!.reference_voice_path!))}>SVC voice conversion</button>
+        <div className="repaint-grid repaint-conditioning-grid">
+          <label>Consistency with selection <span className="hint-inline">{Math.round(repaintConsistency * 100)}%</span>
+            <input className="repaint-consistency-slider" type="range" min="0" max="1" step="0.05" value={repaintConsistency} onChange={event => setRepaintConsistency(Number(event.target.value))} title="Direct ACE-Step balanced repaint strength: 1 is conservative/close to the selection, 0 is aggressive" />
+          </label>
+          <label>Target lyrics (optional)
+            <textarea className="repaint-lyrics-input" rows={2} maxLength={4096} value={repaintLyrics} onChange={event => setRepaintLyrics(event.target.value)} placeholder="blank keeps instrumental repaint" />
+          </label>
+        </div>
+        <button disabled={!repaintClip || repaintEnd <= repaintStart || busy === 'repaint'} className="wide-action secondary repaint-selection-button" title={repaintClip ? `Repaint ${repaintClip.label || repaintClip.path.split('/').pop()} using source-file timing, target lyrics, and balanced consistency strength` : 'Draw a region overlapping an accompaniment clip'} onClick={() => repaintClip && run('repaint', () => api.repaint(props.project.id, repaintClip.path, repaintStart, repaintEnd, caption, repaintClip.id, { lyrics: repaintLyrics, repaintStrength: repaintConsistency }))}>Repaint selection</button>
+        {repaintClip && <div className="hint repaint-target">target: {repaintClip.label || repaintClip.path.split('/').pop()} · strength {repaintConsistency.toFixed(2)}{repaintLyrics.trim() ? ' · lyric-guided' : ' · instrumental'}</div>}
+        <div className="add-layer-panel sound-generator-panel">
+          <div className="inspire-me-title">Sound Generator <span>bounded local ACE-Step approximation</span></div>
+          <div className="hint">Uses the Alt-drag time selection for insertion position and duration. This is not SeedAudio or ElevenLabs sound-effect model parity.</div>
+          <label className="field-label">Model
+            <select className="sound-model-select" value="openace-acestep" disabled title="Only the local open ACE-Step approximation is available; proprietary SeedAudio/ElevenLabs models are not bundled or faked">
+              <option value="openace-acestep">OpenACE ACE-Step approximation</option>
+            </select>
+          </label>
+          <textarea
+            className="sound-prompt-input"
+            rows={3}
+            maxLength={1000}
+            placeholder="Describe the sound effect, ambience, or texture"
+            value={soundPrompt}
+            onChange={event => setSoundPrompt(event.target.value)}
+          />
+          {!soundPrompt.trim() && (
+            <div className="sound-examples">
+              {[0, 1, 2].map(index => {
+                const example = SOUND_PROMPT_EXAMPLES[(soundExampleOffset + index) % SOUND_PROMPT_EXAMPLES.length]
+                return <button type="button" key={example} className="sound-example-button" onClick={() => setSoundPrompt(example)}>{example}</button>
+              })}
+              <button type="button" className="sound-example-shuffle" onClick={() => setSoundExampleOffset((soundExampleOffset + 3) % SOUND_PROMPT_EXAMPLES.length)}>Shuffle examples</button>
+            </div>
+          )}
+          <label className="field-label">Reference audio optional · one file ≤30s/10MB
+            <input
+              className="sound-reference-input"
+              type="file"
+              accept="audio/*,.wav,.mp3,.flac,.ogg,.aiff,.aif,.ape"
+              onChange={event => {
+                const file = event.target.files?.[0]
+                event.target.value = ''
+                if (!file) return
+                void uploadFile(file).then(uploaded => {
+                  setSoundReferenceAudio(uploaded.path)
+                  setSoundReferenceName(file.name)
+                }).catch(exc => setError(`Reference upload failed: ${exc instanceof Error ? exc.message : String(exc)}`))
+              }}
+            />
+          </label>
+          {soundReferenceAudio && <div className="hint sound-reference-chip">reference: {soundReferenceName || soundReferenceAudio.split('/').pop()} <button type="button" className="sound-reference-clear" onClick={() => { setSoundReferenceAudio(''); setSoundReferenceName('') }}>Remove</button></div>}
+          <div className="repaint-grid sound-settings-grid">
+            <label>Pitch <span className="hint-inline">{Number(soundPitch) || 0}st</span>
+              <input className="sound-pitch-slider" type="range" min="-12" max="12" step="1" value={soundPitch} onChange={event => setSoundPitch(event.target.value)} onDoubleClick={() => setSoundPitch('0')} title="Real Rubber Band pitch postprocessing; double-click resets" />
+            </label>
+            <label>Loudness <span className="hint-inline">x{(Number(soundLoudness) || 1).toFixed(2)}</span>
+              <input className="sound-loudness-slider" type="range" min="0.5" max="2" step="0.05" value={soundLoudness} onChange={event => setSoundLoudness(event.target.value)} onDoubleClick={() => setSoundLoudness('1')} title="Real post-generation gain; double-click resets" />
+            </label>
+          </div>
+          <button
+            disabled={!layerTimeSelection || !soundPrompt.trim() || (layerTimeSelection.endS - layerTimeSelection.startS) < 1 || (layerTimeSelection.endS - layerTimeSelection.startS) > 120 || busy === 'sound-generate'}
+            className="wide-action secondary sound-generate-button"
+            title={soundReferenceAudio ? 'Generate with one reference through truthful ACE-Step cover conditioning; real generated audio is looped or trimmed to the exact selection duration' : 'Generate a prompt-conditioned instrumental texture with real local ACE-Step text2music at the time-selection duration'}
+            onClick={() => layerTimeSelection && run('sound-generate', () => api.soundGenerate(props.project.id, layerTimeSelection, soundPrompt, { referenceAudio: soundReferenceAudio || undefined, pitch: Math.max(-12, Math.min(12, Number(soundPitch) || 0)), loudness: Math.max(0.5, Math.min(2, Number(soundLoudness) || 1)) }))}
+          >Generate sound in selection</button>
+          {layerTimeSelection && <div className="hint sound-selection-source">sound selection: {layerTimeSelection.startS.toFixed(2)}–{layerTimeSelection.endS.toFixed(2)}s · {(layerTimeSelection.endS - layerTimeSelection.startS).toFixed(2)}s</div>}
+        </div>
+        <div className="add-layer-panel speech-generator-panel">
+          <div className="inspire-me-title">Speech Generator <span>bounded local Piper neural TTS</span></div>
+          <div className="hint">Inserts real synthesized speech at the current playhead. `@voice-id` switches speakers; up to four curated open Piper voices. Models download without API keys on first use. Not SeedAudio or ElevenLabs parity.</div>
+          <label className="field-label">Default speaker
+            <select className="speech-voice-select" value={speechVoice} onChange={event => setSpeechVoice(event.target.value)}>
+              {PIPER_SPEECH_VOICES.map(voice => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
+            </select>
+          </label>
+          <textarea
+            className="speech-script-input"
+            rows={5}
+            maxLength={3000}
+            placeholder="Type a script. Example: @en_US-lessac-medium Hello. @zh_CN-huayan-medium 你好。"
+            value={speechScript}
+            onChange={event => setSpeechScript(event.target.value)}
+          />
+          <div className="sound-examples speech-mention-examples">
+            {PIPER_SPEECH_VOICES.slice(0, 4).map(voice => (
+              <button type="button" key={voice.id} className="speech-mention-button" onClick={() => setSpeechScript(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}@${voice.id} `)}>@{voice.id}</button>
+            ))}
+          </div>
+          <div className="repaint-grid sound-settings-grid speech-settings-grid">
+            <label>Speed <span className="hint-inline">x{(Number(speechSpeed) || 1).toFixed(2)}</span>
+              <input className="speech-speed-slider" type="range" min="0.5" max="2" step="0.05" value={speechSpeed} onChange={event => setSpeechSpeed(event.target.value)} onDoubleClick={() => setSpeechSpeed('1')} title="Real Piper length-scale speech-rate conditioning; double-click resets" />
+            </label>
+            <label>Pitch <span className="hint-inline">{Number(speechPitch) || 0}st</span>
+              <input className="speech-pitch-slider" type="range" min="-12" max="12" step="1" value={speechPitch} onChange={event => setSpeechPitch(event.target.value)} onDoubleClick={() => setSpeechPitch('0')} title="Real Rubber Band pitch postprocessing; double-click resets" />
+            </label>
+            <label>Loudness <span className="hint-inline">x{(Number(speechLoudness) || 1).toFixed(2)}</span>
+              <input className="speech-loudness-slider" type="range" min="0.5" max="2" step="0.05" value={speechLoudness} onChange={event => setSpeechLoudness(event.target.value)} onDoubleClick={() => setSpeechLoudness('1')} title="Real post-generation gain; double-click resets" />
+            </label>
+          </div>
+          <button
+            disabled={!speechScript.trim() || busy === 'speech-generate'}
+            className="wide-action secondary speech-generate-button"
+            title="Generate real local Piper speech and insert it at the current arrangement playhead"
+            onClick={() => run('speech-generate', () => api.speechGenerate(props.project.id, props.playheadTicks, speechScript, { voice: speechVoice, speed: Math.max(0.5, Math.min(2, Number(speechSpeed) || 1)), pitch: Math.max(-12, Math.min(12, Number(speechPitch) || 0)), loudness: Math.max(0.5, Math.min(2, Number(speechLoudness) || 1)) }))}
+          >Generate speech at playhead</button>
+          <div className="hint speech-selection-source">playhead tick: {Math.round(props.playheadTicks)} · script {speechScript.length}/3000</div>
+        </div>
+        <div className="add-layer-panel music-enhancer-panel">
+          <div className="inspire-me-title">Music Enhancer <span>bounded local cover slice</span></div>
+          <div className="hint">Uses the exact audible project master inside the Alt-drag selection. No automatic analysis or cloud session behavior is claimed.</div>
+          <label className="field-label">Style
+            <textarea className="enhance-style-input" rows={2} value={enhanceCaption} onChange={event => setEnhanceCaption(event.target.value)} />
+          </label>
+          <label className="field-label">Lyrics (optional)
+            <textarea className="enhance-lyrics-input" rows={2} maxLength={4096} value={enhanceLyrics} onChange={event => setEnhanceLyrics(event.target.value)} placeholder="blank keeps instrumental enhancement" />
+          </label>
+          <label className="field-label">Consistency with selection <span className="hint-inline">{Math.round(enhanceConsistency * 100)}%</span>
+            <input className="enhance-consistency-slider" type="range" min="0" max="1" step="0.05" value={enhanceConsistency} onChange={event => setEnhanceConsistency(Number(event.target.value))} title="Mapped to ACE-Step cover noise/melody retention: 1 is closest to the selection, 0 allows the strongest transformation" />
+          </label>
+          <button
+            disabled={!layerTimeSelection || !enhanceCaption.trim() || busy === 'music-enhance'}
+            className="wide-action secondary music-enhance-button"
+            title="Render all audible project audio inside the time selection as model input, transform it with real ACE-Step cover conditioning, and place the enhanced result at the selection start"
+            onClick={() => layerTimeSelection && run('music-enhance', () => api.musicEnhance(props.project.id, layerTimeSelection, enhanceCaption, enhanceLyrics, enhanceConsistency))}
+          >Enhance time selection</button>
+          {layerTimeSelection && <div className="hint enhance-selection-source">enhance selection: {layerTimeSelection.startS.toFixed(2)}–{layerTimeSelection.endS.toFixed(2)}s · all audible audio</div>}
+        </div>
+        <button disabled={!sourceAudio || busy === 'separate'} className="wide-action secondary" onClick={() => run('separate', () => api.separate(props.project.id, sourceAudio, vocal2bgmClip?.id))}>{busy === 'separate' ? 'Separating…' : 'Separate vocal/instrumental'}</button>
+        <div className="svc-transpose-row">
+          <label className="field-label">SVC key/transposition
+            <select value={svcTransposeMode} onChange={event => setSvcTransposeMode(event.target.value as 'preserve' | 'auto' | 'manual')}>
+              <option value="preserve">Preserve source key</option>
+              <option value="auto">Auto-match reference voice</option>
+              <option value="manual">Manual semitone shift</option>
+            </select>
+          </label>
+          {svcTransposeMode === 'manual' && (
+            <label className="field-label svc-semitone-field">Semitones
+              <input type="number" min="-24" max="24" step="1" value={svcPitchShift} onChange={event => setSvcPitchShift(event.target.value)} onBlur={() => setSvcPitchShift(current => String(Math.max(-24, Math.min(24, Math.round(Number(current) || 0)))))} />
+            </label>
+          )}
+        </div>
+        <button disabled={!sourceAudio || busy === 'svc'} className="wide-action secondary" title={vocal2bgmClip ? 'Convert the exact visible arrangement clip segment' : 'Convert the uploaded source file'} onClick={() => {
+          if (!props.track?.reference_voice_path) {
+            setError('Select a vocal track with an uploaded reference voice before SVC conversion')
+            return
+          }
+          void run('svc', () => api.svc(props.project.id, sourceAudio, props.track!.reference_voice_path!, vocal2bgmClip?.id, { pitchShift: svcTransposeMode === 'manual' ? Math.max(-24, Math.min(24, Math.round(Number(svcPitchShift) || 0))) : 0, autoShift: svcTransposeMode === 'auto' }))
+        }}>SVC voice conversion</button>
+      </section>
+
+      <section className="side-section sample-library-section">
+        <div className="panel-title">Sample clips</div>
+        <div className="hint">Local editable MIDI/vocal sample library. No ACE community catalog, cloud download, or fake audio preview is claimed.</div>
+        <label className="field-label">Source clip on selected track
+          <select className="sample-source-select" value={activeSampleSource?.id || ''} onChange={event => setSampleSource(event.target.value)} disabled={!sampleSourceOptions.length}>
+            {sampleSourceOptions.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+            {!sampleSourceOptions.length && <option value="">No vocal/MIDI clip on selected track</option>}
+          </select>
+        </label>
+        <input className="sample-name-input" placeholder="Sample name" value={sampleName} onChange={event => setSampleName(event.target.value)} />
+        <input className="sample-description-input" placeholder="Description (optional)" value={sampleDescription} onChange={event => setSampleDescription(event.target.value)} />
+        <input className="sample-tags-input" placeholder="tags, comma-separated" value={sampleTags} onChange={event => setSampleTags(event.target.value)} />
+        <button className="wide-action secondary sample-save-button" disabled={!activeSampleSource} onClick={() => void saveSelectedSample()}>Save selected clip as sample</button>
+        <button className="wide-action secondary sample-save-range-button" onClick={() => void saveArrangementSelectionSample()}>Save arrangement selection as sample</button>
+        {props.arrangementScoreSelection && props.arrangementScoreSelection.endTicks > props.arrangementScoreSelection.startTicks && <div className="hint">Arrangement selection ticks {props.arrangementScoreSelection.startTicks}–{props.arrangementScoreSelection.endTicks} on {(props.arrangementScoreSelection.coveredTrackIds || props.arrangementScoreSelection.trackIds).length} covered track(s), including {props.arrangementScoreSelection.trackIds.length} score track(s); bounded capture requires exactly one score track and no audio/video.</div>}
+        <div className="sample-browser-row">
+          <input className="sample-search-input" placeholder="Search local samples" value={sampleSearch} onChange={event => setSampleSearch(event.target.value)} />
+          <select className="sample-target-select" value={activeSampleTarget?.id || ''} onChange={event => setSampleTargetTrackId(event.target.value)} title="Insertion target track">
+            {sampleTargetOptions.map(track => <option key={track.id} value={track.id}>{track.name} · {track.type}</option>)}
+          </select>
+        </div>
+        {sampleMessage && <div className="hint sample-message">{sampleMessage}</div>}
+        <div className="sample-list">
+          {visibleSamples.map(sample => (
+            <div className="sample-row" key={sample.id}>
+              <div className="sample-summary"><strong>{sample.name}</strong><span>{sample.kind} · {sample.note_count ?? 0} notes · {Math.round((sample.duration_ticks || 0) / props.project.ppq * 100) / 100} beats{(sample.tags || []).length ? ' · ' + sample.tags.map((tag: string) => `#${tag}`).join(' ') : ''}</span>{sample.description && <span>{sample.description}</span>}</div>
+              <button className="sample-insert-button" onClick={() => void insertSampleAtPlayhead(sample)}>Insert</button>
+              <button className="danger sample-delete-button" onClick={() => void deleteSample(sample)}>Delete</button>
+            </div>
+          ))}
+          {!visibleSamples.length && <div className="empty-state">No local sample clips</div>}
+        </div>
+      </section>
+
+      <section className="side-section media-bin-section">
+        <div className="panel-title">Media bin</div>
+        <div className="media-filter-row"><input className="media-search" placeholder="Search uploaded audio" value={mediaSearch} onChange={event => setMediaSearch(event.target.value)} /><select value={mediaFolderFilter} onChange={event => setMediaFolderFilter(event.target.value)} title="Filter media folder"><option value="">All folders</option>{mediaFolders.map(folder => <option key={folder} value={folder}>{folder}</option>)}</select></div>
+        <div className="media-smart-collections" title="Truthful derived media collections; no files are copied or duplicated">{smartCollections.map(collection => <button type="button" key={collection.id} className={mediaCollection === collection.id ? 'active' : ''} onClick={() => setMediaCollection(collection.id)}>{collection.label} <b>{mediaFiles.filter(collection.match).length}</b></button>)}</div>
+        <div className="media-smart-actions">
+          <button type="button" onClick={newSmartEditor}>New smart</button>
+          {activeUserCollection && <button type="button" onClick={() => editSmartCollection(activeUserCollection)}>Edit rules</button>}
+          {activeUserCollection && <button type="button" className="danger" onClick={() => void deleteActiveSmartCollection()}>Delete smart</button>}
+        </div>
+        {smartEditor && (
+          <div className="media-smart-editor">
+            <div className="media-smart-editor-head">
+              <input placeholder="Smart collection name" value={smartEditor.name} onChange={event => setSmartEditor({ ...smartEditor, name: event.target.value })} />
+              <select value={smartEditor.match} onChange={event => setSmartEditor({ ...smartEditor, match: event.target.value as 'all' | 'any' })}><option value="all">Match all rules</option><option value="any">Match any rule</option></select>
+            </div>
+            {smartEditor.rules.map((rule, index) => (
+              <div className="media-smart-rule" key={index}>
+                <select value={rule.field} onChange={event => {
+                  const field = event.target.value as SmartMediaRule['field']
+                  const operator = field === 'valid' ? 'is' : (field === 'tag' || field === 'folder') ? 'includes' : (field === 'name' || field === 'file_name') ? 'contains' : 'gte'
+                  updateSmartRule(index, { field, operator, value: field === 'valid' ? 'true' : rule.value })
+                }}>
+                  <option value="name">Name</option><option value="file_name">File name</option><option value="tag">Tag</option><option value="folder">Folder</option><option value="duration_seconds">Duration seconds</option><option value="sample_rate">Sample rate</option><option value="channels">Channels</option><option value="size">File bytes</option><option value="valid">Valid audio</option>
+                </select>
+                <select value={rule.operator} onChange={event => updateSmartRule(index, { operator: event.target.value })}>
+                  {(rule.field === 'name' || rule.field === 'file_name') && <><option value="contains">contains</option><option value="not_contains">does not contain</option><option value="equals">equals</option></>}
+                  {(rule.field === 'tag' || rule.field === 'folder') && <><option value="includes">includes</option><option value="excludes">excludes</option></>}
+                  {!(rule.field === 'name' || rule.field === 'file_name' || rule.field === 'tag' || rule.field === 'folder' || rule.field === 'valid') && <><option value="gte">≥</option><option value="gt">&gt;</option><option value="lte">≤</option><option value="lt">&lt;</option><option value="eq">=</option></>}
+                  {rule.field === 'valid' && <option value="is">is</option>}
+                </select>
+                {rule.field === 'valid'
+                  ? <select value={rule.value} onChange={event => updateSmartRule(index, { value: event.target.value })}><option value="true">true</option><option value="false">false</option></select>
+                  : <input value={rule.value} onChange={event => updateSmartRule(index, { value: event.target.value })} />}
+                <button type="button" disabled={smartEditor.rules.length <= 1} onClick={() => setSmartEditor({ ...smartEditor, rules: smartEditor.rules.filter((_item, ruleIndex) => ruleIndex !== index) })}>×</button>
+              </div>
+            ))}
+            <div className="media-smart-editor-actions">
+              <button type="button" disabled={smartEditor.rules.length >= 8} onClick={() => setSmartEditor({ ...smartEditor, rules: [...smartEditor.rules, { field: 'tag', operator: 'includes', value: '' }] })}>Add rule</button>
+              <button type="button" disabled={!smartEditor.name.trim() || !smartEditor.rules.some(rule => rule.value.trim())} onClick={() => void saveSmartEditor()}>Save smart collection</button>
+              <button type="button" onClick={() => setSmartEditor(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
+        {!visibleMedia.length && <div className="empty-state">No uploaded audio</div>}
+        <div className="media-list">
+          {visibleMedia.map(item => {
+            const url = renderFileUrl(item.path)
+            return (
+              <div
+                className={`media-row ${item.valid ? '' : 'invalid'}`}
+                key={item.file_name}
+                draggable={item.valid}
+                onDragStart={event => {
+                  event.dataTransfer.setData('application/x-openace-media', item.file_name)
+                  event.dataTransfer.effectAllowed = 'copy'
+                }}
+              >
+                <div className="media-row-head">
+                  <strong title={item.file_name}>{item.name}</strong>
+                  <span>{item.valid ? `${(item.duration_seconds || 0).toFixed(2)}s · ${Math.round((item.sample_rate || 0) / 100) / 10}k` : 'invalid'}</span>
+                </div>
+                {(!!item.tags?.length || !!item.folders?.length) && <div className="media-labels">{(item.folders || []).map(folder => <span key={`f${folder}`} className="media-folder">▸{folder}</span>)}{(item.tags || []).map(tag => <span key={`t${tag}`} className="media-tag">#{tag}</span>)}</div>}
+                {url && <audio controls preload="none" src={url} />}
+                <div className="media-actions">
+                  <button onClick={() => void renameMedia(item)}>Rename</button><button onClick={() => void editMediaOrganization(item)}>Tags</button>
+                  <button disabled={!item.valid} onClick={() => void placeMedia(item)}>Add at playhead</button>
+                  <button className="danger" onClick={() => void deleteMedia(item)}>Delete</button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
       </section>
 
       <section className="side-section jobs-section">
@@ -118,9 +1763,17 @@ export default function RenderPanel(props: Props) {
         {activeJobs.length === 0 && <div className="empty-state">No renders yet</div>}
         {activeJobs.map(job => (
           <div key={job.id} className={`job-card ${job.status}`}>
-            <div className="job-row"><strong>{job.mode}{job.fixture ? ' · CI FIXTURE' : ''}</strong><span>{job.status}</span></div>
+            <div className="job-row"><strong>{job.mode}{job.fixture ? ' · CI FIXTURE' : ''}</strong><span>{job.status} · {Math.round(job.progress * 100)}%</span></div>
             <div className="progress"><div style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
             <div className="job-message">{job.error || job.message}</div>
+            {job.mode === 'svc' && <div className="job-message svc-key-mode">key: {job.auto_shift ? 'auto-match reference' : ((job.pitch_shift || 0) === 0 ? 'preserve source' : `${(job.pitch_shift || 0) > 0 ? '+' : ''}${job.pitch_shift} semitones`)}</div>}
+            {job.mode === 'vocal2bgm' && !!job.music_track_classes?.length && <div className="job-message bgm-job-tracks">tracks: {job.music_track_classes.join(', ')}</div>}
+            {job.mode === 'instrument_layer' && !!job.music_track && <div className="job-message bgm-job-tracks">layer: {job.music_track.replace('_', ' ')}</div>}
+            {job.mode === 'extract_stem' && !!job.music_track && <div className="job-message bgm-job-tracks">stem: {job.music_track.replace('_', ' ')}</div>}
+            {job.mode === 'cover' && <div className="job-message bgm-job-tracks">cover strength: {(job.cover_strength ?? 1).toFixed(2)}</div>}
+            {job.mode === 'svs_score' && !!job.acoustic_metrics && <div className="job-message acoustic-metrics">acoustics: onset {job.acoustic_metrics.onset?.median_abs_error_ms ?? '—'}ms med / {job.acoustic_metrics.onset?.max_abs_error_ms ?? '—'}ms max ({job.acoustic_metrics.onset?.measured_count ?? 0}/{job.acoustic_metrics.onset ? (job.acoustic_metrics.onset.measured_count || 0) + (job.acoustic_metrics.onset.unmeasured_count || 0) : 0}); pitch {job.acoustic_metrics.pitch?.median_abs_error_cents ?? '—'}¢ med / {job.acoustic_metrics.pitch?.p95_abs_error_cents ?? '—'}¢ p95</div>}
+            <div className="job-timing">{jobTiming(job)}</div>
+            {(job.status === 'queued' || job.status === 'running') && <button className="job-cancel danger" onClick={() => void cancelRenderJob(job)}>{job.status === 'queued' ? 'Cancel queued job' : 'Cancel running job'}</button>}
             {job.output_path && renderFileUrl(job.output_path) && <audio controls src={renderFileUrl(job.output_path)!} />}
           </div>
         ))}
@@ -136,9 +1789,127 @@ export default function RenderPanel(props: Props) {
       <section className="side-section">
         <div className="panel-title">Export</div>
         <div className="export-grid">
-          {['wav', 'mp4', 'mid', 'lrc', 'ustx', 'svp', 'vpr'].map(fmt => (
-            <a key={fmt} className="export-button" href={api.exportUrl(props.project.id, fmt)}>{fmt.toUpperCase()}</a>
+          {['wav', 'mp3', 'flac', 'ogg', 'stems', 'mp4', 'mid', 'lrc', 'ustx', 'ufdata', 'svp', 'vpr'].map(fmt => (
+            <a key={fmt} className="export-button" href={api.exportUrl(props.project.id, fmt, rangeForExportFormat(fmt), { ...(fmt === 'ufdata' ? { include_lyrics: ufdataIncludeLyrics, include_phonemes: ufdataIncludePhonemes, merge_tracks: ufdataMergeTracks } : {}), ...((fmt === 'mid' || fmt === 'ufdata') && scoreTrackParam ? { track_ids: scoreTrackParam } : {}) })}>{fmt.toUpperCase()}</a>
           ))}
+        </div>
+        <div className="ufdata-export-options" title="UtaFormatix export options">
+          <span>UFDATA</span>
+          <label><input type="checkbox" checked={ufdataIncludeLyrics} onChange={event => setUfdataIncludeLyrics(event.target.checked)} /> Lyrics</label>
+          <label><input type="checkbox" checked={ufdataIncludePhonemes} onChange={event => setUfdataIncludePhonemes(event.target.checked)} /> Phonemes</label>
+          <label><input type="checkbox" checked={ufdataMergeTracks} onChange={event => setUfdataMergeTracks(event.target.checked)} /> Merge tracks</label>
+        </div>
+        <label className="export-range-control">Range
+          <select value={exportRangeMode} onChange={event => setExportRangeMode(event.target.value as 'full' | 'loop' | 'arrangement')}>
+            <option value="full">Full project</option>
+            <option value="loop" disabled={!playbackLoop}>Playback loop range</option>
+            <option value="arrangement" disabled={!arrangementScoreRange}>Arrangement score selection</option>
+          </select>
+        </label>
+        {exportRangeMode === 'loop' && playbackLoop && <div className="export-range-hint">Audio/stem exports use loop ticks {playbackLoop.start}–{playbackLoop.end}. MIDI/UFDATA use the same ticks as an explicit OpenACE score-range interpretation (overlapping notes/clips are cut and shifted to zero); other karaoke/project interchange formats remain full-length. Export Video has its own range control below.</div>}
+        {exportRangeMode === 'loop' && !playbackLoop && <div className="export-range-hint warning">No valid playback loop range is saved in this project.</div>}
+        {exportRangeMode === 'arrangement' && arrangementScoreRange && <div className="export-range-hint">MIDI/UFDATA export ticks {arrangementScoreRange.start}–{arrangementScoreRange.end} from the arrangement marquee selection, restricted to its {props.arrangementScoreSelection?.trackIds.length || 0} selected score track(s). Overlapping notes/clips are cut and shifted to zero under OpenACE's documented interpretation; audio, karaoke, and project interchange exports remain full-length because ACE does not document exact selection semantics for them.</div>}
+        {exportRangeMode === 'arrangement' && !arrangementScoreRange && <div className="export-range-hint warning">No active arrangement score selection. Drag a marquee across vocal or MIDI score clips first.</div>}
+        {videoClip && (
+          <div className="video-export-editor">
+            <div className="panel-subtitle">Export Video</div>
+            <div className="export-range-hint">Source: {videoClip.width}×{videoClip.height} · {videoClip.duration_seconds.toFixed(2)}s · {(videoClip.path.split('.').pop() || 'video').toUpperCase()}</div>
+            <label>Range<select value={videoRangeMode} onChange={event => setVideoRangeMode(event.target.value as 'whole' | 'loop' | 'video')}>
+              <option value="whole">Whole Project</option>
+              <option value="loop" disabled={!playbackLoop}>Loop</option>
+              <option value="video">Video Range</option>
+            </select></label>
+            <label>File Type<select value={videoFileType} onChange={event => changeVideoFileType(event.target.value as 'mp4' | 'mov' | 'webm')}>
+              <option value="mp4">MP4</option>
+              <option value="mov">MOV</option>
+              <option value="webm">WebM</option>
+            </select></label>
+            <label>Video Codec<select value={videoCodec} onChange={event => setVideoCodec(event.target.value)}>
+              {videoFileType === 'webm' ? <><option value="vp9">VP9</option><option value="vp8">VP8</option></> : <><option value="h264">H.264</option><option value="hevc">HEVC</option></>}
+            </select></label>
+            <label>Audio Codec<select value={videoAudioCodec} onChange={event => setVideoAudioCodec(event.target.value)}>
+              {videoFileType === 'webm' ? <><option value="opus">Opus</option><option value="vorbis">Vorbis</option></> : videoFileType === 'mov' ? <><option value="aac">AAC</option><option value="mp3">MP3</option><option value="pcm_s16le">PCM 16-bit</option></> : <><option value="aac">AAC</option><option value="mp3">MP3</option></>}
+            </select></label>
+            <label>Resolution<select value={videoResolution} onChange={event => setVideoResolution(event.target.value)}>
+              <option value="source">Source</option>
+              <option value="1920x1080">1920×1080</option>
+              <option value="1280x720">1280×720</option>
+              <option value="854x480">854×480</option>
+              <option value="640x360">640×360</option>
+            </select></label>
+            <label>Frame Rate<select value={videoFrameRate} onChange={event => setVideoFrameRate(event.target.value)}>
+              <option value="source">Source</option>
+              <option value="24">24 fps</option>
+              <option value="25">25 fps</option>
+              <option value="30">30 fps</option>
+              <option value="60">60 fps</option>
+            </select></label>
+            <label>Video Bitrate<select value={videoBitrate} onChange={event => setVideoBitrate(event.target.value)}>
+              <option value="4M">4 Mbps</option>
+              <option value="8M">8 Mbps</option>
+              <option value="12M">12 Mbps</option>
+            </select></label>
+            <label>Audio Bitrate<select value={videoAudioBitrate} onChange={event => setVideoAudioBitrate(event.target.value)} disabled={videoAudioCodec === 'pcm_s16le'}>
+              <option value="192k">192 kbps</option>
+              <option value="256k">256 kbps</option>
+              <option value="320k">320 kbps</option>
+            </select></label>
+            <label className="video-export-copy"><input type="checkbox" checked={useSourceCodecs} onChange={event => setUseSourceCodecs(event.target.checked)} />Use source codecs when possible</label>
+            <a className="export-button video-export-button" href={exportVideoHref()}>EXPORT VIDEO</a>
+            <div className="export-range-hint">OpenACE interpretation: export audio is the transport/master mix, including embedded video audio unless detached or solo/muted out; Video Range starts at the clip boundary, and larger ranges use black frames outside the single video segment.</div>
+          </div>
+        )}
+        <div className="karaoke-style-editor">
+          <div className="panel-subtitle">Karaoke video style</div>
+          <div className="karaoke-template-row" title="Apply complete export-affecting scene presets; later manual edits mark the scene as custom">
+            {KARAOKE_SCENE_TEMPLATES.map(template => <button type="button" key={template.id} className={karaokeStyle.scene_template === template.id ? 'active' : ''} onClick={() => updateKaraokeStyle(template.settings)}>{template.label}</button>)}
+          </div>
+          {karaokeStyle.scene_template === 'custom' && <div className="export-range-hint">Custom scene: template presets remain available below.</div>}
+          <label>Lyric font<input value={karaokeStyle.font_family} onChange={event => updateKaraokeStyle({ font_family: event.target.value })} /></label>
+          <label>Font size<input type="number" min="36" max="96" value={karaokeStyle.font_size} onChange={event => updateKaraokeStyle({ font_size: Number(event.target.value) })} /></label>
+          <label>Lane spacing<input type="number" min="52" max="112" value={karaokeStyle.lane_spacing} onChange={event => updateKaraokeStyle({ lane_spacing: Number(event.target.value) })} /></label>
+          <label>Sung<input type="color" value={karaokeStyle.sung_color} onChange={event => updateKaraokeStyle({ sung_color: event.target.value })} /></label>
+          <label>Unsung<input type="color" value={karaokeStyle.unsung_color} onChange={event => updateKaraokeStyle({ unsung_color: event.target.value })} /></label>
+          <label>Position<select value={karaokeStyle.lyric_position} onChange={event => updateKaraokeStyle({ lyric_position: event.target.value })}>
+            <option value="bottom">Bottom</option>
+            <option value="center">Center</option>
+            <option value="top">Top</option>
+          </select></label>
+          <label>Outline<input type="number" min="0" max="8" value={karaokeStyle.outline_width} onChange={event => updateKaraokeStyle({ outline_width: Number(event.target.value) })} /></label>
+          <label>Shadow<input type="number" min="0" max="6" value={karaokeStyle.shadow_depth} onChange={event => updateKaraokeStyle({ shadow_depth: Number(event.target.value) })} /></label>
+          <label>Spacing<input type="number" min="0" max="8" value={karaokeStyle.letter_spacing} onChange={event => updateKaraokeStyle({ letter_spacing: Number(event.target.value) })} /></label>
+          <label>Lane step<input type="number" min="0" max="12" value={karaokeStyle.lane_font_step} onChange={event => updateKaraokeStyle({ lane_font_step: Number(event.target.value) })} /></label>
+          <label>Theme<select value={karaokeStyle.background_theme} onChange={event => updateKaraokeStyle({ background_theme: event.target.value })}>
+            <option value="midnight">Midnight</option>
+            <option value="ember">Ember</option>
+            <option value="forest">Forest</option>
+            <option value="monochrome">Monochrome</option>
+          </select></label>
+          <label>Effect<select value={karaokeStyle.background_effect} onChange={event => updateKaraokeStyle({ background_effect: event.target.value })}>
+            <option value="clean">Clean gradient</option>
+            <option value="texture">Animated texture</option>
+            <option value="grid">Studio grid</option>
+            <option value="stage">Stage light beams</option>
+            <option value="aurora">Aurora ribbons</option>
+            <option value="broadcast">Broadcast scanline</option>
+          </select></label>
+          <label>Visualizer<select value={karaokeStyle.visualizer} onChange={event => updateKaraokeStyle({ visualizer: event.target.value })}>
+            <option value="off">Off</option>
+            <option value="waveform">Audio waveform</option>
+            <option value="spectrum">Frequency spectrum</option>
+          </select></label>
+          <label>Visual color<input type="color" value={karaokeStyle.visualizer_color} onChange={event => updateKaraokeStyle({ visualizer_color: event.target.value })} /></label>
+          <label>Visual height<input type="number" min="72" max="240" value={karaokeStyle.visualizer_height} onChange={event => updateKaraokeStyle({ visualizer_height: Number(event.target.value) })} /></label>
+          <label>Visual opacity<input type="number" min="0.2" max="0.9" step="0.05" value={karaokeStyle.visualizer_opacity} onChange={event => updateKaraokeStyle({ visualizer_opacity: Number(event.target.value) })} /></label>
+          <label>Visual position<select value={karaokeStyle.visualizer_position} onChange={event => updateKaraokeStyle({ visualizer_position: event.target.value })}>
+            <option value="bottom">Bottom</option>
+            <option value="center">Center</option>
+            <option value="top">Top</option>
+          </select></label>
+          <label className="check-row"><input type="checkbox" checked={karaokeStyle.lyric_bold} onChange={event => updateKaraokeStyle({ lyric_bold: event.target.checked })} /> Bold</label>
+          <label className="check-row"><input type="checkbox" checked={karaokeStyle.background_motion} onChange={event => updateKaraokeStyle({ background_motion: event.target.checked })} /> Motion</label>
+          <label className="check-row"><input type="checkbox" checked={karaokeStyle.show_title} onChange={event => updateKaraokeStyle({ show_title: event.target.checked })} /> Title</label>
+          <label className="check-row"><input type="checkbox" checked={karaokeStyle.show_brand} onChange={event => updateKaraokeStyle({ show_brand: event.target.checked })} /> Brand</label>
         </div>
       </section>
       {error && <div className="error-banner">{error}</div>}

@@ -11,16 +11,25 @@ class EngineUnavailable(RuntimeError):
 
 
 class VocalEngine(Protocol):
-    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice: Optional[Path] = None) -> Path:
+    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice: Optional[Path] = None, continuation_seed: Optional[dict] = None) -> Path:
         ...
 
-    def convert_voice(self, source_audio: Path, reference_voice: Path, output_path: Path) -> Path:
+    def convert_voice(self, source_audio: Path, reference_voice: Path, output_path: Path, pitch_shift: int = 0, auto_shift: bool = False) -> Path:
         ...
 
 
 class MusicEngine(Protocol):
-    def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float) -> Path:
+    def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation=None, progress=None, track_classes=None) -> Path:
         ...
 
-    def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str) -> Path:
+    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, cancellation=None, progress=None) -> Path:
+        raise NotImplementedError
+
+    def extract_stem(self, source_audio: Path, output_path: Path, track_name: str, cancellation=None, progress=None) -> Path:
+        raise NotImplementedError
+
+    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, lyrics: str = "", cover_noise_strength: float = 0.0, cancellation=None, progress=None) -> Path:
+        raise NotImplementedError
+
+    def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation=None, progress=None) -> Path:
         ...

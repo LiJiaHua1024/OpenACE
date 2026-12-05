@@ -8,14 +8,45 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from openace.core.models import Note, RenderMode, Track
+from openace.core import editing
+from openace.core.consolidation import consolidate_track_clips
+from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
+from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
+from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
+from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
+from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
+from openace.engines.midi_ddsp import MidiDDSPEngine
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_controller_curve, replace_midi_clip_notes, split_midi_clip, update_midi_clip
+from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
+from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
-from openace.core.project_store import ProjectStore
+from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media, upsert_smart_collection
+from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
+from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
+from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, paste_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, resize_vocal_clip, set_vocal_clip_disabled, split_vocal_clip_at, copy_vocal_clip, paste_vocal_clip, duplicate_vocal_clip, delete_vocal_clip, split_vocal_note_range
+from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
+from openace.core.templates import LocalTemplateLibrary
+from openace.core.sample_library import LocalSampleLibrary
+from openace.core.voice_library import VoiceLibrary
+from openace.core.instrument_library import InstrumentLibrary
+from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.core.score_range import slice_project_score_range
+from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.mixed_file_imports import place_imported_mixed_file_batch
+from openace.core.musicxml_imports import place_imported_musicxml_project
+from openace.core.score_batch_imports import place_imported_score_file_batch
+from openace.core.audio_file_imports import copy_audio_imports_to_uploads, place_imported_audio_file_batch
 from openace.core.timing import validate_absolute_beat_anchor
-from openace.exporters.master import export_master_wav
+from openace.exporters.master import export_compressed_master, export_lyrics_video_master, export_master_wav, export_stems_zip
+from openace.exporters.video import VideoExportSettings, export_project_video
+from openace.importers.audio import project_from_audio
+from openace.importers.midi import import_midi
+from openace.importers.musicxml import import_musicxml
+from openace.importers.ufdata import import_ufdata
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
+from openace.exporters.ufdata import export_ufdata
 from openace.exporters.ustx import export_ustx
 from openace.exporters.vpr import export_vpr
 from openace.server.render_service import RenderService
@@ -33,17 +64,520 @@ def services() -> tuple[ProjectStore, RenderService]:
     return store, RenderService(store, DATA / "renders")
 
 
+def template_library() -> LocalTemplateLibrary:
+    return LocalTemplateLibrary(DATA / "templates", DATA / "template_instances")
+
+
+def sample_library() -> LocalSampleLibrary:
+    return LocalSampleLibrary(DATA / "samples")
+
+
+def notify_web(project) -> None:
+    try:
+        import urllib.request
+
+        body = json.dumps(project.model_dump(mode="json")).encode("utf-8")
+        request = urllib.request.Request(
+            "http://127.0.0.1:8787/api/internal/project-updated",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
+def notify_project_deleted(project_id: str) -> None:
+    try:
+        import urllib.request
+
+        body = json.dumps({"project_id": project_id}).encode("utf-8")
+        request = urllib.request.Request(
+            "http://127.0.0.1:8787/api/internal/project-deleted",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
+def notify_media(media: dict, action: str) -> None:
+    try:
+        import urllib.request
+        body = json.dumps({"action": action, "media": media}).encode("utf-8")
+        request = urllib.request.Request("http://127.0.0.1:8787/api/internal/media-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
+def notify_voice_library(payload: dict) -> None:
+    try:
+        import urllib.request
+        body = json.dumps(payload).encode("utf-8")
+        request = urllib.request.Request("http://127.0.0.1:8787/api/internal/voice-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
+def notify_instrument_library(payload: dict) -> None:
+    try:
+        import urllib.request
+        body = json.dumps(payload).encode("utf-8")
+        request = urllib.request.Request("http://127.0.0.1:8787/api/internal/instrument-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
+def save_and_notify(store: ProjectStore, project) -> None:
+    store.save(project)
+    notify_web(project)
+
+
+def json_payload(raw: str):
+    candidate = Path(raw)
+    try:
+        if candidate.exists():
+            return json.loads(candidate.read_text(encoding="utf-8"))
+    except OSError:
+        # Inline JSON can exceed host filename limits; it is payload text, not a path.
+        pass
+    return json.loads(raw)
+
+
 def cmd_create_project(args) -> None:
     store, _ = services()
-    emit(store.create(args.title).model_dump(mode="json"))
+    project = store.create(args.title)
+    notify_web(project)
+    emit(project.model_dump(mode="json"))
+
+
+def cmd_save_midi_sample(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    emit(sample_library().save_midi_sample(project, args.clip, args.name, args.description or "", args.tags.split(",") if args.tags else []))
+
+
+def cmd_save_vocal_sample(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    emit(sample_library().save_vocal_sample(project, args.track, args.clip, args.name, args.description or "", args.tags.split(",") if args.tags else []))
+
+
+def cmd_save_arrangement_sample(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    emit(sample_library().save_arrangement_sample(project, args.track, args.start_ticks, args.end_ticks, args.name, args.description or "", args.tags.split(",") if args.tags else []))
+
+
+def cmd_list_samples(args) -> None:
+    emit(sample_library().list_samples(args.query or ""))
+
+
+def cmd_insert_sample(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    result = sample_library().insert_sample(project, args.sample, args.track, args.start_ticks)
+    save_and_notify(store, project)
+    emit({key: (value.model_dump(mode="json") if hasattr(value, "model_dump") else value) for key, value in result.items() if key != "project"})
+
+
+def cmd_delete_sample(args) -> None:
+    emit({"ok": sample_library().delete_sample(args.sample)})
+
+
+def cmd_save_template(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    result = template_library().save_template(project, args.name, args.description or "", args.tags.split(",") if args.tags else [])
+    emit(result)
+
+
+def cmd_list_templates(args) -> None:
+    emit(template_library().list_templates(args.query or ""))
+
+
+def cmd_instantiate_template(args) -> None:
+    store, _ = services()
+    project = template_library().instantiate(args.template, store, args.title)
+    notify_web(project)
+    emit(project.model_dump(mode="json"))
+
+
+def cmd_delete_template(args) -> None:
+    emit({"ok": template_library().delete_template(args.template)})
+
+
+def cmd_duplicate_project(args) -> None:
+    store, _ = services()
+    source = store.get(args.project)
+    duplicate = type(source).model_validate(source.model_dump())
+    duplicate.id = new_id("project")
+    duplicate.title = args.title or f"{source.title} Copy"
+    duplicate.metadata = dict(source.metadata or {})
+    duplicate.metadata["pinned"] = False
+    save_and_notify(store, duplicate)
+    emit(duplicate.model_dump(mode="json"))
+
+
+def cmd_organize_project(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    metadata = dict(project.metadata or {})
+    if args.pinned is not None:
+        metadata["pinned"] = args.pinned == "true"
+    if args.tags is not None:
+        metadata["tags"] = normalize_project_tags(args.tags.split(","))
+    if args.folders is not None:
+        metadata["folders"] = normalize_project_folders(args.folders.split(","))
+    project.metadata = metadata
+    project.save(store.path_for(project.id))
+    notify_web(project)
+    emit(project.model_dump(mode="json"))
+
+
+def cmd_delete_project(args) -> None:
+    store, _ = services()
+    if not store.delete(args.project):
+        raise SystemExit("project not found")
+    template_library().cleanup_instance_assets(args.project)
+    notify_project_deleted(args.project)
+    emit({"deleted": True, "project": args.project})
+
+
+def cmd_chord_track(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    operation = args.operation
+    if operation == "configure":
+        result = configure_chord_track(project, args.visible, args.mute, args.volume).model_dump(mode="json")
+    elif operation == "create":
+        result = create_default_chord_clip(project, args.start_ticks).model_dump(mode="json")
+    elif operation == "insert":
+        result = insert_chord_after(project, args.clip, args.after).model_dump(mode="json")
+    elif operation == "update":
+        result = update_chord_event(project, args.clip, args.chord, args.root, args.quality, args.bass_pc if args.bass_pc is not None else ...).model_dump(mode="json")
+    elif operation == "resize-chord":
+        result = resize_chord_event(project, args.clip, args.chord, args.duration_ticks).model_dump(mode="json")
+    elif operation == "resize-clip":
+        result = resize_chord_clip(project, args.clip, args.duration_ticks).model_dump(mode="json")
+    elif operation == "loops":
+        result = set_chord_clip_loops(project, args.clip, args.loop_count).model_dump(mode="json")
+    elif operation == "move":
+        result = move_chord_clip(project, args.clip, args.start_ticks).model_dump(mode="json")
+    elif operation == "duplicate":
+        result = duplicate_chord_clip(project, args.clip, args.start_ticks if args.start_ticks else None).model_dump(mode="json")
+    elif operation == "delete-clip":
+        result = {"deleted": delete_chord_clip(project, args.clip)}
+    else:
+        raise ValueError(f"unsupported chord operation: {operation}")
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_midi_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    operation = args.operation
+    if operation == "create-track":
+        result = create_midi_track(project, args.name).model_dump(mode="json")
+    elif operation == "create":
+        result = create_midi_clip(project, args.track, args.start_ticks, args.duration_ticks or None, args.name).model_dump(mode="json")
+    elif operation == "update":
+        result = update_midi_clip(project, args.clip, json.loads(args.patch_json)).model_dump(mode="json")
+    elif operation == "notes":
+        result = replace_midi_clip_notes(project, args.clip, json.loads(args.notes_json)).model_dump(mode="json")
+    elif operation == "controllers":
+        result = replace_midi_clip_controller_curve(project, args.clip, args.controller, json.loads(args.points_json)).model_dump(mode="json")
+    elif operation == "split":
+        first, second = split_midi_clip(project, args.clip, args.split_ticks if getattr(args, "split_ticks", None) is not None else args.start_ticks)
+        result = {"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")}
+    elif operation == "duplicate":
+        result = duplicate_midi_clip(project, args.clip).model_dump(mode="json")
+    elif operation == "paste":
+        clip, type_conversion = paste_midi_clip(project, args.clip, args.track, args.start_ticks)
+        result = {"clip": clip.model_dump(mode="json"), "type_conversion": type_conversion}
+    elif operation == "move":
+        clip, type_conversion = move_midi_clip(project, args.clip, args.track, args.start_ticks)
+        result = {"clip": clip.model_dump(mode="json"), "type_conversion": type_conversion}
+    elif operation == "import":
+        imported = import_midi(Path(args.path), title=Path(args.path).stem, general_midi=True)
+        placed = place_imported_midi_project(project, imported, args.track or None, args.start_ticks)
+        result = {
+            "clips": [clip.model_dump(mode="json") for clip in placed["clips"]],
+            "tracks": [track.model_dump(mode="json") for track in placed["tracks"]],
+            "ppq_scaled": placed["ppq_scaled"],
+            "tempo_map_imported": placed["tempo_map_imported"],
+        }
+    elif operation == "delete":
+        result = {"deleted": delete_midi_clip(project, args.clip)}
+    else:
+        raise ValueError(f"unsupported MIDI clip operation: {operation}")
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_video_track(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    uploads = DATA / "uploads"
+    if args.operation == "configure":
+        result = configure_video_track(project, args.visible, args.mute, args.solo, args.volume).model_dump(mode="json")
+    elif args.operation == "import":
+        result = import_video_clip(project, Path(args.path), uploads, args.start_ticks).model_dump(mode="json")
+    elif args.operation == "replace":
+        result = replace_video_clip(project, Path(args.path), uploads).model_dump(mode="json")
+    elif args.operation == "update":
+        result = update_video_clip(project, json_payload(args.patch_json)).model_dump(mode="json")
+    elif args.operation == "detach-audio":
+        result = detach_video_audio(project, uploads).model_dump(mode="json")
+    elif args.operation == "reattach-audio":
+        result = reattach_video_audio(project).model_dump(mode="json")
+    else:
+        raise ValueError(f"unsupported video operation: {args.operation}")
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_unison(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    if args.operation == "configure":
+        result = configure_unison(project, args.track, args.enabled, args.offset_ms, args.spread).model_dump(mode="json")
+    elif args.operation == "add":
+        result = add_unison_voice(project, args.track, args.voice_id, args.reference_voice_path, args.gain).model_dump(mode="json")
+    elif args.operation == "update":
+        result = update_unison_voice(project, args.track, args.unison_voice, json_payload(args.patch_json)).model_dump(mode="json")
+    elif args.operation == "duplicate":
+        result = duplicate_unison_voice(project, args.track, args.unison_voice).model_dump(mode="json")
+    elif args.operation == "delete":
+        delete_unison_voice(project, args.track, args.unison_voice)
+        result = {"deleted": True, "unison_voice": args.unison_voice}
+    elif args.operation == "reorder":
+        reorder_unison_voice(project, args.track, args.unison_voice, args.direction)
+        result = {"reordered": True, "unison_voice": args.unison_voice}
+    else:
+        raise ValueError(f"unsupported unison operation: {args.operation}")
+    save_and_notify(store, project)
+    emit(result)
+
+
+def _preset_tags(raw: str) -> list[str]:
+    return [item.strip() for item in str(raw or "").split(",") if item.strip()]
+
+
+def cmd_unison_preset(args) -> None:
+    library = voice_library()
+    if args.operation == "list":
+        emit([preset.model_dump(mode="json") for preset in library.list_unison_presets()])
+        return
+    if args.operation == "delete":
+        if not args.preset_id:
+            raise SystemExit("unison-preset delete requires --preset-id")
+        preset = library.delete_unison_preset(args.preset_id)
+        notify_voice_library({"action": "unison_preset_deleted", "preset_id": args.preset_id})
+        emit({"ok": True, "deleted": preset.model_dump(mode="json")})
+        return
+    if args.operation == "update":
+        if not args.preset_id:
+            raise SystemExit("unison-preset update requires --preset-id")
+        preset = library.update_unison_preset(args.preset_id, args.name, _preset_tags(args.tags) if args.tags is not None else None, args.language)
+        notify_voice_library({"action": "unison_preset_updated", "preset": preset.model_dump(mode="json")})
+        emit(preset.model_dump(mode="json"))
+        return
+
+    store, _ = services()
+    if not args.project_id or not args.track:
+        raise SystemExit("unison-preset save/apply require --project and --track")
+    project = store.get(args.project_id)
+    if args.operation == "save":
+        if not args.name:
+            raise SystemExit("unison-preset save requires --name")
+        snapshot = unison_preset_snapshot(project, args.track)
+        preset = library.save_unison_preset(args.name, _preset_tags(args.tags or ""), args.language or project.track(args.track).language, snapshot["offset_ms"], snapshot["spread"], snapshot["voices"])
+        notify_voice_library({"action": "unison_preset_saved", "preset": preset.model_dump(mode="json")})
+        emit(preset.model_dump(mode="json"))
+        return
+    if args.operation == "apply":
+        if not args.preset_id:
+            raise SystemExit("unison-preset apply requires --preset-id")
+        preset = library.get_unison_preset(args.preset_id)
+        track = apply_unison_preset(project, args.track, preset)
+        save_and_notify(store, project)
+        emit({"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")})
+        return
+    raise ValueError(f"unsupported unison preset operation: {args.operation}")
+
+
+def cmd_instrument_unison_preset(args) -> None:
+    library = InstrumentLibrary(DATA / "instruments")
+    if args.operation == "list":
+        emit([preset.model_dump(mode="json") for preset in library.list_presets()])
+        return
+    if args.operation == "delete":
+        if not args.preset_id:
+            raise SystemExit("instrument-unison-preset delete requires --preset-id")
+        preset = library.delete_preset(args.preset_id)
+        notify_instrument_library({"action": "instrument_unison_preset_deleted", "preset_id": args.preset_id})
+        emit({"ok": True, "deleted": preset.model_dump(mode="json")})
+        return
+    if args.operation == "update":
+        if not args.preset_id:
+            raise SystemExit("instrument-unison-preset update requires --preset-id")
+        preset = library.update_preset(args.preset_id, args.name, _preset_tags(args.tags) if args.tags is not None else None)
+        notify_instrument_library({"action": "instrument_unison_preset_updated", "preset": preset.model_dump(mode="json")})
+        emit(preset.model_dump(mode="json"))
+        return
+
+    store, _ = services()
+    if not args.project_id or not args.track:
+        raise SystemExit("instrument-unison-preset save/apply require --project and --track")
+    project = store.get(args.project_id)
+    if args.operation == "save":
+        if not args.name:
+            raise SystemExit("instrument-unison-preset save requires --name")
+        snapshot = instrument_unison_preset_snapshot(project, args.track)
+        preset = library.save_preset(args.name, _preset_tags(args.tags or ""), snapshot["offset_ms"], snapshot["spread"], snapshot["layers"])
+        notify_instrument_library({"action": "instrument_unison_preset_saved", "preset": preset.model_dump(mode="json")})
+        emit(preset.model_dump(mode="json"))
+        return
+    if args.operation == "apply":
+        if not args.preset_id:
+            raise SystemExit("instrument-unison-preset apply requires --preset-id")
+        preset = library.get_preset(args.preset_id)
+        track = apply_instrument_unison_preset(project, args.track, preset)
+        save_and_notify(store, project)
+        emit({"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")})
+        return
+    raise ValueError(f"unsupported instrument unison preset operation: {args.operation}")
+
+
+def cmd_import_audio(args) -> None:
+    store, _ = services()
+    source = Path(args.path)
+    if not source.exists():
+        raise SystemExit(f"audio file does not exist: {source}")
+    project = project_from_audio(source, args.title)
+    save_and_notify(store, project)
+    emit(project.model_dump(mode="json"))
 
 
 def cmd_add_track(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    track = project.add_track(Track(name=args.name, language=args.language))
-    store.save(project)
+    track = project.add_track(Track(name=args.name, type=TrackType(args.type), language=args.language))
+    save_and_notify(store, project)
     emit(track.model_dump(mode="json"))
+
+
+def cmd_update_track(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    track = editing.update_track(project, args.track, json_payload(args.patch_json))
+    save_and_notify(store, project)
+    emit(track.model_dump(mode="json"))
+
+
+def _effect_target(args) -> Optional[str]:
+    return None if str(args.target).lower() == "master" else args.target
+
+
+def cmd_add_effect(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    effect = editing.add_effect(project, args.type, _effect_target(args))
+    save_and_notify(store, project)
+    emit(effect.model_dump(mode="json"))
+
+
+def cmd_update_effect(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    effect = editing.update_effect(project, args.effect, json_payload(args.patch_json), _effect_target(args))
+    save_and_notify(store, project)
+    emit(effect.model_dump(mode="json"))
+
+
+def cmd_delete_effect(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    editing.delete_effect(project, args.effect, _effect_target(args))
+    save_and_notify(store, project)
+    emit({"deleted": True, "effect": args.effect})
+
+
+def cmd_list_fx_library(args) -> None:
+    emit(library_payload(library_root(DATA)))
+
+
+def cmd_like_fx(args) -> None:
+    set_effect_like(library_root(DATA), args.type, not args.unlike)
+    emit(library_payload(library_root(DATA)))
+
+
+def cmd_save_fx_chain(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    chain = chain_for_target(project, _effect_target(args))
+    if args.effect_ids:
+        wanted = {item.strip() for item in args.effect_ids.split(",") if item.strip()}
+        chain = [effect for effect in chain if effect.id in wanted]
+    preset = save_user_chain(library_root(DATA), args.name, [effect.model_dump(mode="json") for effect in chain])
+    emit(preset)
+
+
+def cmd_apply_fx_chain(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    additions = apply_chain_to_project(project, _effect_target(args), args.chain, library_root(DATA))
+    save_and_notify(store, project)
+    emit({"effects": [effect.model_dump(mode="json") for effect in additions]})
+
+
+def cmd_rename_fx_chain(args) -> None:
+    emit(rename_user_chain(library_root(DATA), args.chain, args.name))
+
+
+def cmd_delete_fx_chain(args) -> None:
+    delete_user_chain(library_root(DATA), args.chain)
+    emit({"deleted": True, "chain": args.chain})
+
+
+def cmd_vocal_doubles(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    tracks = editing.create_vocal_doubles(project, args.track, args.count, args.similarity, args.randomize_user_pitch, args.seed)
+    save_and_notify(store, project)
+    emit({"tracks": [track.model_dump(mode="json") for track in tracks]})
+
+
+def cmd_duplicate_track(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    track = editing.duplicate_track(project, args.track, args.name)
+    save_and_notify(store, project)
+    emit(track.model_dump(mode="json"))
+
+
+def cmd_delete_track(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    editing.delete_track(project, args.track)
+    save_and_notify(store, project)
+    emit({"deleted": True, "track": args.track})
+
+
+def cmd_reorder_track(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    track = editing.reorder_track(project, args.track, args.index)
+    save_and_notify(store, project)
+    emit({"track": track.model_dump(mode="json"), "order": [item.id for item in project.tracks]})
 
 
 def cmd_add_note(args) -> None:
@@ -60,9 +594,9 @@ def cmd_add_note(args) -> None:
         )
     )
     if args.lyric:
-        ensure_note_phonemes(note, track.language)
-    validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm)
-    store.save(project)
+        ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
+    validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
+    save_and_notify(store, project)
     emit(note.model_dump(mode="json"))
 
 
@@ -73,8 +607,8 @@ def cmd_validate(args) -> None:
     for track in project.tracks:
         for note in track.notes:
             if note.lyric:
-                ensure_note_phonemes(note, track.language)
-        anchors = validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm)
+                ensure_note_phonemes(note, effective_note_language(note, track), project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0)
+        anchors = validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
         result["tracks"].append({"track": track.id, "notes": len(track.notes), "anchors": len(anchors)})
     store.save(project)
     emit(result)
@@ -88,53 +622,1088 @@ def cmd_transpose(args) -> None:
     lookup = dict(mapping)
     for note in track.notes:
         note.pitch = lookup[note.id]
-    store.save(project)
+    save_and_notify(store, project)
     emit({"updated": len(mapping), "intervals": "preserved"})
+
+
+
+def cmd_ai_instrument(args) -> None:
+    store, service = services()
+    if args.operation == "catalog":
+        availability = service.instrument_engine.availability_error() if service else MidiDDSPEngine().availability_error()
+        emit({"backend": "midi-ddsp", "available": availability is None, "availability_error": availability, "truth_boundary": "Apache-2.0 MIDI-DDSP/URMP open neural approximation, not ACE proprietary instruments", "instruments": [{"name": name, **meta} for name, meta in sorted(AI_INSTRUMENTS.items())]})
+        return
+    project = store.get(args.project)
+    if args.operation == "create":
+        track = create_ai_instrument_track(project, args.instrument, args.name)
+        save_and_notify(store, project)
+        emit(track.model_dump(mode="json"))
+        return
+    if args.operation == "render":
+        job = service.create_job(args.project, RenderMode.INSTRUMENT_RENDER, args.track)
+        result = asyncio.run(service.run_instrument_render(job.id))
+        notify_web(store.get(args.project))
+        emit(result.model_dump(mode="json"))
+        return
+    raise SystemExit(f"unsupported ai-instrument operation: {args.operation}")
+
+def cmd_instrument_unison(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    if args.operation == "configure":
+        result = configure_instrument_unison(project, args.track, args.enabled, args.offset_ms, args.spread).model_dump(mode="json")
+    elif args.operation == "add":
+        result = add_instrument_unison_layer(project, args.track, args.instrument, args.gain).model_dump(mode="json")
+    elif args.operation == "update":
+        result = update_instrument_unison_layer(project, args.track, args.layer, json_payload(args.patch_json)).model_dump(mode="json")
+    elif args.operation == "duplicate":
+        result = duplicate_instrument_unison_layer(project, args.track, args.layer).model_dump(mode="json")
+    elif args.operation == "delete":
+        delete_instrument_unison_layer(project, args.track, args.layer)
+        result = {"deleted": True, "layer": args.layer}
+    elif args.operation == "reorder":
+        reorder_instrument_unison_layer(project, args.track, args.layer, args.direction)
+        result = {"reordered": True, "layer": args.layer}
+    else:
+        raise ValueError(f"unsupported instrument unison operation: {args.operation}")
+    save_and_notify(store, project)
+    emit(result)
 
 
 def cmd_render_vocal(args) -> None:
     store, service = services()
     job = service.create_job(args.project, RenderMode.SVS_SCORE, args.track)
-    emit(asyncio.run(service.run_vocal_render(job.id)).model_dump(mode="json"))
+    result = asyncio.run(service.run_vocal_render(job.id))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
 
 
 def cmd_vocal2bgm(args) -> None:
     store, service = services()
-    job = service.create_job(args.project, RenderMode.VOCAL2BGM, args.track)
-    emit(asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption)).model_dump(mode="json"))
+    job = service.create_job(args.project, RenderMode.VOCAL2BGM, args.track, source_audio=args.source_audio, caption=args.caption, clip_id=args.clip_id, music_track_classes=args.tracks.split(",") if args.tracks is not None else None)
+    result = asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
+def cmd_instrument_layer(args) -> None:
+    store, service = services()
+    job = service.create_job(args.project, RenderMode.INSTRUMENT_LAYER, args.track, source_audio=args.source_audio, caption=args.caption, start_s=args.start_s, end_s=args.end_s, clip_id=args.clip_id, music_track=args.music_track)
+    result = asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
+def cmd_extract_stem(args) -> None:
+    store, service = services()
+    job = service.create_job(args.project, RenderMode.EXTRACT_STEM, args.track, source_audio=args.source_audio, caption="", clip_id=args.clip_id, music_track=args.music_track)
+    result = asyncio.run(service.run_music_generation(job.id, args.source_audio, ""))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
+def cmd_cover(args) -> None:
+    store, service = services()
+    job = service.create_job(args.project, RenderMode.COVER, args.track, source_audio=args.source_audio, caption=args.caption, lyrics=args.lyrics, clip_id=args.clip_id, cover_strength=args.cover_strength)
+    result = asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
+def cmd_text2music(args) -> None:
+    store, service = services()
+    job = service.create_job(args.project, RenderMode.TEXT2MUSIC, caption=args.caption, lyrics=args.lyrics, duration_seconds=args.duration, arrangement_start_ticks=args.start_ticks)
+    result = asyncio.run(service.run_music_generation(job.id, None, args.caption))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
+def cmd_sound_generate(args) -> None:
+    store, service = services()
+    job = service.create_job(
+        args.project,
+        RenderMode.SOUND_GENERATE,
+        source_audio=args.reference_audio,
+        caption=args.prompt,
+        start_s=args.start,
+        end_s=args.end,
+        sound_pitch_shift=args.pitch,
+        sound_loudness=args.loudness,
+    )
+    result = asyncio.run(service.run_music_generation(job.id, job.source_audio, args.prompt, args.start, args.end))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
+def cmd_speech_generate(args) -> None:
+    store, service = services()
+    job = service.create_job(
+        args.project,
+        RenderMode.SPEECH_GENERATE,
+        caption=args.script,
+        arrangement_start_ticks=args.start_ticks,
+        speech_voice=args.voice,
+        speech_speed=args.speed,
+        speech_pitch=args.pitch,
+        speech_loudness=args.loudness,
+    )
+    result = asyncio.run(service.run_music_generation(job.id, None, args.script))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
+def cmd_video_compose(args) -> None:
+    store, service = services()
+    project = store.get(args.project)
+    session_id = args.session_id or create_video_composer_session(project, args.session_title)["id"]
+    existing_session = next((item for item in project.metadata.get("video_composer_sessions", []) if item.get("id") == session_id), None) if session_id else None
+    if args.session_id and existing_session is None:
+        raise KeyError("video composer session not found")
+    prior_prompts = [message.get("text", "") for message in (existing_session or {}).get("messages", []) if message.get("role") == "user"]
+    prepared = prepare_video_music_scoring(project, args.prompt, args.use_loop, prior_prompts)
+    job = service.create_job(
+        project.id,
+        RenderMode.TEXT2MUSIC,
+        caption=prepared["caption"],
+        duration_seconds=prepared["duration_seconds"],
+        arrangement_start_ticks=prepared["start_ticks"],
+    )
+    session = record_video_composer_generation(project, session_id, args.prompt, prepared, job.id)
+    store.save(project)
+    result = asyncio.run(service.run_music_generation(job.id, None, prepared["caption"]))
+    notify_web(store.get(args.project))
+    emit({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
+
+
+def cmd_music_enhance(args) -> None:
+    store, service = services()
+    job = service.create_music_enhancement_job(args.project, args.start, args.end, args.caption, args.lyrics, args.consistency)
+    result = asyncio.run(service.run_music_generation(job.id, job.source_audio, args.caption, args.start, args.end))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
 
 
 def cmd_repaint(args) -> None:
     store, service = services()
-    job = service.create_job(args.project, RenderMode.REPAINT, args.track)
-    emit(asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption, args.start, args.end)).model_dump(mode="json"))
+    job = service.create_job(args.project, RenderMode.REPAINT, args.track, source_audio=args.source_audio, caption=args.caption, lyrics=args.lyrics, start_s=args.start, end_s=args.end, clip_id=args.clip_id, repaint_strength=args.repaint_strength)
+    result = asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption, args.start, args.end))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
+def cmd_separate(args) -> None:
+    store, service = services()
+    job = service.create_job(args.project, RenderMode.SEPARATE, args.track, source_audio=args.source_audio, clip_id=args.clip_id)
+    result = asyncio.run(service.run_separation(job.id, args.source_audio))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
 
 
 def cmd_svc(args) -> None:
     store, service = services()
-    job = service.create_job(args.project, RenderMode.SVC, args.track)
-    emit(asyncio.run(service.run_svc(job.id, args.source_audio, args.reference_voice)).model_dump(mode="json"))
+    job = service.create_job(args.project, RenderMode.SVC, args.track, source_audio=args.source_audio, reference_voice=args.reference_voice, clip_id=args.clip_id, pitch_shift=args.pitch_shift, auto_shift=args.auto_shift)
+    result = asyncio.run(service.run_svc(job.id, args.source_audio, args.reference_voice))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
+def server_cancel_job(job_id: str) -> dict | None:
+    try:
+        import urllib.request
+
+        request = urllib.request.Request(f"http://127.0.0.1:8787/api/jobs/{job_id}/cancel", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=1.0) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        import urllib.error
+        if isinstance(exc, urllib.error.HTTPError):
+            try:
+                detail = json.loads(exc.read().decode("utf-8")).get("detail", exc.reason)
+            except Exception:
+                detail = exc.reason
+            raise SystemExit(f"server cancel failed ({exc.code}): {detail}") from exc
+        return None
+
+
+def cmd_cancel_render_job(args) -> None:
+    server_result = server_cancel_job(args.job)
+    if server_result is not None:
+        emit(server_result)
+        return
+    _, service = services()
+    job = service.jobs.get(args.job)
+    if job is None:
+        raise SystemExit(f"render job not found: {args.job}")
+    if job.status.value == "running":
+        raise SystemExit("running render job is owned by another live process; cancel it through the OpenACE server API/UI so the engine subprocess can be terminated")
+    emit(service.cancel_job(args.job).model_dump(mode="json"))
+
+
+def _export_track_ids(args) -> list[str] | None:
+    raw_track_ids = getattr(args, "track_ids", None)
+    if raw_track_ids is None:
+        return None
+    values = [item.strip() for item in str(raw_track_ids).split(",") if item.strip()]
+    if not values:
+        raise SystemExit("--track-ids must contain at least one non-empty track id")
+    return values
 
 
 def cmd_export(args) -> None:
     store, _ = services()
     project = store.get(args.project)
     output = Path(args.output)
+    if (args.start_ticks is None) != (args.end_ticks is None):
+        raise SystemExit("export range requires both --start-ticks and --end-ticks")
+    if getattr(args, "track_ids", None) and args.start_ticks is None:
+        raise SystemExit("--track-ids requires --start-ticks and --end-ticks")
+    requested_track_ids = _export_track_ids(args)
+    if requested_track_ids is not None:
+        known_ids = {track.id for track in project.tracks}
+        unknown = [track_id for track_id in requested_track_ids if track_id not in known_ids]
+        if unknown:
+            raise SystemExit(f"unknown score export track ids: {', '.join(unknown)}")
+    if args.start_ticks is not None:
+        if args.start_ticks < 0 or args.end_ticks <= args.start_ticks:
+            raise SystemExit("export range must satisfy 0 <= --start-ticks < --end-ticks")
+        if getattr(args, "track_ids", None) and args.format not in {"mid", "ufdata"}:
+            raise SystemExit("--track-ids is currently supported only for MIDI/UFDATA score-range export")
+        if args.format not in {"wav", "mp3", "flac", "ogg", "stems", "video", "mid", "ufdata"}:
+            raise SystemExit(f"range export is currently supported for audio masters/stems, Export Video, and MIDI/UFDATA score slices, not {args.format}")
     if args.format == "mid":
-        export_midi(project, output)
+        export_midi(slice_project_score_range(project, args.start_ticks, args.end_ticks, track_ids=requested_track_ids) if args.start_ticks is not None else project, output)
     elif args.format == "lrc":
         export_lrc(project, output)
     elif args.format == "ustx":
         export_ustx(project, output)
+    elif args.format == "ufdata":
+        export_ufdata(slice_project_score_range(project, args.start_ticks, args.end_ticks, track_ids=requested_track_ids) if args.start_ticks is not None else project, output, include_lyrics=not args.ufdata_exclude_lyrics, include_phonemes=not args.ufdata_exclude_phonemes, merge_tracks=args.ufdata_merge_tracks)
     elif args.format == "svp":
         export_svp(project, output)
     elif args.format == "vpr":
         export_vpr(project, output)
     elif args.format == "wav":
-        export_master_wav(project, output)
+        export_master_wav(project, output, start_ticks=args.start_ticks, end_ticks=args.end_ticks)
+    elif args.format == "stems":
+        export_stems_zip(project, output, start_ticks=args.start_ticks, end_ticks=args.end_ticks)
+    elif args.format in {"mp3", "flac", "ogg"}:
+        export_compressed_master(project, output, args.format, start_ticks=args.start_ticks, end_ticks=args.end_ticks)
+    elif args.format == "mp4":
+        export_lyrics_video_master(project, output)
+    elif args.format == "video":
+        settings = VideoExportSettings(
+            file_type=args.video_file_type,
+            video_codec=args.video_codec,
+            audio_codec=args.video_audio_codec,
+            width=args.video_width,
+            height=args.video_height,
+            frame_rate=args.video_frame_rate,
+            video_bitrate=args.video_bitrate,
+            audio_bitrate=args.video_audio_bitrate,
+            use_source_codecs=args.use_source_codecs,
+        )
+        export_project_video(project, output, range_mode=args.video_range_mode, settings=settings, start_ticks=args.start_ticks, end_ticks=args.end_ticks)
     else:
         raise SystemExit(f"unsupported format {args.format}")
     emit({"output": str(output), "format": args.format, "bytes": output.stat().st_size})
+
+
+def cmd_batch_add_notes(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    added = editing.add_notes(project, args.track, json_payload(args.notes_json))
+    save_and_notify(store, project)
+    emit([note.model_dump(mode="json") for note in added])
+
+
+def cmd_update_note(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    note = editing.update_note(project, args.track, args.note, json_payload(args.patch_json))
+    save_and_notify(store, project)
+    emit(note.model_dump(mode="json"))
+
+
+def cmd_split_note(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    first, second = editing.split_note(project, args.track, args.note, args.split_ticks)
+    save_and_notify(store, project)
+    emit({"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")})
+
+
+def cmd_insert_melisma(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    melisma, notes = editing.insert_melismatic_note(project, args.track, args.note, args.start_ticks, args.duration_ticks, args.pitch)
+    save_and_notify(store, project)
+    emit({"melisma": melisma.model_dump(mode="json"), "notes": [note.model_dump(mode="json") for note in notes]})
+
+
+def cmd_merge_notes(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    merged = editing.merge_notes(project, args.track, json_payload(args.note_ids_json))
+    save_and_notify(store, project)
+    emit(merged.model_dump(mode="json"))
+
+
+def cmd_ripple_delete_range(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    result = editing.ripple_delete_time_range(project, args.start_ticks, args.end_ticks)
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_delete_note(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    if not editing.delete_note(project, args.track, args.note):
+        raise SystemExit("note not found")
+    save_and_notify(store, project)
+    emit({"deleted": True, "note": args.note})
+
+
+def cmd_set_expression(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    points = editing.set_automation_lane(project, args.track, args.lane, json_payload(args.points_json))
+    save_and_notify(store, project)
+    emit([point.model_dump(mode="json") for point in points])
+
+
+def cmd_upsert_breath(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    breath = editing.upsert_breath(project, args.track, json_payload(args.breath_json), args.breath_id)
+    save_and_notify(store, project)
+    emit(breath.model_dump(mode="json"))
+
+
+def cmd_delete_breath(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    if not editing.delete_breath(project, args.track, args.breath):
+        raise SystemExit("breath not found")
+    save_and_notify(store, project)
+    emit({"deleted": True, "breath": args.breath})
+
+
+def cmd_list_media(args) -> None:
+    emit(list_media(DATA / "uploads"))
+
+
+def cmd_list_smart_collections(args) -> None:
+    emit(load_smart_collections(DATA / "uploads"))
+
+
+def cmd_save_smart_collection(args) -> None:
+    payload = {"name": args.name, "match": args.match, "rules": json_payload(args.rules_json)}
+    try:
+        collection = upsert_smart_collection(DATA / "uploads", payload, args.collection_id)
+    except (KeyError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    notify_media(collection, "smart_collection_updated")
+    emit(collection)
+
+
+def cmd_delete_smart_collection(args) -> None:
+    try:
+        collection = delete_smart_collection(DATA / "uploads", args.collection_id)
+    except KeyError as exc:
+        raise SystemExit(str(exc)) from exc
+    notify_media(collection, "smart_collection_deleted")
+    emit({"ok": True, "deleted": collection})
+
+
+def cmd_filter_media_smart_collection(args) -> None:
+    collection = next((item for item in load_smart_collections(DATA / "uploads") if item.get("id") == args.collection_id), None)
+    if collection is None:
+        raise SystemExit("smart collection not found")
+    emit(filter_media_smart_collection(list_media(DATA / "uploads"), collection))
+
+
+def cmd_import_audio_files(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    sources = []
+    for raw in args.paths:
+        path = Path(raw)
+        if not path.exists():
+            raise SystemExit(f"audio file does not exist: {path}")
+        sources.append((path, path.name))
+    copied = []
+    try:
+        copied = copy_audio_imports_to_uploads(sources, DATA / "uploads")
+        result = place_imported_audio_file_batch(project, copied, args.track_id or None, args.start_ticks)
+    except Exception:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise
+    store.save(project)
+    notify_web(project)
+    for destination, _ in copied:
+        notify_media(core_media_entry(destination), "created")
+    emit({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+    })
+
+
+def cmd_import_arrangement_files(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    score_suffixes = {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}
+    audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
+    paths = [Path(raw) for raw in args.paths]
+    for path in paths:
+        if not path.exists():
+            raise SystemExit(f"arrangement import file does not exist: {path}")
+    suffixes = [path.suffix.lower() for path in paths]
+    if len(paths) < 2 or any(suffix not in score_suffixes | audio_suffixes for suffix in suffixes) or not any(suffix in score_suffixes for suffix in suffixes) or not any(suffix in audio_suffixes for suffix in suffixes):
+        raise SystemExit("mixed arrangement import requires at least one supported score file and one supported audio file")
+    items = []
+    audio_sources = []
+    audio_positions = []
+    for index, (path, suffix) in enumerate(zip(paths, suffixes)):
+        if suffix in score_suffixes:
+            items.append(("score", parse_arrangement_score_path(path, args.split_polyphony), path.name))
+        else:
+            audio_sources.append((path, path.name))
+            audio_positions.append(index)
+            items.append(None)
+    copied = []
+    try:
+        copied = copy_audio_imports_to_uploads(audio_sources, DATA / "uploads")
+        for position, audio_item in zip(audio_positions, copied):
+            items[position] = ("audio", audio_item, audio_item[1])
+        result = place_imported_mixed_file_batch(project, [item for item in items if item is not None], args.start_ticks)
+    except Exception:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise
+    store.save(project)
+    notify_web(project)
+    for destination, _ in copied:
+        notify_media(core_media_entry(destination), "created")
+    emit({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
+        "audio_files_imported": result["audio_files_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
+
+
+def cmd_place_media_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    track, clip = place_media_clip(store, project, DATA / "uploads", args.media_name, args.start_ticks, args.track_id)
+    notify_web(project)
+    emit({"track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")})
+
+
+def cmd_rename_media(args) -> None:
+    entry = rename_media(DATA / "uploads", args.media_name, args.display_name or "")
+    notify_media(entry, "updated")
+    emit(entry)
+
+
+def cmd_delete_media(args) -> None:
+    store, _ = services()
+    entry = delete_media_file(store, DATA / "uploads", args.media_name)
+    notify_media(entry, "deleted")
+    emit({"ok": True, "deleted": entry})
+
+
+def cmd_set_clip_color(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    kind, clip = editing.set_clip_color(project, args.clip, args.color or None)
+    save_and_notify(store, project)
+    emit({"kind": kind, "clip": clip.model_dump(mode="json")})
+
+
+def cmd_upsert_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    clip = editing.upsert_audio_clip(project, args.track, json_payload(args.clip_json), args.clip_id)
+    save_and_notify(store, project)
+    emit(clip.model_dump(mode="json"))
+
+
+def cmd_consolidate_clips(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    track = project.track(args.track)
+    clip_ids = [item for item in str(args.clip_ids).split(",") if item]
+    try:
+        consolidated, output = consolidate_track_clips(project, track, clip_ids, DATA / "uploads")
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    media = core_media_entry(output)
+    notify_media(media, "created")
+    emit({"clip": consolidated.model_dump(mode="json"), "media": media})
+
+
+def cmd_process_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    track = project.track(args.track)
+    clip = next((item for item in track.clips if item.id == args.clip), None)
+    if clip is None:
+        raise SystemExit("clip not found")
+    try:
+        updated, output, analyzed_bpm = process_audio_clip(
+            project,
+            clip,
+            args.operation,
+            DATA / "uploads",
+            pitch_semitones=args.pitch_semitones,
+            formant_semitones=args.formant_semitones,
+            tempo_factor=args.tempo_factor,
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    media = None
+    if output is not None:
+        media = core_media_entry(output)
+        notify_media(media, "created")
+    emit({"clip": updated.model_dump(mode="json"), "media": media, "analyzed_bpm": analyzed_bpm})
+
+
+def cmd_warp_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    track = project.track(args.track)
+    clip = next((item for item in track.clips if item.id == args.clip), None)
+    if clip is None:
+        raise SystemExit("clip not found")
+    try:
+        output = None
+        if args.reset:
+            updated, output = reset_clip_warp_markers(project, clip, DATA / "uploads")
+        elif args.sync_project:
+            updated, output = sync_clip_warp_to_project(project, clip, DATA / "uploads")
+        elif args.mode:
+            updated, output = set_clip_warp_mode(project, clip, args.mode, DATA / "uploads")
+        elif args.set_clip_start is not None:
+            updated, output = set_clip_start_at_warp_position(project, clip, args.set_clip_start, DATA / "uploads")
+        elif args.slide is not None:
+            updated, output = slide_clip_warp(project, clip, args.slide, DATA / "uploads")
+        elif args.markers_json:
+            markers = [WarpMarker.model_validate(item) for item in json_payload(args.markers_json)]
+            updated, output = update_clip_warp_markers(project, clip, markers, DATA / "uploads")
+        elif args.enabled is not None or args.disabled:
+            updated, output = set_clip_warp_enabled(project, clip, bool(args.enabled) and not args.disabled, DATA / "uploads")
+        else:
+            raise SystemExit("provide --enabled/--disabled, --markers-json, --sync-project, --mode, --set-clip-start, --slide, or --reset")
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    media = None
+    if output is not None:
+        media = core_media_entry(output)
+        notify_media(media, "created")
+    emit({"clip": updated.model_dump(mode="json"), "media": media})
+
+
+def cmd_set_clip_bpm(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    source_track = project.track(args.track)
+    clip = next((item for item in source_track.clips if item.id == args.clip), None)
+    if clip is None:
+        raise SystemExit("clip not found")
+    if args.clear and args.bpm is not None:
+        raise SystemExit("choose either --bpm or --clear")
+    if not args.clear and args.bpm is None:
+        raise SystemExit("provide --bpm or --clear")
+    try:
+        set_clip_analyzed_bpm(clip, None if args.clear else args.bpm)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit({"clip": clip.model_dump(mode="json")})
+
+
+def cmd_clip_vocal_to_midi(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    source_track = project.track(args.track)
+    clip = next((item for item in source_track.clips if item.id == args.clip), None)
+    if clip is None:
+        raise SystemExit("clip not found")
+    try:
+        track, provenance = vocal_midi_track_from_clip(project, clip)
+    except (ValueError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit({"track": track.model_dump(mode="json"), "provenance": provenance})
+
+
+def cmd_delete_clip_time_range(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        result = delete_clip_time_range_operation(project, args.start_ticks, args.end_ticks)
+    except (TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_set_clip_time_range_disabled(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        result = set_clip_time_range_disabled_operation(project, args.start_ticks, args.end_ticks, not args.enable)
+    except (TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_move_clip_time_range(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        result = move_clip_time_range_operation(project, args.start_ticks, args.end_ticks, args.delta_ticks)
+    except (TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_move_arrangement_range(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        media_ids = [item.strip() for item in str(args.media_track_ids or "").split(",") if item.strip()]
+        vocal_ids = [item.strip() for item in str(args.vocal_track_ids or "").split(",") if item.strip()]
+        result = move_arrangement_time_range(project, media_ids, vocal_ids, args.start_ticks, args.end_ticks, args.delta_ticks, getattr(args, "track_delta", 0))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+
+def cmd_duplicate_arrangement_range(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        media_ids = [item.strip() for item in str(args.media_track_ids or "").split(",") if item.strip()]
+        vocal_ids = [item.strip() for item in str(args.vocal_track_ids or "").split(",") if item.strip()]
+        result = duplicate_arrangement_time_range(project, media_ids, vocal_ids, args.start_ticks, args.end_ticks)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_paste_arrangement_range(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        payload = json_payload(args.clipboard_json)
+        if not isinstance(payload, dict):
+            raise ValueError("arrangement paste clipboard JSON must be an object")
+        result = paste_arrangement_time_range(
+            project,
+            payload.get("audio_items") or [],
+            payload.get("midi_items") or [],
+            payload.get("vocal_items") or [],
+            args.cursor_ticks,
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_split_clip_time_range(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        result = split_clip_time_range_operation(project, args.start_ticks, args.end_ticks)
+    except (TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_vocal_range(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        if args.operation == "copy":
+            notes = copy_vocal_note_range(project, args.track, args.start_ticks, args.end_ticks, zero_based=True)
+            emit({"notes": [note.model_dump(mode="json") for note in notes], "count": len(notes)})
+            return
+        if args.operation == "split":
+            result = split_vocal_note_range(project, args.track, args.start_ticks, args.end_ticks)
+        elif args.operation == "delete":
+            result = delete_vocal_note_range(project, args.track, args.start_ticks, args.end_ticks)
+        elif args.operation == "move":
+            result = move_vocal_note_range(project, args.track, args.start_ticks, args.end_ticks, args.delta_ticks)
+        else:
+            raise SystemExit("vocal-range operation must be copy, split, delete, or move")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_split_vocal_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        result = split_vocal_clip_at(project, args.track, args.clip, args.split_ticks)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_resize_vocal_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        result = resize_vocal_clip(project, args.track, args.clip, args.start_ticks, args.end_ticks)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_set_vocal_clip_disabled(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        result = set_vocal_clip_disabled(project, args.track, args.clip, args.disabled)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_copy_vocal_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        emit(copy_vocal_clip(project, args.track, args.clip))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+def cmd_paste_vocal_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        result = paste_vocal_clip(project, args.track, json_payload(args.clipboard_json), args.start_ticks)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_duplicate_vocal_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        result = duplicate_vocal_clip(project, args.track, args.clip, args.start_ticks)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_delete_vocal_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        result = delete_vocal_clip(project, args.track, args.clip)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_move_vocal_ranges(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        track_ids = [item.strip() for item in str(args.track_ids).split(",") if item.strip()]
+        result = move_vocal_note_ranges(project, track_ids, args.start_ticks, args.end_ticks, args.delta_ticks, getattr(args, "track_delta", 0))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_paste_vocal_notes(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        from openace.core.models import Note
+        notes = [Note.model_validate(item) for item in json_payload(args.notes_json)]
+        pasted = paste_vocal_notes(project, args.track, notes, args.start_ticks)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit({"notes": [note.model_dump(mode="json") for note in pasted], "count": len(pasted)})
+
+
+def cmd_paste_vocal_ranges(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        result = paste_vocal_note_ranges(project, json_payload(args.operations_json))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_delete_clip(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    if not editing.delete_audio_clip(project, args.track, args.clip):
+        raise SystemExit("clip not found")
+    save_and_notify(store, project)
+    emit({"deleted": True, "clip": args.clip})
+
+
+def cmd_set_master_volume(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        volume = set_project_master_volume(project, args.volume)
+    except (TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit({"master_volume": volume})
+
+
+def cmd_set_room_size(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    try:
+        room_size = set_project_room_size(project, args.room_size)
+    except (TypeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    save_and_notify(store, project)
+    emit({"room_size": room_size})
+
+
+def cmd_set_tempo(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    points = json_payload(args.points_json) if args.points_json else []
+    before = project.model_copy(deep=True)
+    tempo_map = editing.set_tempo_map(project, args.bpm, points)
+    retarget_warp_markers_for_tempo_change(before, project, DATA / "uploads")
+    save_and_notify(store, project)
+    emit({"bpm": project.bpm, "tempo_map": [point.model_dump(mode="json") for point in tempo_map]})
+
+
+def cmd_set_signature(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    initial = {"numerator": args.numerator, "denominator": args.denominator} if args.numerator is not None or args.denominator is not None else None
+    if initial:
+        current = project.time_signature.model_dump()
+        current.update({key: value for key, value in initial.items() if value is not None})
+        initial = current
+    points = json_payload(args.points_json) if args.points_json else []
+    signature_map = editing.set_signature_map(project, initial, points)
+    save_and_notify(store, project)
+    emit({
+        "time_signature": project.time_signature.model_dump(mode="json"),
+        "signature_map": [point.model_dump(mode="json") for point in signature_map],
+    })
+
+
+def voice_library() -> VoiceLibrary:
+    return VoiceLibrary(DATA / "voices")
+
+
+def cmd_list_voices(args) -> None:
+    emit([voice.model_dump(mode="json") for voice in voice_library().list()])
+
+
+def cmd_list_voice_library(args) -> None:
+    emit(voice_library().library_payload())
+
+
+def cmd_like_voice(args) -> None:
+    voice_library().set_voice_like(args.voice, not args.unlike)
+    emit(voice_library().library_payload())
+
+
+def cmd_record_voice_use(args) -> None:
+    voice_library().record_voice_use(args.voice)
+    emit(voice_library().library_payload())
+
+
+def cmd_import_voice(args) -> None:
+    path = Path(args.path)
+    if not path.exists():
+        raise FileNotFoundError(f"reference voice not found: {path}")
+    library = voice_library()
+    with path.open("rb") as stream:
+        voice = library.create(path.name, stream)
+    if args.name:
+        voice = library.rename(voice.id, args.name)
+    notify_voice_library({"action": "created", "voice": voice.model_dump(mode="json")})
+    emit(voice.model_dump(mode="json"))
+
+
+def cmd_trim_voice(args) -> None:
+    voice = voice_library().create_trimmed_copy(args.voice, args.start_seconds, args.end_seconds)
+    notify_voice_library({"action": "created", "voice": voice.model_dump(mode="json")})
+    emit(voice.model_dump(mode="json"))
+
+
+def cmd_rename_voice(args) -> None:
+    voice = voice_library().rename(args.voice, args.name)
+    notify_voice_library({"action": "renamed", "voice": voice.model_dump(mode="json")})
+    emit(voice.model_dump(mode="json"))
+
+
+def cmd_delete_voice(args) -> None:
+    store, _ = services()
+    library = voice_library()
+    try:
+        result = delete_voice_with_project_cleanup(store, library, args.voice, unassign=args.unassign, publish_project=notify_web)
+    except RuntimeError as exc:
+        raise ValueError(str(exc) + "; pass --unassign to remove the assignment explicitly") from exc
+    notify_voice_library({"action": "deleted", "voice_id": args.voice, "unassigned": result["unassigned"]})
+    emit({"ok": True, **result})
+
+
+def cmd_assign_voice(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    result = editing.assign_voice(project, args.track, args.voice_id, args.reference_voice)
+    save_and_notify(store, project)
+    emit(result)
+
+
+def cmd_import_midi(args) -> None:
+    store, _ = services()
+    project = import_midi(Path(args.path), title=args.title, general_midi=getattr(args, "general", False))
+    save_and_notify(store, project)
+    emit(project.model_dump(mode="json"))
+
+
+def cmd_import_vocal_midi(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    imported = import_midi(Path(args.path), title=Path(args.path).stem, split_polyphony=args.split_polyphony)
+    result = place_imported_vocal_midi_project(project, imported, args.track or None, args.start_ticks)
+    save_and_notify(store, project)
+    emit({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
+
+
+def cmd_import_musicxml_arrangement(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    imported = import_musicxml(Path(args.path), title=Path(args.path).stem)
+    result = place_imported_musicxml_project(project, imported, args.track or None, args.start_ticks)
+    save_and_notify(store, project)
+    emit({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
+
+
+def parse_arrangement_score_path(path: Path, split_polyphony: bool = False):
+    suffix = path.suffix.lower()
+    if suffix in {".mid", ".midi"}:
+        return "midi", import_midi(path, title=path.stem, split_polyphony=split_polyphony)
+    if suffix in {".musicxml", ".xml", ".mxl"}:
+        return "musicxml", import_musicxml(path, title=path.stem)
+    if suffix == ".ufdata":
+        return "ufdata", import_ufdata(path, title=path.stem)
+    raise ValueError("score file batch supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata files")
+
+
+def cmd_import_score_files(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    items = [parse_arrangement_score_path(Path(raw), args.split_polyphony) for raw in args.paths]
+    result = place_imported_score_file_batch(project, items, None, args.start_ticks)
+    save_and_notify(store, project)
+    emit({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
+
+
+def cmd_import_musicxml(args) -> None:
+    store, _ = services()
+    project = import_musicxml(Path(args.path), title=args.title, mode=args.mode)
+    save_and_notify(store, project)
+    emit(project.model_dump(mode="json"))
+
+
+def cmd_import_vocal_ufdata(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    imported = import_ufdata(Path(args.path), title=Path(args.path).stem)
+    result = place_imported_vocal_midi_project(project, imported, args.track or None, args.start_ticks, source_format="Ufdata")
+    save_and_notify(store, project)
+    emit({
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    })
+
+
+def cmd_import_ufdata(args) -> None:
+    store, _ = services()
+    project = import_ufdata(Path(args.path), title=args.title)
+    save_and_notify(store, project)
+    emit(project.model_dump(mode="json"))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -145,11 +1714,151 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--title", default="Untitled OpenACE Project")
     p.set_defaults(func=cmd_create_project)
 
+    p = sub.add_parser("save-midi-sample")
+    p.add_argument("project")
+    p.add_argument("clip")
+    p.add_argument("--name", required=True)
+    p.add_argument("--description", default="")
+    p.add_argument("--tags", default="")
+    p.set_defaults(func=cmd_save_midi_sample)
+
+    p = sub.add_parser("save-vocal-sample")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
+    p.add_argument("--name", required=True)
+    p.add_argument("--description", default="")
+    p.add_argument("--tags", default="")
+    p.set_defaults(func=cmd_save_vocal_sample)
+
+    p = sub.add_parser("save-arrangement-sample")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("--start-ticks", type=int, required=True)
+    p.add_argument("--end-ticks", type=int, required=True)
+    p.add_argument("--name", required=True)
+    p.add_argument("--description", default="")
+    p.add_argument("--tags", default="")
+    p.set_defaults(func=cmd_save_arrangement_sample)
+
+    p = sub.add_parser("list-samples")
+    p.add_argument("--query", default="")
+    p.set_defaults(func=cmd_list_samples)
+
+    p = sub.add_parser("insert-sample")
+    p.add_argument("project")
+    p.add_argument("sample")
+    p.add_argument("track")
+    p.add_argument("--start-ticks", type=int, required=True)
+    p.set_defaults(func=cmd_insert_sample)
+
+    p = sub.add_parser("delete-sample")
+    p.add_argument("sample")
+    p.set_defaults(func=cmd_delete_sample)
+
+    p = sub.add_parser("save-template")
+    p.add_argument("project")
+    p.add_argument("--name", required=True)
+    p.add_argument("--description", default="")
+    p.add_argument("--tags", default="")
+    p.set_defaults(func=cmd_save_template)
+
+    p = sub.add_parser("list-templates")
+    p.add_argument("--query", default="")
+    p.set_defaults(func=cmd_list_templates)
+
+    p = sub.add_parser("instantiate-template")
+    p.add_argument("template")
+    p.add_argument("--title")
+    p.set_defaults(func=cmd_instantiate_template)
+
+    p = sub.add_parser("delete-template")
+    p.add_argument("template")
+    p.set_defaults(func=cmd_delete_template)
+
+    p = sub.add_parser("duplicate-project")
+    p.add_argument("project")
+    p.add_argument("--title")
+    p.set_defaults(func=cmd_duplicate_project)
+
+    p = sub.add_parser("organize-project")
+    p.add_argument("project")
+    p.add_argument("--pinned", choices=["true", "false"])
+    p.add_argument("--tags", help="comma-separated project tags")
+    p.add_argument("--folders", help="comma-separated project folders")
+    p.set_defaults(func=cmd_organize_project)
+
+    p = sub.add_parser("delete-project")
+    p.add_argument("project")
+    p.set_defaults(func=cmd_delete_project)
+
     p = sub.add_parser("add-track")
     p.add_argument("project")
     p.add_argument("--name", required=True)
     p.add_argument("--language", default="zh")
+    p.add_argument("--type", choices=[item.value for item in TrackType], default=TrackType.VOCAL.value)
     p.set_defaults(func=cmd_add_track)
+
+
+    p = sub.add_parser("update-track")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("patch_json")
+    p.set_defaults(func=cmd_update_track)
+
+    p = sub.add_parser("add-effect")
+    p.add_argument("project"); p.add_argument("target", help="track id or master")
+    p.add_argument("--type", default="eq3", choices=["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"])
+    p.set_defaults(func=cmd_add_effect)
+
+    p = sub.add_parser("update-effect")
+    p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("effect"); p.add_argument("patch_json")
+    p.set_defaults(func=cmd_update_effect)
+
+    p = sub.add_parser("delete-effect")
+    p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("effect")
+    p.set_defaults(func=cmd_delete_effect)
+
+    p = sub.add_parser("list-fx-library")
+    p.set_defaults(func=cmd_list_fx_library)
+
+    p = sub.add_parser("like-fx")
+    p.add_argument("type", choices=["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"]); p.add_argument("--unlike", action="store_true")
+    p.set_defaults(func=cmd_like_fx)
+
+    p = sub.add_parser("save-fx-chain")
+    p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("name"); p.add_argument("--effect-ids", help="comma-separated selected effect ids; defaults to whole chain")
+    p.set_defaults(func=cmd_save_fx_chain)
+
+    p = sub.add_parser("apply-fx-chain")
+    p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("chain")
+    p.set_defaults(func=cmd_apply_fx_chain)
+
+    p = sub.add_parser("rename-fx-chain")
+    p.add_argument("chain"); p.add_argument("name")
+    p.set_defaults(func=cmd_rename_fx_chain)
+
+    p = sub.add_parser("delete-fx-chain")
+    p.add_argument("chain")
+    p.set_defaults(func=cmd_delete_fx_chain)
+
+    p = sub.add_parser("vocal-doubles")
+    p.add_argument("project"); p.add_argument("track")
+    p.add_argument("--count", type=int, default=2)
+    p.add_argument("--similarity", type=float, default=87.5)
+    p.add_argument("--randomize-user-pitch", action="store_true")
+    p.add_argument("--seed", type=int)
+    p.set_defaults(func=cmd_vocal_doubles)
+
+    p = sub.add_parser("duplicate-track")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("--name")
+    p.set_defaults(func=cmd_duplicate_track)
+
+    p = sub.add_parser("delete-track")
+    p.add_argument("project"); p.add_argument("track")
+    p.set_defaults(func=cmd_delete_track)
+
+    p = sub.add_parser("reorder-track")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("index", type=int)
+    p.set_defaults(func=cmd_reorder_track)
 
     p = sub.add_parser("add-note")
     p.add_argument("project")
@@ -171,6 +1880,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("semitones", type=int)
     p.set_defaults(func=cmd_transpose)
 
+    p = sub.add_parser("ai-instrument")
+    p.add_argument("operation", choices=["catalog", "create", "render"])
+    p.add_argument("project", nargs="?", default="")
+    p.add_argument("track", nargs="?", default="")
+    p.add_argument("--instrument", default="violin")
+    p.add_argument("--name", default=None)
+    p.set_defaults(func=cmd_ai_instrument)
+
+    p = sub.add_parser("instrument-unison")
+    p.add_argument("project")
+    p.add_argument("operation", choices=["configure", "add", "update", "duplicate", "delete", "reorder"])
+    p.add_argument("track")
+    p.add_argument("--enabled", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--offset-ms", type=float, default=None)
+    p.add_argument("--spread", type=float, default=None)
+    p.add_argument("--instrument", default=None)
+    p.add_argument("--gain", type=float, default=1.0)
+    p.add_argument("--layer", default="")
+    p.add_argument("--direction", type=int, default=1)
+    p.add_argument("--patch-json", default="{}")
+    p.set_defaults(func=cmd_instrument_unison)
+
     p = sub.add_parser("render-vocal")
     p.add_argument("project")
     p.add_argument("track")
@@ -178,10 +1909,86 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("vocal2bgm")
     p.add_argument("project")
-    p.add_argument("source_audio")
-    p.add_argument("--track", default=None)
+    p.add_argument("source_audio", nargs="?", default=None, help="source audio file; optional when --track names a rendered vocal track")
+    p.add_argument("--track", default=None, help="rendered vocal track to use as project-aware input")
+    p.add_argument("--clip-id", default=None, help="arrangement clip whose visible segment is the input")
     p.add_argument("--caption", default="professional instrumental accompaniment")
+    p.add_argument("--tracks", default=None, help="comma-separated ACE-Step accompaniment tracks (drums,bass,keyboard,guitar,strings,synth,...)")
     p.set_defaults(func=cmd_vocal2bgm)
+
+    p = sub.add_parser("instrument-layer")
+    p.add_argument("project")
+    p.add_argument("--track", default=None, help="rendered vocal track to use as project-aware input")
+    p.add_argument("--clip-id", default=None, help="arrangement clip whose visible segment is the input")
+    p.add_argument("--source-audio", default=None)
+    p.add_argument("--music-track", required=True, help="non-vocal ACE-Step lego track, e.g. drums/bass/guitar/keyboard/strings/synth")
+    p.add_argument("--caption", default="musically coherent instrument layer")
+    p.add_argument("--start-s", type=float, default=None, help="optional arrangement time-selection start in seconds; must lie inside the source clip")
+    p.add_argument("--end-s", type=float, default=None, help="optional arrangement time-selection end in seconds; output is placed at the selection start")
+    p.set_defaults(func=cmd_instrument_layer)
+
+    p = sub.add_parser("extract-stem")
+    p.add_argument("project")
+    p.add_argument("--track", default=None, help="rendered vocal track to use as project-aware input")
+    p.add_argument("--clip-id", default=None, help="arrangement clip whose visible segment is the input")
+    p.add_argument("--source-audio", default=None)
+    p.add_argument("--music-track", required=True, help="ACE-Step extraction stem, including vocals/backing_vocals or an instrument family")
+    p.set_defaults(func=cmd_extract_stem)
+
+    p = sub.add_parser("cover")
+    p.add_argument("project")
+    p.add_argument("--track", default=None, help="rendered vocal track to use as project-aware input")
+    p.add_argument("--clip-id", default=None, help="arrangement clip whose visible segment is the input")
+    p.add_argument("--source-audio", default=None)
+    p.add_argument("--caption", required=True, help="target cover style")
+    p.add_argument("--cover-strength", type=float, default=1.0, help="source influence strength 0.0-1.0")
+    p.add_argument("--lyrics", default="", help="optional target lyrics for cover conditioning; blank remains instrumental")
+    p.set_defaults(func=cmd_cover)
+
+    p = sub.add_parser("text2music")
+    p.add_argument("project")
+    p.add_argument("--caption", required=True)
+    p.add_argument("--duration", type=float, required=True, help="duration in seconds, 1-180")
+    p.add_argument("--start-ticks", type=int, default=0, help="arrangement insertion position")
+    p.add_argument("--lyrics", default="", help="optional lyrics for a lyric-guided ACE-Step song; omit or use [Instrumental] for instrumental output")
+    p.set_defaults(func=cmd_text2music)
+
+    p = sub.add_parser("sound-generate")
+    p.add_argument("project")
+    p.add_argument("--start", type=float, required=True, help="arrangement selection start in seconds")
+    p.add_argument("--end", type=float, required=True, help="arrangement selection end in seconds; length must be 1-120 seconds")
+    p.add_argument("--prompt", required=True, help="sound effect, ambience, or texture prompt")
+    p.add_argument("--reference-audio", default=None, help="optional single reference audio file up to 30 seconds/10 MB; real generated audio is looped or trimmed to the exact selection duration")
+    p.add_argument("--pitch", type=float, default=0.0, help="post-generation pitch shift in semitones, -12 to +12")
+    p.add_argument("--loudness", type=float, default=1.0, help="post-generation loudness scale, x0.5 to x2")
+    p.set_defaults(func=cmd_sound_generate)
+
+    p = sub.add_parser("speech-generate")
+    p.add_argument("project")
+    p.add_argument("--start-ticks", type=int, required=True, help="arrangement playhead insertion tick")
+    p.add_argument("--script", required=True, help="speech script; explicit @piper-voice mentions switch speakers")
+    p.add_argument("--voice", default="en_US-lessac-medium", help="default curated Piper voice id")
+    p.add_argument("--speed", type=float, default=1.0, help="speech speed scale x0.5 to x2")
+    p.add_argument("--pitch", type=float, default=0.0, help="post-generation pitch shift in semitones, -12 to +12")
+    p.add_argument("--loudness", type=float, default=1.0, help="post-generation loudness scale, x0.5 to x2")
+    p.set_defaults(func=cmd_speech_generate)
+
+    p = sub.add_parser("video-compose")
+    p.add_argument("project")
+    p.add_argument("--prompt", required=True, help="creative direction for the real ACE-Step music cue")
+    p.add_argument("--session-id", default="", help="existing Video Composer session to continue; omitted creates a new session")
+    p.add_argument("--session-title", default="", help="title when creating a new session")
+    p.add_argument("--use-loop", action="store_true", help="score the saved loop/time range instead of the full video")
+    p.set_defaults(func=cmd_video_compose)
+
+    p = sub.add_parser("music-enhance")
+    p.add_argument("project")
+    p.add_argument("--start", type=float, required=True)
+    p.add_argument("--end", type=float, required=True)
+    p.add_argument("--caption", required=True, help="editable target style for the enhanced selection")
+    p.add_argument("--lyrics", default="", help="optional target lyrics; blank remains instrumental")
+    p.add_argument("--consistency", type=float, default=None, help="consistency with selection mapped to ACE-Step cover strength, 0-1")
+    p.set_defaults(func=cmd_music_enhance)
 
     p = sub.add_parser("repaint")
     p.add_argument("project")
@@ -189,20 +1996,440 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--track", default=None)
     p.add_argument("--start", type=float, required=True)
     p.add_argument("--end", type=float, required=True)
+    p.add_argument("--clip-id", default=None, help="exact arrangement clip id when several clips use the same source")
     p.add_argument("--caption", default="")
+    p.add_argument("--lyrics", default="", help="optional target lyrics for repaint conditioning; blank keeps the existing instrumental behavior")
+    p.add_argument("--repaint-strength", type=float, default=None, help="ACE-Step balanced repaint consistency: 0 aggressive, 1 conservative")
     p.set_defaults(func=cmd_repaint)
+
+    p = sub.add_parser("separate")
+    p.add_argument("project")
+    p.add_argument("source_audio", nargs="?", default=None)
+    p.add_argument("--clip-id", default=None, help="arrangement clip whose visible segment is the separation input")
+    p.add_argument("--track", default=None)
+    p.set_defaults(func=cmd_separate)
 
     p = sub.add_parser("svc")
     p.add_argument("project")
     p.add_argument("source_audio")
     p.add_argument("reference_voice")
+    p.add_argument("--clip-id", default=None, help="arrangement clip whose visible segment is the conversion input")
     p.add_argument("--track", default=None)
+    p.add_argument("--pitch-shift", type=int, default=0, help="manual SVC transposition in semitones (-24..24); zero preserves source key")
+    p.add_argument("--auto-shift", action="store_true", help="automatically match reference/source median pitch when manual shift is zero")
     p.set_defaults(func=cmd_svc)
+
+    p = sub.add_parser("cancel-render-job")
+    p.add_argument("job")
+    p.set_defaults(func=cmd_cancel_render_job)
+
+    p = sub.add_parser("batch-add-notes")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("notes_json")
+    p.set_defaults(func=cmd_batch_add_notes)
+
+    p = sub.add_parser("update-note")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("note"); p.add_argument("patch_json")
+    p.set_defaults(func=cmd_update_note)
+
+    p = sub.add_parser("list-media")
+    p.set_defaults(func=cmd_list_media)
+
+    p = sub.add_parser("list-smart-collections")
+    p.set_defaults(func=cmd_list_smart_collections)
+
+    p = sub.add_parser("save-smart-collection")
+    p.add_argument("name")
+    p.add_argument("rules_json", help='JSON list such as [{"field":"duration_seconds","operator":"gte","value":"60"}]')
+    p.add_argument("--match", choices=["all", "any"], default="all")
+    p.add_argument("--collection-id", help="update an existing smart collection")
+    p.set_defaults(func=cmd_save_smart_collection)
+
+    p = sub.add_parser("delete-smart-collection")
+    p.add_argument("collection_id")
+    p.set_defaults(func=cmd_delete_smart_collection)
+
+    p = sub.add_parser("filter-media-smart-collection")
+    p.add_argument("collection_id")
+    p.set_defaults(func=cmd_filter_media_smart_collection)
+
+    p = sub.add_parser("import-audio-files")
+    p.add_argument("project")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--track-id")
+    p.set_defaults(func=cmd_import_audio_files)
+
+    p = sub.add_parser("import-arrangement-files")
+    p.add_argument("project")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--split-polyphony", action="store_true")
+    p.set_defaults(func=cmd_import_arrangement_files)
+
+    p = sub.add_parser("place-media-clip")
+    p.add_argument("project")
+    p.add_argument("media_name")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--track-id")
+    p.set_defaults(func=cmd_place_media_clip)
+
+    p = sub.add_parser("rename-media")
+    p.add_argument("media_name")
+    p.add_argument("display_name", nargs="?", default="")
+    p.set_defaults(func=cmd_rename_media)
+
+    p = sub.add_parser("delete-media")
+    p.add_argument("media_name")
+    p.set_defaults(func=cmd_delete_media)
+
+    p = sub.add_parser("split-note")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("note"); p.add_argument("split_ticks", type=int)
+    p.set_defaults(func=cmd_split_note)
+
+    p = sub.add_parser("insert-melisma")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("note"); p.add_argument("start_ticks", type=int); p.add_argument("duration_ticks", type=int); p.add_argument("pitch", type=int)
+    p.set_defaults(func=cmd_insert_melisma)
+
+    p = sub.add_parser("merge-notes")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("note_ids_json")
+    p.set_defaults(func=cmd_merge_notes)
+
+    p = sub.add_parser("ripple-delete-range")
+    p.add_argument("project")
+    p.add_argument("start_ticks", type=int)
+    p.add_argument("end_ticks", type=int)
+    p.set_defaults(func=cmd_ripple_delete_range)
+
+    p = sub.add_parser("delete-note")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("note")
+    p.set_defaults(func=cmd_delete_note)
+
+    p = sub.add_parser("set-expression")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("lane", choices=sorted(editing.AUTOMATION_KEYS)); p.add_argument("points_json")
+    p.set_defaults(func=cmd_set_expression)
+
+    p = sub.add_parser("upsert-breath")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("breath_json"); p.add_argument("--breath-id")
+    p.set_defaults(func=cmd_upsert_breath)
+
+    p = sub.add_parser("delete-breath")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("breath")
+    p.set_defaults(func=cmd_delete_breath)
+
+    p = sub.add_parser("set-clip-color")
+    p.add_argument("project"); p.add_argument("clip"); p.add_argument("--color", default="")
+    p.set_defaults(func=cmd_set_clip_color)
+
+    p = sub.add_parser("upsert-clip")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip_json"); p.add_argument("--clip-id")
+    p.set_defaults(func=cmd_upsert_clip)
+
+    p = sub.add_parser("consolidate-clips")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip_ids", help="comma-separated clip ids on this track")
+    p.set_defaults(func=cmd_consolidate_clips)
+
+    p = sub.add_parser("process-clip")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("operation", choices=["analyze_tempo", "normalize", "reverse", "pitch_shift", "formant_shift", "time_stretch", "align_tempo"])
+    p.add_argument("--pitch-semitones", type=float, default=0.0)
+    p.add_argument("--formant-semitones", type=float, default=0.0)
+    p.add_argument("--tempo-factor", type=float)
+    p.set_defaults(func=cmd_process_clip)
+
+    p = sub.add_parser("set-clip-bpm")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
+    p.add_argument("--bpm", type=float); p.add_argument("--clear", action="store_true")
+    p.set_defaults(func=cmd_set_clip_bpm)
+
+    p = sub.add_parser("warp-clip")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
+    p.add_argument("--enabled", action="store_true", default=None)
+    p.add_argument("--disabled", action="store_true")
+    p.add_argument("--markers-json")
+    p.add_argument("--sync-project", action="store_true")
+    p.add_argument("--mode", choices=["crisp", "mixed", "smooth"])
+    p.add_argument("--set-clip-start", type=float, metavar="TARGET_SECONDS")
+    p.add_argument("--slide", type=float, metavar="SECONDS")
+    p.add_argument("--reset", action="store_true")
+    p.set_defaults(func=cmd_warp_clip)
+
+    p = sub.add_parser("clip-vocal-to-midi")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
+    p.set_defaults(func=cmd_clip_vocal_to_midi)
+
+    p = sub.add_parser("delete-clip")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
+    p.set_defaults(func=cmd_delete_clip)
+
+    p = sub.add_parser("vocal-range")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("operation", choices=["copy", "split", "delete", "move"])
+    p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("--delta-ticks", type=int, default=0)
+    p.set_defaults(func=cmd_vocal_range)
+
+    p = sub.add_parser("split-vocal-clip")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("split_ticks", type=int)
+    p.set_defaults(func=cmd_split_vocal_clip)
+
+    p = sub.add_parser("set-vocal-clip-disabled")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("disabled", type=lambda value: value.lower() in {"1", "true", "yes", "on"})
+    p.set_defaults(func=cmd_set_vocal_clip_disabled)
+
+    p = sub.add_parser("resize-vocal-clip")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int)
+    p.set_defaults(func=cmd_resize_vocal_clip)
+
+    p = sub.add_parser("copy-vocal-clip")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
+    p.set_defaults(func=cmd_copy_vocal_clip)
+
+    p = sub.add_parser("paste-vocal-clip")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clipboard_json"); p.add_argument("start_ticks", type=int)
+    p.set_defaults(func=cmd_paste_vocal_clip)
+
+    p = sub.add_parser("duplicate-vocal-clip")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("--start-ticks", type=int)
+    p.set_defaults(func=cmd_duplicate_vocal_clip)
+
+    p = sub.add_parser("delete-vocal-clip")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
+    p.set_defaults(func=cmd_delete_vocal_clip)
+
+    p = sub.add_parser("move-vocal-ranges")
+    p.add_argument("project"); p.add_argument("track_ids"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("delta_ticks", type=int); p.add_argument("--track-delta", type=int, default=0)
+    p.set_defaults(func=cmd_move_vocal_ranges)
+
+    p = sub.add_parser("paste-vocal-notes")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("notes_json"); p.add_argument("start_ticks", type=int)
+    p.set_defaults(func=cmd_paste_vocal_notes)
+
+    p = sub.add_parser("paste-vocal-ranges")
+    p.add_argument("project"); p.add_argument("operations_json")
+    p.set_defaults(func=cmd_paste_vocal_ranges)
+
+    p = sub.add_parser("delete-clip-range")
+    p.add_argument("project"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int)
+    p.set_defaults(func=cmd_delete_clip_time_range)
+
+    p = sub.add_parser("split-clip-range")
+    p.add_argument("project"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int)
+    p.set_defaults(func=cmd_split_clip_time_range)
+
+    p = sub.add_parser("move-clip-range")
+    p.add_argument("project"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("delta_ticks", type=int)
+    p.set_defaults(func=cmd_move_clip_time_range)
+
+    p = sub.add_parser("move-arrangement-range")
+    p.add_argument("project"); p.add_argument("media_track_ids"); p.add_argument("vocal_track_ids"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("delta_ticks", type=int); p.add_argument("--track-delta", type=int, default=0)
+    p.set_defaults(func=cmd_move_arrangement_range)
+
+
+    p = sub.add_parser("duplicate-arrangement-range")
+    p.add_argument("project"); p.add_argument("media_track_ids"); p.add_argument("vocal_track_ids"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int)
+    p.set_defaults(func=cmd_duplicate_arrangement_range)
+
+    p = sub.add_parser("paste-arrangement-range")
+    p.add_argument("project"); p.add_argument("clipboard_json"); p.add_argument("cursor_ticks", type=int)
+    p.set_defaults(func=cmd_paste_arrangement_range)
+
+    p = sub.add_parser("set-clip-range-disabled")
+    p.add_argument("project"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int)
+    p.add_argument("--enable", action="store_true", help="activate instead of deactivate the selected pieces")
+    p.set_defaults(func=cmd_set_clip_time_range_disabled)
+
+    p = sub.add_parser("set-master-volume")
+    p.add_argument("project"); p.add_argument("volume", type=float)
+    p.set_defaults(func=cmd_set_master_volume)
+
+
+    p = sub.add_parser("set-room-size")
+    p.add_argument("project"); p.add_argument("room_size", choices=["studio_8", "choir_16", "church_30"])
+    p.set_defaults(func=cmd_set_room_size)
+
+    p = sub.add_parser("set-tempo")
+    p.add_argument("project"); p.add_argument("--bpm", type=float); p.add_argument("--points-json")
+    p.set_defaults(func=cmd_set_tempo)
+
+    p = sub.add_parser("set-signature")
+    p.add_argument("project"); p.add_argument("--numerator", type=int); p.add_argument("--denominator", type=int); p.add_argument("--points-json")
+    p.set_defaults(func=cmd_set_signature)
+
+    p = sub.add_parser("list-voices")
+    p.set_defaults(func=cmd_list_voices)
+
+    p = sub.add_parser("list-voice-library")
+    p.set_defaults(func=cmd_list_voice_library)
+
+    p = sub.add_parser("like-voice")
+    p.add_argument("voice"); p.add_argument("--unlike", action="store_true")
+    p.set_defaults(func=cmd_like_voice)
+
+    p = sub.add_parser("record-voice-use")
+    p.add_argument("voice")
+    p.set_defaults(func=cmd_record_voice_use)
+
+    p = sub.add_parser("import-voice")
+    p.add_argument("path"); p.add_argument("--name")
+    p.set_defaults(func=cmd_import_voice)
+
+    p = sub.add_parser("trim-voice")
+    p.add_argument("voice"); p.add_argument("start_seconds", type=float); p.add_argument("end_seconds", type=float)
+    p.set_defaults(func=cmd_trim_voice)
+
+    p = sub.add_parser("rename-voice")
+    p.add_argument("voice"); p.add_argument("name")
+    p.set_defaults(func=cmd_rename_voice)
+
+    p = sub.add_parser("delete-voice")
+    p.add_argument("voice"); p.add_argument("--unassign", action="store_true", help="explicitly clear project assignments before deleting")
+    p.set_defaults(func=cmd_delete_voice)
+
+    p = sub.add_parser("assign-voice")
+    p.add_argument("project"); p.add_argument("track"); p.add_argument("voice_id"); p.add_argument("--reference-voice")
+    p.set_defaults(func=cmd_assign_voice)
+
+    p = sub.add_parser("chord-track")
+    p.add_argument("project")
+    p.add_argument("operation", choices=["configure", "create", "insert", "update", "resize-chord", "resize-clip", "loops", "move", "duplicate", "delete-clip"])
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--visible", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--mute", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--volume", type=float, default=None)
+    p.add_argument("--clip", default="")
+    p.add_argument("--chord", default="")
+    p.add_argument("--after", default=None)
+    p.add_argument("--root", type=int, default=None)
+    p.add_argument("--quality", default=None)
+    p.add_argument("--bass-pc", type=int, default=None)
+    p.add_argument("--duration-ticks", type=int, default=0)
+    p.add_argument("--loop-count", type=int, default=0)
+    p.set_defaults(func=cmd_chord_track)
+
+    p = sub.add_parser("midi-clip")
+    p.add_argument("project")
+    p.add_argument("operation", choices=["create-track", "create", "update", "notes", "controllers", "split", "duplicate", "paste", "move", "import", "delete"])
+    p.add_argument("--name", default="MIDI Clip")
+    p.add_argument("--track", default="")
+    p.add_argument("--clip", default="")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--split-ticks", type=int, default=None)
+    p.add_argument("--duration-ticks", type=int, default=0)
+    p.add_argument("--patch-json", default="{}")
+    p.add_argument("--notes-json", default="[]")
+    p.add_argument("--path", default="")
+    p.set_defaults(func=cmd_midi_clip)
+
+    p = sub.add_parser("video-track")
+    p.add_argument("project")
+    p.add_argument("operation", choices=["configure", "import", "replace", "update", "detach-audio", "reattach-audio"])
+    p.add_argument("--path", default="")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--visible", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--mute", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--solo", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--volume", type=float, default=None)
+    p.add_argument("--patch-json", default="{}")
+    p.set_defaults(func=cmd_video_track)
+
+    p = sub.add_parser("unison")
+    p.add_argument("project")
+    p.add_argument("operation", choices=["configure", "add", "update", "duplicate", "delete", "reorder"])
+    p.add_argument("--track", required=True)
+    p.add_argument("--enabled", type=lambda value: value.lower() in ("1", "true", "yes"), default=None)
+    p.add_argument("--offset-ms", type=float, default=None)
+    p.add_argument("--spread", type=float, default=None)
+    p.add_argument("--voice-id", default="zero-shot-reference")
+    p.add_argument("--reference-voice-path", default=None)
+    p.add_argument("--gain", type=float, default=1.0)
+    p.add_argument("--unison-voice", default="")
+    p.add_argument("--patch-json", default="{}")
+    p.add_argument("--direction", type=int, default=1)
+    p.set_defaults(func=cmd_unison)
+
+    p = sub.add_parser("unison-preset")
+    p.add_argument("operation", choices=["list", "save", "apply", "update", "delete"])
+    p.add_argument("--project", dest="project_id", default="")
+    p.add_argument("--preset-id", default="")
+    p.add_argument("--track", default="")
+    p.add_argument("--name", default=None)
+    p.add_argument("--tags", default=None, help="comma-separated local preset tags")
+    p.add_argument("--language", default=None)
+    p.set_defaults(func=cmd_unison_preset)
+
+    p = sub.add_parser("instrument-unison-preset")
+    p.add_argument("operation", choices=["list", "save", "apply", "update", "delete"])
+    p.add_argument("--project", dest="project_id", default="")
+    p.add_argument("--track", default="")
+    p.add_argument("--preset-id", default="")
+    p.add_argument("--name", default=None)
+    p.add_argument("--tags", default=None)
+    p.set_defaults(func=cmd_instrument_unison_preset)
+
+    p = sub.add_parser("import-audio")
+    p.add_argument("path"); p.add_argument("--title")
+    p.set_defaults(func=cmd_import_audio)
+
+    p = sub.add_parser("import-midi")
+    p.add_argument("path"); p.add_argument("--title")
+    p.set_defaults(func=cmd_import_midi)
+
+    p = sub.add_parser("import-vocal-midi")
+    p.add_argument("project")
+    p.add_argument("path")
+    p.add_argument("--track", default="")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--split-polyphony", action="store_true")
+    p.set_defaults(func=cmd_import_vocal_midi)
+
+    p = sub.add_parser("import-musicxml-into-project", aliases=["import-vocal-musicxml"])
+    p.add_argument("project")
+    p.add_argument("path")
+    p.add_argument("--track", default="")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.set_defaults(func=cmd_import_musicxml_arrangement)
+
+
+    p = sub.add_parser("import-score-files")
+    p.add_argument("project")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--split-polyphony", action="store_true")
+    p.set_defaults(func=cmd_import_score_files)
+
+    p = sub.add_parser("import-musicxml")
+    p.add_argument("path"); p.add_argument("--title")
+    p.add_argument("--mode", choices=["auto", "vocal", "midi"], default="auto")
+    p.set_defaults(func=cmd_import_musicxml)
+
+    p = sub.add_parser("import-vocal-ufdata")
+    p.add_argument("project")
+    p.add_argument("path")
+    p.add_argument("--track", default="")
+    p.add_argument("--start-ticks", type=int, default=0)
+    p.set_defaults(func=cmd_import_vocal_ufdata)
+
+    p = sub.add_parser("import-ufdata")
+    p.add_argument("path"); p.add_argument("--title")
+    p.set_defaults(func=cmd_import_ufdata)
 
     p = sub.add_parser("export")
     p.add_argument("project")
-    p.add_argument("format", choices=["mid", "lrc", "ustx", "svp", "vpr", "wav"])
+    p.add_argument("format", choices=["mid", "lrc", "ustx", "ufdata", "svp", "vpr", "wav", "stems", "mp3", "flac", "ogg", "mp4", "video"])
     p.add_argument("output")
+    p.add_argument("--start-ticks", type=int, default=None, help="optional export range start in project ticks for audio masters/stems/Export Video/MIDI/UFDATA")
+    p.add_argument("--end-ticks", type=int, default=None, help="optional export range end in project ticks for audio masters/stems/Export Video/MIDI/UFDATA")
+    p.add_argument("--video-range-mode", choices=["whole", "loop", "video"], default="video")
+    p.add_argument("--video-file-type", choices=["mp4", "mov", "webm"], default="mp4")
+    p.add_argument("--video-codec", default="h264")
+    p.add_argument("--video-audio-codec", default="aac")
+    p.add_argument("--video-width", type=int, default=None)
+    p.add_argument("--video-height", type=int, default=None)
+    p.add_argument("--video-frame-rate", type=float, default=None)
+    p.add_argument("--video-bitrate", default="8M")
+    p.add_argument("--video-audio-bitrate", default="320k")
+    p.add_argument("--use-source-codecs", action="store_true")
+    p.add_argument("--track-ids", default=None, help="optional comma-separated track ids for MIDI/UFDATA score-range export")
+    p.add_argument("--ufdata-exclude-lyrics", action="store_true")
+    p.add_argument("--ufdata-exclude-phonemes", action="store_true")
+    p.add_argument("--ufdata-merge-tracks", action="store_true")
     p.set_defaults(func=cmd_export)
     return parser
 

@@ -1,44 +1,987 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, importAudio, importMidi, renderFileUrl } from './api'
+import { api, importAudio, importMidi, importMusicXML, importUfdata, importUstx, renderFileUrl } from './api'
 import ArrangementView from './components/ArrangementView'
 import AutomationLane from './components/AutomationLane'
 import PianoRoll from './components/PianoRoll'
+import GeneralMidiEditor from './components/GeneralMidiEditor'
 import RenderPanel from './components/RenderPanel'
 import TrackList from './components/TrackList'
+import MixerPanel from './components/MixerPanel'
+import TempoLane from './components/TempoLane'
+import SignatureLane from './components/SignatureLane'
+import ChordLane from './components/ChordLane'
+import VideoLane from './components/VideoLane'
+import VideoMonitor from './components/VideoMonitor'
 import TransportBar from './components/TransportBar'
-import type { Project, RenderJob, TimelineState, Track } from './types'
+import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
+import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash } from './renderFingerprint'
+import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
+import type { ArrangementScoreSelection, AudioClip, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, TimelineState, Track } from './types'
+import { midiControllerValueAt, projectMasterVolume } from './types'
+import { chordTrack, renderChordPlaybackBuffer } from './chords'
+import { videoTrack } from './video'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
 }
 
+
+function emptyVocalAutomationLanes() {
+  return { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] }
+}
+
+function isMidiCapableTrack(track: Track | null | undefined) {
+  return track?.type === 'vocal' || track?.type === 'midi' || track?.type === 'ai_instrument'
+}
+
+function isAudioInputTrack(track: Track | null | undefined) {
+  return track?.type === 'audio' || track?.type === 'accompaniment'
+}
+
+function recordedInstrumentMidiNotes(events: { pitch: number; velocity: number; startTicks: number; endTicks: number }[], originTicks: number): MidiNote[] {
+  return events
+    .map(event => ({ ...event, startTicks: Math.round(event.startTicks), endTicks: Math.round(event.endTicks) }))
+    .filter(event => event.endTicks > event.startTicks)
+    .sort((a, b) => a.startTicks - b.startTicks || a.pitch - b.pitch)
+    .map(event => {
+      const startTicks = Math.max(0, event.startTicks - originTicks)
+      const endTicks = Math.max(startTicks + 1, event.endTicks - originTicks)
+      return {
+        id: `midinote_${crypto.randomUUID().slice(0, 12)}`,
+        start_ticks: startTicks,
+        duration_ticks: Math.max(1, endTicks - startTicks),
+        pitch: event.pitch,
+        velocity: event.velocity,
+      }
+    })
+}
+
+function vocalClipIdForRecordedNotes(track: Track, notes: Note[]): { kind: 'merge' | 'new' | 'take'; reason?: 'notes' | 'clip-boundary'; clipId?: string; startTicks?: number; endTicks?: number } {
+  const startTicks = Math.min(...notes.map(note => note.start_ticks))
+  const endTicks = Math.max(...notes.map(note => note.start_ticks + note.duration_ticks))
+  const overlapsExistingNotes = notes.some(note => track.notes.some(existing =>
+    note.start_ticks < existing.start_ticks + existing.duration_ticks && note.start_ticks + note.duration_ticks > existing.start_ticks
+  ))
+  const clips = track.vocal_clips || []
+  const intersectsClip = clips.some(clip => startTicks < clip.start_ticks + clip.duration_ticks && endTicks > clip.start_ticks)
+  const containingEnabledClip = clips.filter(clip => !clip.disabled && clip.start_ticks <= startTicks && endTicks <= clip.start_ticks + clip.duration_ticks).pop()
+  if (!overlapsExistingNotes && containingEnabledClip) return { kind: 'merge', clipId: containingEnabledClip.id }
+  if (overlapsExistingNotes || intersectsClip) return { kind: 'take', reason: overlapsExistingNotes ? 'notes' : 'clip-boundary', startTicks, endTicks }
+  return { kind: 'new', startTicks, endTicks }
+}
+
+function newRecordedVocalClip(startTicks: number, endTicks: number) {
+  return {
+    id: `vocalclip_${crypto.randomUUID().slice(0, 12)}`,
+    name: 'Vocal Clip',
+    start_ticks: Math.max(0, Math.round(startTicks)),
+    duration_ticks: Math.max(1, Math.round(endTicks - startTicks)),
+    disabled: false,
+    color: null,
+    automation: emptyVocalAutomationLanes(),
+  }
+}
+
+const decodedPlaybackBuffers = new Map<string, Promise<AudioBuffer>>()
+let sharedPlaybackContext: AudioContext | null = null
+let sharedDecodeContext: OfflineAudioContext | null = null
+
+function prewarmPlaybackContext(): AudioContext {
+  const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
+  if (!sharedPlaybackContext || sharedPlaybackContext.state === 'closed') sharedPlaybackContext = new AudioContextClass() as AudioContext
+  return sharedPlaybackContext
+}
+
+function playbackContext(): AudioContext {
+  const ctx = prewarmPlaybackContext()
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {})
+  return ctx
+}
+
+
+async function ensurePlaybackContextRunning(ctx: AudioContext): Promise<boolean> {
+  if (ctx.state === 'running') return true
+  if (ctx.state === 'closed') return false
+  const resumed = await Promise.race([
+    ctx.resume().then(() => true).catch(() => false),
+    new Promise<boolean>(resolve => window.setTimeout(() => resolve(false), 1500)),
+  ])
+  return resumed && String(ctx.state) === 'running'
+}
+
+function closeSharedPlaybackContext() {
+  const ctx = sharedPlaybackContext
+  sharedPlaybackContext = null
+  if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => {})
+}
+
+function playbackDecodeContext(): BaseAudioContext {
+  if (!sharedDecodeContext) sharedDecodeContext = new OfflineAudioContext(1, 1, 44100)
+  return sharedDecodeContext
+}
+
+function decodePlaybackBuffer(ctx: BaseAudioContext, url: string): Promise<AudioBuffer> {
+  let cached = decodedPlaybackBuffers.get(url)
+  if (!cached) {
+    cached = fetch(url)
+      .then(response => {
+        if (!response.ok) throw new Error(`audio fetch failed: ${response.status}`)
+        return response.arrayBuffer()
+      })
+      .then(bytes => ctx.decodeAudioData(bytes))
+    decodedPlaybackBuffers.set(url, cached)
+    cached.catch(() => decodedPlaybackBuffers.delete(url))
+  }
+  return cached
+}
+
+
+
+const VOCAL_EQ_PRESETS = {
+  choir: [
+    ['lowshelf', 180, 2.2, 0.707],
+    ['peaking', 380, 1.2, 0.9],
+    ['highshelf', 7800, -1.0, 0.707],
+  ],
+  backing: [
+    ['lowshelf', 180, -1.5, 0.707],
+    ['peaking', 2600, -2.2, 0.9],
+    ['highshelf', 7600, -3.0, 0.707],
+  ],
+  lead: [
+    ['lowshelf', 150, -0.8, 0.707],
+    ['peaking', 2800, 2.4, 0.85],
+    ['highshelf', 7200, 1.3, 0.707],
+  ],
+  bright: [
+    ['lowshelf', 170, -1.0, 0.707],
+    ['peaking', 4800, 1.2, 0.8],
+    ['highshelf', 7000, 3.8, 0.707],
+  ],
+} as const
+
+const REVERB_PRESETS = {
+  room: { duration: 0.45, decay: 5.0, damping: 0.62, seed: 7101 },
+  hall: { duration: 1.6, decay: 2.9, damping: 0.48, seed: 7102 },
+  church: { duration: 2.8, decay: 2.0, damping: 0.72, seed: 7103 },
+  cinematic: { duration: 4.2, decay: 1.45, damping: 0.66, seed: 7104 },
+} as const
+
+const reverbImpulseCache = new Map<string, AudioBuffer>()
+
+function seededNoise(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0
+    let value = state
+    value = Math.imul(value ^ (value >>> 15), value | 1)
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61)
+    return (((value ^ (value >>> 14)) >>> 0) / 4294967295) * 2 - 1
+  }
+}
+
+function reverbImpulse(ctx: BaseAudioContext, preset: keyof typeof REVERB_PRESETS): AudioBuffer {
+  const key = `${ctx.sampleRate}:${preset}`
+  const cached = reverbImpulseCache.get(key)
+  if (cached) return cached
+  const config = REVERB_PRESETS[preset]
+  const length = Math.max(32, Math.round(config.duration * ctx.sampleRate))
+  const buffer = ctx.createBuffer(2, length, ctx.sampleRate)
+  let peak = 0
+  for (let channel = 0; channel < 2; channel++) {
+    const random = seededNoise(config.seed + channel * 97)
+    const data = buffer.getChannelData(channel)
+    let previous = 0
+    for (let index = 0; index < length; index++) {
+      const envelope = Math.exp(-config.decay * index / ctx.sampleRate)
+      const raw = random() * envelope
+      previous = config.damping * previous + (1 - config.damping) * raw
+      data[index] = previous
+    }
+    for (const [delay, gain] of [[0.011, 0.42], [0.023, 0.28], [0.037, 0.18]] as const) {
+      const pos = Math.floor(delay * ctx.sampleRate)
+      if (pos < length) data[pos] += gain * (channel ? 0.82 : 1)
+    }
+    for (let index = 0; index < length; index++) peak = Math.max(peak, Math.abs(data[index]))
+  }
+  if (peak > 0) for (let channel = 0; channel < 2; channel++) {
+    const data = buffer.getChannelData(channel)
+    for (let index = 0; index < length; index++) data[index] /= peak
+  }
+  reverbImpulseCache.set(key, buffer)
+  return buffer
+}
+
+const LIMITER_LOOKAHEAD_MS = 5
+
+function limiterLatencySeconds(sampleRate: number): number {
+  const lookaheadSamples = Math.max(1, Math.round(sampleRate * LIMITER_LOOKAHEAD_MS / 1000))
+  return lookaheadSamples / sampleRate
+}
+
+function effectChainLatencySeconds(effects: EffectInstance[] | undefined, sampleRate: number): number {
+  return (effects || []).filter(effect => effect.active && !effect.bypassed && effect.type === 'little_limiter').length * limiterLatencySeconds(sampleRate)
+}
+
+function maxTrackEffectLatencySeconds(project: Project | null | undefined, sampleRate: number): number {
+  return Math.max(0, ...(project?.tracks || []).map(track => effectChainLatencySeconds(track.effects, sampleRate)))
+}
+
+function projectUsesLimiter(project?: Project | null): boolean {
+  return Boolean(project && ((project.master_effects || []).some(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed) || project.tracks.some(track => (track.effects || []).some(effect => effect.type === 'little_limiter' && effect.active && !effect.bypassed))))
+}
+
+const limiterWorkletLoads = new WeakMap<BaseAudioContext, Promise<void>>()
+
+function ensureLimiterWorklet(ctx: BaseAudioContext): Promise<void> {
+  let promise = limiterWorkletLoads.get(ctx)
+  if (!promise) {
+    if (!ctx.audioWorklet) return Promise.reject(new Error('This browser does not expose AudioWorklet'))
+    promise = ctx.audioWorklet.addModule('/limiter-worklet.js')
+    limiterWorkletLoads.set(ctx, promise)
+  }
+  return promise
+}
+
+function effectChainTail(ctx: BaseAudioContext, input: AudioNode, effects?: EffectInstance[], nodes?: AudioNode[], meterOwner?: object, compensationDelaySeconds = 0): AudioNode {
+  let tail = input
+  for (const effect of effects || []) {
+    if (!effect.active || effect.bypassed) continue
+    if (effect.type === 'eq3' && effect.eq3) {
+      const low = ctx.createBiquadFilter()
+      low.type = 'lowshelf'
+      low.frequency.value = effect.eq3.low.frequency_hz
+      low.gain.value = effect.eq3.low.gain_db
+      const mid = ctx.createBiquadFilter()
+      mid.type = 'peaking'
+      mid.frequency.value = effect.eq3.mid.frequency_hz
+      mid.Q.value = effect.eq3.mid.q
+      mid.gain.value = effect.eq3.mid.gain_db
+      const high = ctx.createBiquadFilter()
+      high.type = 'highshelf'
+      high.frequency.value = effect.eq3.high.frequency_hz
+      high.gain.value = effect.eq3.high.gain_db
+      const inputAnalyser = ctx.createAnalyser()
+      inputAnalyser.fftSize = 2048
+      inputAnalyser.smoothingTimeConstant = 0.72
+      tail.connect(inputAnalyser)
+      tail.connect(low)
+      low.connect(mid)
+      mid.connect(high)
+      nodes?.push(low, mid, high, inputAnalyser)
+      if (meterOwner) registerEqSpectrum(effect.id, meterOwner, inputAnalyser)
+      tail = high
+    } else if (effect.type === 'little_compressor' && effect.little_compressor) {
+      const settings = effect.little_compressor
+      const compressor = ctx.createDynamicsCompressor()
+      compressor.threshold.value = settings.threshold_db
+      compressor.ratio.value = settings.ratio
+      compressor.attack.value = settings.attack_ms / 1000
+      compressor.release.value = settings.release_ms / 1000
+      compressor.knee.value = settings.knee_db
+      const makeup = ctx.createGain()
+      makeup.gain.value = Math.pow(10, settings.makeup_db / 20)
+      const inputAnalyser = ctx.createAnalyser()
+      inputAnalyser.fftSize = 256
+      tail.connect(inputAnalyser)
+      tail.connect(compressor)
+      compressor.connect(makeup)
+      nodes?.push(compressor, makeup, inputAnalyser)
+      if (meterOwner) registerCompressorMeter(effect.id, meterOwner, { input: inputAnalyser, compressor })
+      tail = makeup
+    } else if (effect.type === 'little_reverb' && effect.little_reverb) {
+      const wetAmount = Math.max(0, Math.min(1, effect.little_reverb.wet_percent / 100))
+      const dry = ctx.createGain()
+      dry.gain.value = 1 - wetAmount
+      const wet = ctx.createGain()
+      wet.gain.value = wetAmount
+      const convolver = ctx.createConvolver()
+      convolver.buffer = reverbImpulse(ctx, effect.little_reverb.preset)
+      const merge = ctx.createGain()
+      tail.connect(dry)
+      tail.connect(convolver)
+      convolver.connect(wet)
+      dry.connect(merge)
+      wet.connect(merge)
+      nodes?.push(dry, convolver, wet, merge)
+      tail = merge
+    } else if (effect.type === 'vocal_eq' && effect.vocal_eq) {
+      for (const [type, frequency, gain, q] of VOCAL_EQ_PRESETS[effect.vocal_eq.preset]) {
+        const filter = ctx.createBiquadFilter()
+        filter.type = type
+        filter.frequency.value = frequency
+        filter.gain.value = gain
+        filter.Q.value = q
+        tail.connect(filter)
+        nodes?.push(filter)
+        tail = filter
+      }
+    } else if (effect.type === 'little_deesser' && effect.little_deesser) {
+      const settings = effect.little_deesser
+      const low = ctx.createBiquadFilter()
+      low.type = 'lowpass'
+      low.frequency.value = settings.frequency_hz
+      low.Q.value = Math.SQRT1_2
+      const high = ctx.createBiquadFilter()
+      high.type = 'highpass'
+      high.frequency.value = settings.frequency_hz
+      high.Q.value = Math.SQRT1_2
+      const compressor = ctx.createDynamicsCompressor()
+      compressor.threshold.value = settings.threshold_db
+      compressor.ratio.value = 6
+      compressor.attack.value = 0.002
+      compressor.release.value = 0.08
+      compressor.knee.value = 6
+      const inputAnalyser = ctx.createAnalyser()
+      inputAnalyser.fftSize = 256
+      const lowGain = ctx.createGain()
+      const listenGain = ctx.createGain()
+      const compressedGain = ctx.createGain()
+      const merge = ctx.createGain()
+      lowGain.gain.value = settings.listen ? 0 : 1
+      listenGain.gain.value = settings.listen ? 1 : 0
+      compressedGain.gain.value = settings.listen ? 0 : 1
+      tail.connect(low)
+      tail.connect(high)
+      high.connect(inputAnalyser)
+      low.connect(lowGain).connect(merge)
+      high.connect(listenGain).connect(merge)
+      high.connect(compressor).connect(compressedGain).connect(merge)
+      nodes?.push(low, high, compressor, inputAnalyser, lowGain, listenGain, compressedGain, merge)
+      if (meterOwner) registerCompressorMeter(effect.id, meterOwner, { input: inputAnalyser, compressor })
+      tail = merge
+    } else if (effect.type === 'little_limiter' && effect.little_limiter) {
+      const settings = effect.little_limiter
+      const limiter = new AudioWorkletNode(ctx, 'openace-limiter', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        processorOptions: {
+          gain_db: settings.gain_db,
+          ceiling_db: settings.ceiling_db,
+          attack_ms: settings.attack_ms,
+          release_ms: settings.release_ms,
+          lookahead_ms: LIMITER_LOOKAHEAD_MS,
+        },
+      })
+      const outputAnalyser = ctx.createAnalyser()
+      outputAnalyser.fftSize = 256
+      tail.connect(limiter)
+      limiter.connect(outputAnalyser)
+      const meterState: LimiterMeterNodes = { output: outputAnalyser, reductionDb: 0 }
+      limiter.port.onmessage = event => {
+        meterState.reductionDb = Math.max(0, Number(event.data?.reductionDb || 0))
+      }
+      nodes?.push(limiter, outputAnalyser)
+      if (meterOwner) registerLimiterMeter(effect.id, meterOwner, meterState)
+      tail = limiter
+    }
+  }
+  if (compensationDelaySeconds > 0.000001) {
+    const delay = ctx.createDelay(Math.max(0.05, compensationDelaySeconds + 0.01))
+    delay.delayTime.value = compensationDelaySeconds
+    tail.connect(delay)
+    nodes?.push(delay)
+    tail = delay
+  }
+  return tail
+}
+
+
+const ROOM_SIZE_AUDIO = {
+  studio_8: { preset: 'room', meters: 8 },
+  choir_16: { preset: 'hall', meters: 16 },
+  church_30: { preset: 'church', meters: 30 },
+} as const
+
+function roomEffectTail(ctx: BaseAudioContext, input: AudioNode, project: Project, track: Track, nodes?: AudioNode[]): AudioNode {
+  if (track.type !== 'vocal') return input
+  const distance = Math.max(0, Math.min(1, track.room_distance ?? 0))
+  const x = Math.max(-1, Math.min(1, track.room_x ?? 0))
+  if (distance <= 1e-9 && Math.abs(x) <= 1e-9) return input
+  const room = ROOM_SIZE_AUDIO[project.room_size || 'studio_8']
+  const wetAmount = 0.30 * distance
+  const dry = ctx.createGain()
+  dry.gain.value = 1 - wetAmount
+  const wet = ctx.createGain()
+  wet.gain.value = wetAmount
+  const preDelay = ctx.createDelay(0.12)
+  preDelay.delayTime.value = distance * room.meters / 343
+  const convolver = ctx.createConvolver()
+  convolver.buffer = reverbImpulse(ctx, room.preset)
+  const merge = ctx.createGain()
+  const distanceGain = ctx.createGain()
+  distanceGain.gain.value = Math.pow(10, (-8 * distance) / 20)
+  const spatialPan = ctx.createStereoPanner()
+  spatialPan.pan.value = x * (1 - 0.35 * distance)
+  input.connect(dry)
+  input.connect(preDelay)
+  preDelay.connect(convolver)
+  convolver.connect(wet)
+  dry.connect(merge)
+  wet.connect(merge)
+  merge.connect(distanceGain)
+  distanceGain.connect(spatialPan)
+  nodes?.push(dry, preDelay, convolver, wet, merge, distanceGain, spatialPan)
+  return spatialPan
+}
+
+function playbackAudioSnapshot(project: Project): string {
+  return JSON.stringify({
+    bpm: project.bpm,
+    time_signature: project.time_signature,
+    tempo_map: project.tempo_map,
+    master_effects: project.master_effects || [],
+    room_size: project.room_size || 'studio_8',
+    chord_track: project.chord_track || null,
+    tracks: project.tracks.map(track => ({
+      id: track.id,
+      room_x: track.room_x || 0,
+      room_distance: track.room_distance || 0,
+      mute: track.mute,
+      solo: track.solo,
+      volume: track.volume,
+      pan: track.pan,
+      effects: track.effects || [],
+      mix_automation: { volume: track.automation?.volume || [], pan: track.automation?.pan || [] },
+      render_path: track.render_path,
+      vocal_clips: (track.vocal_clips || []).map(clip => ({
+        id: clip.id,
+        start_ticks: clip.start_ticks,
+        duration_ticks: clip.duration_ticks,
+        disabled: clip.disabled,
+      })),
+      clips: (track.clips || []).map(clip => ({
+        id: clip.id,
+        path: clip.path,
+        start_ticks: clip.start_ticks,
+        offset_ticks: clip.offset_ticks,
+        duration_ticks: clip.duration_ticks,
+        fade_in_ticks: clip.fade_in_ticks,
+        fade_out_ticks: clip.fade_out_ticks,
+        gain_db: clip.gain_db,
+        disabled: clip.disabled,
+      })),
+      midi_clips: (track.midi_clips || []).map(clip => ({
+        id: clip.id,
+        start_ticks: clip.start_ticks,
+        duration_ticks: clip.duration_ticks,
+        disabled: clip.disabled,
+        notes: clip.notes || [],
+        controller_curves: clip.controller_curves || {},
+      })),
+    })),
+  })
+}
+
+interface PlaybackGraph {
+  project: Project
+  sources: (AudioBufferSourceNode | OscillatorNode)[]
+  transitionGains: GainNode[]
+  analysers: Record<string, AnalyserNode>
+  masterAnalyser?: AnalyserNode
+  masterInput?: GainNode
+  loudnessFeed?: GainNode
+  startTicks: number
+  startContextTime: number
+  meterOwner?: object
+}
+
+interface PlaybackState {
+  startMs: number
+  startTicks: number
+  startContextTime: number
+  raf: number
+  sources: (AudioBufferSourceNode | OscillatorNode)[]
+  transitionGains: GainNode[]
+  ctx?: AudioContext
+  starting?: boolean
+  startToken?: object
+  generation: number
+  analysers: Record<string, AnalyserNode>
+  masterAnalyser?: AnalyserNode
+  masterInput?: GainNode
+  loudnessNode?: AudioWorkletNode
+  loudnessSink?: GainNode
+  loudnessFeed?: GainNode
+  loudness: LoudnessReading
+  pendingGraph?: PlaybackGraph
+  timingProject?: Project
+  meterOwner?: object
+}
+
+function emptyLoudnessReading(): LoudnessReading {
+  return { available: false, exact48k: false, sampleRate: 0, momentary: -120, shortTerm: -120, maxMomentary: -120, maxShortTerm: -120, history: [] }
+}
+
+interface CompressorMeterNodes {
+  input: AnalyserNode
+  compressor: DynamicsCompressorNode
+}
+
+interface CompressorMeterReading {
+  active: boolean
+  inputDb: number
+  gainReductionDb: number
+}
+
+interface LimiterMeterNodes {
+  output: AnalyserNode
+  reductionDb: number
+}
+
+interface LimiterMeterReading {
+  active: boolean
+  outputDb: number
+  gainReductionDb: number
+}
+
+const compressorMeterRegistry = new Map<string, Map<object, CompressorMeterNodes>>()
+const limiterMeterRegistry = new Map<string, Map<object, LimiterMeterNodes>>()
+const eqSpectrumRegistry = new Map<string, Map<object, AnalyserNode>>()
+
+function registerCompressorMeter(effectId: string, owner: object, nodes: CompressorMeterNodes) {
+  let owners = compressorMeterRegistry.get(effectId)
+  if (!owners) {
+    owners = new Map()
+    compressorMeterRegistry.set(effectId, owners)
+  }
+  owners.set(owner, nodes)
+}
+
+function registerLimiterMeter(effectId: string, owner: object, nodes: LimiterMeterNodes) {
+  let owners = limiterMeterRegistry.get(effectId)
+  if (!owners) {
+    owners = new Map()
+    limiterMeterRegistry.set(effectId, owners)
+  }
+  owners.set(owner, nodes)
+}
+
+function registerEqSpectrum(effectId: string, owner: object, analyser: AnalyserNode) {
+  let owners = eqSpectrumRegistry.get(effectId)
+  if (!owners) {
+    owners = new Map()
+    eqSpectrumRegistry.set(effectId, owners)
+  }
+  owners.set(owner, analyser)
+}
+
+function unregisterCompressorMeters(owner?: object) {
+  if (!owner) return
+  for (const [effectId, owners] of compressorMeterRegistry.entries()) {
+    owners.delete(owner)
+    if (!owners.size) compressorMeterRegistry.delete(effectId)
+  }
+  for (const [effectId, owners] of limiterMeterRegistry.entries()) {
+    owners.delete(owner)
+    if (!owners.size) limiterMeterRegistry.delete(effectId)
+  }
+  for (const [effectId, owners] of eqSpectrumRegistry.entries()) {
+    owners.delete(owner)
+    if (!owners.size) eqSpectrumRegistry.delete(effectId)
+  }
+}
+
+function analyserPeakLevel(analyser?: AnalyserNode): number {
+  if (!analyser) return 0
+  const data = new Uint8Array(analyser.fftSize)
+  analyser.getByteTimeDomainData(data)
+  let peak = 0
+  for (const value of data) peak = Math.max(peak, Math.abs(value - 128) / 128)
+  return peak
+}
+
+function mixEnvelopeValueAt(points: { ticks: number; value: number }[], ticks: number, fallback: number): number {
+  if (!points.length) return fallback
+  const ordered = [...points].sort((a, b) => a.ticks - b.ticks)
+  if (ticks <= ordered[0].ticks) return ordered[0].value
+  if (ticks >= ordered[ordered.length - 1].ticks) return ordered[ordered.length - 1].value
+  for (let index = 0; index < ordered.length - 1; index++) {
+    const left = ordered[index]
+    const right = ordered[index + 1]
+    if (ticks >= left.ticks && ticks <= right.ticks) {
+      const ratio = (ticks - left.ticks) / Math.max(1e-9, right.ticks - left.ticks)
+      return left.value + (right.value - left.value) * ratio
+    }
+  }
+  return fallback
+}
+
+function scheduleTrackMixAutomation(
+  param: AudioParam,
+  ctx: AudioContext,
+  project: Project,
+  track: Track,
+  key: 'volume' | 'pan',
+  fallback: number,
+  scheduleOffsetSeconds: number,
+  baseClock = ctx.currentTime,
+) {
+  const points = [...(((track.automation as any)?.[key] || []) as { ticks: number; value: number }[])].sort((a, b) => a.ticks - b.ticks)
+  param.cancelScheduledValues(baseClock)
+  const startTicks = Math.max(0, secondsToTicks(project, scheduleOffsetSeconds))
+  const valueAt = (ticks: number) => {
+    const raw = mixEnvelopeValueAt(points, ticks, fallback)
+    return key === 'pan' ? Math.max(-1, Math.min(1, raw)) : Math.max(0, Math.min(2, raw))
+  }
+  param.setValueAtTime(valueAt(startTicks), baseClock)
+  if (!points.length) return
+  const eventTicks = new Set<number>()
+  for (let index = 0; index < points.length - 1; index++) {
+    const left = Math.max(0, Math.round(points[index].ticks))
+    const right = Math.max(0, Math.round(points[index + 1].ticks))
+    eventTicks.add(left)
+    eventTicks.add(right)
+    // Musical-time linear interpolation is not exactly linear in seconds inside tempo ramps.
+    // Subdivide long segments enough that AudioParam timelines track ramped tempo truthfully.
+    const divisions = Math.min(32, Math.max(1, Math.ceil((right - left) / Math.max(1, project.ppq / 16))))
+    for (let step = 1; step < divisions; step++) eventTicks.add(Math.round(left + (right - left) * step / divisions))
+  }
+  if (points.length) eventTicks.add(Math.max(0, Math.round(points[points.length - 1].ticks)))
+  let lastClock = baseClock
+  for (const ticks of Array.from(eventTicks).sort((a, b) => a - b)) {
+    if (ticks <= startTicks + 0.001) continue
+    const clock = baseClock + ticksToSeconds(project, ticks) - scheduleOffsetSeconds
+    if (!Number.isFinite(clock) || clock <= baseClock + 0.002 || clock <= lastClock + 0.0005) continue
+    param.linearRampToValueAtTime(valueAt(ticks), clock)
+    lastClock = clock
+  }
+}
+
+function undoTransactionSignature(project: Project): string {
+  const copy = JSON.parse(JSON.stringify(project)) as Project
+  copy.updated_at = 0
+  return canonicalJson(copy)
+}
+
+function undoSemanticSignature(project: Project): string {
+  const copy = JSON.parse(JSON.stringify(project)) as Project
+  copy.updated_at = 0
+  for (const track of copy.tracks) {
+    delete (track as any).render_path
+    delete (track as any).render_fingerprint
+    delete (track as any).vocal_render_mode
+    ;(track as any).render_revision = 0
+    if ((track as any).reference_voice_path === undefined) (track as any).reference_voice_path = null
+    if ((track as any).openutau_singer === undefined) (track as any).openutau_singer = ''
+    if ((track as any).openutau_phonemizer === undefined) (track as any).openutau_phonemizer = ''
+    if ((track as any).midi_channel === undefined) (track as any).midi_channel = null
+    if ((track as any).midi_program === undefined) (track as any).midi_program = null
+    if ((track as any).midi_input_device_id === undefined) (track as any).midi_input_device_id = null
+    if ((track as any).midi_input_device_name === undefined) (track as any).midi_input_device_name = null
+    if ((track as any).midi_input_channel === undefined) (track as any).midi_input_channel = null
+    if ((track as any).midi_input_mode === undefined) (track as any).midi_input_mode = 'monophonic'
+    if ((track as any).midi_monitor_enabled === undefined) (track as any).midi_monitor_enabled = true
+    if ((track as any).room_x === undefined) (track as any).room_x = 0
+    if ((track as any).room_distance === undefined) (track as any).room_distance = 0
+    if ((track as any).created_by_job_id === undefined) (track as any).created_by_job_id = null
+    if ((track as any).effects === undefined) (track as any).effects = []
+    const automation = (track as any).automation || ((track as any).automation = {})
+    for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'volume', 'pan']) {
+      if (automation[lane] === undefined) automation[lane] = []
+      for (const point of automation[lane] || []) if ((point as any).curve === undefined) (point as any).curve = 'linear'
+    }
+    for (const clip of (track as any).clips || []) {
+      if ((clip as any).duration_ticks === undefined) (clip as any).duration_ticks = null
+      if ((clip as any).offset_ticks === undefined) (clip as any).offset_ticks = 0
+      if ((clip as any).fade_in_ticks === undefined) (clip as any).fade_in_ticks = 0
+      if ((clip as any).fade_out_ticks === undefined) (clip as any).fade_out_ticks = 0
+      if ((clip as any).gain_db === undefined) (clip as any).gain_db = 0
+      if ((clip as any).disabled === undefined) (clip as any).disabled = false
+      if ((clip as any).label === undefined) (clip as any).label = ''
+      if ((clip as any).transcribed_lyrics === undefined) (clip as any).transcribed_lyrics = []
+      if ((clip as any).created_by_job_id === undefined) (clip as any).created_by_job_id = null
+      if ((clip as any).warp_active) {
+        // Warp proxy path/seconds/remapped analysis are deterministic backend render
+        // products. The editable semantics are source seconds, durable target ticks,
+        // crop geometry, mode, and source snapshot; ignoring render products keeps
+        // server-retargeted echoes from being misclassified as foreign edits.
+        ;(clip as any).path = '$openace-warp-proxy'
+        ;(clip as any).warp_slide_seconds = 0
+        ;(clip as any).processing_history = ((clip as any).processing_history || []).filter((item: any) => !['warp', 'warp_slide'].includes(item?.operation))
+        ;(clip as any).transcribed_lyrics = []
+        ;(clip as any).beat_times = []
+        ;(clip as any).downbeat_times = []
+        for (const marker of (clip as any).warp_markers || []) if (typeof marker.target_ticks === 'number') marker.target_seconds = 0
+      }
+    }
+    for (const clip of (track as any).vocal_clips || []) {
+      delete (clip as any).render_path
+      delete (clip as any).render_fingerprint
+      ;(clip as any).render_revision = 0
+    }
+    for (const breath of (track as any).breaths || []) {
+      if ((breath as any).intensity === undefined) (breath as any).intensity = 1
+      if ((breath as any).timbre === undefined) (breath as any).timbre = 'natural'
+    }
+    for (const note of track.notes) {
+      ;(note as any).phonemes = []
+      if ((note as any).lyric === undefined) (note as any).lyric = ''
+      if ((note as any).language === undefined) (note as any).language = null
+      if ((note as any).velocity === undefined) (note as any).velocity = 90
+      if ((note as any).pitch_curve === undefined) (note as any).pitch_curve = []
+      if ((note as any).pitch_snap_first === undefined) (note as any).pitch_snap_first = true
+      if ((note as any).pitch_modulation === undefined) (note as any).pitch_modulation = 1
+      if ((note as any).vibrato === undefined) (note as any).vibrato = null
+      if ((note as any).techniques === undefined) (note as any).techniques = []
+    }
+  }
+  return canonicalJson(copy)
+}
+
+
+type VocalPlaybackSource = {
+  path: string
+  startTicks: number
+  offsetTicks: number
+  durationTicks: number | null
+  fadeInTicks: number
+  fadeOutTicks: number
+  gainDb: number
+  clip: AudioClip | null
+  vocalIndependent?: boolean
+}
+
+function independentVocalPlaybackSources(project: Project, track: Track, independentMixPath?: string): VocalPlaybackSource[] | null {
+  if (!hasFreshIndependentVocalRender(project, track)) {
+    if (!independentMixPath || !hasFreshIndependentVocalGenerationMix(project, track)) return null
+    return [{
+      path: independentMixPath,
+      startTicks: 0,
+      offsetTicks: 0,
+      durationTicks: null,
+      fadeInTicks: 0,
+      fadeOutTicks: 0,
+      gainDb: 0,
+      clip: null,
+      vocalIndependent: true,
+    }]
+  }
+  const clips = ((track as any).vocal_clips || []) as any[]
+  if (!clips.length) return null
+  const disabled = new Set(clips.filter(clip => clip.disabled).map(clip => clip.id))
+  const activeNotes = [...track.notes]
+    .filter(note => !disabled.has((note as any).clip_id))
+    .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+  if (!activeNotes.length) return null
+  const byId = new Map(clips.map(clip => [clip.id, clip]))
+  const usedIds = new Set<string>()
+  for (const note of activeNotes) {
+    const clipId = (note as any).clip_id
+    if (!clipId || !byId.has(clipId) || disabled.has(clipId)) return null
+    usedIds.add(clipId)
+  }
+  const sources: VocalPlaybackSource[] = []
+  for (const clip of clips.filter(clip => usedIds.has(clip.id)).sort((a, b) => Number(a.start_ticks) - Number(b.start_ticks) || String(a.id).localeCompare(String(b.id)))) {
+    if (!clip.render_path || !clip.render_fingerprint) return null
+    if (vocalClipRenderInputHash(project, track, clip) !== clip.render_fingerprint) return null
+    sources.push({
+      path: clip.render_path,
+      startTicks: Math.trunc(Number(clip.start_ticks)),
+      offsetTicks: 0,
+      durationTicks: null,
+      fadeInTicks: 0,
+      fadeOutTicks: 0,
+      gainDb: 0,
+      clip: null,
+      vocalIndependent: true,
+    })
+  }
+  return sources.length ? sources : null
+}
+
+async function materializeIndependentVocalPlaybackMixes(project: Project): Promise<Map<string, string>> {
+  const entries = await Promise.all(project.tracks.map(async track => {
+    if (track.type !== 'vocal' || hasFreshIndependentVocalRender(project, track) || !hasFreshIndependentVocalGenerationMix(project, track)) return [track.id, null] as const
+    try {
+      const result = await api.independentVocalMix(project, track.id)
+      return [track.id, result.path] as const
+    } catch {
+      return [track.id, null] as const
+    }
+  }))
+  return new Map(entries.filter((entry): entry is readonly [string, string] => Boolean(entry[1])))
+}
+
 export default function App() {
   const [project, setProject] = useState<Project | null>(null)
   const [selectedTrackId, setSelectedTrackId] = useState<string>()
+  const [selectedMidiClipId, setSelectedMidiClipId] = useState<string>()
+  const [selectedVocalClipId, setSelectedVocalClipId] = useState<string>()
+  const [firstSelectedTrackId, setFirstSelectedTrackId] = useState<string>()
   const [playheadTicks, setPlayheadTicks] = useState(0)
+  const [clipEditorAnchorTicks, setClipEditorAnchorTicks] = useState(0)
+  const [selectedMidiClipAnchorTicks, setSelectedMidiClipAnchorTicks] = useState(0)
+  const [selectedVocalClipAnchorTicks, setSelectedVocalClipAnchorTicks] = useState(0)
+  const [audioEditorRequest, setAudioEditorRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
+  const [audioEditorToggleRequest, setAudioEditorToggleRequest] = useState<{ trackId: string; clipId: string; nonce: number } | null>(null)
+  const [audioEditorDockNode, setAudioEditorDockNode] = useState<HTMLDivElement | null>(null)
+  const [audioEditorOwner, setAudioEditorOwner] = useState<{ trackId: string; clipId: string; anchorTicks: number } | null>(null)
+  const [audioEditorOpen, setAudioEditorOpen] = useState(false)
+  const [voicePlacement, setVoicePlacement] = useState<{ id: string; name: string; path: string } | null>(null)
+  const [clipEditorCycleOverride, setClipEditorCycleOverride] = useState<{ kind: 'audio' | 'midi' | 'vocal'; trackId: string; clipId: string; anchorTicks: number } | null>(null)
+  const [clipEditorWinnerRevision, setClipEditorWinnerRevision] = useState(0)
+  const [clipEditorPinnedCandidates, setClipEditorPinnedCandidates] = useState<{ kind: 'audio' | 'midi' | 'vocal'; trackId: string; clipId: string; anchorTicks: number }[]>([])
   const [playing, setPlaying] = useState(false)
-  const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112 })
+  const [videoMonitorOpen, setVideoMonitorOpen] = useState(false)
+  const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('openace_grid_division') || 4), gridMode: (window.localStorage.getItem('openace_grid_mode') || 'fixed') as TimelineState['gridMode'] })
   const [repaintRange, setRepaintRange] = useState({ start: 0, end: 0 })
+  const [sourceAudio, setSourceAudio] = useState('')
+  const [sourceClipId, setSourceClipId] = useState<string | undefined>()
+  const [loopRange, setLoopRange] = useState<{ start: number; end: number } | null>(null)
+  const [loopEnabled, setLoopEnabled] = useState(false)
+  const [followPlayback, setFollowPlayback] = useState(() => window.localStorage.getItem('openace_follow_playback') !== 'off')
+  const [followSuspended, setFollowSuspended] = useState(false)
+  const [globalTracksVisible, setGlobalTracksVisible] = useState(() => window.localStorage.getItem('openace_global_tracks') !== 'off')
+  const [clipEditorVisible, setClipEditorVisible] = useState(() => window.localStorage.getItem('openace_clip_editor') !== 'hidden')
+  const [arrangementScoreSelection, setArrangementScoreSelection] = useState<ArrangementScoreSelection | null>(null)
+  useEffect(() => {
+    if (!voicePlacement) return
+    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setVoicePlacement(null) }
+    window.addEventListener('keydown', cancel)
+    return () => window.removeEventListener('keydown', cancel)
+  }, [voicePlacement])
+
+  const setClipEditorVisibility = useCallback((visible: boolean) => {
+    window.localStorage.setItem('openace_clip_editor', visible ? 'visible' : 'hidden')
+    setClipEditorVisible(visible)
+  }, [])
+  const [metronomeEnabled, setMetronomeEnabled] = useState(() => window.localStorage.getItem('openace_metronome') === 'on')
+  const metronomeEnabledRef = useRef(false)
+  const metronomeTimer = useRef<number | null>(null)
+  const metronomeSessions = useRef<{ id: number; project: Project; startTicks: number; startContextTime: number; endContextTime?: number; scheduled: Set<number> }[]>([])
+  const metronomeNodes = useRef<{ sessionId: number; osc: OscillatorNode; gain: GainNode; at: number; end: number }[]>([])
+  const metronomeSession = useRef(0)
+  metronomeEnabledRef.current = metronomeEnabled
   const [jobs, setJobs] = useState<RenderJob[]>([])
-  const [projectList, setProjectList] = useState<{ id: string; title: string }[]>([])
+  const [projectList, setProjectList] = useState<{ id: string; title: string; bpm?: number; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[] }[]>([])
   const [past, setPast] = useState<Project[]>([])
   const [future, setFuture] = useState<Project[]>([])
   const [error, setError] = useState('')
+  const [saveState, setSaveState] = useState<'saved'|'saving'|'error'>('saved')
+  const [saveError, setSaveError] = useState('')
+  const [importingAudio, setImportingAudio] = useState(false)
+  const [virtualKeyboardActive, setVirtualKeyboardActive] = useState(() => window.localStorage.getItem('openace_virtual_midi') === 'on')
+  const [virtualKeyboardOctave, setVirtualKeyboardOctave] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_octave') || 0))
+  const [virtualKeyboardVelocity, setVirtualKeyboardVelocity] = useState(() => Number(window.localStorage.getItem('openace_virtual_midi_velocity') || 96))
+  const [midiRecording, setMidiRecording] = useState(false)
+  const [midiInputDevices, setMidiInputDevices] = useState<{ id: string; name: string }[]>([])
+  const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('openace_mixer_open') === 'on')
+  const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
+  const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
+  const inputMonitorGraphsRef = useRef<Map<string, { stream: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; meterOwner: object }>>(new Map())
+  const inputMonitorRequestsRef = useRef<Map<string, number>>(new Map())
+  const midiMonitorNotesRef = useRef<Map<string, { trackId: string; pitch: number; velocity: number; sourceInputId: string | null; oscillators: OscillatorNode[]; envelope: GainNode; audibility: GainNode; filter: BiquadFilterNode; panner: StereoPannerNode; startedAt: number }>>(new Map())
+  const selectedTrackIdRef = useRef(selectedTrackId)
+  const firstSelectedTrackIdRef = useRef(firstSelectedTrackId)
+  selectedTrackIdRef.current = selectedTrackId
+  firstSelectedTrackIdRef.current = firstSelectedTrackId
+  const midiSessionRef = useRef<{ trackId: string; startTicks: number; startMs: number; playbackWasRunning: boolean; punchInTicks: number | null; punchOutTicks: number | null; active: Map<number, { startMs: number; velocity: number }>; completed: { pitch: number; velocity: number; startMs: number; endMs: number; endTicksOverride?: number }[] } | null>(null)
+  const virtualKeysDownRef = useRef<Map<string, number>>(new Map())
   const projectRef = useRef<Project | null>(null)
   const transactionBase = useRef<Project | null>(null)
+  const undoAncestry = useRef<string[]>([])
+  const localRenderJobIds = useRef<Set<string>>(new Set())
+  const undoIntegratedRenderJobs = useRef<Set<string>>(new Set())
+  const renderJobAwareness = useRef<Record<string, number>>({})
+  const lastDirectEdit = useRef<{ key: string; time: number }>({ key: '', time: 0 })
+  const locallyDeletingProjectId = useRef<string | null>(null)
   const saveTimer = useRef<number | null>(null)
-  const playback = useRef<{ startMs: number; startTicks: number; raf: number; sources: AudioBufferSourceNode[]; ctx?: AudioContext; starting?: boolean }>({ startMs: 0, startTicks: 0, raf: 0, sources: [], starting: false })
+  const playback = useRef<PlaybackState>({ startMs: 0, startTicks: 0, startContextTime: 0, raf: 0, sources: [], transitionGains: [], starting: false, generation: 0, analysers: {}, loudness: emptyLoudnessReading() })
+  const playbackSnapshotRef = useRef('')
+  const playbackRebuildTimer = useRef<number | null>(null)
+  const loopRestarting = useRef(false)
+  const pendingLoopRestart = useRef<{ startTicks: number; endTicks: number; boundaryClock: number; scheduling: boolean } | null>(null)
+  const loopRangeRef = useRef<{ start: number; end: number } | null>(null)
+  const loopEnabledRef = useRef(false)
+  const playbackClockProbe = useRef({ clock: -1, wall: 0 })
+  const playbackRecoveryTimer = useRef<number | null>(null)
+  const playbackRecoveryInFlight = useRef(false)
+  const playbackRecoveryAttempts = useRef(0)
+  const playbackRecoveryGeneration = useRef(0)
+  const playToggleRef = useRef<(() => void) | null>(null)
+  const playbackAnchorTicksRef = useRef<number | null>(null)
+  loopRangeRef.current = loopRange
+  loopEnabledRef.current = loopEnabled
 
   const setProjectRef = useCallback((value: Project | null) => {
+    if (value) {
+      const awareness = { ...(value.render_job_awareness || {}), ...renderJobAwareness.current }
+      const now = Date.now() / 1000
+      for (const track of value.tracks || []) {
+        if (track.created_by_job_id && !awareness[track.created_by_job_id]) {
+          awareness[track.created_by_job_id] = now
+          renderJobAwareness.current[track.created_by_job_id] = now
+        }
+        for (const clip of track.clips || []) {
+          if (clip.created_by_job_id && !awareness[clip.created_by_job_id]) {
+            awareness[clip.created_by_job_id] = now
+            renderJobAwareness.current[clip.created_by_job_id] = now
+          }
+        }
+      }
+      value.render_job_awareness = awareness
+    }
     projectRef.current = value
+    if (value?.id) window.localStorage.setItem('openace_current_project_id', value.id)
     setProject(value)
   }, [])
 
+  const handleJobCreated = useCallback((job: RenderJob) => {
+    localRenderJobIds.current.add(job.id)
+    setJobs(current => [job, ...current.filter(item => item.id !== job.id)])
+  }, [])
+
+  const rememberUndoSignature = useCallback((target: Project) => {
+    const signature = undoSemanticSignature(target)
+    undoAncestry.current = [...undoAncestry.current.filter(item => item !== signature), signature].slice(-80)
+  }, [])
+
+  const saveVersion = useRef(0)
+  const saveChain = useRef<Promise<void>>(Promise.resolve())
+  const saveProjectNow = useCallback(async (next: Project) => {
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    const version = ++saveVersion.current
+    setSaveState('saving')
+    setSaveError('')
+    const request = saveChain.current.catch(() => {}).then(() => api.saveProject(next))
+    saveChain.current = request.then(() => undefined, () => undefined)
+    try {
+      const savedProject = await request
+      rememberUndoSignature(savedProject)
+      if (saveVersion.current === version) {
+        setSaveState('saved')
+        setError(current => current.startsWith('save failed:') ? '' : current)
+      }
+    } catch (e: any) {
+      if (saveVersion.current === version) {
+        const raw = e?.message || String(e)
+        const readable = raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
+        setSaveState('error')
+        setSaveError(readable)
+        setError(`save failed: ${readable}`)
+      }
+    }
+  }, [rememberUndoSignature])
+
   const scheduleSave = useCallback((next: Project) => {
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
-    saveTimer.current = window.setTimeout(() => {
-      api.saveProject(next).catch(e => setError(`save failed: ${e.message || e}`))
-    }, 350)
+    saveTimer.current = window.setTimeout(() => { void saveProjectNow(next) }, 350)
+  }, [saveProjectNow])
+
+  const applyLoopFromProject = useCallback((target: Project) => {
+    const raw = target.metadata?.playback_loop
+    if (raw && Number.isFinite(raw.start) && Number.isFinite(raw.end) && raw.end > raw.start) {
+      setLoopRange({ start: Math.round(raw.start), end: Math.round(raw.end) })
+      setLoopEnabled(Boolean(raw.enabled))
+    } else {
+      setLoopRange(null)
+      setLoopEnabled(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -47,7 +990,9 @@ export default function App() {
       try {
         const list = await api.listProjects()
         let current: Project
-        if (list.length) current = await api.getProject(list[0].id)
+        const rememberedId = window.localStorage.getItem('openace_current_project_id')
+        const remembered = rememberedId && list.some(item => item.id === rememberedId) ? rememberedId : null
+        if (list.length) current = await api.getProject(remembered || list[0].id)
         else current = await api.createProject('Untitled OpenACE Project')
         if (!current.tracks.length) {
           const track = await api.addTrack(current.id, { name: 'Vocal 1', type: 'vocal', language: 'zh', color: '#7c5cff' })
@@ -57,6 +1002,7 @@ export default function App() {
         if (!cancelled) {
           setProjectList(list)
           setProjectRef(current)
+          applyLoopFromProject(current)
           setSelectedTrackId(current.tracks[0]?.id)
         }
         const initialJobs = await api.jobs()
@@ -67,7 +1013,7 @@ export default function App() {
     }
     boot()
     return () => { cancelled = true }
-  }, [setProjectRef])
+  }, [setProjectRef, applyLoopFromProject])
 
   useEffect(() => {
     const source = new EventSource('/api/events')
@@ -75,8 +1021,67 @@ export default function App() {
       try {
         const data = JSON.parse((event as MessageEvent).data)
         const incoming = data.payload?.project
+        if (incoming) {
+          setProjectList(current => {
+            const metadata = incoming.metadata || {}
+            const summary = {
+              id: incoming.id,
+              title: incoming.title,
+              bpm: incoming.bpm,
+              track_count: incoming.tracks?.length,
+              updated_at: incoming.updated_at,
+              pinned: Boolean(metadata.pinned),
+              tags: Array.isArray(metadata.tags) ? metadata.tags : [],
+              folders: Array.isArray(metadata.folders) ? metadata.folders : [],
+            }
+            const next = current.some(item => item.id === incoming.id)
+              ? current.map(item => item.id === incoming.id ? summary : item)
+              : [summary, ...current]
+            return [...next].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updated_at || 0) - (a.updated_at || 0))
+          })
+        }
         if (incoming && projectRef.current && incoming.id === projectRef.current.id && incoming.updated_at > projectRef.current.updated_at) {
+          const signature = undoSemanticSignature(incoming)
+          const currentProject = projectRef.current
+          const currentJobClipIds = new Set<string>((currentProject?.tracks || []).flatMap(track => (track.clips || []).map(clip => clip.created_by_job_id).filter((jobId): jobId is string => Boolean(jobId))))
+          const newlyCreatedJobIds = new Set<string>(
+            incoming.tracks.flatMap(track => (track.clips || []).map(clip => clip.created_by_job_id).filter((jobId): jobId is string => Boolean(jobId)))
+              .filter(jobId => !currentJobClipIds.has(jobId) && !undoIntegratedRenderJobs.current.has(jobId))
+          )
+          const mutationWindow = api.recentLocalProjectMutation()
+          // Job-created clip insertion is additive output rather than a lossy
+          // whole-project rewrite. Make it undoable regardless of whether it was
+          // initiated by this browser, the API, CLI, MCP, or another client.
+          if (newlyCreatedJobIds.size && currentProject) {
+            for (const jobId of newlyCreatedJobIds) undoIntegratedRenderJobs.current.add(jobId)
+            setPast(items => [...items.slice(-80), clone(currentProject)])
+            setFuture([])
+          } else if (!undoAncestry.current.includes(signature) && !mutationWindow) {
+            setPast([])
+            setFuture([])
+          }
+          rememberUndoSignature(incoming)
           setProjectRef(incoming)
+          applyLoopFromProject(incoming)
+        }
+      } catch {}
+    })
+    source.addEventListener('project_deleted', event => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data)
+        const deletedId = data.payload?.project_id
+        if (!deletedId) return
+        setProjectList(current => current.filter(item => item.id !== deletedId))
+        if (projectRef.current?.id === deletedId && locallyDeletingProjectId.current !== deletedId) {
+          void (async () => {
+            const list = await api.listProjects()
+            const next = list.length ? await api.getProject(list[0].id) : await api.createProject('Untitled OpenACE Project')
+            setProjectList(list.length ? list : [{ id: next.id, title: next.title }])
+            setProjectRef(next)
+            applyLoopFromProject(next)
+            setSelectedTrackId(next.tracks[0]?.id)
+            setPast([]); setFuture([]); setPlayheadTicks(0); setClipEditorAnchorTicks(0)
+          })()
         }
       } catch {}
     })
@@ -88,7 +1093,7 @@ export default function App() {
       } catch {}
     })
     return () => source.close()
-  }, [setProjectRef])
+  }, [setProjectRef, applyLoopFromProject])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -97,19 +1102,37 @@ export default function App() {
     return () => window.clearInterval(timer)
   }, [])
 
-  const updateProject = useCallback((mutator: (next: Project) => void, transient = true) => {
+  const updateProject = useCallback((mutator: (next: Project) => void, transient = true, skipSave = false, undoKey?: string) => {
     const current = projectRef.current
     if (!current) return
     const next = clone(current)
     mutator(next)
-    next.updated_at = Date.now() / 1000
+    next.updated_at = skipSave ? current.updated_at : Date.now() / 1000
     if (!transient) {
-      setPast(items => [...items.slice(-80), clone(current)])
-      setFuture([])
+      const now = performance.now()
+      const key = undoKey || mutator.toString()
+      if (key !== lastDirectEdit.current.key || now - lastDirectEdit.current.time > 900) {
+        setPast(items => [...items.slice(-80), clone(current)])
+        setFuture([])
+      }
+      lastDirectEdit.current = { key, time: now }
+      rememberUndoSignature(next)
     }
     setProjectRef(next)
-    scheduleSave(next)
-  }, [scheduleSave, setProjectRef])
+    if (!skipSave) scheduleSave(next)
+  }, [scheduleSave, setProjectRef, rememberUndoSignature])
+
+  const persistLoopState = useCallback((range: { start: number; end: number } | null, enabled: boolean) => {
+    updateProject(next => {
+      const metadata = { ...(next.metadata || {}) }
+      if (range && range.end > range.start) {
+        metadata.playback_loop = { start: Math.round(range.start), end: Math.round(range.end), enabled }
+      } else {
+        delete metadata.playback_loop
+      }
+      next.metadata = metadata
+    }, true)
+  }, [updateProject])
 
   const beginTransaction = useCallback(() => {
     transactionBase.current = projectRef.current ? clone(projectRef.current) : null
@@ -120,12 +1143,36 @@ export default function App() {
     const current = projectRef.current
     transactionBase.current = null
     if (!base || !current) return
-    if (JSON.stringify(base) !== JSON.stringify(current)) {
+    if (undoTransactionSignature(base) !== undoTransactionSignature(current)) {
       setPast(items => [...items.slice(-80), base])
       setFuture([])
+      rememberUndoSignature(current)
       scheduleSave(current)
     }
-  }, [scheduleSave])
+  }, [scheduleSave, rememberUndoSignature])
+
+  const reconcileMidiSelection = useCallback((target: Project) => {
+    if (!selectedMidiClipId) return
+    const owner = target.tracks.find(track =>
+      (track.type === 'midi' || track.type === 'ai_instrument') &&
+      (track.midi_clips || []).some(clip => clip.id === selectedMidiClipId)
+    )
+    if (owner) {
+      if (owner.id !== selectedTrackId) setSelectedTrackId(owner.id)
+    } else {
+      setSelectedMidiClipId(undefined)
+    }
+  }, [selectedMidiClipId, selectedTrackId])
+
+  const reconcileVocalSelection = useCallback((target: Project) => {
+    if (!selectedVocalClipId) return
+    const owner = target.tracks.find(track => (track.vocal_clips || []).some(clip => clip.id === selectedVocalClipId))
+    if (owner) {
+      if (owner.id !== selectedTrackId) setSelectedTrackId(owner.id)
+    } else {
+      setSelectedVocalClipId(undefined)
+    }
+  }, [selectedVocalClipId, selectedTrackId])
 
   const undo = useCallback(() => {
     const current = projectRef.current
@@ -133,9 +1180,15 @@ export default function App() {
     const previous = past[past.length - 1]
     setPast(items => items.slice(0, -1))
     setFuture(items => [...items, clone(current)])
-    setProjectRef(previous)
-    api.saveProject(previous).catch(() => {})
-  }, [past, setProjectRef])
+    const versioned = clone(previous)
+    versioned.updated_at = Date.now() / 1000
+    rememberUndoSignature(versioned)
+    setProjectRef(versioned)
+    applyLoopFromProject(versioned)
+    reconcileMidiSelection(versioned)
+    reconcileVocalSelection(versioned)
+    void saveProjectNow(versioned)
+  }, [past, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature, reconcileMidiSelection, reconcileVocalSelection])
 
   const redo = useCallback(() => {
     const current = projectRef.current
@@ -143,25 +1196,47 @@ export default function App() {
     const next = future[future.length - 1]
     setFuture(items => items.slice(0, -1))
     setPast(items => [...items, clone(current)])
-    setProjectRef(next)
-    api.saveProject(next).catch(() => {})
-  }, [future, setProjectRef])
+    const versioned = clone(next)
+    versioned.updated_at = Date.now() / 1000
+    rememberUndoSignature(versioned)
+    setProjectRef(versioned)
+    applyLoopFromProject(versioned)
+    reconcileMidiSelection(versioned)
+    reconcileVocalSelection(versioned)
+    void saveProjectNow(versioned)
+  }, [future, setProjectRef, applyLoopFromProject, saveProjectNow, rememberUndoSignature, reconcileMidiSelection, reconcileVocalSelection])
 
+
+  const changeSourceAudio = useCallback((path: string, clipId?: string) => {
+    setSourceAudio(path)
+    setSourceClipId(clipId)
+  }, [])
 
   const openProject = useCallback(async (projectId: string) => {
     try {
       playback.current.sources.forEach(source => { try { source.stop() } catch {} })
-      playback.current.ctx?.close().catch(() => {})
       playback.current.sources = []
+      playback.current.transitionGains = []
       cancelAnimationFrame(playback.current.raf)
+      if (playbackRecoveryTimer.current !== null) {
+        window.clearTimeout(playbackRecoveryTimer.current)
+        playbackRecoveryTimer.current = null
+      }
+      playbackRecoveryInFlight.current = false
+      playbackRecoveryGeneration.current += 1
+      setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
       setPlaying(false)
       setPlayheadTicks(0)
+      setClipEditorAnchorTicks(0)
+      setSourceAudio('')
+      setSourceClipId(undefined)
       const next = await api.getProject(projectId)
       setProjectRef(next)
+      applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
       setPast([]); setFuture([])
     } catch (e: any) { setError(e.message || String(e)) }
-  }, [setProjectRef])
+  }, [setProjectRef, applyLoopFromProject])
 
   const createNewProject = useCallback(async () => {
     try {
@@ -169,126 +1244,2022 @@ export default function App() {
       const list = await api.listProjects()
       setProjectList(list)
       setProjectRef(next)
+      applyLoopFromProject(next)
       setSelectedTrackId(next.tracks[0]?.id)
-      setPlayheadTicks(0); setPast([]); setFuture([])
+      if (playbackRecoveryTimer.current !== null) {
+        window.clearTimeout(playbackRecoveryTimer.current)
+        playbackRecoveryTimer.current = null
+      }
+      playbackRecoveryInFlight.current = false
+      playbackRecoveryGeneration.current += 1
+      setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
+      setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
+      setSourceAudio('')
+      setSourceClipId(undefined)
+      locallyDeletingProjectId.current = null
+    } catch (e: any) { setError(e.message || String(e)); locallyDeletingProjectId.current = null }
+  }, [setProjectRef, applyLoopFromProject])
+
+
+  const duplicateProjectById = useCallback(async (projectId?: string) => {
+    const sourceId = projectId || projectRef.current?.id
+    if (!sourceId) return
+    try {
+      const next = await api.duplicateProject(sourceId)
+      setProjectList(await api.listProjects())
+      setProjectRef(next)
+      applyLoopFromProject(next)
+      setSelectedTrackId(next.tracks[0]?.id)
+      setPast([]); setFuture([])
+    } catch (e: any) { setError(e.message || String(e)) }
+  }, [setProjectRef, applyLoopFromProject])
+
+  const instantiateTemplateById = useCallback(async (templateId: string) => {
+    try {
+      const next = await api.instantiateTemplate(templateId)
+      setProjectList(await api.listProjects())
+      setProjectRef(next)
+      applyLoopFromProject(next)
+      setSelectedTrackId(next.tracks[0]?.id)
+      setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
+      setSourceAudio('')
+      setSourceClipId(undefined)
+    } catch (e: any) { setError(e.message || String(e)) }
+  }, [setProjectRef, applyLoopFromProject])
+
+  const deleteProjectById = useCallback(async (projectId?: string) => {
+    const current = projectRef.current
+    const targetId = projectId || current?.id
+    if (!targetId) return
+    const targetTitle = targetId === current?.id ? current.title : (projectList.find(item => item.id === targetId)?.title || targetId)
+    if (!window.confirm(`Delete project “${targetTitle}”? This cannot be undone.`)) return
+    try {
+      if (targetId === current?.id) locallyDeletingProjectId.current = targetId
+      await api.deleteProject(targetId)
+      let list = await api.listProjects()
+      if (targetId !== current?.id) {
+        setProjectList(list)
+        return
+      }
+      let next: Project
+      if (list.length) next = await api.getProject(list[0].id)
+      else {
+        next = await api.createProject('Untitled OpenACE Project')
+        list = await api.listProjects()
+      }
+      setProjectList(list)
+      setProjectRef(next)
+      applyLoopFromProject(next)
+      setSelectedTrackId(next.tracks[0]?.id)
+      setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
+    } catch (e: any) { setError(e.message || String(e)) }
+  }, [projectList, setProjectRef, applyLoopFromProject])
+
+  const setArrangementLoop = useCallback((range: { start: number; end: number } | null) => {
+    if (range && range.end > range.start) {
+      setLoopRange(range)
+      setLoopEnabled(true)
+      persistLoopState(range, true)
+    } else {
+      setLoopRange(null)
+      setLoopEnabled(false)
+      persistLoopState(null, false)
+    }
+  }, [persistLoopState])
+
+  const toggleLoop = useCallback(() => {
+    const existing = loopRangeRef.current
+    if (existing && existing.end > existing.start) {
+      const enabled = !loopEnabledRef.current
+      setLoopEnabled(enabled)
+      persistLoopState(existing, enabled)
+      return
+    }
+    const current = projectRef.current
+    if (!current) return
+    const span = barTicks(current, playheadTicks)
+    const start = ticksForBar(current, barForTick(current, playheadTicks))
+    const range = { start, end: start + span }
+    setLoopRange(range)
+    setLoopEnabled(true)
+    persistLoopState(range, true)
+  }, [playheadTicks, persistLoopState])
+
+  const updateProjectOrganization = useCallback(async (projectId: string, patch: { pinned?: boolean; tags?: string[]; folders?: string[] }) => {
+    try {
+      const updated = await api.updateProjectOrganization(projectId, patch)
+      setProjectList(await api.listProjects())
+      const current = projectRef.current
+      if (current?.id === projectId) setProjectRef({ ...current, metadata: updated.metadata || {} })
     } catch (e: any) { setError(e.message || String(e)) }
   }, [setProjectRef])
 
-  const selectedTrack = project?.tracks.find(t => t.id === selectedTrackId) || project?.tracks[0]
-
-  const stopPlaybackAudio = useCallback(() => {
-    playback.current.sources.forEach(source => { try { source.stop() } catch {} })
-    playback.current.sources = []
-    playback.current.ctx?.close().catch(() => {})
-    playback.current.ctx = undefined
-  }, [])
-
-  const playToggle = useCallback(async () => {
-    if (!project) return
-    if (playing) {
-      setPlaying(false)
-      stopPlaybackAudio()
-      cancelAnimationFrame(playback.current.raf)
+  const refreshAudioInputDevices = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) {
+      setAudioInputDevices([])
       return
     }
-    if (playback.current.starting) return
-    playback.current.starting = true
-    const rendered = project.tracks
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      setAudioInputDevices(devices.filter(device => device.kind === 'audioinput' && device.deviceId))
+    } catch {
+      setAudioInputDevices([])
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshAudioInputDevices()
+    const onDeviceChange = () => void refreshAudioInputDevices()
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange)
+    return () => navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange)
+  }, [refreshAudioInputDevices])
+
+  const audioInputForTrack = useCallback((trackId?: string) => {
+    if (!trackId) return ''
+    const inputs = projectRef.current?.metadata?.audio_inputs
+    return inputs && typeof inputs === 'object' ? String(inputs[trackId] || '') : ''
+  }, [])
+
+  const setTrackAudioInput = useCallback((trackId: string, deviceId: string) => {
+    stopInputMonitor(trackId)
+    updateProject(next => {
+      const metadata = { ...(next.metadata || {}) }
+      const inputs = { ...((metadata.audio_inputs && typeof metadata.audio_inputs === 'object') ? metadata.audio_inputs : {}) }
+      if (deviceId) inputs[trackId] = deviceId
+      else delete inputs[trackId]
+      if (Object.keys(inputs).length) metadata.audio_inputs = inputs
+      else delete metadata.audio_inputs
+      next.metadata = metadata
+    }, false)
+  }, [updateProject])
+
+
+  const audioInputChannelForTrack = useCallback((trackId?: string) => {
+    if (!trackId) return 0
+    const channels = projectRef.current?.metadata?.audio_input_channels
+    const value = channels && typeof channels === 'object' ? Number(channels[trackId] || 0) : 0
+    return Number.isInteger(value) && value >= 1 && value <= 64 ? value : 0
+  }, [])
+
+  const setTrackAudioInputChannel = useCallback((trackId: string, channel: number) => {
+    stopInputMonitor(trackId)
+    const normalized = Number.isInteger(channel) && channel >= 1 && channel <= 64 ? channel : 0
+    updateProject(next => {
+      const metadata = { ...(next.metadata || {}) }
+      const channels = { ...((metadata.audio_input_channels && typeof metadata.audio_input_channels === 'object') ? metadata.audio_input_channels : {}) }
+      if (normalized) channels[trackId] = normalized
+      else delete channels[trackId]
+      if (Object.keys(channels).length) metadata.audio_input_channels = channels
+      else delete metadata.audio_input_channels
+      next.metadata = metadata
+    }, false)
+  }, [updateProject])
+
+  const stopInputMonitor = useCallback((trackId: string) => {
+    inputMonitorRequestsRef.current.set(trackId, (inputMonitorRequestsRef.current.get(trackId) || 0) + 1)
+    const graph = inputMonitorGraphsRef.current.get(trackId)
+    if (graph) {
+      inputMonitorGraphsRef.current.delete(trackId)
+      unregisterCompressorMeters(graph.meterOwner)
+      graph.stream.getTracks().forEach(track => track.stop())
+      try { graph.source.disconnect() } catch {}
+      graph.effectNodes.forEach(node => { try { node.disconnect() } catch {} })
+      try { graph.gain.disconnect() } catch {}
+      try { graph.panner.disconnect() } catch {}
+      try { graph.analyser.disconnect() } catch {}
+    }
+    setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: '' } }))
+  }, [])
+
+  const toggleInputMonitor = useCallback((trackId: string) => {
+    const existing = inputMonitorGraphsRef.current.get(trackId)
+    if (existing) {
+      stopInputMonitor(trackId)
+      return
+    }
+    const track = projectRef.current?.tracks.find(item => item.id === trackId)
+    if (!isAudioInputTrack(track)) {
+      setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: 'Input monitoring is only available on audio/accompaniment tracks' } }))
+      return
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: 'This browser does not expose audio input devices' } }))
+      return
+    }
+    const requestId = (inputMonitorRequestsRef.current.get(trackId) || 0) + 1
+    inputMonitorRequestsRef.current.set(trackId, requestId)
+    setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: '' } }))
+    void (async () => {
+      let stream: MediaStream | null = null
+      try {
+        const constraints: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+        const requestedChannel = audioInputChannelForTrack(trackId)
+        if (requestedChannel) constraints.channelCount = { ideal: Math.max(2, requestedChannel) }
+        const deviceId = audioInputForTrack(trackId)
+        if (deviceId) constraints.deviceId = { exact: deviceId }
+        stream = await navigator.mediaDevices.getUserMedia({ audio: constraints })
+        if (inputMonitorRequestsRef.current.get(trackId) !== requestId || inputMonitorGraphsRef.current.has(trackId)) {
+          stream.getTracks().forEach(item => item.stop())
+          return
+        }
+        const ctx = playbackContext()
+        await ensureLimiterWorklet(ctx)
+        if (inputMonitorRequestsRef.current.get(trackId) !== requestId || inputMonitorGraphsRef.current.has(trackId)) {
+          stream.getTracks().forEach(item => item.stop())
+          return
+        }
+        const source = ctx.createMediaStreamSource(stream)
+        let chainInput: AudioNode = source
+        const inputRoutingNodes: AudioNode[] = []
+        if (requestedChannel) {
+          if (source.channelCount < requestedChannel) {
+            throw new Error(`Input channel ${requestedChannel} is unavailable; this device exposes ${source.channelCount || 'no'} channel${source.channelCount === 1 ? '' : 's'}`)
+          }
+          const splitter = ctx.createChannelSplitter(source.channelCount)
+          const merger = ctx.createChannelMerger(1)
+          source.connect(splitter)
+          splitter.connect(merger, requestedChannel - 1, 0)
+          inputRoutingNodes.push(splitter, merger)
+          chainInput = merger
+        }
+        const gain = ctx.createGain()
+        gain.gain.value = 1
+        const analyser = ctx.createAnalyser()
+        analyser.fftSize = 512
+        const panner = ctx.createStereoPanner()
+        panner.pan.value = track.pan
+        const currentProject = projectRef.current
+        const soloed = Boolean(currentProject?.tracks.some(item => item.solo) || currentProject?.video_track?.solo)
+        const audible = !track.mute && (!soloed || track.solo)
+        gain.gain.value = audible && currentProject ? track.volume * projectMasterVolume(currentProject) : 0
+        const effectNodes: AudioNode[] = []
+        const meterOwner = {}
+        effectNodes.push(...inputRoutingNodes)
+        effectChainTail(ctx, chainInput, track.effects, effectNodes, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(currentProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(gain)
+        gain.connect(panner).connect(analyser)
+        analyser.connect(ctx.destination)
+        inputMonitorGraphsRef.current.set(trackId, { stream, source, gain, panner, analyser, effectNodes, effectSignature: JSON.stringify((currentProject?.tracks || []).map(item => item.effects || [])), meterOwner })
+        stream.getAudioTracks().forEach(item => item.addEventListener('ended', () => stopInputMonitor(trackId)))
+        setInputMonitorStates(current => ({ ...current, [trackId]: { active: true, error: '' } }))
+      } catch (error: any) {
+        stream?.getTracks().forEach(item => item.stop())
+        if (inputMonitorRequestsRef.current.get(trackId) === requestId) {
+          setInputMonitorStates(current => ({ ...current, [trackId]: { active: false, error: error?.message || String(error) } }))
+        }
+      }
+    })()
+  }, [audioInputChannelForTrack, audioInputForTrack, stopInputMonitor])
+
+  useEffect(() => {
+    const current = project
+    if (!current) return
+    const ctx = inputMonitorGraphsRef.current.size ? playbackContext() : playback.current.ctx
+    const soloed = current.tracks.some(track => track.solo) || Boolean(current.video_track?.solo)
+    for (const [trackId, graph] of inputMonitorGraphsRef.current.entries()) {
+      const track = current.tracks.find(item => item.id === trackId)
+      if (!track) continue
+      if (ctx) {
+        const signature = JSON.stringify(current.tracks.map(item => item.effects || []))
+        if (signature !== graph.effectSignature) {
+          unregisterCompressorMeters(graph.meterOwner)
+          try { graph.source.disconnect() } catch {}
+          graph.effectNodes.forEach(node => { try { node.disconnect() } catch {} })
+          const effectNodes: AudioNode[] = []
+          effectChainTail(ctx, graph.source, track.effects, effectNodes, graph.meterOwner, Math.max(0, maxTrackEffectLatencySeconds(current, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(graph.gain)
+          graph.effectNodes = effectNodes
+          graph.effectSignature = signature
+        }
+      }
+      const audible = !track.mute && (!soloed || track.solo)
+      const gainValue = audible ? track.volume * projectMasterVolume(current) : 0
+      if (ctx) {
+        graph.gain.gain.setTargetAtTime(gainValue, ctx.currentTime, 0.02)
+        graph.panner.pan.setTargetAtTime(track.pan, ctx.currentTime, 0.02)
+      } else {
+        graph.gain.gain.value = gainValue
+        graph.panner.pan.value = track.pan
+      }
+    }
+  }, [project, inputMonitorStates])
+
+  useEffect(() => {
+    const activeIds = Object.entries(inputMonitorStates).filter(([, state]) => state.active).map(([trackId]) => trackId)
+    for (const trackId of activeIds) {
+      if (!project?.tracks.some(track => track.id === trackId && isAudioInputTrack(track))) stopInputMonitor(trackId)
+    }
+  }, [project?.id, project?.tracks, inputMonitorStates, stopInputMonitor])
+
+  useEffect(() => () => {
+    for (const trackId of Array.from(inputMonitorGraphsRef.current.keys())) stopInputMonitor(trackId)
+  }, [stopInputMonitor])
+
+  const selectedTrack = project?.tracks.find(t => t.id === selectedTrackId) || project?.tracks[0]
+  const selectedMidiClips = (selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument') ? (selectedTrack.midi_clips || []) : []
+  const explicitMidiClip = selectedMidiClipAnchorTicks === clipEditorAnchorTicks
+    ? selectedMidiClips.find(clip => clip.id === selectedMidiClipId)
+    : undefined
+  const selectedVocalClips = selectedTrack?.type === 'vocal' ? (selectedTrack.vocal_clips || []) : []
+  const explicitVocalClip = selectedVocalClipAnchorTicks === clipEditorAnchorTicks
+    ? selectedVocalClips.find(clip => clip.id === selectedVocalClipId)
+    : undefined
+
+  type ClipEditorCandidate = { kind: 'audio' | 'midi' | 'vocal'; track: Track; clip: any; clipId: string; trackIndex: number; clipIndex: number }
+  const resolveClipEditorCandidate = (kind: 'audio' | 'midi' | 'vocal', trackId: string, clipId: string): ClipEditorCandidate | undefined => {
+    const trackIndex = project?.tracks.findIndex(item => item.id === trackId) ?? -1
+    const track = trackIndex >= 0 ? project?.tracks[trackIndex] : undefined
+    if (!track) return undefined
+    if (kind === 'audio') {
+      if (track.type !== 'audio' && track.type !== 'accompaniment') return undefined
+      const clipIndex = track.clips.findIndex(item => item.id === clipId)
+      const clip = track.clips[clipIndex]
+      return clip ? { kind, track, clip, clipId: clip.id, trackIndex, clipIndex } : undefined
+    }
+    if (kind === 'midi') {
+      if (track.type !== 'midi' && track.type !== 'ai_instrument') return undefined
+      const clipIndex = (track.midi_clips || []).findIndex(item => item.id === clipId)
+      const clip = (track.midi_clips || [])[clipIndex]
+      return clip ? { kind, track, clip, clipId: clip.id, trackIndex, clipIndex } : undefined
+    }
+    if (track.type !== 'vocal') return undefined
+    const clipIndex = (track.vocal_clips || []).findIndex(item => item.id === clipId)
+    const clip = (track.vocal_clips || [])[clipIndex]
+    return clip ? { kind, track, clip, clipId: clip.id, trackIndex, clipIndex } : undefined
+  }
+  const rememberClipEditorCandidate = (kind: 'audio' | 'midi' | 'vocal', trackId: string, clipId: string, anchorTicks = clipEditorAnchorTicks) => {
+    setClipEditorPinnedCandidates(items => [
+      { kind, trackId, clipId, anchorTicks },
+      ...items.filter(item => !(item.anchorTicks === anchorTicks && item.kind === kind && item.trackId === trackId && item.clipId === clipId)),
+    ].slice(0, 24))
+  }
+  const clipEditorCandidates: ClipEditorCandidate[] = []
+  ;(project?.tracks || []).forEach((track, trackIndex) => {
+    const hit = (start: number, duration: number) => clipEditorAnchorTicks >= start && clipEditorAnchorTicks < start + duration
+    if (track.type === 'audio' || track.type === 'accompaniment') {
+      ;(track.clips || []).forEach((clip, clipIndex) => {
+        if (hit(clip.start_ticks, clip.duration_ticks || 0)) clipEditorCandidates.push({ kind: 'audio', track, clip, clipId: clip.id, trackIndex, clipIndex })
+      })
+    } else if (track.type === 'midi' || track.type === 'ai_instrument') {
+      ;(track.midi_clips || []).forEach((clip, clipIndex) => {
+        if (hit(clip.start_ticks, clip.duration_ticks)) clipEditorCandidates.push({ kind: 'midi', track, clip, clipId: clip.id, trackIndex, clipIndex })
+      })
+    } else if (track.type === 'vocal') {
+      ;(track.vocal_clips || []).forEach((clip, clipIndex) => {
+        if (hit(clip.start_ticks, clip.duration_ticks)) clipEditorCandidates.push({ kind: 'vocal', track, clip, clipId: clip.id, trackIndex, clipIndex })
+      })
+    }
+  })
+  clipEditorCandidates.sort((a, b) => a.trackIndex - b.trackIndex || b.clipIndex - a.clipIndex)
+  const cycleCandidate = clipEditorCycleOverride && clipEditorCycleOverride.anchorTicks === clipEditorAnchorTicks
+    ? resolveClipEditorCandidate(clipEditorCycleOverride.kind, clipEditorCycleOverride.trackId, clipEditorCycleOverride.clipId)
+    : undefined
+  const explicitScoreCandidate = explicitMidiClip && selectedTrack
+    ? { kind: 'midi' as const, track: selectedTrack, clip: explicitMidiClip, clipId: explicitMidiClip.id, trackIndex: project?.tracks.indexOf(selectedTrack) || 0, clipIndex: selectedMidiClips.indexOf(explicitMidiClip) }
+    : explicitVocalClip && selectedTrack
+      ? { kind: 'vocal' as const, track: selectedTrack, clip: explicitVocalClip, clipId: explicitVocalClip.id, trackIndex: project?.tracks.indexOf(selectedTrack) || 0, clipIndex: selectedVocalClips.indexOf(explicitVocalClip) }
+      : undefined
+  const explicitAudioCandidate = audioEditorOpen && audioEditorOwner && audioEditorOwner.anchorTicks === clipEditorAnchorTicks
+    ? resolveClipEditorCandidate('audio', audioEditorOwner.trackId, audioEditorOwner.clipId)
+    : undefined
+  const pinnedExplicitCandidates: ClipEditorCandidate[] = []
+  for (const pinned of clipEditorPinnedCandidates) {
+    if (pinned.anchorTicks !== clipEditorAnchorTicks) continue
+    const resolved = resolveClipEditorCandidate(pinned.kind, pinned.trackId, pinned.clipId)
+    if (resolved) pinnedExplicitCandidates.push(resolved)
+  }
+  const selectedTrackHit = clipEditorCandidates.find(candidate => candidate.track.id === selectedTrack?.id)
+  const selectedScoreTrack = selectedTrack?.type === 'vocal' || selectedTrack?.type === 'midi' || selectedTrack?.type === 'ai_instrument'
+  const clipEditorWinner = cycleCandidate || explicitScoreCandidate || explicitAudioCandidate || selectedTrackHit || (selectedScoreTrack ? undefined : clipEditorCandidates[0])
+  const clipEditorTrack = clipEditorWinner?.track || selectedTrack
+  const clipEditorOwnerCandidates: ClipEditorCandidate[] = []
+  const addOwnerCandidate = (candidate: ClipEditorCandidate | undefined) => {
+    if (candidate && !clipEditorOwnerCandidates.some(item => item.kind === candidate.kind && item.track.id === candidate.track.id && item.clipId === candidate.clipId)) {
+      clipEditorOwnerCandidates.push(candidate)
+    }
+  }
+  for (const candidate of [explicitScoreCandidate, explicitAudioCandidate, ...pinnedExplicitCandidates]) {
+    if (candidate && !clipEditorCandidates.some(item => item.kind === candidate.kind && item.track.id === candidate.track.id && item.clipId === candidate.clipId)) {
+      addOwnerCandidate(candidate)
+    }
+  }
+  clipEditorCandidates.forEach(addOwnerCandidate)
+  if (clipEditorWinner && !clipEditorOwnerCandidates.some(candidate => candidate.kind === clipEditorWinner.kind && candidate.track.id === clipEditorWinner.track.id && candidate.clipId === clipEditorWinner.clipId)) {
+    clipEditorOwnerCandidates.unshift(clipEditorWinner)
+  }
+  const clipEditorWinnerIndex = clipEditorWinner ? clipEditorOwnerCandidates.findIndex(candidate => candidate.kind === clipEditorWinner.kind && candidate.track.id === clipEditorWinner.track.id && candidate.clipId === clipEditorWinner.clipId) : -1
+  const cycleClipEditorWinner = () => {
+    if (clipEditorOwnerCandidates.length < 2) return
+    const next = clipEditorOwnerCandidates[(clipEditorWinnerIndex + 1) % clipEditorOwnerCandidates.length]
+    setClipEditorCycleOverride({ kind: next.kind, trackId: next.track.id, clipId: next.clipId, anchorTicks: clipEditorAnchorTicks })
+    setClipEditorWinnerRevision(value => value + 1)
+    if (next.kind === 'audio') setAudioEditorToggleRequest({ trackId: next.track.id, clipId: next.clipId, nonce: Date.now() })
+  }
+
+  const editorMidiClips = (clipEditorTrack?.type === 'midi' || clipEditorTrack?.type === 'ai_instrument') ? (clipEditorTrack.midi_clips || []) : []
+  const markerMidiClip = editorMidiClips.find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + clip.duration_ticks)
+  const activeMidiClip = clipEditorWinner?.kind === 'midi' ? clipEditorWinner.clip : explicitMidiClip || markerMidiClip
+  const editorVocalClips = clipEditorTrack?.type === 'vocal' ? (clipEditorTrack.vocal_clips || []) : []
+  const markerVocalClip = editorVocalClips.find(clip => clipEditorAnchorTicks >= clip.start_ticks && clipEditorAnchorTicks < clip.start_ticks + clip.duration_ticks)
+  const activeVocalClip = clipEditorWinner?.kind === 'vocal' ? clipEditorWinner.clip : explicitVocalClip || markerVocalClip || editorVocalClips[0]
+
+  const markerAudioTarget = clipEditorWinner?.kind === 'audio' ? { track: clipEditorWinner.track, clip: clipEditorWinner.clip as AudioClip } : undefined
+  const markerAudioClip = markerAudioTarget?.clip
+  const scoreEditorKind = clipEditorWinner
+    ? (clipEditorWinner.kind === 'vocal' ? 'vocal' : clipEditorWinner.kind === 'midi' ? 'midi' : null)
+    : clipEditorTrack?.type === 'vocal' ? 'vocal' : (clipEditorTrack?.type === 'midi' || clipEditorTrack?.type === 'ai_instrument') ? 'midi' : null
+  const contextualClipEditorVisible = clipEditorVisible && Boolean(scoreEditorKind)
+  const recordingArmTrack = project?.tracks.find(t => t.id === firstSelectedTrackId) || selectedTrack
+
+  function midiMonitorTargetTrack(): Track | undefined {
+    const current = projectRef.current
+    if (!current) return undefined
+    const session = midiSessionRef.current
+    if (session) {
+      const sessionTrack = current.tracks.find(track => track.id === session.trackId)
+      return isMidiCapableTrack(sessionTrack) ? sessionTrack : undefined
+    }
+    const preferredId = firstSelectedTrackIdRef.current || selectedTrackIdRef.current
+    if (preferredId) {
+      const preferred = current.tracks.find(track => track.id === preferredId)
+      return isMidiCapableTrack(preferred) ? preferred : undefined
+    }
+    return current.tracks.find(track => isMidiCapableTrack(track))
+  }
+
+  function midiMonitorAudible(project: Project, track: Track): boolean {
+    const soloed = project.tracks.some(item => item.solo) || Boolean(project.video_track?.solo)
+    return !track.mute && (!soloed || track.solo)
+  }
+
+  function stopMonitoredMidiNote(key: string, release = true) {
+    const note = midiMonitorNotesRef.current.get(key)
+    if (!note) return
+    midiMonitorNotesRef.current.delete(key)
+    const now = note.envelope.context.currentTime
+    try {
+      note.envelope.gain.cancelScheduledValues(now)
+      if (release) note.envelope.gain.setTargetAtTime(0.0001, now, 0.018)
+      else note.envelope.gain.value = 0.0001
+      for (const osc of note.oscillators) osc.stop(now + (release ? 0.07 : 0.005))
+    } catch {}
+    window.setTimeout(() => {
+      note.oscillators.forEach(osc => { try { osc.disconnect() } catch {} })
+      ;[note.envelope, note.audibility, note.filter, note.panner].forEach(node => { try { node.disconnect() } catch {} })
+    }, release ? 110 : 20)
+  }
+
+  function stopMonitoredMidiPitch(pitch: number, sourceInputId: string | null = null) {
+    for (const [key, note] of Array.from(midiMonitorNotesRef.current.entries())) {
+      if (note.pitch === pitch && note.sourceInputId === sourceInputId) stopMonitoredMidiNote(key)
+    }
+  }
+
+  function monitorMidiNoteOn(pitch: number, velocity: number, sourceInputId: string | null) {
+    const project = projectRef.current
+    const track = midiMonitorTargetTrack()
+    if (!project || !track || !isMidiCapableTrack(track) || track.midi_monitor_enabled === false) return
+    const key = `${track.id}:${pitch}`
+    if (track.type === 'vocal' && (track.midi_input_mode || 'monophonic') !== 'polyphonic') {
+      for (const [otherKey, other] of Array.from(midiMonitorNotesRef.current.entries())) {
+        if (other.trackId === track.id && other.pitch !== pitch) stopMonitoredMidiNote(otherKey)
+      }
+    }
+    stopMonitoredMidiNote(key, false)
+    const ctx = playbackContext()
+    const frequency = 440 * Math.pow(2, (pitch - 69) / 12)
+    const fundamental = ctx.createOscillator()
+    fundamental.type = 'triangle'
+    fundamental.frequency.value = frequency
+    const octave = ctx.createOscillator()
+    octave.type = 'sine'
+    octave.frequency.value = frequency * 2
+    const fundamentalGain = ctx.createGain()
+    fundamentalGain.gain.value = 0.72
+    const octaveGain = ctx.createGain()
+    octaveGain.gain.value = 0.22
+    const envelope = ctx.createGain()
+    const audibility = ctx.createGain()
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.value = 5200
+    filter.Q.value = 0.4
+    const panner = ctx.createStereoPanner()
+    panner.pan.value = Math.max(-1, Math.min(1, track.pan || 0))
+    const velocityGain = Math.max(0.025, Math.min(1, velocity / 127)) * 0.16
+    const now = ctx.currentTime
+    envelope.gain.setValueAtTime(0.0001, now)
+    envelope.gain.exponentialRampToValueAtTime(Math.max(0.0002, velocityGain), now + 0.012)
+    audibility.gain.value = midiMonitorAudible(project, track) ? track.volume * projectMasterVolume(project) : 0
+    fundamental.connect(fundamentalGain).connect(envelope)
+    octave.connect(octaveGain).connect(envelope)
+    envelope.connect(audibility)
+    audibility.connect(filter)
+    filter.connect(panner)
+    panner.connect(ctx.destination)
+    fundamental.start(now)
+    octave.start(now)
+    midiMonitorNotesRef.current.set(key, { trackId: track.id, pitch, velocity, sourceInputId, oscillators: [fundamental, octave], envelope, audibility, filter, panner, startedAt: performance.now() })
+  }
+
+  function midiNoteOn(pitch: number, velocity: number, sourceInputId: string | null = null) {
+    monitorMidiNoteOn(pitch, velocity, sourceInputId)
+    const session = midiSessionRef.current
+    if (!session || session.active.has(pitch)) return
+    session.active.set(pitch, { startMs: performance.now(), velocity: Math.max(1, Math.min(127, Math.round(velocity))) })
+  }
+
+  function midiNoteOff(pitch: number, sourceInputId: string | null = null) {
+    stopMonitoredMidiPitch(pitch, sourceInputId)
+    const session = midiSessionRef.current
+    const active = session?.active.get(pitch)
+    if (!session || !active) return
+    session.active.delete(pitch)
+    session.completed.push({ pitch, velocity: active.velocity, startMs: active.startMs, endMs: performance.now() })
+  }
+
+  useEffect(() => {
+    const current = project
+    const entries = Array.from(midiMonitorNotesRef.current.entries())
+    const monoStopKeys = new Set<string>()
+    if (current) {
+      for (const track of current.tracks) {
+        if (track.type !== 'vocal' || (track.midi_input_mode || 'monophonic') === 'polyphonic') continue
+        const active = entries.filter(([, note]) => note.trackId === track.id).sort((a, b) => a[1].startedAt - b[1].startedAt)
+        for (const [key] of active.slice(0, -1)) monoStopKeys.add(key)
+      }
+    }
+    for (const [key, note] of entries) {
+      const track = current?.tracks.find(item => item.id === note.trackId)
+      if (!current || !track || !isMidiCapableTrack(track) || track.midi_monitor_enabled === false || monoStopKeys.has(key)) {
+        stopMonitoredMidiNote(key, false)
+        continue
+      }
+      note.audibility.gain.setTargetAtTime(midiMonitorAudible(current, track) ? track.volume * projectMasterVolume(current) : 0, note.audibility.context.currentTime, 0.015)
+      note.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, track.pan || 0)), note.panner.context.currentTime, 0.015)
+    }
+  })
+
+  useEffect(() => () => {
+    for (const key of Array.from(midiMonitorNotesRef.current.keys())) stopMonitoredMidiNote(key, false)
+  }, [])
+
+  useEffect(() => {
+    const onWindowBlur = () => {
+      const held = Array.from(new Set(virtualKeysDownRef.current.values()))
+      virtualKeysDownRef.current.clear()
+      for (const pitch of held) midiNoteOff(pitch)
+    }
+    window.addEventListener('blur', onWindowBlur)
+    return () => window.removeEventListener('blur', onWindowBlur)
+  }, [])
+
+  function monophonicRecordedNotes(events: { pitch: number; velocity: number; startTicks: number; endTicks: number }[]): Note[] {
+    const ordered = events
+      .map(event => ({ ...event, startTicks: Math.round(event.startTicks), endTicks: Math.round(event.endTicks) }))
+      .sort((a, b) => a.startTicks - b.startTicks || a.pitch - b.pitch)
+    for (let index = ordered.length - 2; index >= 0; index--) {
+      ordered[index].endTicks = Math.min(ordered[index].endTicks, ordered[index + 1].startTicks)
+    }
+    return ordered.filter(event => event.endTicks > event.startTicks).map(event => ({
+      id: `note_${crypto.randomUUID().slice(0, 12)}`,
+      start_ticks: Math.max(0, event.startTicks),
+      duration_ticks: Math.max(1, event.endTicks - event.startTicks),
+      pitch: event.pitch,
+      lyric: '',
+      language: null,
+      velocity: event.velocity,
+      phonemes: [],
+      pitch_curve: [],
+      pitch_snap_first: true,
+      pitch_modulation: 1,
+      vibrato: null,
+      techniques: [],
+    }))
+  }
+
+  function finishMidiRecording(punchedOut = false) {
+    const session = midiSessionRef.current
+    if (!session) return
+    const endMs = performance.now()
+    for (const [pitch, active] of Array.from(session.active.entries())) {
+      session.completed.push({ pitch, velocity: active.velocity, startMs: active.startMs, endMs, endTicksOverride: punchedOut ? session.punchOutTicks ?? undefined : undefined })
+    }
+    session.active.clear()
+    midiSessionRef.current = null
+    setMidiRecording(false)
+    const current = projectRef.current
+    if (!current) return
+    const playbackZero = !session.playbackWasRunning && playback.current.startMs >= session.startMs && playback.current.startMs - session.startMs < 3000
+      ? playback.current.startMs
+      : session.startMs
+    const latencyCompMs = Math.max(0, Math.min(500, Number(window.localStorage.getItem('openace_record_latency_comp_ms') || 0) || 0))
+    const events = session.completed.flatMap(event => {
+      const startSeconds = Math.max(0, (event.startMs - playbackZero - latencyCompMs) / 1000)
+      const endSeconds = Math.max(startSeconds, (event.endMs - playbackZero - latencyCompMs) / 1000)
+      const rawStartTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, startSeconds)
+      const rawEndTicks = session.startTicks + secondsToTicksFrom(current, session.startTicks, endSeconds)
+      const startTicks = session.punchInTicks === null ? rawStartTicks : Math.max(rawStartTicks, session.punchInTicks)
+      const endTicks = event.endTicksOverride ?? (session.punchOutTicks === null ? rawEndTicks : Math.min(rawEndTicks, session.punchOutTicks))
+      return endTicks - startTicks >= 1 ? [{ pitch: event.pitch, velocity: event.velocity, startTicks, endTicks }] : []
+    })
+    const notes = monophonicRecordedNotes(events)
+    if (!notes.length) {
+      const routedTrack = current.tracks.find(track => track.id === session.trackId)
+      setError(routedTrack?.midi_input_device_id || routedTrack?.midi_input_channel !== null && routedTrack?.midi_input_channel !== undefined
+        ? 'MIDI recording captured no notes on the selected input/channel; check the track input routing'
+        : 'MIDI recording captured no notes')
+      return
+    }
+    const sourceTrack = current.tracks.find(track => track.id === session.trackId)
+    const overlappedExistingNotes = notes.some(note => sourceTrack?.notes.some(existing =>
+      note.start_ticks < existing.start_ticks + existing.duration_ticks && note.start_ticks + note.duration_ticks > existing.start_ticks
+    ))
+    let usedTakeTrack = false
+    updateProject(next => {
+      const track = next.tracks.find(item => item.id === session.trackId)
+      if (!track) return
+      if (track.type === 'midi' || track.type === 'ai_instrument') {
+        const startTicks = Math.max(0, Math.round(Math.min(...events.map(event => event.startTicks))))
+        const endTicks = Math.max(startTicks + 1, Math.round(Math.max(...events.map(event => event.endTicks))))
+        const containingEmptyClip = (track.midi_clips || [])
+          .filter(clip => !clip.disabled && !(clip.notes || []).length && clip.start_ticks <= startTicks && endTicks <= clip.start_ticks + clip.duration_ticks)
+          .pop()
+        if (containingEmptyClip) {
+          containingEmptyClip.notes = [...(containingEmptyClip.notes || []), ...recordedInstrumentMidiNotes(events, containingEmptyClip.start_ticks)]
+            .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+          return
+        }
+        track.midi_clips = [...(track.midi_clips || []), {
+          id: `midiclip_${crypto.randomUUID().slice(0, 12)}`,
+          name: track.type === 'ai_instrument' ? 'Instrument Clip' : 'MIDI Clip',
+          start_ticks: startTicks,
+          duration_ticks: Math.max(1, endTicks - startTicks),
+          notes: recordedInstrumentMidiNotes(events, startTicks),
+          controller_curves: {},
+          disabled: false,
+          color: null,
+          fade_in_ticks: 0,
+          fade_out_ticks: 0,
+        }].sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+        return
+      }
+      const clipPlan = vocalClipIdForRecordedNotes(track, notes)
+      if (clipPlan.kind !== 'take') {
+        let clipId = clipPlan.clipId || ''
+        if (clipPlan.kind === 'new') {
+          const clip = newRecordedVocalClip(clipPlan.startTicks || 0, clipPlan.endTicks || 1)
+          clipId = clip.id
+          track.vocal_clips = [...(track.vocal_clips || []), clip].sort((a, b) => a.start_ticks - b.start_ticks || a.id.localeCompare(b.id))
+        }
+        notes.forEach(note => { note.clip_id = clipId || null })
+        track.notes.push(...notes)
+        track.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+        return
+      }
+      usedTakeTrack = true
+      const takeClip = newRecordedVocalClip(clipPlan.startTicks || 0, clipPlan.endTicks || 1)
+      notes.forEach(note => { note.clip_id = takeClip.id })
+      next.tracks.push({
+        id: `track_${crypto.randomUUID().slice(0, 12)}`,
+        name: `${track.name} MIDI take`,
+        type: 'vocal',
+        color: track.color,
+        voice_id: track.voice_id,
+        reference_voice_path: track.reference_voice_path,
+        openutau_singer: track.openutau_singer || '',
+        openutau_phonemizer: track.openutau_phonemizer || '',
+        language: track.language,
+        notes,
+        clips: [],
+        vocal_clips: [takeClip],
+        automation: emptyVocalAutomationLanes(),
+        breaths: [],
+        mute: false,
+        solo: false,
+        volume: track.volume,
+        pan: track.pan,
+        render_revision: 0,
+      })
+    }, false)
+    if (usedTakeTrack) {
+      setError(overlappedExistingNotes
+        ? 'Recorded MIDI overlapped existing notes, so the take was preserved on a new vocal track'
+        : 'Recorded MIDI crossed an existing vocal clip boundary, so the take was preserved on a new vocal track')
+    } else setError('')
+  }
+
+  function toggleMidiRecording(trackIdOverride?: string, punchRange?: { startTicks: number; endTicks: number }) {
+    if (midiSessionRef.current) {
+      finishMidiRecording()
+      return
+    }
+    const targetTrack = trackIdOverride
+      ? projectRef.current?.tracks.find(track => track.id === trackIdOverride)
+      : recordingArmTrack
+    if (!isMidiCapableTrack(targetTrack)) {
+      setError('Select a vocal, AI instrument, or instrument MIDI track to record MIDI')
+      return
+    }
+    midiSessionRef.current = {
+      trackId: targetTrack.id,
+      startTicks: Math.max(0, Math.round(playheadTicks)),
+      startMs: performance.now(),
+      playbackWasRunning: playing,
+      punchInTicks: punchRange?.startTicks ?? null,
+      punchOutTicks: punchRange?.endTicks ?? null,
+      active: new Map(),
+      completed: [],
+    }
+    setMidiRecording(true)
+    setError('')
+  }
+
+  const createVocalDoubles = useCallback(async (trackId: string, options: { count: number; similarity: number; randomize_user_pitch: boolean }) => {
+    const current = projectRef.current
+    if (!current) return
+    const before = clone(current)
+    try {
+      const response = await api.createVocalDoubles(current.id, trackId, options)
+      setPast(items => [...items.slice(-80), before])
+      setFuture([])
+      rememberUndoSignature(response.project)
+      setProjectRef(response.project)
+      applyLoopFromProject(response.project)
+      if (response.tracks[0]?.id) setSelectedTrackId(response.tracks[0].id)
+    } catch (error: any) {
+      const message = error?.message || String(error)
+      setError(message)
+      throw error
+    }
+  }, [applyLoopFromProject, rememberUndoSignature, setProjectRef])
+
+  function prepareRecordingMode(trackId: string, mode: 'audio' | 'midi') {
+    updateProject(next => {
+      const track = next.tracks.find(item => item.id === trackId)
+      if (!track) return
+      if (mode === 'midi') {
+        track.type = 'vocal'
+        if (!track.voice_id) track.voice_id = 'zero-shot-reference'
+        if (!track.language) track.language = 'zh'
+      } else {
+        track.type = 'audio'
+      }
+    }, false)
+  }
+
+  function toggleVirtualKeyboard() {
+    setVirtualKeyboardActive(value => {
+      const next = !value
+      window.localStorage.setItem('openace_virtual_midi', next ? 'on' : 'off')
+      if (!next) {
+        const held = Array.from(new Set(virtualKeysDownRef.current.values()))
+        virtualKeysDownRef.current.clear()
+        window.setTimeout(() => held.forEach(pitch => midiNoteOff(pitch)), 0)
+      }
+      return next
+    })
+  }
+
+  function toggleMixer() {
+    setMixerOpen(value => {
+      const next = !value
+      window.localStorage.setItem('openace_mixer_open', next ? 'on' : 'off')
+      return next
+    })
+  }
+
+  const soloTrackAce = useCallback((trackId: string, additive = false) => {
+    updateProject(next => {
+      const target = next.tracks.find(track => track.id === trackId)
+      if (!target) return
+      if (additive) {
+        target.solo = !target.solo
+        return
+      }
+      const exclusivelySoloed = target.solo && !next.video_track?.solo && next.tracks.every(track => track.id === trackId || !track.solo)
+      for (const track of next.tracks) track.solo = track.id === trackId && !exclusivelySoloed
+      if (!additive && !exclusivelySoloed && next.video_track) next.video_track.solo = false
+    }, false)
+  }, [updateProject])
+
+  const clearMetronome = useCallback(() => {
+    metronomeSession.current += 1
+    if (metronomeTimer.current !== null) window.clearInterval(metronomeTimer.current)
+    metronomeTimer.current = null
+    metronomeSessions.current = []
+    const nodes = metronomeNodes.current.splice(0)
+    nodes.forEach(({ osc, gain }) => {
+      try { osc.stop(0) } catch {}
+      try { osc.disconnect() } catch {}
+      try { gain.disconnect() } catch {}
+    })
+  }, [])
+
+  const scheduleMetronome = useCallback((targetProject: Project, startTicks = playback.current.startTicks, startContextTime = playback.current.startContextTime, endContextTime?: number, replace = true) => {
+    if (replace) clearMetronome()
+    const ctx = playback.current.ctx
+    if (!ctx || !metronomeEnabledRef.current) return
+    const session = {
+      id: ++metronomeSession.current,
+      project: targetProject,
+      startTicks,
+      startContextTime,
+      endContextTime,
+      scheduled: new Set<number>(),
+    }
+    metronomeSessions.current.push(session)
+    const scheduleAhead = () => {
+      if (!metronomeEnabledRef.current || playback.current.ctx !== ctx) return
+      const horizon = ctx.currentTime + 2.25
+      for (const item of [...metronomeSessions.current]) {
+        const transportStartSeconds = ticksToSeconds(item.project, item.startTicks)
+        const elapsed = Math.max(0, ctx.currentTime - item.startContextTime)
+        const nowTicks = ctx.currentTime < item.startContextTime
+          ? item.startTicks
+          : secondsToTicks(item.project, transportStartSeconds + elapsed)
+        const initialUnit = beatUnitTicks(item.project, nowTicks)
+        let tick = Math.max(0, Math.floor(nowTicks / initialUnit) * initialUnit)
+        if (tick < nowTicks - 1) tick += initialUnit
+        for (let count = 0; count < 96; count++) {
+          const unit = beatUnitTicks(item.project, tick)
+          const clickTick = tick
+          tick += unit
+          const at = item.startContextTime + ticksToSeconds(item.project, clickTick) - transportStartSeconds
+          if (item.endContextTime !== undefined && at >= item.endContextTime - 0.0005) break
+          if (at > horizon) break
+          if (at < ctx.currentTime + 0.01 || item.scheduled.has(clickTick)) continue
+          item.scheduled.add(clickTick)
+          const osc = ctx.createOscillator()
+          const gain = ctx.createGain()
+          const downbeat = ticksForBar(item.project, barForTick(item.project, clickTick)) === clickTick
+          osc.frequency.value = downbeat ? 1760 : 1175
+          gain.gain.setValueAtTime(0.0001, at)
+          gain.gain.exponentialRampToValueAtTime(downbeat ? 0.22 : 0.14, at + 0.003)
+          gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.055)
+          osc.connect(gain).connect(ctx.destination)
+          metronomeNodes.current.push({ sessionId: item.id, osc, gain, at, end: at + 0.075 })
+          osc.start(at)
+          osc.stop(at + 0.065)
+        }
+        for (const tickValue of Array.from(item.scheduled)) {
+          const at = item.startContextTime + ticksToSeconds(item.project, tickValue) - transportStartSeconds
+          if (at < ctx.currentTime - 0.2) item.scheduled.delete(tickValue)
+        }
+      }
+      metronomeSessions.current = metronomeSessions.current.filter(item => item.endContextTime === undefined || item.endContextTime >= ctx.currentTime - 0.3)
+      metronomeNodes.current = metronomeNodes.current.filter(node => node.end >= ctx.currentTime - 0.2)
+    }
+    scheduleAhead()
+    if (metronomeTimer.current === null) metronomeTimer.current = window.setInterval(scheduleAhead, 180)
+  }, [clearMetronome])
+
+  const capMetronomeSessionsAt = useCallback((clock: number) => {
+    for (const session of metronomeSessions.current) {
+      session.endContextTime = Math.min(session.endContextTime ?? Number.POSITIVE_INFINITY, clock)
+      const transportStartSeconds = ticksToSeconds(session.project, session.startTicks)
+      for (const tick of Array.from(session.scheduled)) {
+        const at = session.startContextTime + ticksToSeconds(session.project, tick) - transportStartSeconds
+        if (at >= clock - 0.0005) session.scheduled.delete(tick)
+      }
+    }
+    const canceled = metronomeNodes.current.filter(node => node.at >= clock - 0.0005)
+    metronomeNodes.current = metronomeNodes.current.filter(node => node.at < clock - 0.0005)
+    canceled.forEach(({ osc, gain }) => {
+      try { osc.stop(0) } catch {}
+      try { osc.disconnect() } catch {}
+      try { gain.disconnect() } catch {}
+    })
+  }, [])
+
+  const discardPendingLoopGraph = useCallback(() => {
+    const pending = playback.current.pendingGraph
+    if (pending) {
+      pending.sources.forEach(source => {
+        try { source.stop(0) } catch {}
+        try { source.disconnect() } catch {}
+      })
+      pending.transitionGains.forEach(gain => { try { gain.disconnect() } catch {} })
+      try { pending.masterAnalyser?.disconnect() } catch {}
+      if (pending.loudnessFeed && playback.current.loudnessNode) {
+        try { pending.loudnessFeed.disconnect(playback.current.loudnessNode) } catch {}
+      }
+      unregisterCompressorMeters(pending.meterOwner)
+    }
+    playback.current.pendingGraph = undefined
+    pendingLoopRestart.current = null
+  }, [])
+
+  const stopActiveSourcesAt = useCallback((clock: number) => {
+    playback.current.sources.forEach(source => {
+      try { source.stop(clock) } catch {}
+    })
+  }, [])
+
+  const commitPendingLoopGraph = useCallback(() => {
+    const pending = playback.current.pendingGraph
+    const meta = pendingLoopRestart.current
+    if (!pending || !meta) return false
+    const oldMasterAnalyser = playback.current.masterAnalyser
+    const oldLoudnessFeed = playback.current.loudnessFeed
+    const oldMeterOwner = playback.current.meterOwner
+    const loudnessNode = playback.current.loudnessNode
+    playback.current.sources.forEach(source => { try { source.stop() } catch {} })
+    playback.current.sources = pending.sources
+    playback.current.transitionGains = pending.transitionGains
+    playback.current.analysers = pending.analysers
+    playback.current.masterAnalyser = pending.masterAnalyser
+    playback.current.masterInput = pending.masterInput
+    playback.current.loudnessFeed = pending.loudnessFeed
+    playback.current.startTicks = meta.startTicks
+    playback.current.startContextTime = meta.boundaryClock
+    playback.current.timingProject = pending.project
+    playback.current.meterOwner = pending.meterOwner
+    playback.current.startMs = performance.now() - Math.max(0, ((playback.current.ctx?.currentTime || meta.boundaryClock) - meta.boundaryClock) * 1000)
+    playback.current.pendingGraph = undefined
+    pendingLoopRestart.current = null
+    window.setTimeout(() => {
+      unregisterCompressorMeters(oldMeterOwner)
+      try { oldMasterAnalyser?.disconnect() } catch {}
+      if (oldLoudnessFeed && loudnessNode) {
+        try { oldLoudnessFeed.disconnect(loudnessNode) } catch {}
+      }
+    }, 120)
+    return true
+  }, [])
+
+  const stopPlaybackAudio = useCallback(() => {
+    clearMetronome()
+    discardPendingLoopGraph()
+    playback.current.generation += 1
+    unregisterCompressorMeters(playback.current.meterOwner)
+    playback.current.meterOwner = undefined
+    playback.current.sources.forEach(source => { try { source.stop() } catch {} })
+    playback.current.sources = []
+    playback.current.transitionGains = []
+    const oldMasterAnalyser = playback.current.masterAnalyser
+    const loudnessFeed = playback.current.loudnessFeed
+    const loudnessNode = playback.current.loudnessNode
+    if (loudnessFeed && loudnessNode) {
+      try { loudnessFeed.disconnect(loudnessNode) } catch {}
+    }
+    playback.current.loudnessFeed = undefined
+    playback.current.analysers = {}
+    playback.current.masterAnalyser = undefined
+    playback.current.masterInput = undefined
+    window.setTimeout(() => {
+      try { oldMasterAnalyser?.disconnect() } catch {}
+    }, 30)
+    // Keep the context alive: decoder and node creation are reused across transport starts.
+    playback.current.ctx = undefined
+  }, [clearMetronome, discardPendingLoopGraph])
+
+  const invalidatePlaybackOutput = useCallback(() => {
+    playback.current.loudnessNode = undefined
+    playback.current.loudnessSink = undefined
+    playback.current.ctx = undefined
+    playbackClockProbe.current = { clock: -1, wall: 0 }
+    closeSharedPlaybackContext()
+  }, [])
+
+  const getTrackLevel = useCallback((trackId: string) => analyserPeakLevel(playback.current.analysers[trackId]), [])
+  const getMasterLevel = useCallback(() => analyserPeakLevel(playback.current.masterAnalyser), [])
+  const getCompressorMeter = useCallback((effectId: string): CompressorMeterReading => {
+    const owners = compressorMeterRegistry.get(effectId)
+    if (!owners?.size) return { active: false, inputDb: -60, gainReductionDb: 0 }
+    let inputLevel = 0
+    let reduction = 0
+    owners.forEach(nodes => {
+      inputLevel = Math.max(inputLevel, analyserPeakLevel(nodes.input))
+      const value = Number(nodes.compressor.reduction || 0)
+      reduction = Math.max(reduction, Math.abs(value))
+    })
+    const inputDb = inputLevel > 0.000001 ? Math.max(-60, Math.min(0, 20 * Math.log10(inputLevel))) : -60
+    return { active: true, inputDb, gainReductionDb: Math.min(60, reduction) }
+  }, [])
+  const getLimiterMeter = useCallback((effectId: string): LimiterMeterReading => {
+    const owners = limiterMeterRegistry.get(effectId)
+    if (!owners?.size) return { active: false, outputDb: -60, gainReductionDb: 0 }
+    let outputLevel = 0
+    let reduction = 0
+    owners.forEach(nodes => {
+      outputLevel = Math.max(outputLevel, analyserPeakLevel(nodes.output))
+      reduction = Math.max(reduction, nodes.reductionDb)
+    })
+    const outputDb = outputLevel > 0.000001 ? Math.max(-60, Math.min(0, 20 * Math.log10(outputLevel))) : -60
+    return { active: true, outputDb, gainReductionDb: Math.min(60, reduction) }
+  }, [])
+  const getEqSpectrum = useCallback((effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } => {
+    const owners = eqSpectrumRegistry.get(effectId)
+    const analyser = owners?.size ? owners.values().next().value as AnalyserNode : undefined
+    if (!analyser) return { active: false, data: new Uint8Array(0), sampleRate: 48000 }
+    const data = new Uint8Array(analyser.frequencyBinCount)
+    analyser.getByteFrequencyData(data)
+    return { active: true, data, sampleRate: analyser.context.sampleRate }
+  }, [])
+  const getLoudness = useCallback(() => playback.current.loudness, [])
+  const resetLoudness = useCallback(() => {
+    playback.current.loudnessNode?.port.postMessage({ type: 'reset' })
+    playback.current.loudness = { ...emptyLoudnessReading(), available: playback.current.loudness.available, exact48k: playback.current.loudness.exact48k, sampleRate: playback.current.loudness.sampleRate }
+  }, [])
+
+
+  const masterVolumeSetting = project ? projectMasterVolume(project) : 1
+  useEffect(() => {
+    const ctx = playback.current.ctx
+    for (const input of [playback.current.masterInput, playback.current.pendingGraph?.masterInput]) {
+      if (!input) continue
+      if (ctx) input.gain.setTargetAtTime(masterVolumeSetting, ctx.currentTime, 0.025)
+      else input.gain.value = masterVolumeSetting
+    }
+  }, [masterVolumeSetting])
+
+  const preloadPlaybackMedia = useCallback((targetProject: Project) => {
+    const urls = Array.from(new Set(targetProject.tracks.flatMap(track => {
+      const independent = independentVocalPlaybackSources(targetProject, track)
+      return [
+        ...(independent ? independent.map(source => renderFileUrl(source.path)) : [renderFileUrl(track.render_path)]),
+        ...(track.clips || []).map(clip => renderFileUrl(clip.path)),
+      ]
+    }).filter((url): url is string => Boolean(url))))
+    if (!urls.length) return
+    const decodeContext = playbackDecodeContext()
+    prewarmPlaybackContext()
+    for (const url of urls) void decodePlaybackBuffer(decodeContext, url).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (!project) return
+    const timer = window.setTimeout(() => preloadPlaybackMedia(project), 80)
+    return () => window.clearTimeout(timer)
+  }, [project, preloadPlaybackMedia])
+
+
+  useEffect(() => {
+    const warmOutput = () => { playbackContext() }
+    window.addEventListener('pointerdown', warmOutput, { once: true })
+    window.addEventListener('keydown', warmOutput, { once: true })
+    return () => {
+      window.removeEventListener('pointerdown', warmOutput)
+      window.removeEventListener('keydown', warmOutput)
+    }
+  }, [])
+
+  const fadeOutPlaybackGraph = useCallback((fadeSeconds = 0.09) => {
+    discardPendingLoopGraph()
+    const ctx = playback.current.ctx
+    const oldSources = playback.current.sources
+    const oldGains = playback.current.transitionGains
+    const oldMasterAnalyser = playback.current.masterAnalyser
+    const oldLoudnessFeed = playback.current.loudnessFeed
+    const persistentLoudnessNode = playback.current.loudnessNode
+    playback.current.sources = []
+    playback.current.transitionGains = []
+    playback.current.loudnessFeed = undefined
+    const cleanup = () => {
+      oldGains.forEach(gain => { try { gain.disconnect() } catch {} })
+      try { oldMasterAnalyser?.disconnect() } catch {}
+      if (oldLoudnessFeed && persistentLoudnessNode) {
+        try { oldLoudnessFeed.disconnect(persistentLoudnessNode) } catch {}
+      }
+    }
+    if (!ctx || !oldSources.length) {
+      cleanup()
+      return
+    }
+    const now = ctx.currentTime
+    oldSources.forEach((source, index) => {
+      const gain = oldGains[index]
+      try {
+        if (gain) {
+          const current = Math.max(0.0001, gain.gain.value || 1)
+          const curve = new Float32Array(17)
+          for (let step = 0; step < curve.length; step++) curve[step] = current * Math.cos((step / (curve.length - 1)) * Math.PI / 2)
+          gain.gain.cancelScheduledValues(now)
+          gain.gain.setValueAtTime(current, now)
+          gain.gain.setValueCurveAtTime(curve, now, fadeSeconds)
+        }
+        source.stop(now + fadeSeconds + 0.03)
+      } catch {}
+    })
+    window.setTimeout(cleanup, Math.ceil((fadeSeconds + 0.08) * 1000))
+  }, [discardPendingLoopGraph])
+
+  const schedulePlayback = useCallback(async (targetProject: Project, startTicks: number, continuous = false, transitionFadeInSeconds = 0, deferredStartClock?: number) => {
+    const deferred = deferredStartClock !== undefined && Number.isFinite(deferredStartClock)
+    const generation = deferred ? playback.current.generation : playback.current.generation + 1
+    if (!deferred) playback.current.generation = generation
+    const independentMixPaths = await materializeIndependentVocalPlaybackMixes(targetProject)
+    if (playback.current.generation !== generation) return false
+    const renderedTracks = targetProject.tracks
       .map(track => {
         const clipPaths = new Set((track.clips || []).map(clip => clip.path))
-        const sources = (track.clips || []).map(clip => ({
+        const sources: VocalPlaybackSource[] = (track.clips || []).filter(clip => !clip.disabled).map(clip => ({
           path: clip.path,
           startTicks: clip.start_ticks || 0,
           offsetTicks: clip.offset_ticks || 0,
           durationTicks: clip.duration_ticks || null,
+          fadeInTicks: clip.fade_in_ticks || 0,
+          fadeOutTicks: clip.fade_out_ticks || 0,
+          gainDb: clip.gain_db || 0,
+          clip,
         }))
-        if (track.render_path && !clipPaths.has(track.render_path)) sources.push({ path: track.render_path, startTicks: 0, offsetTicks: 0, durationTicks: null })
+        const independentVocalSources = independentVocalPlaybackSources(targetProject, track, independentMixPaths.get(track.id))
+        if (independentVocalSources) sources.push(...independentVocalSources)
+        else if (track.render_path && !clipPaths.has(track.render_path)) sources.push({ path: track.render_path, startTicks: 0, offsetTicks: 0, durationTicks: null, fadeInTicks: 0, fadeOutTicks: 0, gainDb: 0, clip: null })
         return { ...track, playbackSources: sources }
       })
-      .filter(track => !track.mute && track.playbackSources.length)
-    const anySolo = rendered.some(track => track.solo)
+    const videoState = targetProject.video_track
+    const videoClip = videoState?.clip
+    if (videoClip?.has_audio && !videoClip.audio_detached) {
+      renderedTracks.push({
+        id: 'openace-video-track',
+        name: 'Video Track',
+        type: 'audio',
+        color: '#b48cff',
+        voice_id: null,
+        reference_voice_path: null,
+        language: 'en',
+        notes: [],
+        clips: [],
+        automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] },
+        breaths: [],
+        mute: Boolean(videoState?.mute),
+        solo: Boolean(videoState?.solo),
+        volume: videoState?.volume ?? 0.8,
+        pan: 0,
+        effects: [],
+        playbackSources: [{
+          path: videoClip.path,
+          startTicks: videoClip.start_ticks,
+          offsetTicks: 0,
+          durationTicks: videoClip.duration_ticks,
+          fadeInTicks: videoClip.fade_in_ticks || 0,
+          fadeOutTicks: videoClip.fade_out_ticks || 0,
+          gainDb: videoClip.gain_db || 0,
+          clip: null,
+        }],
+      } as any)
+    }
+    const rendered = renderedTracks.filter(track => !track.mute && (track.playbackSources.length || (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length))))
+    const anySolo = rendered.some(track => track.solo) || Boolean(targetProject.video_track?.solo)
     const audible = rendered.filter(track => !anySolo || track.solo)
-    const offsetSeconds = playheadTicks / project.ppq * 60 / project.bpm
-    if (audible.length) {
-      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
-      const ctx = new AudioContextClass() as AudioContext
-      playback.current.ctx = ctx
-      const tracksAndBuffers = await Promise.all(audible.flatMap(track => track.playbackSources.map(async sourceSpec => {
-        const url = renderFileUrl(sourceSpec.path)
-        if (!url) return null
-        try {
-          const response = await fetch(url)
-          const buffer = await ctx.decodeAudioData(await response.arrayBuffer())
-          return { track, buffer, sourceStartTicks: sourceSpec.startTicks, sourceOffsetTicks: sourceSpec.offsetTicks, sourceDurationTicks: sourceSpec.durationTicks }
-        } catch { return null }
-      })))
-      if (playback.current.ctx !== ctx) { playback.current.starting = false; return }
-      playback.current.sources = tracksAndBuffers.flatMap(item => {
-        if (!item) return []
-        const source = ctx.createBufferSource()
-        source.buffer = item.buffer
-        const gain = ctx.createGain()
-        gain.gain.value = item.track.volume
-        const pan = ctx.createStereoPanner()
-        pan.pan.value = item.track.pan
-        source.connect(gain).connect(pan).connect(ctx.destination)
-        const sourceStartSeconds = item.sourceStartTicks / project.ppq * 60 / project.bpm
-        const sourceOffsetSeconds = item.sourceOffsetTicks / project.ppq * 60 / project.bpm
-        const clipDurationSeconds = item.sourceDurationTicks
-          ? item.sourceDurationTicks / project.ppq * 60 / project.bpm
-          : Math.max(0, item.buffer.duration - sourceOffsetSeconds)
-        const localOffset = offsetSeconds - sourceStartSeconds
-        if (localOffset >= 0 && localOffset < clipDurationSeconds) {
-          const audioOffset = sourceOffsetSeconds + localOffset
-          const remaining = Math.max(0.01, clipDurationSeconds - localOffset)
-          source.start(ctx.currentTime, Math.min(Math.max(0, item.buffer.duration - 0.03), audioOffset), remaining)
-        } else if (localOffset < 0) {
-          source.start(ctx.currentTime - localOffset, sourceOffsetSeconds, Math.max(0.01, clipDurationSeconds))
+    const ctx = playbackContext()
+    if (!(await ensurePlaybackContextRunning(ctx))) {
+      setError('Audio output could not start. Check the browser/system audio device, then press Play again.')
+      return false
+    }
+    playback.current.ctx = ctx
+    if (ctx && projectUsesLimiter(targetProject)) {
+      try {
+        await ensureLimiterWorklet(ctx)
+      } catch (error: any) {
+        setError(error?.message || 'Limiter AudioWorklet could not be loaded')
+        return false
+      }
+    }
+    if (!deferred) {
+      playback.current.startMs = performance.now()
+      playback.current.startTicks = startTicks
+      playback.current.startContextTime = ctx?.currentTime || 0
+      if (!continuous) playback.current.timingProject = targetProject
+    }
+    const tracksAndBuffers = await Promise.all(audible.flatMap(track => track.playbackSources.map(async sourceSpec => {
+      const url = renderFileUrl(sourceSpec.path)
+      if (!url || !ctx) return null
+      try {
+        const buffer = await decodePlaybackBuffer(ctx, url)
+        return { track, buffer, sourceStartTicks: sourceSpec.startTicks, sourceOffsetTicks: sourceSpec.offsetTicks, sourceDurationTicks: sourceSpec.durationTicks, fadeInTicks: sourceSpec.fadeInTicks, fadeOutTicks: sourceSpec.fadeOutTicks, gainDb: sourceSpec.gainDb, clip: sourceSpec.clip, vocalIndependent: sourceSpec.vocalIndependent }
+      } catch { return null }
+    })))
+    if (playback.current.generation !== generation) return false
+    const chordState = targetProject.chord_track
+    const chordBuffer = chordState && !chordState.mute && chordState.clips?.length
+      ? await renderChordPlaybackBuffer(ctx, targetProject)
+      : null
+    if (playback.current.generation !== generation) return false
+    const nextAnalysers: Record<string, AnalyserNode> = {}
+    const meterOwner = {}
+    const masterInput = ctx.createGain()
+    masterInput.gain.value = projectMasterVolume(targetProject)
+    const masterPreFader = ctx.createGain()
+    effectChainTail(ctx, masterPreFader, targetProject.master_effects, undefined, meterOwner).connect(masterInput)
+    const masterAnalyser = ctx.createAnalyser()
+    masterAnalyser.fftSize = 512
+    masterInput.connect(masterAnalyser)
+    masterAnalyser.connect(ctx.destination)
+    let nextLoudnessFeed: GainNode | undefined
+    try {
+      if (ctx.audioWorklet) {
+        await ctx.audioWorklet.addModule('/loudness-worklet.js')
+        if (playback.current.generation !== generation) return false
+        let loudnessNode = playback.current.loudnessNode
+        let loudnessSink = playback.current.loudnessSink
+        if (!loudnessNode || !loudnessSink) {
+          loudnessNode = new AudioWorkletNode(ctx, 'openace-loudness', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] })
+          loudnessSink = ctx.createGain()
+          loudnessSink.gain.value = 0
+          loudnessNode.connect(loudnessSink)
+          loudnessSink.connect(ctx.destination)
+          loudnessNode.port.onmessage = event => {
+            if (playback.current.loudnessNode !== loudnessNode) return
+            const data = event.data || {}
+            const reading = playback.current.loudness
+            reading.available = true
+            reading.exact48k = Boolean(data.exact48k)
+            reading.sampleRate = Number(data.sampleRate || ctx.sampleRate)
+            reading.momentary = Number(data.momentary ?? -120)
+            reading.shortTerm = Number(data.shortTerm ?? -120)
+            reading.maxMomentary = Math.max(reading.maxMomentary, reading.momentary)
+            reading.maxShortTerm = Math.max(reading.maxShortTerm, reading.shortTerm)
+            reading.history.push({ time: performance.now() / 1000, momentary: reading.momentary, shortTerm: reading.shortTerm })
+            if (reading.history.length > 180) reading.history.splice(0, reading.history.length - 180)
+          }
+          playback.current.loudnessNode = loudnessNode
+          playback.current.loudnessSink = loudnessSink
         }
-        return [source]
-      })
+        masterInput.connect(loudnessNode)
+        nextLoudnessFeed = masterInput
+      }
+    } catch {
+      playback.current.loudness.available = false
     }
-    playback.current.startMs = performance.now()
-    playback.current.startTicks = playheadTicks
-    const step = (now: number) => {
-      const elapsed = (now - playback.current.startMs) / 1000
-      const ticks = playback.current.startTicks + elapsed * project.bpm / 60 * project.ppq
-      setPlayheadTicks(Math.floor(ticks))
+    if (!continuous && !deferred) {
+      playback.current.startMs = performance.now()
+      playback.current.startTicks = startTicks
+      playback.current.startContextTime = ctx?.currentTime || 0
+    }
+    const baseClock = deferred ? deferredStartClock! : ctx.currentTime
+    if (deferred && baseClock <= ctx.currentTime + 0.003) {
+      try { masterInput.disconnect() } catch {}
+      try { masterAnalyser.disconnect() } catch {}
+      return false
+    }
+    const scheduleOffsetSeconds = continuous && !deferred
+      ? ticksToSeconds(targetProject, playback.current.startTicks) + (baseClock - playback.current.startContextTime)
+      : ticksToSeconds(targetProject, startTicks)
+    const trackInputs = new Map<string, GainNode>()
+    const inputForTrack = (track: Track) => {
+      const existing = trackInputs.get(track.id)
+      if (existing) return existing
+      const input = ctx.createGain()
+      const volume = ctx.createGain()
+      volume.gain.value = track.volume
+      const panner = ctx.createStereoPanner()
+      panner.pan.value = track.pan
+      scheduleTrackMixAutomation(volume.gain, ctx, targetProject, track, 'volume', track.volume, scheduleOffsetSeconds, baseClock)
+      scheduleTrackMixAutomation(panner.pan, ctx, targetProject, track, 'pan', track.pan, scheduleOffsetSeconds, baseClock)
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 512
+      const roomNodes: AudioNode[] = []
+      const roomTail = roomEffectTail(ctx, input, targetProject, track, roomNodes)
+      if (new URLSearchParams(window.location.search).has('openace_playback_diagnostics')) {
+        const diagnostics = ((window as any).__openaceRoomPlaybackDiagnostics ||= {})
+        diagnostics[track.id] = {
+          nodeTypes: roomNodes.map(node => node.constructor.name),
+          wetDelaySeconds: roomNodes[1] instanceof DelayNode ? roomNodes[1].delayTime.value : 0,
+          wetGain: roomNodes[3] instanceof GainNode ? roomNodes[3].gain.value : 0,
+          distanceGain: roomNodes[5] instanceof GainNode ? roomNodes[5].gain.value : 1,
+          spatialPan: roomNodes[6] instanceof StereoPannerNode ? roomNodes[6].pan.value : 0,
+          returnsSpatialPanner: roomNodes.length === 7 && roomTail === roomNodes[6],
+        }
+      }
+      effectChainTail(ctx, roomTail, track.effects, undefined, meterOwner, Math.max(0, maxTrackEffectLatencySeconds(targetProject, ctx.sampleRate) - effectChainLatencySeconds(track.effects, ctx.sampleRate))).connect(volume)
+      volume.connect(panner).connect(analyser)
+      analyser.connect(masterPreFader)
+      nextAnalysers[track.id] = analyser
+      trackInputs.set(track.id, input)
+      return input
+    }
+    const nextSources: (AudioBufferSourceNode | OscillatorNode)[] = []
+    const nextTransitionGains: GainNode[] = []
+    const pendingSourceStarts: { source: AudioBufferSourceNode; when: number; offset: number; duration: number }[] = []
+    for (const item of tracksAndBuffers) {
+      if (!item || !ctx) continue
+      const source = ctx.createBufferSource()
+      source.buffer = item.buffer
+      const transitionGain = ctx.createGain()
+      transitionGain.gain.value = transitionFadeInSeconds > 0.001 ? 0.0001 : 1
+      const gain = ctx.createGain()
+      const clipGain = Math.pow(10, (item.gainDb || 0) / 20)
+      const baseGain = clipGain
+      gain.gain.value = baseGain
+      source.connect(transitionGain).connect(gain).connect(inputForTrack(item.track))
+      const sourceStartSeconds = ticksToSeconds(targetProject, item.sourceStartTicks)
+      const sourceOffsetSeconds = secondsBetweenTicks(targetProject, item.sourceStartTicks - item.sourceOffsetTicks, item.sourceStartTicks)
+      const clipDurationSeconds = item.sourceDurationTicks
+        ? tickDurationSeconds(targetProject, item.sourceStartTicks, item.sourceDurationTicks)
+        : Math.max(0, item.buffer.duration - sourceOffsetSeconds)
+      const localOffset = scheduleOffsetSeconds - sourceStartSeconds
+      const clipStartClock = baseClock - localOffset
+      const fadeInSeconds = tickDurationSeconds(targetProject, item.sourceStartTicks, item.fadeInTicks || 0)
+      const clipEndTicks = item.sourceStartTicks + (item.sourceDurationTicks || 0)
+      const fadeOutSeconds = item.sourceDurationTicks
+        ? tickDurationSeconds(targetProject, clipEndTicks - (item.fadeOutTicks || 0), item.fadeOutTicks || 0)
+        : tickDurationSeconds(targetProject, item.sourceStartTicks, item.fadeOutTicks || 0)
+      const positionNow = Math.max(0, localOffset)
+      const vocalDisabledSpans = !item.clip && item.track.type === 'vocal' && !item.vocalIndependent
+        ? ((item.track.vocal_clips || []) as any[]).filter(clip => clip.disabled).map(clip => ({ start: Number(clip.start_ticks), end: Number(clip.start_ticks) + Number(clip.duration_ticks) }))
+        : []
+      const fadeGainAt = (position: number) => {
+        const manual = Math.min(
+          fadeInSeconds ? Math.max(0, Math.min(1, position / fadeInSeconds)) : 1,
+          fadeOutSeconds ? Math.max(0, Math.min(1, (clipDurationSeconds - position) / fadeOutSeconds)) : 1,
+        )
+        const timelinePosition = secondsToTicks(targetProject, sourceStartSeconds + position)
+        const vocalMute = vocalDisabledSpans.some(span => timelinePosition >= span.start && timelinePosition < span.end) ? 0 : 1
+        if (!item.clip) return manual * vocalMute
+        return manual * vocalMute * crossfadeGainAt(item.track, item.clip, timelinePosition)
+      }
+      const automationPositions = new Set<number>([positionNow, clipDurationSeconds])
+      for (const span of vocalDisabledSpans) {
+        for (const boundaryTicks of [span.start, span.end]) {
+          const boundaryPosition = secondsBetweenTicks(targetProject, item.sourceStartTicks, boundaryTicks)
+          automationPositions.add(boundaryPosition - 0.008)
+          automationPositions.add(boundaryPosition)
+          automationPositions.add(boundaryPosition + 0.008)
+        }
+      }
+      if (fadeInSeconds > 0.001) automationPositions.add(fadeInSeconds)
+      if (fadeOutSeconds > 0.001) automationPositions.add(clipDurationSeconds - fadeOutSeconds)
+      if (item.clip) {
+        for (const interval of crossfadeIntervals(item.track, item.clip)) {
+          for (let step = 0; step <= 12; step++) {
+            const ticks = interval.startTicks + (interval.endTicks - interval.startTicks) * step / 12
+            automationPositions.add(secondsBetweenTicks(targetProject, item.sourceStartTicks, ticks))
+          }
+        }
+      }
+      const audibleStartClock = Math.max(baseClock, clipStartClock + positionNow)
+      gain.gain.setValueAtTime(Math.max(0.0001, baseGain * fadeGainAt(positionNow)), audibleStartClock)
+      let lastClock = audibleStartClock
+      for (const position of Array.from(automationPositions).sort((a, b) => a - b)) {
+        if (position <= positionNow + 0.0001 || position > clipDurationSeconds + 0.0001) continue
+        const clock = clipStartClock + position
+        if (clock <= baseClock + 0.001 || clock <= lastClock + 0.0005) continue
+        gain.gain.linearRampToValueAtTime(Math.max(0.0001, baseGain * fadeGainAt(position)), clock)
+        lastClock = clock
+      }
+      if (localOffset >= 0 && localOffset < clipDurationSeconds) {
+        const audioOffset = sourceOffsetSeconds + localOffset
+        const remaining = Math.max(0.01, clipDurationSeconds - localOffset)
+        pendingSourceStarts.push({ source, when: baseClock, offset: Math.min(Math.max(0, item.buffer.duration - 0.03), audioOffset), duration: remaining })
+      } else if (localOffset < 0) {
+        pendingSourceStarts.push({ source, when: baseClock - localOffset, offset: sourceOffsetSeconds, duration: Math.max(0.01, clipDurationSeconds) })
+      }
+      if (transitionFadeInSeconds > 0.001) {
+        const now = baseClock
+        const curve = new Float32Array(17)
+        for (let step = 0; step < curve.length; step++) curve[step] = Math.max(0.0001, Math.sin((step / (curve.length - 1)) * Math.PI / 2))
+        transitionGain.gain.setValueCurveAtTime(curve, now, transitionFadeInSeconds)
+      }
+      nextSources.push(source)
+      nextTransitionGains.push(transitionGain)
+    }
+    if (chordBuffer && chordState) {
+      const source = ctx.createBufferSource()
+      source.buffer = chordBuffer
+      const transitionGain = ctx.createGain()
+      transitionGain.gain.value = transitionFadeInSeconds > 0.001 ? 0.0001 : 1
+      const gain = ctx.createGain()
+      gain.gain.value = Math.max(0, Math.min(2, chordState.volume ?? 0.8))
+      source.connect(transitionGain).connect(gain).connect(masterPreFader)
+      const localOffset = scheduleOffsetSeconds
+      if (localOffset >= 0 && localOffset < chordBuffer.duration) {
+        pendingSourceStarts.push({ source, when: baseClock, offset: Math.min(Math.max(0, chordBuffer.duration - 0.03), localOffset), duration: Math.max(0.01, chordBuffer.duration - localOffset) })
+      } else if (localOffset < 0) {
+        pendingSourceStarts.push({ source, when: baseClock - localOffset, offset: 0, duration: Math.max(0.01, chordBuffer.duration) })
+      }
+      nextSources.push(source)
+      nextTransitionGains.push(transitionGain)
+      if (transitionFadeInSeconds > 0.001) {
+        const curve = new Float32Array(17)
+        for (let step = 0; step < curve.length; step++) curve[step] = Math.max(0.0001, Math.sin((step / (curve.length - 1)) * Math.PI / 2))
+        transitionGain.gain.setValueCurveAtTime(curve, baseClock, transitionFadeInSeconds)
+      }
+    }
+    for (const track of audible) {
+      if (track.type !== 'midi') continue
+      for (const clip of [...(track.midi_clips || [])].sort((a, b) => a.start_ticks - b.start_ticks)) {
+        if (clip.disabled) continue
+        for (const note of clip.notes || []) {
+          const localStart = Math.max(0, note.start_ticks)
+          const localEnd = Math.min(clip.duration_ticks, note.start_ticks + note.duration_ticks)
+          if (localEnd <= localStart) continue
+          const absoluteStart = clip.start_ticks + localStart
+          const absoluteEnd = clip.start_ticks + localEnd
+          const noteStartSeconds = ticksToSeconds(targetProject, absoluteStart)
+          const noteEndSeconds = ticksToSeconds(targetProject, absoluteEnd)
+          const startClock = baseClock + (noteStartSeconds - scheduleOffsetSeconds)
+          const endClock = baseClock + (noteEndSeconds - scheduleOffsetSeconds)
+          if (endClock <= baseClock + 0.004) continue
+          const start = Math.max(baseClock, startClock)
+          const stop = Math.max(start + 0.025, endClock + 0.07)
+          const frequency = 440 * Math.pow(2, (note.pitch - 69) / 12)
+          const osc = ctx.createOscillator()
+          osc.type = 'triangle'
+          osc.frequency.value = frequency
+          const harmonic = ctx.createOscillator()
+          harmonic.type = 'sine'
+          harmonic.frequency.value = frequency * 2
+          const harmonicGain = ctx.createGain()
+          harmonicGain.gain.value = 0.18
+          const noteGain = ctx.createGain()
+          const velocityGain = 0.055 + (Math.max(1, Math.min(127, note.velocity)) / 127) * 0.12
+          noteGain.gain.setValueAtTime(0.0001, start)
+          noteGain.gain.exponentialRampToValueAtTime(velocityGain, start + 0.008)
+          noteGain.gain.exponentialRampToValueAtTime(Math.max(0.0002, velocityGain * 0.38), start + Math.min(0.42, Math.max(0.08, (stop - start) * 0.45)))
+          noteGain.gain.setTargetAtTime(0.0001, Math.max(start + 0.01, endClock - 0.018), 0.018)
+          const clipGain = ctx.createGain()
+          const clipStartSeconds = ticksToSeconds(targetProject, clip.start_ticks)
+          const clipDurationSeconds = tickDurationSeconds(targetProject, clip.start_ticks, clip.duration_ticks)
+          const clipStartClock = baseClock + (clipStartSeconds - scheduleOffsetSeconds)
+          const pitchBendPoints = clip.controller_curves?.pitch_bend || []
+          if (pitchBendPoints.length) {
+            const bendSteps = 25
+            const bendCurve = new Float32Array(bendSteps)
+            const harmonicBendCurve = new Float32Array(bendSteps)
+            for (let step = 0; step < bendSteps; step++) {
+              const clock = start + (stop - start) * step / (bendSteps - 1)
+              const clipPosition = Math.max(0, clock - clipStartClock)
+              const absoluteTick = secondsToTicks(targetProject, clipStartSeconds + clipPosition)
+              const bend = midiControllerValueAt(pitchBendPoints, absoluteTick - clip.start_ticks)
+              const ratio = Math.pow(2, ((bend / 8192) * 2) / 12)
+              bendCurve[step] = frequency * ratio
+              harmonicBendCurve[step] = frequency * 2 * ratio
+            }
+            const bendDuration = Math.max(0.001, stop - start)
+            osc.frequency.setValueCurveAtTime(bendCurve, start, bendDuration)
+            harmonic.frequency.setValueCurveAtTime(harmonicBendCurve, start, bendDuration)
+          }
+          const fadeInSeconds = tickDurationSeconds(targetProject, clip.start_ticks, clip.fade_in_ticks || 0)
+          const clipEndTicks = clip.start_ticks + clip.duration_ticks
+          const fadeOutSeconds = tickDurationSeconds(targetProject, clipEndTicks - (clip.fade_out_ticks || 0), clip.fade_out_ticks || 0)
+          const manualFadeAt = (position: number) => Math.min(
+            fadeInSeconds ? Math.max(0, Math.min(1, position / fadeInSeconds)) : 1,
+            fadeOutSeconds ? Math.max(0, Math.min(1, (clipDurationSeconds - position) / fadeOutSeconds)) : 1,
+          )
+          const curveSteps = 25
+          const curve = new Float32Array(curveSteps)
+          for (let step = 0; step < curveSteps; step++) {
+            const clock = start + (stop - start) * step / (curveSteps - 1)
+            const position = Math.max(0, Math.min(clipDurationSeconds, clock - clipStartClock))
+            const timelinePosition = secondsToTicks(targetProject, clipStartSeconds + position)
+            curve[step] = Math.max(0.000001, manualFadeAt(position) * midiCrossfadeGainAt(track, clip, timelinePosition))
+          }
+          clipGain.gain.setValueCurveAtTime(curve, start, Math.max(0.001, stop - start))
+          osc.connect(noteGain)
+          harmonic.connect(harmonicGain).connect(noteGain)
+          noteGain.connect(clipGain).connect(inputForTrack(track))
+          osc.start(start)
+          harmonic.start(start)
+          osc.stop(stop)
+          harmonic.stop(stop)
+          nextSources.push(osc, harmonic)
+        }
+      }
+    }
+    if (playback.current.generation !== generation) {
+      unregisterCompressorMeters(meterOwner)
+      nextTransitionGains.forEach(node => { try { node.disconnect() } catch {} })
+      Object.values(nextAnalysers).forEach(node => { try { node.disconnect() } catch {} })
+      try { masterInput.disconnect() } catch {}
+      try { masterAnalyser.disconnect() } catch {}
+      return false
+    }
+    const graph: PlaybackGraph = {
+      project: targetProject,
+      sources: nextSources,
+      transitionGains: nextTransitionGains,
+      analysers: nextAnalysers,
+      masterAnalyser,
+      masterInput,
+      loudnessFeed: nextLoudnessFeed,
+      startTicks,
+      startContextTime: baseClock,
+      meterOwner,
+    }
+    if (deferred) {
+      playback.current.pendingGraph = graph
+      scheduleMetronome(targetProject, startTicks, baseClock, undefined, false)
+    } else {
+      const oldMeterOwner = playback.current.meterOwner
+      playback.current.sources = nextSources
+      playback.current.transitionGains = nextTransitionGains
+      playback.current.analysers = nextAnalysers
+      playback.current.masterAnalyser = masterAnalyser
+      playback.current.masterInput = masterInput
+      playback.current.loudnessFeed = nextLoudnessFeed
+      playback.current.timingProject = targetProject
+      playback.current.meterOwner = meterOwner
+      if (oldMeterOwner && oldMeterOwner !== meterOwner) window.setTimeout(() => unregisterCompressorMeters(oldMeterOwner), 160)
+      scheduleMetronome(targetProject)
+    }
+    // Commit the graph before starting sources. This makes cancellation race-safe:
+    // a stop either happens before this synchronous commit (no source ever starts)
+    // or after the sources are visible in playback.current and can really be stopped.
+    for (const pending of pendingSourceStarts) pending.source.start(pending.when, pending.offset, pending.duration)
+    return true
+  }, [scheduleMetronome])
+
+  const seekTransport = useCallback((ticks: number) => {
+    const target = Math.max(0, Math.floor(ticks))
+    playbackAnchorTicksRef.current = target
+    setPlayheadTicks(target)
+    setClipEditorAnchorTicks(target)
+    if (selectedVocalClipId) {
+      const owner = projectRef.current?.tracks.find(track => (track.vocal_clips || []).some(clip => clip.id === selectedVocalClipId))
+      const clip = owner?.vocal_clips?.find(item => item.id === selectedVocalClipId)
+      if (clip && !(target >= clip.start_ticks && target < clip.start_ticks + clip.duration_ticks)) setSelectedVocalClipId(undefined)
+    }
+    if (!playing) return
+    const current = projectRef.current
+    if (!current) return
+    stopPlaybackAudio()
+    void schedulePlayback(current, target)
+  }, [playing, schedulePlayback, stopPlaybackAudio, selectedVocalClipId])
+
+  useEffect(() => {
+    if (!playing || !project) {
+      playbackSnapshotRef.current = ''
+      if (playbackRebuildTimer.current) {
+        window.clearTimeout(playbackRebuildTimer.current)
+        playbackRebuildTimer.current = null
+      }
+      return
+    }
+    const snapshot = playbackAudioSnapshot(project)
+    if (!playbackSnapshotRef.current) {
+      playbackSnapshotRef.current = snapshot
+      return
+    }
+    if (snapshot === playbackSnapshotRef.current) return
+    playbackSnapshotRef.current = snapshot
+    if (playbackRebuildTimer.current) window.clearTimeout(playbackRebuildTimer.current)
+    const attemptRebuild = () => {
+      playbackRebuildTimer.current = null
+      void (async () => {
+        const current = projectRef.current
+        if (!current || !playing) return
+        const ctx = playback.current.ctx
+        const activeLoop = loopEnabledRef.current ? loopRangeRef.current : null
+        const currentTimingProject = playback.current.timingProject || current
+        let boundaryClock: number | null = null
+        if (ctx && activeLoop) {
+          const epochStartSeconds = ticksToSeconds(currentTimingProject, playback.current.startTicks)
+          boundaryClock = playback.current.startContextTime + ticksToSeconds(currentTimingProject, activeLoop.end) - epochStartSeconds
+        }
+        const timeUntilBoundary = ctx && boundaryClock !== null ? boundaryClock - ctx.currentTime : Number.POSITIVE_INFINITY
+        if (pendingLoopRestart.current || (timeUntilBoundary > 0 && timeUntilBoundary < 0.55)) {
+          playbackRebuildTimer.current = window.setTimeout(attemptRebuild, 80)
+          return
+        }
+        const elapsed = ctx ? ctx.currentTime - playback.current.startContextTime : (performance.now() - playback.current.startMs) / 1000
+        const timingProject = playback.current.timingProject || current
+        const ticks = secondsToTicks(timingProject, ticksToSeconds(timingProject, playback.current.startTicks) + elapsed)
+        fadeOutPlaybackGraph()
+        await schedulePlayback(current, ticks, true, 0.09)
+      })()
+    }
+    playbackRebuildTimer.current = window.setTimeout(attemptRebuild, 120)
+  }, [project, playing, schedulePlayback, stopPlaybackAudio, fadeOutPlaybackGraph])
+
+  useEffect(() => {
+    if (!playing || !followPlayback || followSuspended || !project) return
+    const workspace = document.querySelector<HTMLElement>('.center-workspace')
+    const width = Math.max(240, (workspace?.clientWidth || 900) - 64)
+    const visibleTicks = (width / Math.max(1, timeline.pxPerBeat)) * project.ppq
+    const leadIn = visibleTicks * 0.05
+    const leadOut = visibleTicks * 0.85
+    const position = playheadTicks - timeline.scrollTicks
+    if (position < leadIn || position > leadOut) {
+      const targetScroll = Math.max(0, playheadTicks - visibleTicks * 0.18)
+      if (Math.abs(targetScroll - timeline.scrollTicks) > 1) {
+        setTimeline(current => ({ ...current, scrollTicks: targetScroll }))
+      }
+    }
+  }, [playing, followPlayback, followSuspended, project, playheadTicks, timeline.pxPerBeat, timeline.scrollTicks])
+
+  const previousMetronomeEnabled = useRef(metronomeEnabled)
+  useEffect(() => {
+    const wasEnabled = previousMetronomeEnabled.current
+    previousMetronomeEnabled.current = metronomeEnabled
+    if (wasEnabled === metronomeEnabled) return
+    if (!metronomeEnabled) {
+      clearMetronome()
+    } else if (playing && project) {
+      scheduleMetronome(project)
+    }
+  }, [metronomeEnabled, playing, project, clearMetronome, scheduleMetronome])
+
+  const handleUserTimelineChange = useCallback((next: TimelineState) => {
+    if (playing && next.scrollTicks !== timeline.scrollTicks && next.pxPerBeat === timeline.pxPerBeat) setFollowSuspended(true)
+    setTimeline(next)
+  }, [playing, timeline.scrollTicks])
+
+  useEffect(() => {
+    playbackAnchorTicksRef.current = null
+  }, [project?.id])
+
+  const playToggle = useCallback(async (continueFromPause = false) => {
+    if (!project) return
+    if (playbackRecoveryTimer.current !== null) {
+      window.clearTimeout(playbackRecoveryTimer.current)
+      playbackRecoveryTimer.current = null
+      playbackRecoveryInFlight.current = false
+      playbackRecoveryGeneration.current += 1
+    }
+    if (playing) {
+      playbackRecoveryInFlight.current = false
+      playbackRecoveryGeneration.current += 1
+      playback.current.startToken = undefined
+      setPlaying(false)
+      stopPlaybackAudio()
+      cancelAnimationFrame(playback.current.raf)
+      const pausedTicks = continueFromPause
+        ? Math.max(0, Math.round(playheadTicks))
+        : (playbackAnchorTicksRef.current !== null ? playbackAnchorTicksRef.current : Math.max(0, Math.round(playheadTicks)))
+      setPlayheadTicks(pausedTicks)
+      setClipEditorAnchorTicks(pausedTicks)
+      return
+    }
+    if (playback.current.starting) return
+    if (!playbackRecoveryInFlight.current) playbackRecoveryAttempts.current = 0
+    const recoveryGeneration = playbackRecoveryInFlight.current ? playbackRecoveryGeneration.current : null
+    playback.current.starting = true
+    if (!playbackRecoveryInFlight.current) setFollowSuspended(false)
+    try {
+      playbackSnapshotRef.current = playbackAudioSnapshot(project)
+      const startTicks = continueFromPause
+        ? Math.max(0, Math.round(playheadTicks))
+        : Math.max(0, Math.round(playbackAnchorTicksRef.current ?? playheadTicks))
+      if (continueFromPause) {
+        if (playbackAnchorTicksRef.current === null) playbackAnchorTicksRef.current = startTicks
+      } else {
+        playbackAnchorTicksRef.current = startTicks
+      }
+      if (startTicks !== Math.round(playheadTicks)) setPlayheadTicks(startTicks)
+      setClipEditorAnchorTicks(startTicks)
+      const startToken = {}
+      playback.current.startToken = startToken
+      const scheduled = await schedulePlayback(project, startTicks)
+      if (playback.current.startToken !== startToken) {
+        stopPlaybackAudio()
+        cancelAnimationFrame(playback.current.raf)
+        return
+      }
+      if (recoveryGeneration !== null && playbackRecoveryGeneration.current !== recoveryGeneration) {
+        playback.current.startToken = undefined
+        stopPlaybackAudio()
+        cancelAnimationFrame(playback.current.raf)
+        return
+      }
+      if (!scheduled) {
+        playback.current.startToken = undefined
+        stopPlaybackAudio()
+        cancelAnimationFrame(playback.current.raf)
+        return
+      }
+      playback.current.startToken = undefined
+      playbackClockProbe.current = playback.current.ctx
+        ? { clock: playback.current.ctx.currentTime, wall: performance.now() }
+        : { clock: -1, wall: performance.now() }
+      cancelAnimationFrame(playback.current.raf)
+      const step = () => {
+        const current = projectRef.current
+        if (!current) return
+        const ctx = playback.current.ctx
+        if (ctx) {
+          const wallNow = performance.now()
+          const clockNow = ctx.currentTime
+          if (playbackClockProbe.current.clock < 0 || clockNow > playbackClockProbe.current.clock + 0.0001) {
+            playbackClockProbe.current = { clock: clockNow, wall: wallNow }
+          } else if (wallNow - playbackClockProbe.current.wall > 750) {
+            setPlaying(false)
+            stopPlaybackAudio()
+            cancelAnimationFrame(playback.current.raf)
+            invalidatePlaybackOutput()
+            if (playbackRecoveryAttempts.current < 1) {
+              playbackRecoveryAttempts.current += 1
+              playbackRecoveryInFlight.current = true
+              setError('Audio output clock stalled; rebuilding the audio engine once automatically…')
+              const recoveryGenerationAtStall = playbackRecoveryGeneration.current
+              playbackRecoveryTimer.current = window.setTimeout(() => {
+                playbackRecoveryTimer.current = null
+                if (playbackRecoveryGeneration.current !== recoveryGenerationAtStall) return
+                const restart = playToggleRef.current
+                if (!restart) {
+                  playbackRecoveryInFlight.current = false
+                  return
+                }
+                restart()
+                playbackRecoveryInFlight.current = false
+              }, 400)
+            } else {
+              setError('Audio output clock stalled again after automatic recovery; playback was stopped instead of pretending transport time was advancing. Press Play to try a new output engine.')
+            }
+            return
+          }
+        }
+        const activeLoop = loopEnabledRef.current ? loopRangeRef.current : null
+        const pending = pendingLoopRestart.current
+        if (pending && (!activeLoop || pending.startTicks !== activeLoop.start || pending.endTicks !== activeLoop.end)) {
+          discardPendingLoopGraph()
+          clearMetronome()
+          if (ctx && metronomeEnabledRef.current) scheduleMetronome(current)
+        }
+        if (ctx && pendingLoopRestart.current && ctx.currentTime >= pendingLoopRestart.current.boundaryClock) {
+          const midiPunchAtBoundary = midiSessionRef.current
+          if (midiPunchAtBoundary && midiPunchAtBoundary.punchOutTicks === pendingLoopRestart.current.endTicks) finishMidiRecording(true)
+          if (!commitPendingLoopGraph()) pendingLoopRestart.current = null
+        }
+        const elapsed = ctx ? ctx.currentTime - playback.current.startContextTime : (performance.now() - playback.current.startMs) / 1000
+        const timingProject = playback.current.timingProject || current
+        let ticks = secondsToTicks(timingProject, ticksToSeconds(timingProject, playback.current.startTicks) + elapsed)
+        const midiPunch = midiSessionRef.current
+        if (midiPunch && midiPunch.punchOutTicks !== null && ticks >= midiPunch.punchOutTicks) {
+          finishMidiRecording(true)
+        }
+        if (activeLoop && ctx && !pendingLoopRestart.current) {
+          const epochStartSeconds = ticksToSeconds(current, playback.current.startTicks)
+          const boundaryClock = playback.current.startContextTime + ticksToSeconds(current, activeLoop.end) - epochStartSeconds
+          const timeUntilBoundary = boundaryClock - ctx.currentTime
+          if (timeUntilBoundary > 0.025 && timeUntilBoundary < 0.45) {
+            const pendingRestart = { startTicks: activeLoop.start, endTicks: activeLoop.end, boundaryClock, scheduling: true }
+            pendingLoopRestart.current = pendingRestart
+            stopActiveSourcesAt(boundaryClock)
+            capMetronomeSessionsAt(boundaryClock)
+            void schedulePlayback(current, activeLoop.start, false, 0, boundaryClock).then(success => {
+              if (!success && pendingLoopRestart.current === pendingRestart) pendingLoopRestart.current = null
+            })
+          }
+        }
+        if (activeLoop && ticks >= activeLoop.end && !loopRestarting.current) {
+          const activePending = pendingLoopRestart.current
+          if (activePending && playback.current.pendingGraph && ctx && ctx.currentTime < activePending.boundaryClock + 0.05) {
+            ticks = activeLoop.end
+          } else {
+            loopRestarting.current = true
+            const span = Math.max(1, activeLoop.end - activeLoop.start)
+            const restartTicks = activeLoop.start + ((ticks - activeLoop.end) % span)
+            ticks = restartTicks
+            stopPlaybackAudio()
+            void schedulePlayback(current, restartTicks).finally(() => { loopRestarting.current = false })
+          }
+        }
+        setPlayheadTicks(Math.floor(ticks))
+        playback.current.raf = requestAnimationFrame(step)
+      }
       playback.current.raf = requestAnimationFrame(step)
+      setError(current => current.startsWith('Audio output') ? '' : current)
+      setPlaying(true)
+    } catch (e: any) {
+      stopPlaybackAudio()
+      cancelAnimationFrame(playback.current.raf)
+      setError(e?.message || String(e))
+    } finally {
+      playback.current.starting = false
     }
-    playback.current.raf = requestAnimationFrame(step)
-    playback.current.starting = false
-    setPlaying(true)
-  }, [project, playing, playheadTicks, stopPlaybackAudio])
+  }, [project, playing, playheadTicks, schedulePlayback, stopPlaybackAudio, capMetronomeSessionsAt, clearMetronome, commitPendingLoopGraph, discardPendingLoopGraph, invalidatePlaybackOutput, scheduleMetronome, stopActiveSourcesAt])
+
+  playToggleRef.current = () => { void playToggle() }
+
+  const continuePlayToggle = useCallback(() => { void playToggle(true) }, [playToggle])
+
+  const backToStart = useCallback(() => {
+    playbackAnchorTicksRef.current = 0
+    seekTransport(0)
+  }, [seekTransport])
 
   const stop = useCallback(() => {
+    if (playbackRecoveryTimer.current !== null) {
+      window.clearTimeout(playbackRecoveryTimer.current)
+      playbackRecoveryTimer.current = null
+    }
+    playbackRecoveryInFlight.current = false
+    playbackRecoveryGeneration.current += 1
+    playback.current.startToken = undefined
     setPlaying(false)
-    setPlayheadTicks(0)
+    if (playbackAnchorTicksRef.current !== null) {
+      setPlayheadTicks(playbackAnchorTicksRef.current)
+      setClipEditorAnchorTicks(playbackAnchorTicksRef.current)
+    }
     stopPlaybackAudio()
     cancelAnimationFrame(playback.current.raf)
+    setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
   }, [stopPlaybackAudio])
+
+  useEffect(() => {
+    const whiteKeys: Record<string, number> = { a: 0, s: 2, d: 4, f: 5, g: 7, h: 9, j: 11, k: 12, l: 14 }
+    const blackKeys: Record<string, number> = { w: 1, e: 3, t: 6, y: 8, u: 10 }
+    const midiPitchForKey = (key: string) => {
+      const offset = whiteKeys[key] ?? blackKeys[key]
+      return offset === undefined ? null : Math.max(0, Math.min(127, 60 + virtualKeyboardOctave * 12 + offset))
+    }
+    const editableTarget = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      return Boolean(target?.closest('input, textarea, select, [contenteditable="true"]'))
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (editableTarget(event)) return
+      const key = event.key.toLowerCase()
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && key === '/') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        toggleVirtualKeyboard()
+        return
+      }
+      if (!virtualKeyboardActive || event.ctrlKey || event.metaKey || event.altKey) return
+      if (key === 'z' || key === 'x' || key === 'c' || key === 'v') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (key === 'z' || key === 'x') {
+          setVirtualKeyboardOctave(value => {
+            const next = Math.max(-3, Math.min(3, value + (key === 'x' ? 1 : -1)))
+            window.localStorage.setItem('openace_virtual_midi_octave', String(next))
+            return next
+          })
+        } else {
+          setVirtualKeyboardVelocity(value => {
+            const next = Math.max(1, Math.min(127, value + (key === 'v' ? 10 : -10)))
+            window.localStorage.setItem('openace_virtual_midi_velocity', String(next))
+            return next
+          })
+        }
+        return
+      }
+      const pitch = midiPitchForKey(key)
+      if (pitch === null) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (!event.repeat && !virtualKeysDownRef.current.has(key)) {
+        virtualKeysDownRef.current.set(key, pitch)
+        midiNoteOn(pitch, virtualKeyboardVelocity)
+      }
+    }
+    const onKeyUp = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase()
+      const pitch = virtualKeysDownRef.current.get(key) ?? midiPitchForKey(key)
+      if (!virtualKeyboardActive || pitch === null) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      virtualKeysDownRef.current.delete(key)
+      midiNoteOff(pitch)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('keyup', onKeyUp, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+    }
+  })
+
+  useEffect(() => {
+    if (!(navigator as any).requestMIDIAccess) return
+    let cancelled = false
+    let access: any = null
+    const refreshInputs = () => {
+      if (!access) return
+      const connected = Array.from(access.inputs.values()).map((input: any) => ({ id: String(input.id || ''), name: String(input.name || input.id || 'MIDI input') })).filter(input => input.id)
+      setMidiInputDevices(connected)
+      const connectedIds = new Set(connected.map(input => input.id))
+      for (const [key, note] of Array.from(midiMonitorNotesRef.current.entries())) {
+        if (note.sourceInputId && !connectedIds.has(note.sourceInputId)) stopMonitoredMidiNote(key, false)
+      }
+    }
+    const attach = () => {
+      if (!access) return
+      refreshInputs()
+      for (const input of access.inputs.values()) {
+        input.onmidimessage = (message: any) => {
+          const [status, note, velocity] = message.data || []
+          const command = status & 0xf0
+          const channel = status & 0x0f
+          const routedTrack = midiMonitorTargetTrack()
+          if (routedTrack?.midi_input_device_id && String(input.id || '') !== routedTrack.midi_input_device_id) return
+          if (routedTrack?.midi_input_channel !== null && routedTrack?.midi_input_channel !== undefined && channel !== routedTrack.midi_input_channel) return
+          if (command === 0x90 && velocity > 0) midiNoteOn(note, velocity, String(input.id || ''))
+          else if (command === 0x80 || (command === 0x90 && velocity === 0)) midiNoteOff(note, String(input.id || ''))
+        }
+      }
+    }
+    ;(navigator as any).requestMIDIAccess().then((midiAccess: any) => {
+      if (cancelled) return
+      access = midiAccess
+      attach()
+      access.onstatechange = attach
+    }).catch(() => setMidiInputDevices([]))
+    return () => {
+      cancelled = true
+      if (access) {
+        for (const input of access.inputs.values()) input.onmidimessage = null
+        access.onstatechange = null
+      }
+    }
+  }, [])
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return
-      if (event.code === 'Space') { event.preventDefault(); playToggle() }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); undo() }
+      const isUndoGesture = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z'
+      const isRedoGesture = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y'
+      const isRangeInput = target instanceof HTMLInputElement && target.type === 'range'
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') {
+        if (isRangeInput && (isUndoGesture || isRedoGesture)) {
+          event.preventDefault()
+          isUndoGesture && event.shiftKey ? redo() : isUndoGesture ? undo() : redo()
+        } else if (isUndoGesture && target.classList.contains('lyric-editor') && !(target as HTMLInputElement).value) {
+          event.preventDefault()
+          event.shiftKey ? redo() : undo()
+        }
+        return
+      }
+      if (event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault()
+        if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
+        else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+        return
+      }
+      if (event.code === 'Space') { event.preventDefault(); event.shiftKey ? continuePlayToggle() : playToggle() }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === 'Enter' && !target.closest('button, [role="dialog"]')) { event.preventDefault(); backToStart() }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'l') { event.preventDefault(); toggleLoop() }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'm') { event.preventDefault(); toggleMixer() }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 's' && selectedTrack) { event.preventDefault(); soloTrackAce(selectedTrack.id, false) }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo() }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); redo() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [playToggle, undo, redo])
+  }, [playToggle, continuePlayToggle, backToStart, toggleLoop, undo, redo, selectedTrack, soloTrackAce, scoreEditorKind, clipEditorVisible, markerAudioClip, setClipEditorVisibility])
+
+  function effectsUndoKey(effects: EffectInstance[] | undefined, prefix: string): string | undefined {
+    return Array.isArray(effects) ? `${prefix}:${effects.map(effect => `${effect.id}:${effect.type}`).join('|')}` : undefined
+  }
 
   function patchTrack(trackId: string, patch: Partial<Track>) {
     updateProject(next => {
       const track = next.tracks.find(t => t.id === trackId)
       if (track) Object.assign(track, patch)
+    }, false, false, effectsUndoKey(patch.effects, `track-${trackId}-effects`))
+  }
+
+
+  function patchMasterVolume(volume: number) {
+    const clamped = Math.max(0, Math.min(2, volume))
+    updateProject(next => {
+      next.metadata = { ...(next.metadata || {}), master_volume: Math.round(clamped * 10000) / 10000 }
     }, false)
+  }
+
+  function patchChordTrack(patch: { mute?: boolean; volume?: number }) {
+    updateProject(next => {
+      const state = chordTrack(next)
+      if (patch.mute !== undefined) state.mute = patch.mute
+      if (patch.volume !== undefined) state.volume = Math.max(0, Math.min(2, patch.volume))
+    }, false, false, 'chord-volume')
+  }
+
+
+  function patchVideoTrack(patch: { mute?: boolean; solo?: boolean; volume?: number }) {
+    updateProject(next => {
+      const state = videoTrack(next)
+      if (patch.mute !== undefined) state.mute = patch.mute
+      if (patch.solo !== undefined) {
+        state.solo = patch.solo
+        if (patch.solo) for (const track of next.tracks) track.solo = false
+      }
+      if (patch.volume !== undefined) state.volume = Math.max(0, Math.min(2, patch.volume))
+    }, false, false, 'video-volume')
+  }
+
+  const adoptServerProject = useCallback((serverProject: Project) => {
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    saveVersion.current += 1
+    const current = projectRef.current
+    if (current) {
+      setPast(items => [...items.slice(-80), clone(current)])
+      setFuture([])
+    }
+    setProjectRef(serverProject)
+    rememberUndoSignature(serverProject)
+  }, [setProjectRef, rememberUndoSignature])
+
+  function patchRoomSize(roomSize: 'studio_8' | 'choir_16' | 'church_30') {
+    updateProject(next => {
+      next.room_size = roomSize
+    }, false)
+  }
+
+  function patchMasterEffects(effects: EffectInstance[]) {
+    updateProject(next => {
+      next.master_effects = effects
+    }, false, false, effectsUndoKey(effects, 'master-effects'))
   }
 
 
   async function handleImportAudio(file: File) {
+    setImportingAudio(true)
     try {
       const imported = await importAudio(file)
       setProjectList(await api.listProjects())
@@ -297,11 +3268,12 @@ export default function App() {
       setPast([])
       setFuture([])
     } catch (e: any) { setError(e.message || String(e)) }
+    finally { setImportingAudio(false) }
   }
 
-  async function handleImportMidi(file: File) {
+  async function handleImportedProject(promise: Promise<Project>) {
     try {
-      const imported = await importMidi(file)
+      const imported = await promise
       setProjectList(await api.listProjects())
       setProjectRef(imported)
       setSelectedTrackId(imported.tracks[0]?.id)
@@ -325,90 +3297,347 @@ export default function App() {
         canRedo={future.length > 0}
         onPlayToggle={playToggle}
         onStop={stop}
-        onSeek={setPlayheadTicks}
-        onTitleChange={title => updateProject(next => { next.title = title }, true)}
-        onBpmChange={bpm => updateProject(next => { next.bpm = Math.max(30, Math.min(300, bpm)) }, false)}
+        onBackToStart={backToStart}
+        onSeek={seekTransport}
+        loopEnabled={loopEnabled}
+        loopRange={loopRange}
+        onLoopToggle={toggleLoop}
+        followPlayback={followPlayback && !followSuspended}
+        onFollowToggle={() => {
+          if (followSuspended) {
+            setFollowSuspended(false)
+            setFollowPlayback(true)
+            window.localStorage.setItem('openace_follow_playback', 'on')
+            return
+          }
+          setFollowPlayback(value => { const next = !value; window.localStorage.setItem('openace_follow_playback', next ? 'on' : 'off'); return next })
+        }}
+        metronomeEnabled={metronomeEnabled}
+        onMetronomeToggle={() => setMetronomeEnabled(value => { const next = !value; window.localStorage.setItem('openace_metronome', next ? 'on' : 'off'); return next })}
+        onTitleChange={title => updateProject(next => { next.title = title }, false)}
+        onBpmChange={bpm => updateProject(next => {
+          const clamped = Math.max(1, Math.min(360, bpm))
+          const playhead = Math.max(0, Math.round(playheadTicks))
+          const section = (next.tempo_map || []).filter(point => point.ticks > 0 && point.ticks <= playhead).sort((a, b) => a.ticks - b.ticks).pop()
+          if (section) section.bpm = clamped
+          else next.bpm = clamped
+        }, false, false, 'transport-bpm-section')}
+        onTimeSignatureChange={(numerator, denominator) => updateProject(next => {
+          const playhead = Math.max(0, Math.round(playheadTicks))
+          const bar = barForTick(next, playhead)
+          const positives = [...(next.signature_map || [])].sort((a, b) => a.bar - b.bar)
+          const section = positives.filter(point => point.bar <= bar).pop()
+          if (section) {
+            section.numerator = numerator
+            section.denominator = denominator
+          } else {
+            next.time_signature = { numerator, denominator }
+          }
+        }, false, false, 'transport-signature-section')}
         onUndo={undo}
         onRedo={redo}
         onOpenProject={openProject}
         onNewProject={createNewProject}
-        onImportMidi={handleImportMidi}
+        onDuplicateProject={duplicateProjectById}
+        onDeleteProject={deleteProjectById}
+        onUpdateProjectOrganization={updateProjectOrganization}
+        onInstantiateTemplate={instantiateTemplateById}
+        onImportMidi={file => void handleImportedProject(/\.(musicxml|xml|mxl)$/i.test(file.name) ? importMusicXML(file) : importMidi(file))}
+        onImportUstx={file => void handleImportedProject(/\.ufdata$/i.test(file.name) ? importUfdata(file) : importUstx(file))}
         onImportAudio={handleImportAudio}
+        importingAudio={importingAudio}
+        armedTrackId={recordingArmTrack?.id}
+        recordingTrackEmpty={Boolean(recordingArmTrack && !recordingArmTrack.notes.length && !recordingArmTrack.clips.length && !(recordingArmTrack.midi_clips || []).length)}
+        onRecordingMode={prepareRecordingMode}
+        recordingTrackId={isAudioInputTrack(recordingArmTrack) ? recordingArmTrack?.id : undefined}
+        recordingTrackType={recordingArmTrack?.type}
+        recordingInputDeviceId={isAudioInputTrack(recordingArmTrack) ? audioInputForTrack(recordingArmTrack?.id) : ''}
+        recordingInputChannel={isAudioInputTrack(recordingArmTrack) ? audioInputChannelForTrack(recordingArmTrack?.id) : 0}
+        onAudioInputRefresh={() => void refreshAudioInputDevices()}
+        midiRecording={midiRecording}
+        onMidiRecordToggle={toggleMidiRecording}
+        virtualKeyboardActive={virtualKeyboardActive}
+        virtualKeyboardOctave={virtualKeyboardOctave}
+        virtualKeyboardVelocity={virtualKeyboardVelocity}
+        onVirtualKeyboardToggle={toggleVirtualKeyboard}
+        mixerOpen={mixerOpen}
+        onMixerToggle={toggleMixer}
+        saveState={saveState}
+        saveError={saveError}
+        onRetrySave={() => projectRef.current && void saveProjectNow(projectRef.current)}
       />
-      <div className="workspace-grid">
+      <div className={`workspace-grid ${mixerOpen ? 'mixer-open' : ''}`}>
         <TrackList
           project={project}
           selectedTrackId={selectedTrack?.id}
           onSelect={setSelectedTrackId}
-          onAddTrack={type => updateProject(next => {
+          onSelectionChange={setFirstSelectedTrackId}
+          onAddTrack={(type, afterTrackId) => {
+            const id = `track_${crypto.randomUUID().slice(0, 12)}`
+            updateProject(next => {
             const index = next.tracks.length + 1
-            next.tracks.push({
-              id: `track_${crypto.randomUUID().slice(0, 12)}`,
-              name: type === 'vocal' ? `Vocal ${index}` : `BGM ${index}`,
+            const track = {
+              id,
+              name: type === 'vocal' ? `Vocal ${index}` : type === 'audio' ? `Track ${index}` : type === 'midi' ? `MIDI ${index}` : type === 'ai_instrument' ? `Violin ${index}` : `BGM ${index}`,
               type,
-              color: type === 'vocal' ? '#7c5cff' : '#2fb996',
+              color: type === 'vocal' ? '#7c5cff' : type === 'audio' ? '#ff8f5a' : type === 'midi' ? '#5aa7ff' : type === 'ai_instrument' ? '#d8a24a' : '#2fb996',
               voice_id: 'zero-shot-reference',
               reference_voice_path: null,
               language: 'zh',
               notes: [],
               clips: [],
-              automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [] },
+              midi_clips: [],
+              automation: { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] },
               breaths: [],
+              effects: [],
               mute: false,
               solo: false,
               volume: 0.8,
               pan: 0,
               render_path: null,
               render_revision: 0,
-            })
-          }, false)}
+              instrument_name: type === 'ai_instrument' ? 'violin' : '',
+              instrument_backend: type === 'ai_instrument' ? 'midi-ddsp' : '',
+              midi_program: type === 'ai_instrument' ? 40 : null,
+            }
+            const insertAfter = afterTrackId ? next.tracks.findIndex(item => item.id === afterTrackId) : -1
+            if (insertAfter >= 0) next.tracks.splice(insertAfter + 1, 0, track)
+            else next.tracks.push(track)
+            }, false, false, `insert-track-${id}`)
+            setSelectedTrackId(id)
+          }}
           onPatchTrack={patchTrack}
+          onCreateVocalDoubles={createVocalDoubles}
+          updateProject={updateProject}
+          getTrackLevel={getTrackLevel}
+          getMasterLevel={getMasterLevel}
+          getLoudness={getLoudness}
+          onResetLoudness={resetLoudness}
+          onSoloTrack={soloTrackAce}
+          globalTracksVisible={globalTracksVisible}
+          onGlobalTracksToggle={() => setGlobalTracksVisible(value => { const next = !value; window.localStorage.setItem('openace_global_tracks', next ? 'on' : 'off'); return next })}
+          chordTrackVisible={project.chord_track?.visible !== false}
+          onChordTrackToggle={() => updateProject(next => { chordTrack(next).visible = !chordTrack(next).visible }, false)}
+          videoTrackVisible={project.video_track?.visible === true}
+          onVideoTrackToggle={() => updateProject(next => { videoTrack(next).visible = !videoTrack(next).visible }, false)}
+          onOpenMixer={() => setMixerOpen(true)}
+          voicePlacementVoiceId={voicePlacement?.id}
+          onVoicePlacementChange={setVoicePlacement}
         />
-        <main className="center-workspace">
+        {mixerOpen && (
+          <MixerPanel
+            project={project}
+            selectedTrackId={selectedTrack?.id}
+            onSelect={setSelectedTrackId}
+            onPatchTrack={patchTrack}
+            onMasterVolume={patchMasterVolume}
+            onChordTrackPatch={patchChordTrack}
+            onVideoTrackPatch={patchVideoTrack}
+            onMasterEffects={patchMasterEffects}
+            onRoomSizeChange={patchRoomSize}
+            onSoloTrack={soloTrackAce}
+            getTrackLevel={getTrackLevel}
+            getMasterLevel={getMasterLevel}
+            getCompressorMeter={getCompressorMeter}
+            getLimiterMeter={getLimiterMeter}
+            getEqSpectrum={getEqSpectrum}
+            audioInputDevices={audioInputDevices}
+            midiInputDevices={midiInputDevices}
+            audioInputForTrack={audioInputForTrack}
+            audioInputChannelForTrack={audioInputChannelForTrack}
+            onAudioInputChange={setTrackAudioInput}
+            onAudioInputChannelChange={setTrackAudioInputChannel}
+            inputMonitorActive={trackId => Boolean(inputMonitorStates[trackId]?.active)}
+            inputMonitorError={trackId => inputMonitorStates[trackId]?.error || ''}
+            onInputMonitorToggle={toggleInputMonitor}
+          />
+        )}
+        <main className={`center-workspace ${contextualClipEditorVisible ? '' : 'editor-collapsed'}`}>
+          {globalTracksVisible && (
+            <>
+              <TempoLane
+                project={project}
+                timeline={timeline}
+                playheadTicks={playheadTicks}
+                onTimelineChange={handleUserTimelineChange}
+                beginTransaction={beginTransaction}
+                endTransaction={endTransaction}
+                updateProject={updateProject}
+              />
+              <SignatureLane
+                project={project}
+                timeline={timeline}
+                playheadTicks={playheadTicks}
+                onTimelineChange={handleUserTimelineChange}
+                beginTransaction={beginTransaction}
+                endTransaction={endTransaction}
+                updateProject={updateProject}
+              />
+              {project.chord_track?.visible !== false && (
+                <ChordLane
+                  project={project}
+                  timeline={timeline}
+                  playheadTicks={playheadTicks}
+                  onTimelineChange={handleUserTimelineChange}
+                  beginTransaction={beginTransaction}
+                  endTransaction={endTransaction}
+                  updateProject={updateProject}
+                />
+              )}
+              {project.video_track?.visible === true && (
+                <VideoLane
+                  project={project}
+                  timeline={timeline}
+                  playheadTicks={playheadTicks}
+                  onTimelineChange={handleUserTimelineChange}
+                  beginTransaction={beginTransaction}
+                  endTransaction={endTransaction}
+                  updateProject={updateProject}
+                  onOpenMonitor={() => setVideoMonitorOpen(true)}
+                  onProjectAdopted={adoptServerProject}
+                />
+              )}
+            </>
+          )}
           <ArrangementView
             project={project}
             selectedTrackId={selectedTrack?.id}
             playheadTicks={playheadTicks}
+            editorAnchorTicks={clipEditorAnchorTicks}
+            audioEditorRequest={audioEditorRequest}
+            audioEditorToggleRequest={audioEditorToggleRequest}
+            clipEditorWinnerKind={clipEditorWinner?.kind || null}
+            clipEditorWinnerTrackId={clipEditorWinner?.track.id}
+            clipEditorWinnerClipId={clipEditorWinner?.clipId}
+            clipEditorWinnerRevision={clipEditorWinnerRevision}
+            onAudioEditorOwnerChange={owner => {
+              setAudioEditorOpen(Boolean(owner))
+              setAudioEditorOwner(owner)
+              if (owner) {
+                rememberClipEditorCandidate('audio', owner.trackId, owner.clipId, owner.anchorTicks)
+                setSelectedMidiClipId(undefined)
+                setSelectedVocalClipId(undefined)
+                setClipEditorCycleOverride(null)
+              }
+            }}
+            audioEditorDock={audioEditorDockNode}
             onSelect={setSelectedTrackId}
-            onSeek={setPlayheadTicks}
+            onSeek={seekTransport}
             beginTransaction={beginTransaction}
             endTransaction={endTransaction}
             updateProject={updateProject}
             timeline={timeline}
-            onTimelineChange={setTimeline}
+            onTimelineChange={handleUserTimelineChange}
             repaintRange={repaintRange}
             onRepaintRange={setRepaintRange}
+            loopRange={loopRange}
+            loopEnabled={loopEnabled}
+            onLoopRange={setArrangementLoop}
+            onLoopToggle={toggleLoop}
+            onSelectClip={clip => changeSourceAudio(clip.path, clip.id)}
+            onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId); setSelectedVocalClipId(undefined); setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks); rememberClipEditorCandidate('midi', trackId, clipId); setClipEditorCycleOverride(null) }}
+            onSelectVocalClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedVocalClipId(clipId); setSelectedMidiClipId(undefined); setSelectedVocalClipAnchorTicks(clipEditorAnchorTicks); rememberClipEditorCandidate('vocal', trackId, clipId); setClipEditorCycleOverride(null) }}
+            selectedMidiClipId={selectedMidiClipId}
+            selectedVocalClipId={activeVocalClip?.id}
+            onOpenEditor={() => setClipEditorVisibility(true)}
+            onScoreSelectionChange={setArrangementScoreSelection}
+            voicePlacement={voicePlacement}
+            onVoicePlacementChange={setVoicePlacement}
           />
-          <PianoRoll
-            project={project}
-            track={selectedTrack}
-            playheadTicks={playheadTicks}
-            onSeek={setPlayheadTicks}
-            beginTransaction={beginTransaction}
-            endTransaction={endTransaction}
-            updateProject={updateProject}
-            timeline={timeline}
-            onTimelineChange={setTimeline}
-          />
-          <AutomationLane
-            project={project}
-            track={selectedTrack}
-            beginTransaction={beginTransaction}
-            endTransaction={endTransaction}
-            updateProject={updateProject}
-            timeline={timeline}
-          />
+          <div className="clip-editor-control-strip">
+            <button
+              type="button"
+              className="editor-visibility-toggle"
+              title={scoreEditorKind ? (clipEditorVisible ? 'Hide Clip Editor (Shift+Tab); double-click a vocal or MIDI clip to reopen' : 'Show Clip Editor (Shift+Tab)') : markerAudioClip ? 'Open/close Audio Editor for the audio clip at the marker line (Shift+Tab)' : 'Clip Editor is available for vocal and MIDI score tracks; place the marker line on an audio clip or double-click it to edit audio'}
+              disabled={!scoreEditorKind && !markerAudioClip}
+              onClick={() => {
+                if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
+                else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+              }}
+            >
+              {scoreEditorKind ? (clipEditorVisible ? '▾ Clip Editor' : '▴ Clip Editor') : markerAudioClip ? '▴ Audio Editor' : '— Clip Editor'}
+            </button>
+            {clipEditorWinner && (
+              <button type="button" className="clip-editor-owner-hint" disabled={clipEditorOwnerCandidates.length < 2} title={clipEditorOwnerCandidates.length > 1 ? 'Overlapping clips at the marker line: click to cycle the explicit OpenACE winner' : 'Clip Editor owner at the marker line'} onClick={cycleClipEditorWinner}>
+                {clipEditorWinner.kind} · {clipEditorWinner.track.name} · {clipEditorWinner.clip.name || clipEditorWinner.clip.label || 'clip'}{clipEditorOwnerCandidates.length > 1 ? ` · ${clipEditorWinnerIndex + 1}/${clipEditorOwnerCandidates.length}` : ''}
+              </button>
+            )}
+          </div>
+          {contextualClipEditorVisible && ((clipEditorTrack?.type === 'midi' || clipEditorTrack?.type === 'ai_instrument') ? (
+            <GeneralMidiEditor
+              project={project}
+              track={clipEditorTrack}
+              clip={activeMidiClip}
+              playheadTicks={playheadTicks}
+              timeline={timeline}
+              onSeek={seekTransport}
+              onTimelineChange={handleUserTimelineChange}
+              beginTransaction={beginTransaction}
+              endTransaction={endTransaction}
+              updateProject={updateProject}
+              onCreateClip={(trackId, ticks) => {
+                const id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
+                updateProject(next => {
+                  const track = next.tracks.find(item => item.id === trackId)
+                  if (!track || (track.type !== 'midi' && track.type !== 'ai_instrument')) return
+                  track.midi_clips = [...(track.midi_clips || []), { id, name: 'MIDI Clip', start_ticks: Math.max(0, Math.floor(ticks)), duration_ticks: barTicks(next, ticks), notes: [], disabled: false }].sort((a, b) => a.start_ticks - b.start_ticks)
+                }, false)
+                setSelectedMidiClipId(id)
+                setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks)
+              }}
+            />
+          ) : clipEditorTrack && (
+            <>
+              <PianoRoll
+                project={project}
+                track={clipEditorTrack}
+                clipId={activeVocalClip?.id}
+                playheadTicks={playheadTicks}
+                onSeek={seekTransport}
+                beginTransaction={beginTransaction}
+                endTransaction={endTransaction}
+                updateProject={updateProject}
+                timeline={timeline}
+                loopRange={loopRange}
+                loopEnabled={loopEnabled}
+                onTimelineChange={handleUserTimelineChange}
+              />
+              <AutomationLane
+                project={project}
+                track={clipEditorTrack}
+                clipId={activeVocalClip?.id}
+                playheadTicks={playheadTicks}
+                beginTransaction={beginTransaction}
+                endTransaction={endTransaction}
+                updateProject={updateProject}
+                timeline={timeline}
+                onTimelineChange={handleUserTimelineChange}
+              />
+            </>
+          ))}
+          <div ref={setAudioEditorDockNode} className="audio-editor-dock" />
         </main>
         <RenderPanel
           project={project}
           track={selectedTrack}
+          playheadTicks={playheadTicks}
           jobs={jobs}
           repaintRange={repaintRange}
           onRepaintRange={setRepaintRange}
+          sourceAudio={sourceAudio}
+          sourceClipId={sourceClipId}
+          onSourceAudioChange={changeSourceAudio}
           onPatchTrack={patchTrack}
-          onJobCreated={job => setJobs(current => [job, ...current.filter(j => j.id !== job.id)])}
+          updateProject={updateProject}
+          beginTransaction={beginTransaction}
+          endTransaction={endTransaction}
+          onJobCreated={handleJobCreated}
+          arrangementScoreSelection={arrangementScoreSelection}
         />
       </div>
+      {videoMonitorOpen && project.video_track?.clip && (
+        <VideoMonitor project={project} playing={playing} playheadTicks={playheadTicks} loopRange={loopRange} jobs={jobs} onJobCreated={handleJobCreated} onClose={() => setVideoMonitorOpen(false)} />
+      )}
       {error && <div className="error-banner global" onClick={() => setError('')}>{error}</div>}
     </div>
   )

@@ -1,0 +1,8 @@
+{
+  "console_errors": [],
+  "failed_responses": [],
+  "checks": {
+    "console_clean": true,
+    "network_clean": true
+  }
+}

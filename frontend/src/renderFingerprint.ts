@@ -1,0 +1,310 @@
+import type { Project, Track, VocalClip } from './types'
+import { bpmAt, normalizedTempoMap } from './tempo'
+
+function numberText(value: number): string {
+  if (value === 0) return '0'
+  const text = value.toFixed(9).replace(/0+$/, '').replace(/\.$/, '')
+  return text && text !== '-0' ? text : '0'
+}
+
+export function canonicalJson(value: any): string {
+  if (value === null || value === undefined) return 'null'
+  if (typeof value === 'string') return JSON.stringify(value)
+  if (typeof value === 'number') return numberText(value)
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`
+}
+
+export function fnv1a64(text: string): string {
+  let value = 0xcbf29ce484222325n
+  const prime = 0x100000001b3n
+  const mask = 0xffffffffffffffffn
+  for (const byte of new TextEncoder().encode(text)) {
+    value ^= BigInt(byte)
+    value = (value * prime) & mask
+  }
+  return value.toString(16).padStart(16, '0')
+}
+
+export function vocalRenderInputHash(project: Project, track: Track): string {
+  const disabledClipIds = new Set((((track as any).vocal_clips || []) as any[]).filter(clip => clip.disabled).map(clip => clip.id))
+  const disabledSpans = (((track as any).vocal_clips || []) as any[])
+    .filter(clip => clip.disabled)
+    .map(clip => [Number(clip.start_ticks), Number(clip.start_ticks) + Number(clip.duration_ticks)])
+  const notes = [...track.notes]
+    .filter(note => !(note as any).clip_id || !disabledClipIds.has((note as any).clip_id))
+    .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+    .map(note => {
+      const { id: _id, clip_id: _clipId, ...payload } = note as any
+      return payload
+    })
+  const breaths = [...((track as any).breaths || [])]
+    .filter((breath: any) => !disabledSpans.some(([start, end]) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end))
+    .sort((a: any, b: any) => a.start_ticks - b.start_ticks || a.duration_ticks - b.duration_ticks || String(a.id).localeCompare(String(b.id)))
+    .map((breath: any) => {
+      const { id: _id, ...payload } = breath
+      return payload
+    })
+  const tempoMap: { ticks: number; bpm: number; curve?: 'step' | 'linear'; curve_mid_bpm: number | null }[] = []
+  for (const point of [...(project.tempo_map || [])].filter(point => point.ticks > 0).sort((a, b) => a.ticks - b.ticks)) {
+    const normalized = { ticks: Math.trunc(point.ticks), bpm: Math.min(360, Math.max(1, point.bpm)), curve: point.curve || 'step' as const, curve_mid_bpm: point.curve_mid_bpm ?? null }
+    if (tempoMap.length && tempoMap[tempoMap.length - 1].ticks === normalized.ticks) tempoMap[tempoMap.length - 1] = normalized
+    else tempoMap.push(normalized)
+  }
+  tempoMap.unshift({ ticks: 0, bpm: Math.min(360, Math.max(1, project.bpm)), curve: 'step', curve_mid_bpm: null })
+  const automation = { ...(track.automation as any) }
+  for (const clip of (((track as any).vocal_clips || []) as any[]).filter(clip => !clip.disabled)) {
+    const clipStart = Number(clip.start_ticks)
+    const clipEnd = clipStart + Number(clip.duration_ticks)
+    for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'volume', 'pan']) {
+      automation[lane] = [
+        ...(automation[lane] || []),
+        ...(((clip.automation || {})[lane] || []) as any[]).filter(point => Number(point.ticks) >= clipStart && Number(point.ticks) < clipEnd),
+      ]
+    }
+  }
+  for (const lane of ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'volume', 'pan']) {
+    automation[lane] = [...(automation[lane] || [])].sort((a: any, b: any) => Number(a.ticks) - Number(b.ticks))
+  }
+  delete automation.volume
+  delete automation.pan
+  for (const key of Object.keys(automation)) {
+    automation[key] = (automation[key] || []).map((point: any) => {
+      const copy = { ...point }
+      if (copy.voiced == null) delete copy.voiced
+      if (copy.absolute_pitch == null) delete copy.absolute_pitch
+      return copy
+    })
+  }
+  return fnv1a64(canonicalJson({
+    automation,
+    breaths,
+    language: track.language,
+    notes,
+    ppq: project.ppq,
+    reference_voice_path: track.reference_voice_path ?? null,
+    tempo_map: tempoMap,
+    voice_id: (track as any).voice_id ?? null,
+    unison_enabled: Boolean((track as any).unison_enabled),
+    unison_offset_ms: Number((track as any).unison_offset_ms ?? 12),
+    unison_spread: Number((track as any).unison_spread ?? 0.5),
+    unison_voices: (((track as any).unison_voices || []) as any[]).map(voice => {
+      const { id: _id, ...payload } = voice
+      return payload
+    }),
+  }))
+}
+
+
+type FingerprintTempoPoint = { ticks: number; bpm: number; curve?: 'step' | 'linear'; curve_mid_bpm?: number | null }
+
+function rawCurveBpmAt(startBpm: number, endBpm: number, ratio: number, curveMidBpm: number): number {
+  const control = Math.min(360, Math.max(1, 2 * curveMidBpm - 0.5 * (startBpm + endBpm)))
+  const curved = (1 - ratio) ** 2 * startBpm + 2 * (1 - ratio) * ratio * control + ratio ** 2 * endBpm
+  return Math.min(360, Math.max(1, curved))
+}
+
+function curvedTempoTickScale(points: FingerprintTempoPoint[], offsetTicks: number): number {
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1]
+    const point = points[index]
+    if (point.curve === 'linear' && point.curve_mid_bpm != null && Math.trunc(point.ticks) > Math.trunc(offsetTicks)) {
+      const span = Math.trunc(point.ticks) - Math.trunc(previous.ticks)
+      if (span > 0 && span % 64 !== 0) return 64
+    }
+  }
+  return 1
+}
+
+function expandedExactTempoMap(points: FingerprintTempoPoint[], tickScale = 1, offsetTicks = 0): FingerprintTempoPoint[] | null {
+  const expanded: FingerprintTempoPoint[] = [{ ...points[0], ticks: Math.trunc(points[0].ticks) * tickScale }]
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1]
+    const point = points[index]
+    if (point.curve === 'linear' && point.curve_mid_bpm != null && Math.trunc(point.ticks) <= Math.trunc(offsetTicks)) {
+      expanded.push({ ...point, ticks: Math.trunc(point.ticks) * tickScale })
+    } else if (point.curve === 'linear' && point.curve_mid_bpm != null) {
+      const scaledStart = Math.trunc(previous.ticks) * tickScale
+      const scaledEnd = Math.trunc(point.ticks) * tickScale
+      const span = scaledEnd - scaledStart
+      const pieces = 64
+      if (span <= 0 || span % pieces !== 0) return null
+      for (let piece = 1; piece < pieces; piece += 1) {
+        expanded.push({
+          ticks: Math.trunc(scaledStart + span * piece / pieces),
+          bpm: Number(rawCurveBpmAt(previous.bpm, point.bpm, piece / pieces, point.curve_mid_bpm).toFixed(9)),
+          curve: 'linear',
+          curve_mid_bpm: null,
+        })
+      }
+      expanded.push({ ...point, ticks: scaledEnd, curve: 'linear', curve_mid_bpm: null })
+    } else {
+      expanded.push({ ...point, ticks: Math.trunc(point.ticks) * tickScale })
+    }
+  }
+  return expanded
+}
+
+
+function envelopeValue(points: any[], ticks: number): number {
+  const ordered = [...points].sort((a, b) => Number(a.ticks) - Number(b.ticks))
+  if (!ordered.length) return 0.5
+  if (ticks <= Number(ordered[0].ticks)) return Number(ordered[0].value)
+  if (ticks >= Number(ordered[ordered.length - 1].ticks)) return Number(ordered[ordered.length - 1].value)
+  for (let index = 0; index < ordered.length - 1; index += 1) {
+    const left = ordered[index]
+    const right = ordered[index + 1]
+    if (Number(left.ticks) <= ticks && ticks <= Number(right.ticks)) {
+      if ((left.curve || 'linear') === 'step') return Number(ticks >= Number(right.ticks) ? right.value : left.value)
+      const span = Math.max(1e-9, Number(right.ticks) - Number(left.ticks))
+      const ratio = (ticks - Number(left.ticks)) / span
+      return Number(left.value) + (Number(right.value) - Number(left.value)) * ratio
+    }
+  }
+  return Number(ordered[ordered.length - 1].value)
+}
+
+function localizedEnvelopeSegment(points: any[], start: number, end: number): any[] {
+  const ordered = [...points].sort((a, b) => Number(a.ticks) - Number(b.ticks))
+  if (!ordered.length) return []
+  const localized: any[] = []
+  if (!ordered.some(point => Math.trunc(Number(point.ticks)) === start)) {
+    let curve = 'linear'
+    if (start < Number(ordered[0].ticks)) curve = 'step'
+    else if (start < Number(ordered[ordered.length - 1].ticks)) {
+      for (let index = 0; index < ordered.length - 1; index += 1) {
+        if (Number(ordered[index].ticks) <= start && start < Number(ordered[index + 1].ticks)) {
+          curve = ordered[index].curve || 'linear'
+          break
+        }
+      }
+    }
+    localized.push({ ticks: 0, value: envelopeValue(ordered, start), curve })
+  }
+  for (const point of ordered) {
+    const tick = Math.trunc(Number(point.ticks))
+    if (tick >= start && tick < end) localized.push({ ...point, ticks: tick - start })
+  }
+  localized.push({ ticks: Math.max(1, end - start), value: envelopeValue(ordered, end), curve: 'linear' })
+  return localized
+}
+
+
+
+function continuationSeedForClip(track: Track, members: any[]): any | null {
+  const first = members[0]
+  if (!first || String(first.lyric || '').trim() !== '-') return null
+  const disabledClipIds = new Set((((track as any).vocal_clips || []) as any[]).filter(clip => clip.disabled).map(clip => clip.id))
+  const activeNotes = [...track.notes]
+    .filter(note => !(note as any).clip_id || !disabledClipIds.has((note as any).clip_id))
+    .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+  let source: any = null
+  for (const note of activeNotes) {
+    if (note.id === first.id) break
+    const lyric = String(note.lyric || '').trim()
+    if (lyric && lyric !== '-') source = note
+  }
+  if (!source) return null
+  return {
+    lyric: source.lyric,
+    language: source.language || track.language,
+    phoneme_symbols: [...(source.phonemes || [])].map((phoneme: any) => phoneme.symbol),
+  }
+}
+
+function seededClipFingerprint(baseHash: string, continuationSeed: any | null): string {
+  if (!continuationSeed) return baseHash
+  return fnv1a64(canonicalJson({ base_hash: baseHash, continuation_seed: continuationSeed }))
+}
+
+export function vocalClipRenderInputHash(project: Project, track: Track, clip: VocalClip): string | null {
+  if (clip.disabled) return null
+  const members = [...track.notes]
+    .filter(note => (note as any).clip_id === clip.id)
+    .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch || String(a.id).localeCompare(String(b.id)))
+  if (!members.length) return null
+  const start = Math.trunc(clip.start_ticks)
+  const end = start + Math.trunc(clip.duration_ticks)
+  if (members.some(note => note.start_ticks < start || note.start_ticks + note.duration_ticks > end)) return null
+  const normalizedTempoPoints = normalizedTempoMap(project)
+  const tempoTickScale = curvedTempoTickScale(normalizedTempoPoints, start)
+  const exactTempoPoints = expandedExactTempoMap(normalizedTempoPoints, tempoTickScale, start)
+  if (!exactTempoPoints) return null
+  const tempoPoints = exactTempoPoints
+  const lanes = ['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy']
+  const automation: any = { pitch_cents: [], dynamic: [], air: [], falsetto: [], tension: [], energy: [], volume: [], pan: [] }
+  for (const lane of lanes) {
+    const legacyPoints = [...(((track.automation as any) || {})[lane] || [])]
+    const legacyTicks = legacyPoints.map((point: any) => Math.trunc(Number(point.ticks)))
+    if (new Set(legacyTicks).size !== legacyTicks.length) return null
+    const rawClipPoints = [...((((clip.automation as any) || {})[lane]) || [])]
+      .filter((point: any) => Number(point.ticks) >= start && Number(point.ticks) < end)
+    automation[lane] = localizedEnvelopeSegment([
+      ...legacyPoints.map((point: any) => ({ ...point })),
+      ...rawClipPoints.map((point: any) => ({ ...point })),
+    ], start, end).map((point: any) => ({ ...point, ticks: Math.trunc(Number(point.ticks)) * tempoTickScale }))
+  }
+  const localTrack: Track = {
+    ...track,
+    notes: members.map(note => ({ ...note, start_ticks: Math.trunc(note.start_ticks - start) * tempoTickScale, duration_ticks: Math.trunc(note.duration_ticks) * tempoTickScale })),
+    breaths: [...((track as any).breaths || [])]
+      .filter((breath: any) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end)
+      .map((breath: any) => ({ ...breath, start_ticks: Math.trunc(Number(breath.start_ticks) - start) * tempoTickScale, duration_ticks: Math.trunc(Number(breath.duration_ticks)) * tempoTickScale })),
+    automation,
+    vocal_clips: [],
+    clips: [],
+    midi_clips: [],
+  } as Track
+  const localProject: Project = {
+    ...project,
+    bpm: bpmAt(project, start),
+    ppq: Math.trunc(project.ppq) * tempoTickScale,
+    tempo_map: tempoPoints.slice(1)
+      .map(point => ({ ...point, ticks: Math.trunc(point.ticks) - start * tempoTickScale }))
+      .filter(point => point.ticks > 0),
+    tracks: [localTrack],
+  }
+  const continuationSeed = continuationSeedForClip(track, members)
+  if (members[0].lyric.trim() === '-' && !continuationSeed) return null
+  return seededClipFingerprint(vocalRenderInputHash(localProject, localTrack), continuationSeed)
+}
+
+
+export function hasFreshIndependentVocalRender(project: Project, track: Track, allowUnownedBreaths = false): boolean {
+  if (track.type !== 'vocal' || track.vocal_render_mode !== 'clip_local') return false
+  const clips = (((track as any).vocal_clips || []) as any[])
+  if (!clips.length) return false
+  const byId = new Map(clips.map(clip => [clip.id, clip]))
+  const disabled = new Set(clips.filter(clip => clip.disabled).map(clip => clip.id))
+  const activeNotes = [...track.notes].filter(note => !disabled.has((note as any).clip_id))
+  if (!activeNotes.length) return false
+  const used = new Map<string, any>()
+  for (const note of activeNotes) {
+    const clip = byId.get((note as any).clip_id)
+    if (!clip || clip.disabled) return false
+    used.set(clip.id, clip)
+  }
+  const spans = [...used.values()].map(clip => [Number(clip.start_ticks), Number(clip.start_ticks) + Number(clip.duration_ticks)])
+  const disabledSpans = clips.filter(clip => clip.disabled).map(clip => [Number(clip.start_ticks), Number(clip.start_ticks) + Number(clip.duration_ticks)])
+  for (const breath of ((track as any).breaths || []) as any[]) {
+    if (disabledSpans.some(([start, end]) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end)) continue
+    if (!allowUnownedBreaths && !spans.some(([start, end]) => Number(breath.start_ticks) >= start && Number(breath.start_ticks) < end)) return false
+  }
+  for (const clip of used.values()) {
+    if (!clip.render_path || !clip.render_fingerprint) return false
+    if (vocalClipRenderInputHash(project, track, clip) !== clip.render_fingerprint) return false
+  }
+  return true
+}
+
+export function hasFreshIndependentVocalGenerationMix(project: Project, track: Track): boolean {
+  return hasFreshIndependentVocalRender(project, track, true)
+}
+
+export function vocalRenderIsStale(project: Project, track: Track): boolean {
+  if (track.type !== 'vocal') return false
+  if (!track.render_path) return false
+  if (!track.render_fingerprint) return true
+  return track.render_fingerprint !== vocalRenderInputHash(project, track)
+}

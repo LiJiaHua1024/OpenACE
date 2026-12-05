@@ -1,12 +1,29 @@
-import type { Note, Project, RenderJob, Track } from './types'
+import type { AudioClip, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+
+let localProjectMutationInFlight = 0
+let lastLocalProjectMutationAt = 0
+
+export function recentLocalProjectMutation() {
+  return localProjectMutationInFlight > 0 || Date.now() - lastLocalProjectMutationAt < 1000
+}
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init)
-  if (!response.ok) {
-    const text = await response.text()
-    throw new Error(`${response.status}: ${text}`)
+  const method = (init?.method || 'GET').toUpperCase()
+  const projectMutation = method !== 'GET' && url.includes('/api/projects/')
+  if (projectMutation) localProjectMutationInFlight += 1
+  try {
+    const response = await fetch(url, init)
+    if (!response.ok) {
+      const text = await response.text()
+      throw new Error(`${response.status}: ${text}`)
+    }
+    return response.json() as Promise<T>
+  } finally {
+    if (projectMutation) {
+      localProjectMutationInFlight = Math.max(0, localProjectMutationInFlight - 1)
+      lastLocalProjectMutationAt = Date.now()
+    }
   }
-  return response.json() as Promise<T>
 }
 
 function json(init?: object) {
@@ -14,27 +31,200 @@ function json(init?: object) {
 }
 
 export const api = {
+  recentLocalProjectMutation,
   health: () => request<any>('/api/health'),
   listProjects: () => request<any[]>('/api/projects'),
   createProject: (title: string) => request<Project>('/api/projects', json({ method: 'POST', body: JSON.stringify({ title }) })),
   getProject: (id: string) => request<Project>(`/api/projects/${id}`),
   saveProject: (project: Project) => request<Project>(`/api/projects/${project.id}`, json({ method: 'PUT', body: JSON.stringify(project) })),
+  duplicateProject: (projectId: string) => request<Project>(`/api/projects/${projectId}/duplicate`, json({ method: 'POST' })),
+  deleteProject: (projectId: string) => request<any>(`/api/projects/${projectId}`, { method: 'DELETE' }),
+  listTemplates: (query = '') => request<any[]>(`/api/templates${query ? `?query=${encodeURIComponent(query)}` : ''}`),
+  saveTemplate: (projectId: string, payload: { name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/templates`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  instantiateTemplate: (templateId: string, title?: string) => request<Project>(`/api/templates/${encodeURIComponent(templateId)}/instantiate`, json({ method: 'POST', body: JSON.stringify({ title: title || null }) })),
+  deleteTemplate: (templateId: string) => request<any>(`/api/templates/${encodeURIComponent(templateId)}`, { method: 'DELETE' }),
+  listSamples: (query = '') => request<any[]>(`/api/samples${query ? `?query=${encodeURIComponent(query)}` : ''}`),
+  saveMidiSample: (projectId: string, payload: { clip_id: string; name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/samples/midi`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  saveVocalSample: (projectId: string, payload: { track_id: string; clip_id: string; name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/samples/vocal`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  saveArrangementSample: (projectId: string, payload: { track_id: string; start_ticks: number; end_ticks: number; name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/samples/arrangement`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  insertSample: (projectId: string, sampleId: string, payload: { target_track_id: string; start_ticks: number }) => request<any>(`/api/projects/${projectId}/samples/${encodeURIComponent(sampleId)}/insert`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  deleteSample: (sampleId: string) => request<any>(`/api/samples/${encodeURIComponent(sampleId)}`, { method: 'DELETE' }),
+  updateProjectOrganization: (projectId: string, patch: { pinned?: boolean; tags?: string[]; folders?: string[] }) => request<Project>(`/api/projects/${projectId}/organization`, json({ method: 'PATCH', body: JSON.stringify(patch) })),
   addTrack: (projectId: string, payload: object) => request<Track>(`/api/projects/${projectId}/tracks`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  createVocalDoubles: (projectId: string, trackId: string, payload: { count: number; similarity: number; randomize_user_pitch: boolean }) => request<{ project: Project; tracks: Track[] }>(`/api/projects/${projectId}/tracks/${trackId}/vocal-doubles`, json({ method: 'POST', body: JSON.stringify(payload) })),
   addNote: (projectId: string, trackId: string, note: Partial<Note>) => request<Note>(`/api/projects/${projectId}/tracks/${trackId}/notes`, json({ method: 'POST', body: JSON.stringify(note) })),
   updateNote: (projectId: string, trackId: string, noteId: string, patch: Partial<Note>) => request<Note>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}`, json({ method: 'PATCH', body: JSON.stringify(patch) })),
   deleteNote: (projectId: string, trackId: string, noteId: string) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}`, { method: 'DELETE' }),
+  independentVocalMix: (project: Project, trackId: string) => request<{ path: string }>(`/api/projects/${project.id}/tracks/${trackId}/independent-vocal-mix`, json({ method: 'POST', body: JSON.stringify(project) })),
+  splitNote: (projectId: string, trackId: string, noteId: string, splitTicks: number) => request<{ first: Note; second: Note }>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}/split`, json({ method: 'POST', body: JSON.stringify({ split_ticks: splitTicks }) })),
+  copyVocalRange: (projectId: string, trackId: string, startTicks: number, endTicks: number) => request<{ notes: Note[]; count: number }>(`/api/projects/${projectId}/tracks/${trackId}/vocal-range/copy`, json({ method: 'POST', body: JSON.stringify({ start_ticks: startTicks, end_ticks: endTicks }) })),
+  vocalRangeOperation: (projectId: string, trackId: string, operation: 'split' | 'delete' | 'move', payload: { start_ticks: number; end_ticks: number; delta_ticks?: number }) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-range/${operation}`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  splitVocalClip: (projectId: string, trackId: string, clipId: string, splitTicks: number) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-clips/${clipId}/split`, json({ method: 'POST', body: JSON.stringify({ split_ticks: splitTicks }) })),
+  setVocalClipDisabled: (projectId: string, trackId: string, clipId: string, disabled: boolean) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-clips/${clipId}/disabled`, json({ method: 'POST', body: JSON.stringify({ disabled }) })),
+  resizeVocalClip: (projectId: string, trackId: string, clipId: string, startTicks: number, endTicks: number) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-clips/${clipId}/resize`, json({ method: 'POST', body: JSON.stringify({ start_ticks: startTicks, end_ticks: endTicks }) })),
+  copyVocalClip: (projectId: string, trackId: string, clipId: string) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-clips/${clipId}/copy`, json({ method: 'POST', body: JSON.stringify({}) })),
+  pasteVocalClip: (projectId: string, trackId: string, clipboard: any, startTicks: number) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-clips/paste`, json({ method: 'POST', body: JSON.stringify({ clipboard, start_ticks: startTicks }) })),
+  duplicateVocalClip: (projectId: string, trackId: string, clipId: string, startTicks?: number) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-clips/${clipId}/duplicate`, json({ method: 'POST', body: JSON.stringify({ start_ticks: startTicks }) })),
+  deleteVocalClip: (projectId: string, trackId: string, clipId: string) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-clips/${clipId}`, { method: 'DELETE' }),
+  moveVocalRanges: (projectId: string, trackIds: string[], startTicks: number, endTicks: number, deltaTicks: number, trackDelta = 0) => request<any>(`/api/projects/${projectId}/vocal-ranges/move`, json({ method: 'POST', body: JSON.stringify({ track_ids: trackIds, start_ticks: startTicks, end_ticks: endTicks, delta_ticks: deltaTicks, track_delta: trackDelta }) })),
+  moveArrangementRange: (projectId: string, mediaTrackIds: string[], vocalTrackIds: string[], startTicks: number, endTicks: number, deltaTicks: number, trackDelta = 0) => request<any>(`/api/projects/${projectId}/arrangement-range/move`, json({ method: 'POST', body: JSON.stringify({ media_track_ids: mediaTrackIds, vocal_track_ids: vocalTrackIds, start_ticks: startTicks, end_ticks: endTicks, delta_ticks: deltaTicks, track_delta: trackDelta }) })),
+  duplicateArrangementRange: (projectId: string, mediaTrackIds: string[], vocalTrackIds: string[], startTicks: number, endTicks: number) => request<any>(`/api/projects/${projectId}/arrangement-range/duplicate`, json({ method: 'POST', body: JSON.stringify({ media_track_ids: mediaTrackIds, vocal_track_ids: vocalTrackIds, start_ticks: startTicks, end_ticks: endTicks }) })),
+  pasteVocalNotes: (projectId: string, trackId: string, notes: Note[], startTicks: number) => request<any>(`/api/projects/${projectId}/tracks/${trackId}/vocal-notes/paste`, json({ method: 'POST', body: JSON.stringify({ notes, start_ticks: startTicks }) })),
+  pasteVocalNoteRanges: (projectId: string, operations: { track_id: string; notes: Note[]; start_ticks: number }[]) => request<any>(`/api/projects/${projectId}/vocal-notes/paste-multi`, json({ method: 'POST', body: JSON.stringify({ operations }) })),
+  pasteArrangementRange: (projectId: string, payload: { audio_items: { track_id: string; clip: AudioClip; relative_start: number }[]; midi_items: { track_id: string; clip: MidiClip; relative_start: number }[]; vocal_items: { track_id: string; notes: Note[]; relative_start: number }[] }, cursorTicks: number) => request<any>(`/api/projects/${projectId}/arrangement-range/paste`, json({ method: 'POST', body: JSON.stringify({ ...payload, cursor_ticks: cursorTicks }) })),
+  insertMelisma: (projectId: string, trackId: string, noteId: string, payload: { start_ticks: number; duration_ticks: number; pitch: number }) => request<{ melisma: Note; notes: Note[] }>(`/api/projects/${projectId}/tracks/${trackId}/notes/${noteId}/melisma`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  mergeNotes: (projectId: string, trackId: string, noteIds: string[]) => request<Note>(`/api/projects/${projectId}/tracks/${trackId}/notes/merge`, json({ method: 'POST', body: JSON.stringify({ note_ids: noteIds }) })),
+  rippleDeleteRange: (projectId: string, startTicks: number, endTicks: number) => request<any>(`/api/projects/${projectId}/editing/ripple-delete-range`, json({ method: 'POST', body: JSON.stringify({ start_ticks: Math.round(startTicks), end_ticks: Math.round(endTicks) }) })),
+  processClip: (projectId: string, trackId: string, clipId: string, payload: { operation: string; pitch_semitones?: number; formant_semitones?: number; tempo_factor?: number }) => request<{ project: Project; track: Track; clip: AudioClip; media: MediaFile | null; analyzed_bpm: number | null }>(`/api/projects/${projectId}/tracks/${trackId}/clips/${clipId}/process`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  consolidateClips: (projectId: string, trackId: string, clipIds: string[]) => request<{ project: Project; track: Track; clip: AudioClip; media: MediaFile | null }>(`/api/projects/${projectId}/tracks/${trackId}/clips/consolidate`, json({ method: 'POST', body: JSON.stringify({ clip_ids: clipIds }) })),
+  warpClip: (projectId: string, trackId: string, clipId: string, payload: { enabled?: boolean; markers?: WarpMarker[]; reset?: boolean; sync_project?: boolean; mode?: string; set_clip_start?: number; slide?: number }) => request<{ project: Project; track: Track; clip: AudioClip; media: MediaFile | null }>(`/api/projects/${projectId}/tracks/${trackId}/clips/${clipId}/warp`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  clipVocalToMidi: (projectId: string, trackId: string, clipId: string) => request<{ project: Project; track: Track; provenance: Record<string, unknown> }>(`/api/projects/${projectId}/tracks/${trackId}/clips/${clipId}/vocal-to-midi`, json({ method: 'POST', body: JSON.stringify({}) })),
+  instruments: () => request<any>('/api/instruments'),
+  createAiInstrumentTrack: (projectId: string, instrumentName: string, name?: string) => request<{ project: Project; track: Track }>(`/api/projects/${projectId}/ai-instrument-tracks`, json({ method: 'POST', body: JSON.stringify({ instrument_name: instrumentName, name: name || '' }) })),
+  renderInstrument: (projectId: string, trackId: string) => request<RenderJob>(`/api/projects/${projectId}/render/instrument`, json({ method: 'POST', body: JSON.stringify({ track_id: trackId }) })),
   renderVocal: (projectId: string, trackId: string) => request<RenderJob>(`/api/projects/${projectId}/render/vocal`, json({ method: 'POST', body: JSON.stringify({ track_id: trackId }) })),
-  vocal2bgm: (projectId: string, sourceAudio: string, caption: string) => request<RenderJob>(`/api/projects/${projectId}/render/vocal2bgm`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, caption }) })),
-  repaint: (projectId: string, sourceAudio: string, startS: number, endS: number, caption: string) => request<RenderJob>(`/api/projects/${projectId}/render/repaint`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, start_s: startS, end_s: endS, caption }) })),
-  svc: (projectId: string, sourceAudio: string, referenceVoice: string) => request<RenderJob>(`/api/projects/${projectId}/render/svc`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, reference_voice: referenceVoice }) })),
+  renderedF0: (projectId: string, trackId: string) => request<{ frame_ms: number; times: number[]; f0_hz: (number | null)[]; source?: string }>(`/api/projects/${projectId}/tracks/${trackId}/rendered-f0`),
+  vocal2bgm: (projectId: string, sourceAudio: string, caption: string, trackId?: string, clipId?: string, musicTrackClasses?: string[]) => request<RenderJob>(`/api/projects/${projectId}/render/vocal2bgm`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, caption, track_id: trackId || null, clip_id: clipId || null, music_track_classes: musicTrackClasses || null }) })),
+  instrumentLayer: (projectId: string, sourceAudio: string, musicTrack: string, caption: string, trackId?: string, clipId?: string, selection?: { startS: number; endS: number }) => request<RenderJob>(`/api/projects/${projectId}/render/instrument-layer`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, music_track: musicTrack, caption, track_id: trackId || null, clip_id: clipId || null, start_s: selection?.startS ?? 0, end_s: selection?.endS ?? -1 }) })),
+  extractStem: (projectId: string, sourceAudio: string, musicTrack: string, trackId?: string, clipId?: string) => request<RenderJob>(`/api/projects/${projectId}/render/extract-stem`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, music_track: musicTrack, track_id: trackId || null, clip_id: clipId || null }) })),
+  coverGenerate: (projectId: string, sourceAudio: string, caption: string, coverStrength: number, trackId?: string, clipId?: string) => request<RenderJob>(`/api/projects/${projectId}/render/cover`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, caption, cover_strength: coverStrength, track_id: trackId || null, clip_id: clipId || null }) })),
+  repaint: (projectId: string, sourceAudio: string, startS: number, endS: number, caption: string, clipId?: string, options?: { lyrics?: string; repaintStrength?: number }) => request<RenderJob>(`/api/projects/${projectId}/render/repaint`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, start_s: startS, end_s: endS, caption, clip_id: clipId || null, lyrics: options?.lyrics || '', repaint_strength: options?.repaintStrength ?? null }) })),
+  musicEnhance: (projectId: string, selection: { startS: number; endS: number }, caption: string, lyrics: string, consistency: number) => request<RenderJob>(`/api/projects/${projectId}/render/music-enhance`, json({ method: 'POST', body: JSON.stringify({ start_s: selection.startS, end_s: selection.endS, caption, lyrics, cover_strength: consistency }) })),
+  soundGenerate: (projectId: string, selection: { startS: number; endS: number }, prompt: string, options?: { referenceAudio?: string; pitch?: number; loudness?: number }) => request<RenderJob>(`/api/projects/${projectId}/render/sound-generate`, json({ method: 'POST', body: JSON.stringify({ start_s: selection.startS, end_s: selection.endS, caption: prompt, source_audio: options?.referenceAudio || null, sound_pitch_shift: options?.pitch ?? 0, sound_loudness: options?.loudness ?? 1 }) })),
+  speechGenerate: (projectId: string, arrangementStartTicks: number, script: string, options?: { voice?: string; speed?: number; pitch?: number; loudness?: number }) => request<RenderJob>(`/api/projects/${projectId}/render/speech-generate`, json({ method: 'POST', body: JSON.stringify({ arrangement_start_ticks: Math.max(0, Math.round(arrangementStartTicks)), caption: script, speech_voice: options?.voice || 'en_US-lessac-medium', speech_speed: options?.speed ?? 1, speech_pitch: options?.pitch ?? 0, speech_loudness: options?.loudness ?? 1 }) })),
+  text2music: (projectId: string, caption: string, durationSeconds: number, arrangementStartTicks: number, lyrics = '') => request<RenderJob>(`/api/projects/${projectId}/render/text2music`, json({ method: 'POST', body: JSON.stringify({ caption, lyrics, duration_seconds: durationSeconds, arrangement_start_ticks: Math.max(0, Math.round(arrangementStartTicks)) }) })),
+  separate: (projectId: string, sourceAudio: string, clipId?: string) => request<RenderJob>(`/api/projects/${projectId}/render/separate`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, clip_id: clipId || null }) })),
+  svc: (projectId: string, sourceAudio: string, referenceVoice: string, clipId?: string, transpose?: { pitchShift: number; autoShift: boolean }) => request<RenderJob>(`/api/projects/${projectId}/render/svc`, json({ method: 'POST', body: JSON.stringify({ source_audio: sourceAudio, reference_voice: referenceVoice, clip_id: clipId || null, pitch_shift: transpose?.pitchShift || 0, auto_shift: transpose?.autoShift || false }) })),
+  listVoices: () => request<VoiceProfile[]>('/api/voices'),
+  voiceLibrary: () => request<VoiceLibraryState>('/api/voice-library'),
+  setVoiceLike: (voiceId: string, liked: boolean) => request<VoiceLibraryState>(`/api/voice-library/likes/${encodeURIComponent(voiceId)}`, json({ method: 'PUT', body: JSON.stringify({ liked }) })),
+  recordVoiceUse: (voiceId: string) => request<VoiceLibraryState>(`/api/voice-library/recent/${encodeURIComponent(voiceId)}`, json({ method: 'POST' })),
+  renameVoice: (voiceId: string, name: string) => request<VoiceProfile>(`/api/voices/${voiceId}`, json({ method: 'PATCH', body: JSON.stringify({ name }) })),
+  trimVoice: (voiceId: string, startSeconds: number, endSeconds: number) => request<VoiceProfile>(`/api/voices/${voiceId}/trim`, json({ method: 'POST', body: JSON.stringify({ start_seconds: startSeconds, end_seconds: endSeconds }) })),
+  updateMediaOrganization: (mediaName: string, patch: { tags?: string[]; folders?: string[]; display_name?: string }) => request<MediaFile>(`/api/media/${encodeURIComponent(mediaName)}/organization`, json({ method: 'PATCH', body: JSON.stringify(patch) })),
+  deleteVoice: (voiceId: string, unassign = false) => request<any>(`/api/voices/${voiceId}${unassign ? '?unassign=true' : ''}`, { method: 'DELETE' }),
+  listUnisonPresets: () => request<UnisonPreset[]>('/api/unison-presets'),
+  saveUnisonPreset: (projectId: string, trackId: string, payload: { name: string; tags: string[]; language: string }) => request<UnisonPreset>(`/api/projects/${projectId}/tracks/${trackId}/unison/presets`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  applyUnisonPreset: (projectId: string, trackId: string, presetId: string) => request<{ track: Track; preset: UnisonPreset }>(`/api/projects/${projectId}/tracks/${trackId}/unison/apply-preset`, json({ method: 'POST', body: JSON.stringify({ preset_id: presetId }) })),
+  updateUnisonPreset: (presetId: string, payload: { name?: string; tags?: string[]; language?: string }) => request<UnisonPreset>(`/api/unison-presets/${encodeURIComponent(presetId)}`, json({ method: 'PATCH', body: JSON.stringify(payload) })),
+  deleteUnisonPreset: (presetId: string) => request<any>(`/api/unison-presets/${encodeURIComponent(presetId)}`, { method: 'DELETE' }),
+  listInstrumentUnisonPresets: () => request<InstrumentUnisonPreset[]>('/api/instrument-unison-presets'),
+  saveInstrumentUnisonPreset: (projectId: string, trackId: string, payload: { name: string; tags: string[] }) => request<InstrumentUnisonPreset>(`/api/projects/${projectId}/tracks/${trackId}/instrument-unison/presets`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  applyInstrumentUnisonPreset: (projectId: string, trackId: string, presetId: string) => request<{ track: Track; preset: InstrumentUnisonPreset }>(`/api/projects/${projectId}/tracks/${trackId}/instrument-unison/apply-preset`, json({ method: 'POST', body: JSON.stringify({ preset_id: presetId }) })),
+  updateInstrumentUnisonPreset: (presetId: string, payload: { name?: string; tags?: string[] }) => request<InstrumentUnisonPreset>(`/api/instrument-unison-presets/${encodeURIComponent(presetId)}`, json({ method: 'PATCH', body: JSON.stringify(payload) })),
+  deleteInstrumentUnisonPreset: (presetId: string) => request<any>(`/api/instrument-unison-presets/${encodeURIComponent(presetId)}`, { method: 'DELETE' }),
+  timePhonemes: (symbols: string[], durationMs: number) => request<any[]>('/api/phonemes/time', json({ method: 'POST', body: JSON.stringify({ symbols, duration_ms: durationMs }) })),
   jobs: () => request<RenderJob[]>('/api/jobs'),
-  exportUrl: (projectId: string, fmt: string) => `/api/projects/${projectId}/export/${fmt}`,
+  cancelJob: (jobId: string) => request<RenderJob>(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }),
+  listMedia: () => request<MediaFile[]>('/api/media'),
+  listSmartMediaCollections: () => request<SmartMediaCollection[]>('/api/media/smart-collections'),
+  saveSmartMediaCollection: (payload: { name: string; match: string; rules: SmartMediaRule[] }, collectionId?: string) => request<SmartMediaCollection>(`/api/media/smart-collections${collectionId ? `/${encodeURIComponent(collectionId)}` : ''}`, json({ method: collectionId ? 'PATCH' : 'POST', body: JSON.stringify(payload) })),
+  deleteSmartMediaCollection: (collectionId: string) => request<any>(`/api/media/smart-collections/${encodeURIComponent(collectionId)}`, { method: 'DELETE' }),
+  deleteMedia: (mediaName: string) => request<any>(`/api/media/${encodeURIComponent(mediaName)}`, { method: 'DELETE' }),
+  placeMediaClip: (projectId: string, mediaName: string, startTicks: number, trackId?: string) => request<{ project: Project; track: Track; clip: AudioClip }>(`/api/projects/${projectId}/media/clip`, json({ method: 'POST', body: JSON.stringify({ media_name: mediaName, start_ticks: Math.max(0, Math.round(startTicks)), track_id: trackId || null }) })),
+  pasteMidiClip: (projectId: string, clipId: string, targetTrackId: string, startTicks: number) => request<{ project: Project; clip: import('./types').MidiClip; type_conversion: boolean }>(`/api/projects/${projectId}/midi-clips/${clipId}/paste`, json({ method: 'POST', body: JSON.stringify({ target_track_id: targetTrackId, start_ticks: Math.max(0, Math.round(startTicks)) }) })),
+  importMidiClips: (projectId: string, file: File, startTicks: number, trackId?: string) => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+    if (trackId) body.append('track_id', trackId)
+    return request<{ project: Project; clips: import('./types').MidiClip[]; tracks: Track[]; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-midi-clips`, { method: 'POST', body })
+  },
+  importVocalMidi: (projectId: string, file: File, startTicks: number, trackId?: string, splitPolyphony = false) => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+    if (trackId) body.append('track_id', trackId)
+    if (splitPolyphony) body.append('split_polyphony', 'true')
+    return request<{ project: Project; tracks: Track[]; track_results: any[]; vocal_tracks_imported: number; vocal_notes_imported: number; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-vocal-midi`, { method: 'POST', body })
+  },
+  importMusicXml: (projectId: string, file: File, startTicks: number, trackId?: string) => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+    if (trackId) body.append('track_id', trackId)
+    return request<{ project: Project; tracks: Track[]; track_results: any[]; vocal_tracks_imported: number; vocal_notes_imported: number; instrumental_parts_imported: number; instrumental_tracks_imported: number; instrumental_clips_imported: number; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-musicxml`, { method: 'POST', body })
+  },
+  importScoreFiles: (projectId: string, files: File[], startTicks: number, splitPolyphony = false) => {
+    const body = new FormData()
+    for (const file of files) body.append('files', file)
+    body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+    if (splitPolyphony) body.append('split_polyphony', 'true')
+    return request<{ project: Project; tracks: Track[]; file_results: any[]; files_imported: number; vocal_tracks_imported: number; vocal_notes_imported: number; instrumental_parts_imported: number; instrumental_tracks_imported: number; instrumental_clips_imported: number; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-score-files`, { method: 'POST', body })
+  },
+  importArrangementFiles: (projectId: string, files: File[], startTicks: number, splitPolyphony = false) => {
+    const body = new FormData()
+    for (const file of files) body.append('files', file)
+    body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+    if (splitPolyphony) body.append('split_polyphony', 'true')
+    return request<{ project: Project; tracks: Track[]; clips: AudioClip[]; file_results: any[]; files_imported: number; vocal_tracks_imported: number; vocal_notes_imported: number; instrumental_parts_imported: number; instrumental_tracks_imported: number; instrumental_clips_imported: number; audio_files_imported: number; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-arrangement-files`, { method: 'POST', body })
+  },
+  importAudioFiles: (projectId: string, files: File[], startTicks: number, trackId?: string) => {
+    const body = new FormData()
+    for (const file of files) body.append('files', file)
+    body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+    if (trackId) body.append('track_id', trackId)
+    return request<{ project: Project; tracks: Track[]; clips: AudioClip[]; file_results: any[]; files_imported: number }>(`/api/projects/${projectId}/import-audio-files`, { method: 'POST', body })
+  },
+  importVocalUfdata: (projectId: string, file: File, startTicks: number, trackId?: string) => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+    if (trackId) body.append('track_id', trackId)
+    return request<{ project: Project; tracks: Track[]; track_results: any[]; vocal_tracks_imported: number; vocal_notes_imported: number; ppq_scaled: boolean; tempo_map_imported: boolean }>(`/api/projects/${projectId}/import-vocal-ufdata`, { method: 'POST', body })
+  },
+  importVideoTrack: (projectId: string, file: File, startTicks: number) => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+    return request<{ project: Project; clip: import('./types').VideoClip }>(`/api/projects/${projectId}/video-track/import`, { method: 'POST', body })
+  },
+  replaceVideoTrack: (projectId: string, file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return request<{ project: Project; clip: import('./types').VideoClip }>(`/api/projects/${projectId}/video-track/replace`, { method: 'POST', body })
+  },
+  detachVideoAudio: (projectId: string) => request<{ project: Project; clip: AudioClip }>(`/api/projects/${projectId}/video-track/detach-audio`, json({ method: 'POST', body: JSON.stringify({}) })),
+  reattachVideoAudio: (projectId: string) => request<{ project: Project; clip: any }>(`/api/projects/${projectId}/video-track/reattach-audio`, json({ method: 'POST', body: JSON.stringify({}) })),
+  fxLibrary: () => request<FxLibraryState>('/api/fx-library'),
+  setFxLike: (effectType: string, liked: boolean) => request<FxLibraryState>(`/api/fx-library/likes/${encodeURIComponent(effectType)}`, json({ method: 'PUT', body: JSON.stringify({ liked }) })),
+  recordFxRecent: (effectType: string) => request<FxLibraryState>(`/api/fx-library/recent/${encodeURIComponent(effectType)}`, json({ method: 'POST' })),
+  saveFxChain: (name: string, effects: EffectInstance[]) => request<any>('/api/fx-library/chains', json({ method: 'POST', body: JSON.stringify({ name, effects }) })),
+  renameFxChain: (chainId: string, name: string) => request<any>(`/api/fx-library/chains/${encodeURIComponent(chainId)}`, json({ method: 'PATCH', body: JSON.stringify({ name }) })),
+  deleteFxChain: (chainId: string) => request<any>(`/api/fx-library/chains/${encodeURIComponent(chainId)}`, { method: 'DELETE' }),
+  exportUrl: (projectId: string, fmt: string, range?: { start: number; end: number } | null, extraParams?: Record<string, string | number | boolean>) => {
+    const params = new URLSearchParams()
+    if (range) {
+      params.set('start_ticks', String(Math.round(range.start)))
+      params.set('end_ticks', String(Math.round(range.end)))
+    }
+    for (const [key, value] of Object.entries(extraParams || {})) params.set(key, String(value))
+    const query = params.toString()
+    return `/api/projects/${projectId}/export/${fmt}${query ? `?${query}` : ''}`
+  },
+  createVideoComposerSession: (projectId: string, title = '') => request<any>(`/api/projects/${projectId}/video-composer/sessions`, json({ method: 'POST', body: JSON.stringify({ title }) })),
+  generateVideoComposerMusic: (projectId: string, sessionId: string, prompt: string, useLoop: boolean) => request<any>(`/api/projects/${projectId}/video-composer/sessions/${sessionId}/generate-music`, json({ method: 'POST', body: JSON.stringify({ prompt, use_loop: useLoop }) })),
+  exportVideoUrl: (projectId: string, settings: Record<string, string | number | boolean | undefined>) => {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(settings)) {
+      if (value !== undefined && value !== '') params.set(key, String(value))
+    }
+    return `/api/projects/${projectId}/export/video?${params.toString()}`
+  },
 }
 
 export async function uploadFile(file: File): Promise<{ path: string; name: string }> {
   const body = new FormData()
   body.append('file', file)
   const response = await fetch('/api/upload', { method: 'POST', body })
+  if (!response.ok) throw new Error(await response.text())
+  return response.json()
+}
+
+export async function uploadVoice(file: File): Promise<VoiceProfile> {
+  const body = new FormData()
+  body.append('file', file)
+  const response = await fetch('/api/voices', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }
@@ -47,19 +237,64 @@ export async function importAudio(file: File): Promise<Project> {
   return response.json()
 }
 
-export async function importMidi(file: File): Promise<Project> {
+export async function importMidi(file: File, generalMidi = false): Promise<Project> {
   const body = new FormData()
   body.append('file', file)
+  if (generalMidi) body.append('general_midi', 'true')
   const response = await fetch('/api/import/midi', { method: 'POST', body })
   if (!response.ok) throw new Error(await response.text())
   return response.json()
 }
 
+export async function importMusicXML(file: File, mode: 'auto' | 'vocal' | 'midi' = 'auto'): Promise<Project> {
+  const body = new FormData()
+  body.append('file', file)
+  body.append('mode', mode)
+  const response = await fetch('/api/import/musicxml', { method: 'POST', body })
+  if (!response.ok) throw new Error(await response.text())
+  return response.json()
+}
+
+export async function importUfdata(file: File): Promise<Project> {
+  const body = new FormData()
+  body.append('file', file)
+  const response = await fetch('/api/import/ufdata', { method: 'POST', body })
+  if (!response.ok) throw new Error(await response.text())
+  return response.json()
+}
+
+export async function importUstx(file: File): Promise<Project> {
+  const body = new FormData()
+  body.append('file', file)
+  const response = await fetch('/api/import/ustx', { method: 'POST', body })
+  if (!response.ok) throw new Error(await response.text())
+  return response.json()
+}
+
+export function voiceAudioUrl(voiceId?: string | null): string | null {
+  return voiceId ? `/api/voices/${encodeURIComponent(voiceId)}/audio` : null
+}
+
 export function renderFileUrl(path?: string | null): string | null {
   if (!path) return null
   const normalized = path.replace(/\\/g, '/')
-  const marker = '/renders/'
-  const index = normalized.indexOf(marker)
-  if (index < 0) return null
-  return marker + normalized.slice(index + marker.length)
+  for (const marker of ['/renders/', '/uploads/']) {
+    const index = normalized.indexOf(marker)
+    if (index >= 0) {
+      const name = normalized.slice(index + marker.length)
+      if (marker === '/uploads/' && name.toLowerCase().endsWith('.ape')) return `/api/uploads/${encodeURIComponent(name)}/decoded-audio`
+      return marker + name
+    }
+  }
+  return null
+}
+
+export async function importAudioClip(projectId: string, file: File, startTicks: number, trackId?: string): Promise<{ project: Project; track: Track; clip: AudioClip }> {
+  const body = new FormData()
+  body.append('file', file)
+  body.append('start_ticks', String(Math.max(0, Math.round(startTicks))))
+  if (trackId) body.append('track_id', trackId)
+  const response = await fetch(`/api/projects/${projectId}/clips/import`, { method: 'POST', body })
+  if (!response.ok) throw new Error(await response.text())
+  return response.json()
 }

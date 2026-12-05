@@ -1,0 +1,89 @@
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+ARTIFACTS = ROOT / "artifacts/e2e_screenshots/tempo_drag_qa"
+
+
+def wait_health(base: str):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+                return
+        except Exception:
+            time.sleep(0.1)
+    raise RuntimeError("server did not start")
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_transport_tempo_vertical_drag_and_exact_entry(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
+    env["OPENACE_PORT"] = "8799"
+    server = subprocess.Popen([sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = "http://127.0.0.1:8799"
+    try:
+        wait_health(base)
+        project = httpx.post(f"{base}/api/projects", json={"title": "Tempo Drag QA"}).json()
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.goto(base, wait_until="networkidle")
+            page.wait_for_selector(".tempo-box input")
+            tempo = page.locator(".tempo-box input")
+            box = tempo.bounding_box()
+            assert box
+            cx = box["x"] + box["width"] / 2
+            cy = box["y"] + box["height"] / 2
+
+            # ACE-style vertical drag: upward raises tempo, downward lowers it. 0.25 BPM/pixel gives exact deterministic control.
+            page.mouse.move(cx, cy)
+            page.mouse.down()
+            page.mouse.move(cx, cy - 40, steps=5)
+            page.mouse.up()
+            page.wait_for_timeout(550)
+            assert httpx.get(f"{base}/api/projects/{project['id']}").json()["bpm"] == 130
+            page.mouse.move(cx, cy)
+            page.mouse.down()
+            page.mouse.move(cx, cy + 80, steps=5)
+            page.mouse.up()
+            page.wait_for_timeout(550)
+            assert httpx.get(f"{base}/api/projects/{project['id']}").json()["bpm"] == 110
+
+            # One undo reverts each continuous drag gesture rather than dozens of intermediate samples.
+            page.wait_for_timeout(950)
+            page.mouse.move(cx, cy)
+            page.mouse.down()
+            page.mouse.move(cx, cy - 20, steps=4)
+            page.mouse.up()
+            page.wait_for_timeout(450)
+            assert httpx.get(f"{base}/api/projects/{project['id']}").json()["bpm"] == 115
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(550)
+            assert httpx.get(f"{base}/api/projects/{project['id']}").json()["bpm"] == 110
+
+            # Double-click remains the exact numeric-entry path.
+            tempo.dblclick()
+            tempo.fill("127.5")
+            page.wait_for_timeout(650)
+            assert httpx.get(f"{base}/api/projects/{project['id']}").json()["bpm"] == 127.5
+            ARTIFACTS.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(ARTIFACTS / "01_tempo_drag.png"))
+            assert errors == []
+            browser.close()
+    finally:
+        server.kill()
+        server.wait(timeout=5)

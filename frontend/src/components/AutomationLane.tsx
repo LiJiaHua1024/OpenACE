@@ -1,19 +1,73 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { EnvelopePoint, Project, TimelineState, Track } from '../types'
+import type { Breath, BreathTimbre, EnvelopePoint, Note, Phoneme, Project, TimelineState, Track } from '../types'
+import { gridStepTicks, snapTicksToStep } from '../types'
+import { barTicks as musicalBarTicks, isBeatStart, isMeasureStart, tickDurationSeconds } from '../tempo'
+import { zoomTimelineAt } from '../timelineZoom'
+import { vocalAutomationTargetForLane } from '../vocalAutomation'
 
 const LANE_HEIGHT = 148
 const KEY_WIDTH = 64
 
-type LaneKey = 'pitch_cents' | 'dynamic' | 'air' | 'falsetto' | 'tension' | 'energy'
+type LaneKey = 'pitch_cents' | 'dynamic' | 'air' | 'falsetto' | 'tension' | 'energy' | 'volume' | 'pan'
 type Tab = 'breath' | 'dynamic' | 'advanced' | 'pitch'
+
+const AUTOMATION_CLIPBOARD_STORAGE_KEY = 'openace-vocal-automation-clipboard-v1'
+const AUTOMATION_CLIPBOARD_KIND = 'openace-vocal-automation-clipboard'
+const VALID_AUTOMATION_LANES = new Set<LaneKey>(['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'volume', 'pan'])
+const VALID_AUTOMATION_CURVES = new Set(['linear', 'step'])
+
+type AutomationClipboard = { lane: LaneKey; spanTicks: number; points: { deltaTicks: number; value: number; curve: string; voiced?: boolean }[] }
+
+function automationLaneRange(key: LaneKey): [number, number] {
+  if (key === 'pitch_cents') return [-600, 600]
+  if (key === 'pan') return [-1, 1]
+  return [0, 1]
+}
+
+function validClipboardNumber(value: unknown, low: number, high: number, integer = false) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= low && value <= high && (!integer || Number.isInteger(value))
+}
+
+function validateAutomationClipboard(raw: unknown): AutomationClipboard | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const item = raw as any
+  if (!VALID_AUTOMATION_LANES.has(item.lane) || !validClipboardNumber(item.spanTicks, 1, 100000000, true) || !Array.isArray(item.points) || !item.points.length) return null
+  const [low, high] = automationLaneRange(item.lane)
+  const points: AutomationClipboard['points'] = []
+  for (const rawPoint of item.points) {
+    if (!rawPoint || typeof rawPoint !== 'object' || Array.isArray(rawPoint)) return null
+    if (!validClipboardNumber(rawPoint.deltaTicks, 0, item.spanTicks, true) || !validClipboardNumber(rawPoint.value, low, high) || !VALID_AUTOMATION_CURVES.has(rawPoint.curve || 'linear')) return null
+    if (rawPoint.voiced !== undefined && typeof rawPoint.voiced !== 'boolean') return null
+    points.push({ deltaTicks: rawPoint.deltaTicks, value: rawPoint.value, curve: rawPoint.curve || 'linear', voiced: rawPoint.voiced })
+  }
+  points.sort((a, b) => a.deltaTicks - b.deltaTicks)
+  if (points[0].deltaTicks !== 0 || points[points.length - 1].deltaTicks !== item.spanTicks) return null
+  return { lane: item.lane, spanTicks: item.spanTicks, points }
+}
+
+function parseAutomationClipboardText(text: string): { clipboard: AutomationClipboard | null; error: string } {
+  if (!text.includes(AUTOMATION_CLIPBOARD_KIND)) return { clipboard: null, error: '' }
+  try {
+    const parsed = JSON.parse(text)
+    if (parsed?.application !== 'openace' || parsed.kind !== AUTOMATION_CLIPBOARD_KIND || parsed.version !== 1) return { clipboard: null, error: 'system clipboard contains invalid OpenACE automation data; paste was not changed' }
+    const clipboard = validateAutomationClipboard(parsed.clipboard)
+    if (!clipboard) return { clipboard: null, error: 'system clipboard contains invalid OpenACE automation data; paste was not changed' }
+    return { clipboard, error: '' }
+  } catch {
+    return { clipboard: null, error: 'system clipboard contains invalid OpenACE automation data; paste was not changed' }
+  }
+}
 
 interface Props {
   project: Project
   track?: Track
+  clipId?: string
+  playheadTicks: number
   beginTransaction(): void
   endTransaction(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean): void
   timeline: TimelineState
+  onTimelineChange(timeline: TimelineState): void
 }
 
 function clonePoints(points: EnvelopePoint[]) {
@@ -26,15 +80,156 @@ export default function AutomationLane(props: Props) {
   const [lane, setLane] = useState<LaneKey>('dynamic')
   const [tool, setTool] = useState<'brush' | 'line' | 'erase'>('brush')
   const dragRef = useRef<{ drawing: boolean; startTick: number; startValue: number; lineStart?: EnvelopePoint }>({ drawing: false, startTick: 0, startValue: 0 })
+  const phonemeDragRef = useRef<{
+    noteId: string
+    edge: 'start' | 'between' | 'end'
+    index: number
+    startX: number
+    originalBoundary: number
+    originals: Phoneme[]
+    pxPerMs: number
+    durationMs: number
+  } | null>(null)
+  const breathDragRef = useRef<{
+    id: string
+    mode: 'move' | 'resize-start' | 'resize-end'
+    startX: number
+    originalStart: number
+    originalDuration: number
+  } | null>(null)
+  const automationPointDragRef = useRef<{ ticks: number; value: number } | null>(null)
+  const [phonemeReadout, setPhonemeReadout] = useState('')
+  const [selectedBreathId, setSelectedBreathId] = useState<string | null>(null)
+  const [selection, setSelection] = useState<{ start: number; end: number } | null>(null)
+  const selectionDragRef = useRef<{ anchorTicks: number; startX: number; moved: boolean } | null>(null)
+  const automationClipboardRef = useRef<AutomationClipboard | null>(null)
+  const [, setAutomationClipboardVersion] = useState(0)
+  const [automationClipboardError, setAutomationClipboardError] = useState('')
+  const automationHoverRef = useRef(false)
   const ppq = props.project.ppq
+  const snapGrid = gridStepTicks(props.timeline, ppq, false) ?? Math.max(1, Math.round(ppq / 4))
+  const musicalSnapStep = gridStepTicks(props.timeline, ppq, true)
+  const snapMusicalTicks = (ticks: number) => snapTicksToStep(ticks, musicalSnapStep)
 
   const xForTick = useCallback((ticks: number) => KEY_WIDTH + ((ticks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat, [props.timeline, ppq])
   const tickForX = useCallback((x: number) => Math.max(0, Math.round(props.timeline.scrollTicks + ((x - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq)), [props.timeline, ppq])
-  const maxValue = lane === 'pitch_cents' ? 100 : 1
-  const minValue = lane === 'pitch_cents' ? -100 : 0
+  function laneRange(key: LaneKey = lane): [number, number] {
+    if (key === 'pitch_cents') return [-600, 600]
+    if (key === 'pan') return [-1, 1]
+    return [0, 1]
+  }
+  const [minValue, maxValue] = laneRange()
 
   function pointsFor(track: Track, key: LaneKey): EnvelopePoint[] {
+    const clip = props.clipId ? (track.vocal_clips || []).find(item => item.id === props.clipId) : undefined
+    if (clip && key !== 'volume' && key !== 'pan') return ((clip.automation as any)?.[key] || [])
     return (track.automation as any)[key] || []
+  }
+
+  function automationValueAt(points: EnvelopePoint[], ticks: number) {
+    if (!points.length) {
+      if (lane === 'pitch_cents') return 0
+      if (lane === 'pan') return props.track?.pan ?? 0
+      if (lane === 'volume') return props.track?.volume ?? 0.8
+      return 0.5
+    }
+    const ordered = [...points].sort((a, b) => a.ticks - b.ticks)
+    if (ticks <= ordered[0].ticks) return ordered[0].value
+    if (ticks >= ordered[ordered.length - 1].ticks) return ordered[ordered.length - 1].value
+    for (let index = 0; index < ordered.length - 1; index++) {
+      const left = ordered[index]
+      const right = ordered[index + 1]
+      if (ticks >= left.ticks && ticks <= right.ticks) {
+        if (left.curve === 'step') return ticks >= right.ticks ? right.value : left.value
+        const ratio = (ticks - left.ticks) / Math.max(1e-9, right.ticks - left.ticks)
+        return left.value + (right.value - left.value) * ratio
+      }
+    }
+    return ordered[ordered.length - 1].value
+  }
+
+  function laneFallbackValue() {
+    if (lane === 'pitch_cents') return 0
+    if (lane === 'pan') return props.track?.pan ?? 0
+    if (lane === 'volume') return props.track?.volume ?? 0.8
+    return 0.5
+  }
+
+  function yForLaneValue(value: number, height: number) {
+    const [minimum, maximum] = laneRange()
+    if (minimum < 0) {
+      const scale = Math.max(Math.abs(minimum), Math.abs(maximum))
+      return height / 2 - (value / scale) * (height * 0.38)
+    }
+    return height - 18 - ((value - minimum) / Math.max(1e-9, maximum - minimum)) * (height - 42)
+  }
+
+  function automationPointHit(x: number, y: number, height: number) {
+    if (!props.track || tab === 'breath') return null
+    let best: { point: EnvelopePoint; distance: number } | null = null
+    for (const point of pointsFor(props.track, lane)) {
+      const px = xForTick(point.ticks)
+      const py = yForLaneValue(point.value, height)
+      const distance = Math.hypot(x - px, y - py)
+      if (distance <= 8 && (!best || distance < best.distance)) best = { point, distance }
+    }
+    return best
+  }
+
+  function noteDurationMs(note: Note) {
+    return Math.max(1, tickDurationSeconds(props.project, note.start_ticks, note.duration_ticks) * 1000)
+  }
+
+  function noteLayout(note: Note) {
+    const x = xForTick(note.start_ticks)
+    const w = Math.max(14, (note.duration_ticks / ppq) * props.timeline.pxPerBeat)
+    return { x, w, durationMs: noteDurationMs(note), pxPerMs: w / noteDurationMs(note) }
+  }
+
+  function breathHit(x: number, y: number) {
+    if (!props.track || y < 28 || y > 68) return null
+    for (let index = props.track.breaths.length - 1; index >= 0; index--) {
+      const breath = props.track.breaths[index]
+      const bx = xForTick(breath.start_ticks)
+      const bw = Math.max(10, (breath.duration_ticks / ppq) * props.timeline.pxPerBeat)
+      if (x < bx || x > bx + bw) continue
+      const edgeDistance = Math.min(Math.abs(x - bx), Math.abs(x - (bx + bw)))
+      return {
+        breath,
+        mode: edgeDistance <= 5 ? (Math.abs(x - bx) < Math.abs(x - (bx + bw)) ? 'resize-start' as const : 'resize-end' as const) : 'move' as const,
+      }
+    }
+    return null
+  }
+
+  function phonemeBoundaryHit(x: number, y: number) {
+    if (!props.track || y < 82 || y > 112) return null
+    let best: { note: Note; edge: 'start' | 'between' | 'end'; index: number; boundaryMs: number; distance: number } | null = null
+    for (const note of props.track.notes) {
+      if (note.phonemes.length < 1) continue
+      const layout = noteLayout(note)
+      const candidates: { edge: 'start' | 'between' | 'end'; index: number; boundaryMs: number }[] = []
+      const first = note.phonemes[0]
+      const last = note.phonemes[note.phonemes.length - 1]
+      candidates.push({ edge: 'start', index: 0, boundaryMs: first.start_ms })
+      for (let index = 0; index < note.phonemes.length - 1; index++) {
+        candidates.push({ edge: 'between', index, boundaryMs: note.phonemes[index].start_ms + note.phonemes[index].duration_ms })
+      }
+      candidates.push({ edge: 'end', index: note.phonemes.length - 1, boundaryMs: last.start_ms + last.duration_ms })
+      for (const candidate of candidates) {
+        const next = note.phonemes[candidate.index + 1]
+        const anchoredVowelBoundary = candidate.edge === 'start'
+          ? first.is_vowel && Math.abs(first.start_ms) < 0.75
+          : candidate.edge === 'between' && next?.is_vowel && Math.abs(next.start_ms) < 0.75
+        if (anchoredVowelBoundary) continue
+        const bx = layout.x + candidate.boundaryMs * layout.pxPerMs
+        const distance = Math.abs(bx - x)
+        if (distance <= 7 && (!best || distance < best.distance)) {
+          best = { note, edge: candidate.edge, index: candidate.index, boundaryMs: candidate.boundaryMs, distance }
+        }
+      }
+    }
+    return best
   }
 
   function upsertPoint(points: EnvelopePoint[], point: EnvelopePoint) {
@@ -57,7 +252,7 @@ export default function AutomationLane(props: Props) {
       } else {
         upsertPoint(points, { ticks: Math.round(tick), value, curve: 'linear' })
       }
-      ;(track.automation as any)[lane] = points
+      ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = points
     }, true)
   }
 
@@ -68,10 +263,12 @@ export default function AutomationLane(props: Props) {
     const draw = () => {
       const rect = parent.getBoundingClientRect()
       const dpr = window.devicePixelRatio || 1
-      canvas.width = Math.floor(rect.width * dpr)
-      canvas.height = Math.floor(rect.height * dpr)
-      canvas.style.width = `${rect.width}px`
-      canvas.style.height = `${rect.height}px`
+      const pixelWidth = Math.max(1, Math.floor(rect.width * dpr))
+      const pixelHeight = Math.max(1, Math.floor(rect.height * dpr))
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight
+      if (canvas.style.width !== `${rect.width}px`) canvas.style.width = `${rect.width}px`
+      if (canvas.style.height !== `${rect.height}px`) canvas.style.height = `${rect.height}px`
       const ctx = canvas.getContext('2d')
       if (!ctx) return
       ctx.save()
@@ -80,12 +277,12 @@ export default function AutomationLane(props: Props) {
       const height = rect.height
       ctx.fillStyle = '#11131d'
       ctx.fillRect(0, 0, width, height)
-      const barTicks = ppq * props.project.time_signature.numerator
+      const barTicks = musicalBarTicks(props.project, props.timeline.scrollTicks)
       const endTick = props.timeline.scrollTicks + ((width - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq + barTicks
-      const firstTick = Math.floor(props.timeline.scrollTicks / (ppq / 4)) * (ppq / 4)
-      for (let t = firstTick; t < endTick; t += ppq / 4) {
+      const firstTick = Math.floor(props.timeline.scrollTicks / snapGrid) * snapGrid
+      for (let t = firstTick; t < endTick; t += snapGrid) {
         const x = xForTick(t)
-        ctx.strokeStyle = t % barTicks === 0 ? '#414964' : t % ppq === 0 ? '#2c3248' : '#202536'
+        ctx.strokeStyle = isMeasureStart(props.project, t) ? '#414964' : isBeatStart(props.project, t) ? '#2c3248' : '#202536'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
       }
       ctx.fillStyle = '#171a27'
@@ -102,49 +299,103 @@ export default function AutomationLane(props: Props) {
         ctx.fillStyle = '#aeb7d4'; ctx.font = '11px Inter'; ctx.fillText('Breath / Phoneme', 10, 18)
         for (const breath of props.track.breaths) {
           const x = xForTick(breath.start_ticks)
-          const w = Math.max(12, breath.duration_ticks / 2)
-          ctx.fillStyle = '#7c4dffaa'
+          const w = Math.max(10, (breath.duration_ticks / ppq) * props.timeline.pxPerBeat)
+          const intensity = Math.max(0, Math.min(2, breath.intensity ?? 1))
+          const timbre = breath.timbre || 'natural'
+          const color = timbre === 'soft' ? '96, 181, 255' : timbre === 'strong' ? '255, 143, 90' : '124, 77, 255'
+          const selected = selectedBreathId === breath.id
+          ctx.fillStyle = `rgba(${color}, ${0.42 + intensity * 0.18})`
           ctx.beginPath(); ctx.roundRect(x, 34, w, 28, 4); ctx.fill()
-          ctx.fillStyle = 'white'; ctx.font = '10px Inter'; ctx.fillText('BR.', x + 5, 52)
+          if (selected) {
+            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5
+            ctx.beginPath(); ctx.roundRect(x + 0.5, 34.5, w - 1, 27, 4); ctx.stroke()
+            ctx.lineWidth = 1
+          }
+          const meterHeight = Math.max(2, intensity * 8)
+          ctx.fillStyle = '#ffffffcc'; ctx.fillRect(x + w - 3, 57 - meterHeight, 2, meterHeight)
+          ctx.fillStyle = 'white'; ctx.font = '10px Inter'
+          if (w > 34) ctx.fillText(`BR ${Math.round(intensity * 100)}%`, x + 5, 52)
+          else ctx.fillText('BR.', x + 4, 52)
         }
-        let y = 82
+        const y = 82
         for (const note of props.track.notes) {
-          const x = xForTick(note.start_ticks)
-          const w = Math.max(14, note.duration_ticks / 2)
+          const layout = noteLayout(note)
+          const { x, w } = layout
           if (x > width || x + w < KEY_WIDTH) continue
           ctx.strokeStyle = '#3d465f'; ctx.strokeRect(x, y, w, 30)
           if (note.phonemes.length) {
-            let cursor = x
             for (const ph of note.phonemes) {
-              const pw = Math.max(8, (ph.duration_ms / Math.max(1, note.duration_ticks * 60000 / props.project.bpm / ppq)) * w)
+              const px = x + ph.start_ms * layout.pxPerMs
+              const pw = Math.max(2, ph.duration_ms * layout.pxPerMs)
               ctx.fillStyle = ph.is_vowel ? '#2f9e7a88' : '#4d8bd888'
-              ctx.fillRect(cursor, y, pw, 30)
-              ctx.fillStyle = '#eaf2ff'; ctx.font = '9px Inter'; ctx.fillText(ph.symbol, cursor + 2, y + 18)
-              cursor += pw
+              ctx.fillRect(px, y, pw, 30)
+              ctx.fillStyle = '#eaf2ff'; ctx.font = '9px Inter'
+              if (pw > 9) ctx.fillText(ph.symbol, px + 2, y + 18)
+            }
+            const first = note.phonemes[0]
+            const last = note.phonemes[note.phonemes.length - 1]
+            const outer = [
+              { ms: first.start_ms, locked: first.is_vowel && Math.abs(first.start_ms) < 0.75 },
+              { ms: last.start_ms + last.duration_ms, locked: false },
+            ]
+            for (const edge of outer) {
+              const ex = x + edge.ms * layout.pxPerMs
+              ctx.strokeStyle = edge.locked ? '#ffffffdd' : '#d8e7ff99'
+              ctx.lineWidth = edge.locked ? 1.5 : 1
+              ctx.beginPath(); ctx.moveTo(ex, y); ctx.lineTo(ex, y + 30); ctx.stroke()
+              if (!edge.locked) {
+                ctx.fillStyle = '#eaf2ffcc'
+                ctx.fillRect(ex - 1.5, y + 25, 3, 5)
+              }
+            }
+            for (let index = 0; index < note.phonemes.length - 1; index++) {
+              const left = note.phonemes[index]
+              const right = note.phonemes[index + 1]
+              const boundaryMs = left.start_ms + left.duration_ms
+              const bx = x + boundaryMs * layout.pxPerMs
+              const locked = right.is_vowel && Math.abs(right.start_ms) < 0.75
+              ctx.strokeStyle = locked ? '#ffffffdd' : '#d8e7ff99'
+              ctx.lineWidth = locked ? 1.5 : 1
+              ctx.beginPath(); ctx.moveTo(bx, y); ctx.lineTo(bx, y + 30); ctx.stroke()
+              if (!locked) {
+                ctx.fillStyle = '#eaf2ffcc'
+                ctx.fillRect(bx - 1.5, y + 25, 3, 5)
+              }
             }
           } else {
             ctx.fillStyle = '#7f89a8'; ctx.font = '9px Inter'; ctx.fillText(note.lyric ? 'phonemes generated on validate/render' : 'no lyric', x + 3, y + 18)
           }
         }
       } else {
-        const label = lane === 'pitch_cents' ? 'Pitch deviation (cents)' : lane[0].toUpperCase() + lane.slice(1)
+        const label = lane === 'pitch_cents' ? 'Pitch deviation (cents)' : lane === 'volume' ? 'Track volume automation (absolute)' : lane === 'pan' ? 'Track pan automation (absolute)' : lane[0].toUpperCase() + lane.slice(1)
         ctx.fillStyle = '#aeb7d4'; ctx.font = '11px Inter'; ctx.fillText(label, 10, 18)
         const points = pointsFor(props.track, lane)
-        const neutral = lane === 'pitch_cents' ? height / 2 : height * 0.58
+        if (selection && selection.end > selection.start) {
+          const sx = xForTick(selection.start)
+          const ex = xForTick(selection.end)
+          ctx.fillStyle = '#55c7ff20'
+          ctx.fillRect(sx, 0, ex - sx, height)
+          ctx.strokeStyle = '#61d5ffaa'
+          ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, height); ctx.moveTo(ex, 0); ctx.lineTo(ex, height); ctx.stroke()
+        }
+        const neutral = yForLaneValue(laneFallbackValue(), height)
         ctx.strokeStyle = '#6d748c'; ctx.setLineDash([4, 5]); ctx.beginPath(); ctx.moveTo(KEY_WIDTH, neutral); ctx.lineTo(width, neutral); ctx.stroke(); ctx.setLineDash([])
         if (!points.length) {
           ctx.fillStyle = '#65708e'; ctx.font = '12px Inter'; ctx.fillText('AUTO', KEY_WIDTH + 18, neutral - 10)
         }
-        const yForValue = (value: number) => {
-          if (lane === 'pitch_cents') return height / 2 - (value / 100) * (height * 0.38)
-          return height - 18 - value * (height - 42)
-        }
+        const yForValue = (value: number) => yForLaneValue(value, height)
         ctx.strokeStyle = '#64e3ff'; ctx.lineWidth = 1.8
         ctx.beginPath()
         points.forEach((p, i) => {
           const x = xForTick(p.ticks)
           const y = yForValue(p.value)
-          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y)
+          if (i === 0) {
+            ctx.moveTo(x, y)
+            return
+          }
+          const previous = points[i - 1]
+          if (previous.curve === 'step') ctx.lineTo(x, yForValue(previous.value))
+          ctx.lineTo(x, y)
         })
         ctx.stroke()
         for (const p of points) {
@@ -158,7 +409,7 @@ export default function AutomationLane(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.track, props.timeline, tab, lane, ppq, xForTick])
+  }, [props.project, props.track, props.timeline, props.clipId, tab, lane, ppq, xForTick, selectedBreathId, selection])
 
   function pointer(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -166,22 +417,95 @@ export default function AutomationLane(props: Props) {
   }
 
   function valueForY(y: number, height: number) {
-    if (lane === 'pitch_cents') return Math.max(minValue, Math.min(maxValue, ((height / 2 - y) / (height * 0.38)) * 100))
-    return Math.max(0, Math.min(1, (height - 18 - y) / (height - 42)))
+    const [minimum, maximum] = laneRange()
+    let value: number
+    if (minimum < 0) {
+      const scale = Math.max(Math.abs(minimum), Math.abs(maximum))
+      value = ((height / 2 - y) / (height * 0.38)) * scale
+    } else {
+      value = minimum + ((height - 18 - y) / (height - 42)) * (maximum - minimum)
+    }
+    return Math.max(minimum, Math.min(maximum, value))
   }
 
   function onPointerDown(event: React.PointerEvent) {
     if (!props.track) return
     const pos = pointer(event)
     const tick = tickForX(pos.x)
+    if (tab !== 'breath' && event.button === 0 && event.shiftKey) {
+      selectionDragRef.current = { anchorTicks: tick, startX: pos.x, moved: false }
+      canvasRef.current?.setPointerCapture(event.pointerId)
+      return
+    }
     props.beginTransaction()
     if (tab === 'breath') {
-      if (event.button === 0 && pos.y > 28 && pos.y < 68) {
+      const boundaryHit = event.button === 0 ? phonemeBoundaryHit(pos.x, pos.y) : null
+      if (boundaryHit) {
+        const layout = noteLayout(boundaryHit.note)
+        phonemeDragRef.current = {
+          noteId: boundaryHit.note.id,
+          edge: boundaryHit.edge,
+          index: boundaryHit.index,
+          startX: pos.x,
+          originalBoundary: boundaryHit.boundaryMs,
+          originals: JSON.parse(JSON.stringify(boundaryHit.note.phonemes)),
+          pxPerMs: layout.pxPerMs,
+          durationMs: layout.durationMs,
+        }
+        canvasRef.current?.setPointerCapture(event.pointerId)
+        return
+      }
+      const hit = breathHit(pos.x, pos.y)
+      if (hit && event.button === 2) {
         props.updateProject(project => {
           const track = project.tracks.find(t => t.id === props.track!.id)
-          track?.breaths.push({ id: `br_${crypto.randomUUID().slice(0, 8)}`, start_ticks: tick, duration_ticks: ppq / 4 })
+          if (track) track.breaths = track.breaths.filter(item => item.id !== hit.breath.id)
         }, true)
+        if (selectedBreathId === hit.breath.id) setSelectedBreathId(null)
+        props.endTransaction()
+        return
       }
+      if (hit && event.button === 0) {
+        setSelectedBreathId(hit.breath.id)
+        breathDragRef.current = {
+          id: hit.breath.id,
+          mode: hit.mode,
+          startX: pos.x,
+          originalStart: hit.breath.start_ticks,
+          originalDuration: hit.breath.duration_ticks,
+        }
+        canvasRef.current?.setPointerCapture(event.pointerId)
+        return
+      }
+      if (event.button === 0 && pos.y > 28 && pos.y < 68) {
+        const id = `br_${crypto.randomUUID().slice(0, 8)}`
+        props.updateProject(project => {
+          const track = project.tracks.find(t => t.id === props.track!.id)
+          track?.breaths.push({ id, start_ticks: tick, duration_ticks: ppq / 4, intensity: 1, timbre: 'natural' })
+        }, true)
+        setSelectedBreathId(id)
+      }
+      props.endTransaction()
+      return
+    }
+    const pointHit = automationPointHit(pos.x, pos.y, pos.height)
+    if (pointHit && event.button === 2) {
+      const target = pointHit.point
+      props.updateProject(project => {
+        const track = project.tracks.find(t => t.id === props.track!.id)
+        if (!track) return
+        ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = clonePoints(pointsFor(track, lane)).filter(point => !(point.ticks === target.ticks && point.value === target.value))
+      }, true)
+      props.endTransaction()
+      return
+    }
+    if (pointHit && event.button === 0 && tool === 'brush') {
+      automationPointDragRef.current = { ticks: pointHit.point.ticks, value: pointHit.point.value }
+      canvasRef.current?.setPointerCapture(event.pointerId)
+      if (canvasRef.current) canvasRef.current.style.cursor = 'grabbing'
+      return
+    }
+    if (event.button !== 0) {
       props.endTransaction()
       return
     }
@@ -192,13 +516,147 @@ export default function AutomationLane(props: Props) {
   }
 
   function onPointerMove(event: React.PointerEvent) {
-    if (!dragRef.current.drawing || tab === 'breath') return
     const pos = pointer(event)
+    const selectionDrag = selectionDragRef.current
+    if (selectionDrag) {
+      if (Math.abs(pos.x - selectionDrag.startX) > 3) {
+        selectionDrag.moved = true
+        const grid = musicalSnapStep ?? 1
+        const snapSelectionTick = snapMusicalTicks
+        const current = snapSelectionTick(tickForX(pos.x))
+        const anchor = snapSelectionTick(selectionDrag.anchorTicks)
+        const start = Math.min(anchor, current)
+        const end = Math.max(anchor, current)
+        if (end - start >= grid) setSelection({ start, end })
+      }
+      return
+    }
+    const phonemeDrag = phonemeDragRef.current
+    if (phonemeDrag) {
+      const deltaMs = (pos.x - phonemeDrag.startX) / phonemeDrag.pxPerMs
+      const minimum = 8
+      props.updateProject(project => {
+        const note = project.tracks.find(t => t.id === props.track?.id)?.notes.find(item => item.id === phonemeDrag.noteId)
+        if (!note) return
+        const phonemes: Phoneme[] = JSON.parse(JSON.stringify(phonemeDrag.originals))
+        if (phonemeDrag.edge === 'between') {
+          const left = phonemes[phonemeDrag.index]
+          const right = phonemes[phonemeDrag.index + 1]
+          if (!left || !right) return
+          const rightEnd = right.start_ms + right.duration_ms
+          const boundary = Math.max(left.start_ms + minimum, Math.min(rightEnd - minimum, phonemeDrag.originalBoundary + deltaMs))
+          left.duration_ms = boundary - left.start_ms
+          right.start_ms = boundary
+          right.duration_ms = rightEnd - boundary
+          setPhonemeReadout(`${left.symbol}/${right.symbol} · ${Math.round(boundary)} ms`)
+        } else if (phonemeDrag.edge === 'start') {
+          const first = phonemes[0]
+          if (!first) return
+          const fixedEnd = first.start_ms + first.duration_ms
+          const lower = first.is_vowel ? 0 : -90
+          const upper = first.is_vowel ? 0 : Math.min(-40, fixedEnd - minimum)
+          const start = Math.max(lower, Math.min(upper, phonemeDrag.originalBoundary + deltaMs))
+          first.start_ms = start
+          first.duration_ms = fixedEnd - start
+          setPhonemeReadout(`${first.symbol} onset · ${Math.round(start)} ms`)
+        } else {
+          const last = phonemes[phonemeDrag.index]
+          if (!last) return
+          const end = Math.max(last.start_ms + minimum, Math.min(phonemeDrag.durationMs, phonemeDrag.originalBoundary + deltaMs))
+          last.duration_ms = end - last.start_ms
+          setPhonemeReadout(`${last.symbol} end · ${Math.round(end)} ms`)
+        }
+        note.phonemes = phonemes
+      }, true)
+      return
+    }
+    if (tab === 'breath') {
+      const breathDrag = breathDragRef.current
+      if (breathDrag) {
+        const deltaTicks = ((pos.x - breathDrag.startX) / props.timeline.pxPerBeat) * ppq
+        const grid = musicalSnapStep ?? 1
+        const snap = snapMusicalTicks
+        props.updateProject(project => {
+          const track = project.tracks.find(t => t.id === props.track?.id)
+          const breath = track?.breaths.find(item => item.id === breathDrag.id)
+          if (!breath) return
+          const originalEnd = breathDrag.originalStart + breathDrag.originalDuration
+          if (breathDrag.mode === 'move') {
+            breath.start_ticks = snap(breathDrag.originalStart + deltaTicks)
+          } else if (breathDrag.mode === 'resize-start') {
+            breath.start_ticks = Math.min(snap(breathDrag.originalStart + deltaTicks), originalEnd - grid)
+            breath.duration_ticks = Math.max(grid, originalEnd - breath.start_ticks)
+          } else {
+            breath.duration_ticks = Math.max(grid, snap(breathDrag.originalDuration + deltaTicks))
+          }
+        }, true)
+        if (canvasRef.current) canvasRef.current.style.cursor = breathDrag.mode === 'move' ? 'grabbing' : 'col-resize'
+        return
+      }
+      const hit = breathHit(pos.x, pos.y)
+      if (canvasRef.current) {
+        canvasRef.current.style.cursor = hit ? (hit.mode === 'move' ? 'grab' : 'col-resize') : phonemeBoundaryHit(pos.x, pos.y) ? 'col-resize' : 'default'
+      }
+      return
+    }
+    const pointDrag = automationPointDragRef.current
+    if (pointDrag) {
+      const nextTicks = snapMusicalTicks(tickForX(pos.x))
+      const nextValue = valueForY(pos.y, pos.height)
+      props.updateProject(project => {
+        const track = project.tracks.find(t => t.id === props.track?.id)
+        if (!track) return
+        const points = clonePoints(pointsFor(track, lane))
+        let index = -1
+        let bestDistance = Infinity
+        points.forEach((point, candidate) => {
+          const distance = Math.abs(point.ticks - pointDrag.ticks) + Math.abs(point.value - pointDrag.value) * 100000
+          if (distance < bestDistance) {
+            bestDistance = distance
+            index = candidate
+          }
+        })
+        if (index < 0) return
+        points[index] = { ...points[index], ticks: nextTicks, value: nextValue }
+        const deduped = points.filter((point, candidate) => candidate === index || point.ticks !== nextTicks)
+        deduped.sort((a, b) => a.ticks - b.ticks)
+        ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = deduped
+      }, true)
+      automationPointDragRef.current = { ticks: nextTicks, value: nextValue }
+      return
+    }
+    if (!dragRef.current.drawing) {
+      const hit = automationPointHit(pos.x, pos.y, pos.height)
+      if (canvasRef.current) canvasRef.current.style.cursor = hit ? 'grab' : 'crosshair'
+      return
+    }
     if (tool === 'line') return
     writeLanePoint(tickForX(pos.x), valueForY(pos.y, pos.height), tool === 'erase')
   }
 
   function onPointerUp(event: React.PointerEvent) {
+    if (selectionDragRef.current) {
+      if (!selectionDragRef.current.moved) setSelection(null)
+      selectionDragRef.current = null
+      canvasRef.current?.releasePointerCapture(event.pointerId)
+      return
+    }
+    if (phonemeDragRef.current) {
+      phonemeDragRef.current = null
+      props.endTransaction()
+      window.setTimeout(() => setPhonemeReadout(''), 1600)
+    }
+    if (breathDragRef.current) {
+      breathDragRef.current = null
+      props.endTransaction()
+    }
+    if (automationPointDragRef.current) {
+      automationPointDragRef.current = null
+      props.endTransaction()
+      if (canvasRef.current) canvasRef.current.style.cursor = 'grab'
+      canvasRef.current?.releasePointerCapture(event.pointerId)
+      return
+    }
     if (dragRef.current.drawing && tool === 'line' && dragRef.current.lineStart) {
       const pos = pointer(event)
       const endTick = tickForX(pos.x)
@@ -211,6 +669,131 @@ export default function AutomationLane(props: Props) {
     canvasRef.current?.releasePointerCapture(event.pointerId)
   }
 
+  function automationVoicedAt(source: { ticks: number; voiced?: boolean | null }[], tick: number) {
+    let voiced: boolean | undefined = undefined
+    for (const point of source) {
+      if (point.ticks > tick) break
+      voiced = point.voiced == null ? undefined : point.voiced
+    }
+    return voiced
+  }
+
+  function automationClipboardPayload(clipboard: AutomationClipboard) {
+    return { application: 'openace', kind: AUTOMATION_CLIPBOARD_KIND, version: 1, clipboard }
+  }
+
+  function persistAutomationClipboard(clipboard: AutomationClipboard) {
+    const payload = JSON.stringify(automationClipboardPayload(clipboard))
+    try { window.localStorage.setItem(AUTOMATION_CLIPBOARD_STORAGE_KEY, payload) } catch {}
+    if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(payload).catch(() => {})
+  }
+
+  function readStoredAutomationClipboard() {
+    try {
+      const text = window.localStorage.getItem(AUTOMATION_CLIPBOARD_STORAGE_KEY)
+      return text ? parseAutomationClipboardText(text).clipboard : null
+    } catch { return null }
+  }
+
+  useEffect(() => {
+    const stored = readStoredAutomationClipboard()
+    if (stored) {
+      automationClipboardRef.current = stored
+      setAutomationClipboardVersion(version => version + 1)
+    }
+  }, [])
+
+  async function readSystemAutomationClipboard() {
+    if (!navigator.clipboard?.readText) return { clipboard: null, error: '' }
+    try { return parseAutomationClipboardText(await navigator.clipboard.readText()) } catch { return { clipboard: null, error: '' } }
+  }
+
+  function copyAutomationSelection() {
+    if (!props.track || !selection || selection.end <= selection.start) return
+    const source = [...pointsFor(props.track, lane)].sort((a, b) => a.ticks - b.ticks)
+    const copied = new Map<number, { value: number; curve: string; voiced?: boolean }>()
+    copied.set(0, { value: automationValueAt(source, selection.start), curve: 'linear', voiced: automationVoicedAt(source, selection.start) })
+    copied.set(selection.end - selection.start, { value: automationValueAt(source, selection.end), curve: 'linear', voiced: automationVoicedAt(source, selection.end) })
+    for (const point of source) {
+      if (point.ticks > selection.start && point.ticks < selection.end) copied.set(point.ticks - selection.start, { value: point.value, curve: point.curve || 'linear', voiced: point.voiced == null ? undefined : point.voiced })
+    }
+    automationClipboardRef.current = {
+      lane,
+      spanTicks: selection.end - selection.start,
+      points: Array.from(copied.entries()).sort((a, b) => a[0] - b[0]).map(([deltaTicks, point]) => ({ deltaTicks, value: point.value, curve: point.curve, voiced: point.voiced })),
+    }
+    persistAutomationClipboard(automationClipboardRef.current)
+    setAutomationClipboardVersion(version => version + 1)
+    setAutomationClipboardError('')
+  }
+
+  function automationPasteProblem(clipboard: AutomationClipboard | null) {
+    if (!props.track) return 'open a vocal automation lane first'
+    if (!clipboard) return 'copy automation first'
+    if (clipboard.lane !== lane) return `copied automation belongs to ${clipboard.lane}; switch lanes before pasting`
+    return null
+  }
+
+  function pasteAutomationClipboardData(clipboardOverride?: AutomationClipboard | null) {
+    const clipboard = clipboardOverride === undefined ? automationClipboardRef.current : clipboardOverride
+    const problem = automationPasteProblem(clipboard)
+    if (problem || !clipboard || !props.track) {
+      setAutomationClipboardError(problem || 'copy automation first')
+      return false
+    }
+    const targetStart = snapMusicalTicks(props.playheadTicks)
+    const targetEnd = targetStart + clipboard.spanTicks
+    const trackId = props.track.id
+    props.updateProject(project => {
+      const track = project.tracks.find(item => item.id === trackId)
+      if (!track) return
+      const kept = clonePoints(pointsFor(track, lane)).filter(point => point.ticks < targetStart || point.ticks > targetEnd)
+      const pasted = clipboard.points.map(point => {
+        const pastedPoint: any = { ticks: Math.round(targetStart + point.deltaTicks), value: point.value, curve: point.curve || 'linear' }
+        if (point.voiced !== undefined) pastedPoint.voiced = point.voiced
+        return pastedPoint
+      })
+      ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = [...kept, ...pasted].sort((a, b) => a.ticks - b.ticks)
+    }, false)
+    setSelection({ start: targetStart, end: targetEnd })
+    setAutomationClipboardError('')
+    return true
+  }
+
+  async function pasteAutomationClipboard(systemOverride?: { clipboard: AutomationClipboard | null; error: string }) {
+    const system = systemOverride ?? await readSystemAutomationClipboard()
+    if (system.error) {
+      setAutomationClipboardError(system.error)
+      return
+    }
+    pasteAutomationClipboardData(system.clipboard ?? undefined)
+  }
+
+  function deleteAutomationSelection() {
+    if (!props.track || !selection) return
+    const trackId = props.track.id
+    const range = selection
+    props.updateProject(project => {
+      const track = project.tracks.find(item => item.id === trackId)
+      if (!track) return
+      ;(vocalAutomationTargetForLane(track, props.clipId, lane) as any)[lane] = clonePoints(pointsFor(track, lane)).filter(point => point.ticks < range.start || point.ticks > range.end)
+    }, false)
+  }
+
+  const selectedBreath = props.track?.breaths.find(breath => breath.id === selectedBreathId) || null
+
+  function updateSelectedBreath(mutator: (breath: Breath) => void, transient = true) {
+    if (!props.track || !selectedBreath) return
+    props.updateProject(project => {
+      const breath = project.tracks.find(t => t.id === props.track!.id)?.breaths.find(item => item.id === selectedBreath.id)
+      if (breath) mutator(breath)
+    }, transient)
+  }
+
+  function setSelectedTimbre(timbre: BreathTimbre) {
+    updateSelectedBreath(breath => { breath.timbre = timbre }, false)
+  }
+
   function addAllBreaths() {
     if (!props.track) return
     props.beginTransaction()
@@ -221,7 +804,7 @@ export default function AutomationLane(props: Props) {
       let previousEnd = 0
       for (const note of track.notes) {
         if (note.start_ticks - previousEnd >= ppq) {
-          track.breaths.push({ id: `br_${crypto.randomUUID().slice(0, 8)}`, start_ticks: previousEnd + Math.floor((note.start_ticks - previousEnd) / 2), duration_ticks: ppq / 4 })
+          track.breaths.push({ id: `br_${crypto.randomUUID().slice(0, 8)}`, start_ticks: previousEnd + Math.floor((note.start_ticks - previousEnd) / 2), duration_ticks: ppq / 4, intensity: 1, timbre: 'natural' })
         }
         previousEnd = Math.max(previousEnd, note.start_ticks + note.duration_ticks)
       }
@@ -233,8 +816,47 @@ export default function AutomationLane(props: Props) {
     <button className={lane === key ? 'param-tab active' : 'param-tab'} onClick={() => { setTab(key === 'pitch_cents' ? 'pitch' : key === 'dynamic' ? 'dynamic' : 'advanced'); setLane(key) }}>{label}</button>
   )
 
+
+  useEffect(() => {
+    const onCopyKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'c') return
+      if (!automationHoverRef.current || !selection || tab === 'breath') return
+      copyAutomationSelection()
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+    window.addEventListener('keydown', onCopyKey, true)
+    return () => window.removeEventListener('keydown', onCopyKey, true)
+  })
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+      if (!automationHoverRef.current || tab === 'breath') return
+      const text = event.clipboardData?.getData('text/plain') || ''
+      const marked = text.includes(AUTOMATION_CLIPBOARD_KIND)
+      if (!marked && !automationClipboardRef.current) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      void pasteAutomationClipboard(parseAutomationClipboardText(text))
+    }
+    window.addEventListener('paste', onPaste, true)
+    return () => window.removeEventListener('paste', onPaste, true)
+  })
+
+  function onWheel(event: React.WheelEvent) {
+    if (event.ctrlKey || event.metaKey) {
+      const rect = event.currentTarget.getBoundingClientRect()
+      props.onTimelineChange(zoomTimelineAt(props.timeline, event.clientX - rect.left, KEY_WIDTH, event.deltaY > 0 ? 0.9 : 1.1, props.project.ppq))
+    } else {
+      props.onTimelineChange({ ...props.timeline, scrollTicks: Math.max(0, props.timeline.scrollTicks + event.deltaY * 2 + event.deltaX * 2) })
+    }
+  }
   return (
-    <section className="automation-panel">
+    <section className="automation-panel" onPointerEnter={() => { automationHoverRef.current = true }} onPointerLeave={() => { automationHoverRef.current = false }}>
       <div className="automation-header">
         <div className="tool-group">
           <button className={tab === 'breath' ? 'param-tab active' : 'param-tab'} onClick={() => setTab('breath')}>Breath & Phoneme</button>
@@ -244,9 +866,14 @@ export default function AutomationLane(props: Props) {
           {advancedButton('falsetto', 'Falsetto')}
           {advancedButton('tension', 'Tension')}
           {advancedButton('energy', 'Energy')}
+          {advancedButton('volume', 'Volume')}
+          {advancedButton('pan', 'Pan')}
         </div>
         {tab === 'breath' ? (
-          <button className="tiny-button" onClick={addAllBreaths}>Add all breaths</button>
+          <div className="breath-actions">
+            <span className="phoneme-readout">{phonemeReadout}</span>
+            <button className="tiny-button" onClick={addAllBreaths}>Add all breaths</button>
+          </div>
         ) : (
           <div className="tool-group">
             <button className={tool === 'brush' ? 'tool active' : 'tool'} onClick={() => setTool('brush')}>Brush</button>
@@ -256,7 +883,37 @@ export default function AutomationLane(props: Props) {
         )}
       </div>
       <div className="automation-canvas-wrap">
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onContextMenu={e => e.preventDefault()} />
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onWheel={onWheel} onContextMenu={e => e.preventDefault()} />
+        {tab !== 'breath' && (
+          <div className="automation-range-actions">
+            {selection && <span>{Math.round(selection.end - selection.start)}t</span>}
+            {selection && <button title="Copy selected automation segment (Ctrl/⌘+C)" onClick={copyAutomationSelection}>Copy</button>}
+            <button title={automationPasteProblem(automationClipboardRef.current) || 'Paste copied automation at playhead (Ctrl/⌘+V); validates system clipboard first'} onClick={() => void pasteAutomationClipboard()}>Paste</button>
+            {selection && <button title="Delete points inside selected automation range" onClick={deleteAutomationSelection}>Delete</button>}
+            {automationClipboardError && <span className="automation-clipboard-error" role="alert">{automationClipboardError}</span>}
+          </div>
+        )}
+        {tab === 'breath' && selectedBreath && (
+          <div className="breath-inspector" title="Honest post-render shaping of real donor aspiration; not neural breath synthesis">
+            <span>Intensity</span>
+            <input
+              type="range"
+              min="0"
+              max="2"
+              step="0.05"
+              value={selectedBreath.intensity ?? 1}
+              onPointerDown={props.beginTransaction}
+              onPointerUp={props.endTransaction}
+              onChange={event => updateSelectedBreath(breath => { breath.intensity = Number(event.target.value) })}
+            />
+            <span className="breath-value">{Math.round((selectedBreath.intensity ?? 1) * 100)}%</span>
+            <select value={selectedBreath.timbre || 'natural'} onChange={event => setSelectedTimbre(event.target.value as BreathTimbre)}>
+              <option value="soft">Soft</option>
+              <option value="natural">Natural</option>
+              <option value="strong">Strong</option>
+            </select>
+          </div>
+        )}
       </div>
     </section>
   )

@@ -9,8 +9,57 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from .base import EngineUnavailable
+from .processes import CancellationToken, run_cancellable
 from .downloader import external_dir
 from .vram import VRAMManager
+
+
+ACESTEP_TRACK_NAMES = (
+    "woodwinds", "brass", "fx", "synth", "strings", "percussion",
+    "keyboard", "guitar", "bass", "drums", "backing_vocals", "vocals",
+)
+DEFAULT_COMPLETE_TRACK_CLASSES = ("drums", "bass", "keyboard", "guitar")
+ACESTEP_INSTRUMENT_TRACK_NAMES = tuple(name for name in ACESTEP_TRACK_NAMES if name not in {"vocals", "backing_vocals"})
+
+
+def normalize_complete_track_classes(track_classes: Optional[list[str] | tuple[str, ...] | str]) -> list[str]:
+    """Validate and normalize ACE-Step complete accompaniment track classes."""
+    if track_classes is None:
+        return list(DEFAULT_COMPLETE_TRACK_CLASSES)
+    raw = track_classes.split(",") if isinstance(track_classes, str) else list(track_classes)
+    normalized: list[str] = []
+    invalid: list[str] = []
+    for item in raw:
+        name = str(item).strip().lower()
+        if not name:
+            continue
+        if name not in ACESTEP_TRACK_NAMES:
+            invalid.append(name)
+        elif name not in normalized:
+            normalized.append(name)
+    if invalid:
+        raise ValueError("unsupported ACE-Step accompaniment track(s): " + ", ".join(invalid) + "; supported: " + ", ".join(ACESTEP_TRACK_NAMES))
+    if not normalized:
+        raise ValueError("choose at least one ACE-Step accompaniment track")
+    return normalized
+
+
+def normalize_instrument_track_name(track_name: Optional[str]) -> str:
+    """Validate one non-vocal ACE-Step lego instrument-layer track name."""
+    name = str(track_name or "").strip().lower()
+    if name in {"vocals", "backing_vocals"}:
+        raise ValueError("vocal layer generation requires lyrics and is not exposed by the instrument-layer workflow")
+    if name not in ACESTEP_INSTRUMENT_TRACK_NAMES:
+        raise ValueError("unsupported ACE-Step instrument layer track: " + (name or "<empty>") + "; supported: " + ", ".join(ACESTEP_INSTRUMENT_TRACK_NAMES))
+    return name
+
+
+def normalize_extract_track_name(track_name: Optional[str]) -> str:
+    """Validate one upstream ACE-Step extraction stem name, including vocal stems."""
+    name = str(track_name or "").strip().lower()
+    if name not in ACESTEP_TRACK_NAMES:
+        raise ValueError("unsupported ACE-Step extraction track: " + (name or "<empty>") + "; supported: " + ", ".join(ACESTEP_TRACK_NAMES))
+    return name
 
 
 def acestep_repo_path() -> Path:
@@ -46,7 +95,7 @@ class ACEStepEngine:
                 f"ACE-Step 1.5 source is missing at {self.repo}; run scripts/bootstrap_models.py"
             )
 
-    def _run_generation(self, config: Dict[str, Any], output_path: Path) -> Path:
+    def _run_generation(self, config: Dict[str, Any], output_path: Path, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
         self._require()
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="openace-acestep-") as tmp:
@@ -81,9 +130,12 @@ class ACEStepEngine:
             env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
             env.setdefault("ACESTEP_CHECKPOINTS_DIR", str(self.repo / "checkpoints"))
             cmd = [sys.executable, "cli.py", "--config", str(config_path), "--backend", "pt"]
+            if progress: progress(0.16, "waiting for ACE-Step VRAM slot")
             with self.vram.acquire("ace-step-1.5", estimated_gb=4.0):
-                proc = subprocess.run(
+                if progress: progress(0.22, "running ACE-Step 1.5 inference")
+                proc = run_cancellable(
                     cmd,
+                    cancellation,
                     cwd=self.repo,
                     env=env,
                     stdout=subprocess.PIPE,
@@ -93,34 +145,118 @@ class ACEStepEngine:
             if proc.returncode != 0:
                 raise EngineUnavailable("ACE-Step generation failed:\n" + proc.stdout[-6000:])
             candidates = sorted(save_dir.glob("*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if progress: progress(0.78, "collecting ACE-Step output")
             if not candidates:
                 raise EngineUnavailable("ACE-Step completed without a wav output")
             shutil.copyfile(candidates[0], output_path)
         return output_path
 
-    def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float) -> Path:
+    def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation: Optional[CancellationToken] = None, progress=None, track_classes: Optional[list[str] | tuple[str, ...] | str] = None) -> Path:
         if not vocal_audio.exists():
             raise FileNotFoundError(vocal_audio)
+        tracks = normalize_complete_track_classes(track_classes)
+        track_instruction = "Complete the input track with " + " | ".join(name.upper() for name in tracks) + ":"
         return self._run_generation(
             {
                 # ACE-Step's vocal-to-BGM workflow is the base-model `complete` task:
                 # the source vocal is the partial track and the model adds mixed accompaniment.
                 "task_type": "complete",
                 "src_audio": str(vocal_audio),
-                "instruction": "Complete the input track with drums, bass, keyboard, guitar:",
+                "instruction": track_instruction,
+                "complete_tracks": ",".join(tracks),
                 "caption": caption or "professional accompaniment matching the vocal melody",
                 "lyrics": "",
                 "duration": round(duration, 2),
                 "bpm": round(bpm),
             },
             output_path,
+            cancellation,
+            progress,
         )
 
-    def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str) -> Path:
+    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+        if not source_audio.exists():
+            raise FileNotFoundError(source_audio)
+        track = normalize_instrument_track_name(track_name)
+        return self._run_generation(
+            {
+                # ACE-Step lego emits only the requested new track, not a full mix.
+                "task_type": "lego",
+                "src_audio": str(source_audio),
+                "instruction": "Generate the " + track.upper() + " track based on the audio context:",
+                "lego_track": track,
+                "caption": caption or ("musically coherent " + track.replace("_", " ") + " layer"),
+                "instrumental": True,
+                "lyrics": "[Instrumental]",
+                "duration": round(duration, 2),
+                "bpm": round(bpm),
+            },
+            output_path,
+            cancellation,
+            progress,
+        )
+
+
+    def extract_stem(self, source_audio: Path, output_path: Path, track_name: str, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+        if not source_audio.exists():
+            raise FileNotFoundError(source_audio)
+        track = normalize_extract_track_name(track_name)
+        return self._run_generation(
+            {
+                # ACE-Step extract emits only the requested stem. Do not provide a
+                # conflicting caption; upstream warns that LM captions can make DiT
+                # reconstruct the input instead of extracting the stem.
+                "task_type": "extract",
+                "src_audio": str(source_audio),
+                "instruction": "Extract the " + track.upper() + " track from the audio:",
+                "extract_track": track,
+                "instrumental": track not in {"vocals", "backing_vocals"},
+                "lyrics": "[Instrumental]" if track not in {"vocals", "backing_vocals"} else "",
+            },
+            output_path,
+            cancellation,
+            progress,
+        )
+
+
+    def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, lyrics: str = "", cover_noise_strength: float = 0.0, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+        if not source_audio.exists():
+            raise FileNotFoundError(source_audio)
+        strength = float(cover_strength)
+        if not 0.0 <= strength <= 1.0:
+            raise ValueError("ACE-Step cover strength must be between 0.0 and 1.0")
+        noise_strength = float(cover_noise_strength)
+        if not 0.0 <= noise_strength <= 1.0:
+            raise ValueError("ACE-Step cover noise strength must be between 0.0 and 1.0")
+        lyric_text = (lyrics or "").strip()
+        return self._run_generation(
+            {
+                # Cover returns a full-length transformed performance/song, not an
+                # isolated stem and not a voice conversion. Duration is locked upstream.
+                "task_type": "cover",
+                "src_audio": str(source_audio),
+                "caption": caption or "faithful musical cover preserving the source structure",
+                "audio_cover_strength": round(strength, 3),
+                # Melody/noise retention is the upstream knob whose documented
+                # high end means closest to the source audio.
+                "cover_noise_strength": round(noise_strength, 3),
+                "instrumental": not bool(lyric_text),
+                "lyrics": lyric_text or "[Instrumental]",
+            },
+            output_path,
+            cancellation,
+            progress,
+        )
+
+    def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
         if not source_audio.exists():
             raise FileNotFoundError(source_audio)
         if end_s != -1 and end_s <= start_s:
             raise ValueError("repaint end must be greater than start")
+        strength = float(repaint_strength)
+        if not 0.0 <= strength <= 1.0:
+            raise ValueError("repaint strength must be between 0.0 and 1.0")
+        lyric_text = (lyrics or "").strip()
         return self._run_generation(
             {
                 "task_type": "repaint",
@@ -128,14 +264,18 @@ class ACEStepEngine:
                 "repainting_start": round(start_s, 3),
                 "repainting_end": round(end_s, 3),
                 "chunk_mask_mode": "explicit",
+                "repaint_mode": "balanced",
+                "repaint_strength": round(strength, 3),
                 "caption": caption or "seamlessly regenerate the selected region in the same musical style",
-                "instrumental": True,
-                "lyrics": "[Instrumental]",
+                "instrumental": not bool(lyric_text),
+                "lyrics": lyric_text or "[Instrumental]",
             },
             output_path,
+            cancellation,
+            progress,
         )
 
-    def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]") -> Path:
+    def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]", cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
         return self._run_generation(
             {
                 "task_type": "text2music",
@@ -146,4 +286,6 @@ class ACEStepEngine:
                 "bpm": round(bpm),
             },
             output_path,
+            cancellation,
+            progress,
         )

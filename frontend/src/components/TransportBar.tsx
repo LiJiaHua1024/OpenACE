@@ -1,64 +1,1059 @@
+import { useEffect, useRef, useState } from 'react'
+import { api, importAudioClip } from '../api'
 import type { Project } from '../types'
+import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
 
-interface ProjectSummary { id: string; title: string }
+interface ProjectSummary { id: string; title: string; bpm?: number; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[] }
 interface Props {
   project: Project
   projects: ProjectSummary[]
   playing: boolean
   playheadTicks: number
+  loopEnabled?: boolean
+  loopRange?: { start: number; end: number } | null
+  followPlayback?: boolean
+  metronomeEnabled?: boolean
   canUndo: boolean
   canRedo: boolean
   onPlayToggle(): void
   onStop(): void
+  onBackToStart?(): void
   onSeek(ticks: number): void
+  onLoopToggle?(): void
+  onFollowToggle?(): void
+  onMetronomeToggle?(): void
   onTitleChange(title: string): void
   onBpmChange(bpm: number): void
+  onTimeSignatureChange(numerator: number, denominator: number): void
   onUndo(): void
   onRedo(): void
   onImportMidi(file: File): void
+  onImportUstx(file: File): void
   onImportAudio(file: File): void
+  importingAudio?: boolean
+  armedTrackId?: string
+  recordingTrackEmpty?: boolean
+  onRecordingMode?(trackId: string, mode: 'audio' | 'midi'): void
+  recordingTrackId?: string
+  recordingTrackType?: string
+  recordingInputDeviceId?: string
+  recordingInputChannel?: number
+  onAudioInputRefresh?(): void
+  midiRecording?: boolean
+  onMidiRecordToggle?(trackIdOverride?: string, punchRange?: { startTicks: number; endTicks: number }): void
+  virtualKeyboardActive?: boolean
+  virtualKeyboardOctave?: number
+  virtualKeyboardVelocity?: number
+  onVirtualKeyboardToggle?(): void
+  mixerOpen?: boolean
+  onMixerToggle?(): void
+  saveState: 'saved' | 'saving' | 'error'
+  saveError: string
+  onRetrySave(): void
   onOpenProject(projectId: string): void
   onNewProject(): void
+  onDuplicateProject(projectId?: string): void
+  onDeleteProject(projectId?: string): void
+  onUpdateProjectOrganization(projectId: string, patch: { pinned?: boolean; tags?: string[]; folders?: string[] }): void
+  onInstantiateTemplate(templateId: string): void
+}
+
+
+async function withTimeout<T>(promise: Promise<T>, milliseconds: number, label: string): Promise<T> {
+  let timeoutId = 0
+  const timeout = new Promise<T>((_resolve, reject) => {
+    timeoutId = window.setTimeout(() => reject(new Error(`${label} timed out`)), milliseconds)
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    window.clearTimeout(timeoutId)
+  }
+}
+
+function encodeWav(buffer: AudioBuffer): Blob {
+  const channels = Math.min(2, buffer.numberOfChannels || 1)
+  const sampleRate = Math.max(8000, Math.round(buffer.sampleRate || 44100))
+  const frames = buffer.length
+  const bytesPerSample = 2
+  const dataSize = frames * channels * bytesPerSample
+  const output = new ArrayBuffer(44 + dataSize)
+  const view = new DataView(output)
+  const writeText = (offset: number, text: string) => { for (let index = 0; index < text.length; index++) view.setUint8(offset + index, text.charCodeAt(index)) }
+  writeText(0, 'RIFF')
+  view.setUint32(4, 36 + dataSize, true)
+  writeText(8, 'WAVE')
+  writeText(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, channels, true)
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * channels * bytesPerSample, true)
+  view.setUint16(32, channels * bytesPerSample, true)
+  view.setUint16(34, 16, true)
+  writeText(36, 'data')
+  view.setUint32(40, dataSize, true)
+  const channelData = Array.from({ length: channels }, (_item, index) => buffer.getChannelData(index))
+  let offset = 44
+  for (let frame = 0; frame < frames; frame++) {
+    for (let channel = 0; channel < channels; channel++) {
+      const sample = Math.max(-1, Math.min(1, channelData[channel][frame] || 0))
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true)
+      offset += 2
+    }
+  }
+  return new Blob([output], { type: 'audio/wav' })
+}
+
+function extractAudioBufferChannel(decoder: BaseAudioContext, buffer: AudioBuffer, channelIndex: number): AudioBuffer {
+  const output = decoder.createBuffer(1, buffer.length, buffer.sampleRate)
+  output.copyToChannel(buffer.getChannelData(channelIndex), 0)
+  return output
+}
+
+function trimAudioBuffer(decoder: BaseAudioContext, buffer: AudioBuffer, trimSeconds: number): AudioBuffer {
+  if (trimSeconds <= 0) return buffer
+  const trimFrames = Math.floor(trimSeconds * buffer.sampleRate)
+  if (trimFrames <= 0) return buffer
+  const minimumFrames = Math.max(1, Math.floor(buffer.sampleRate * 0.05))
+  if (buffer.length - trimFrames < minimumFrames) throw new Error('latency compensation consumes the entire recording')
+  const output = decoder.createBuffer(buffer.numberOfChannels, buffer.length - trimFrames, buffer.sampleRate)
+  for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+    output.copyToChannel(buffer.getChannelData(channel).subarray(trimFrames), channel)
+  }
+  return output
+}
+
+function cropAudioBuffer(decoder: BaseAudioContext, buffer: AudioBuffer, startSeconds: number, endSeconds: number): AudioBuffer {
+  const minimumFrames = Math.max(1, Math.floor(buffer.sampleRate * 0.05))
+  const startFrame = Math.max(0, Math.min(buffer.length, Math.round(startSeconds * buffer.sampleRate)))
+  const endFrame = Math.max(startFrame, Math.min(buffer.length, Math.round(endSeconds * buffer.sampleRate)))
+  if (endFrame - startFrame < minimumFrames) throw new Error('recording stopped before capturing a usable punch range')
+  const output = decoder.createBuffer(buffer.numberOfChannels, endFrame - startFrame, buffer.sampleRate)
+  for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+    output.copyToChannel(buffer.getChannelData(channel).subarray(startFrame, endFrame), channel)
+  }
+  return output
+}
+
+function startCountIn(project: Project, playheadTicks: number, bars: number, onBeat: (beat: number, total: number) => void): { promise: Promise<boolean>; cancel(): void } {
+  const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
+  const ctx = new AudioContextClass() as AudioContext
+  const unit = beatUnitTicks(project, playheadTicks)
+  const activeSignature = measurePosition(project, playheadTicks).signature
+  const fallbackBeatSeconds = 60 / Math.max(30, project.bpm || 120) * (4 / Math.max(1, activeSignature.denominator || 4))
+  const measured = tickDurationSeconds(project, Math.max(0, playheadTicks - unit), unit)
+  const beatSeconds = Number.isFinite(measured) && measured > 0.05 ? measured : fallbackBeatSeconds
+  const numerator = Math.max(1, activeSignature.numerator || 4)
+  const total = Math.max(1, numerator * bars)
+  const startAt = ctx.currentTime + 0.06
+  const oscillators: OscillatorNode[] = []
+  const timers: number[] = []
+  let cancelled = false
+  let resolvePromise!: (completed: boolean) => void
+  const promise = new Promise<boolean>(resolve => { resolvePromise = resolve })
+  const finishTimer = window.setTimeout(() => {
+    void ctx.close().catch(() => {})
+    resolvePromise(!cancelled)
+  }, Math.ceil((0.08 + total * beatSeconds + 0.1) * 1000))
+  timers.push(finishTimer)
+  for (let beat = 0; beat < total; beat++) {
+    const at = startAt + beat * beatSeconds
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    const downbeat = beat % numerator === 0
+    osc.frequency.value = downbeat ? 1760 : 1175
+    gain.gain.setValueAtTime(0.0001, at)
+    gain.gain.exponentialRampToValueAtTime(downbeat ? 0.22 : 0.14, at + 0.003)
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.055)
+    osc.connect(gain).connect(ctx.destination)
+    osc.start(at)
+    osc.stop(at + 0.065)
+    oscillators.push(osc)
+    timers.push(window.setTimeout(() => { if (!cancelled) onBeat(beat + 1, total) }, Math.max(0, (at - ctx.currentTime) * 1000)))
+  }
+  return {
+    promise,
+    cancel: () => {
+      if (cancelled) return
+      cancelled = true
+      timers.forEach(timer => window.clearTimeout(timer))
+      oscillators.forEach(osc => { try { osc.stop(0) } catch {}; try { osc.disconnect() } catch {} })
+      void ctx.close().catch(() => {})
+      resolvePromise(false)
+    },
+  }
+}
+
+type LatencyEstimateInfo = {
+  totalMs: number
+  unclampedMs: number
+  clamped: boolean
+  inputMs: number
+  outputMs: number
+  outputSource: string
+  measuredAt: string
+  deviceId?: string
+}
+
+function readLatencyEstimateInfo(): LatencyEstimateInfo | null {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem('openace_record_latency_estimate') || 'null')
+    if (!parsed || !Number.isFinite(Number(parsed.totalMs)) || !Number.isFinite(Number(parsed.inputMs)) || !Number.isFinite(Number(parsed.outputMs))) return null
+    return {
+      totalMs: Number(parsed.totalMs),
+      unclampedMs: Number.isFinite(Number(parsed.unclampedMs)) ? Number(parsed.unclampedMs) : Number(parsed.inputMs) + Number(parsed.outputMs),
+      clamped: Boolean(parsed.clamped),
+      inputMs: Number(parsed.inputMs),
+      outputMs: Number(parsed.outputMs),
+      outputSource: String(parsed.outputSource || ''),
+      measuredAt: String(parsed.measuredAt || ''),
+      deviceId: parsed.deviceId ? String(parsed.deviceId) : undefined,
+    }
+  } catch {
+    return null
+  }
 }
 
 function formatTime(project: Project, ticks: number) {
-  const seconds = ticks / project.ppq * 60 / project.bpm
+  const seconds = ticksToSeconds(project, ticks)
   const m = Math.floor(seconds / 60)
   const s = seconds - m * 60
   return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`
 }
 
 export default function TransportBar(props: Props) {
-  const bars = Math.floor(props.playheadTicks / props.project.ppq / props.project.time_signature.numerator) + 1
-  const beats = Math.floor(props.playheadTicks / props.project.ppq) % props.project.time_signature.numerator + 1
-  const sixteenths = Math.floor((props.playheadTicks % props.project.ppq) / (props.project.ppq / 4)) + 1
+  const [managerOpen, setManagerOpen] = useState(false)
+  const [templates, setTemplates] = useState<any[]>([])
+  const [templateName, setTemplateName] = useState('')
+  const [templateDescription, setTemplateDescription] = useState('')
+  const [templateTags, setTemplateTags] = useState('')
+  const [templateMessage, setTemplateMessage] = useState('')
+  const [importMenuOpen, setImportMenuOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const [tagEditor, setTagEditor] = useState<{ projectId: string; value: string } | null>(null)
+  const [folderEditor, setFolderEditor] = useState<{ projectId: string; value: string } | null>(null)
+  const [folderFilter, setFolderFilter] = useState('')
+  const [recording, setRecording] = useState(false)
+  const [recordBusy, setRecordBusy] = useState(false)
+  const [recordError, setRecordError] = useState('')
+  const [recordElapsed, setRecordElapsed] = useState(0)
+  const [recordPrefsOpen, setRecordPrefsOpen] = useState(false)
+  const [recordChoiceOpen, setRecordChoiceOpen] = useState(false)
+  const [preCounting, setPreCounting] = useState(false)
+  const [countInBeat, setCountInBeat] = useState('')
+  const [preCountBars, setPreCountBars] = useState(() => {
+    const value = Number(window.localStorage.getItem('openace_record_precount_bars') || 0)
+    return [0, 1, 2].includes(value) ? value : 0
+  })
+  const [latencyCompMs, setLatencyCompMs] = useState(() => {
+    const value = Number(window.localStorage.getItem('openace_record_latency_comp_ms') || 0)
+    return Number.isFinite(value) ? Math.max(0, Math.min(500, value)) : 0
+  })
+  const [latencyEstimateBusy, setLatencyEstimateBusy] = useState(false)
+  const [latencyEstimateError, setLatencyEstimateError] = useState('')
+  const [latencyEstimate, setLatencyEstimate] = useState<LatencyEstimateInfo | null>(() => readLatencyEstimateInfo())
+  const [autoPunchEnabled, setAutoPunchEnabled] = useState(() => window.localStorage.getItem('openace_record_auto_punch') === 'on')
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const recordStreamRef = useRef<MediaStream | null>(null)
+  const recordStartedAtRef = useRef(0)
+  const punchSessionRef = useRef<{ outTicks: number } | null>(null)
+  const punchStopTimerRef = useRef<number | null>(null)
+  const countInCancelRef = useRef<(() => void) | null>(null)
+  const recordingStartedPlaybackRef = useRef(false)
+  const midiImportInputRef = useRef<HTMLInputElement | null>(null)
+  const ustxImportInputRef = useRef<HTMLInputElement | null>(null)
+  const audioImportInputRef = useRef<HTMLInputElement | null>(null)
+  const propsRef = useRef(props)
+  propsRef.current = props
+  const tempoDragRef = useRef<{ pointerId: number; startY: number; startBpm: number; moved: boolean } | null>(null)
+  const suppressTempoClickRef = useRef(false)
+  const [signatureEdit, setSignatureEdit] = useState<string | null>(null)
+  const [signatureEditError, setSignatureEditError] = useState('')
+  useEffect(() => {
+    if (!importMenuOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setImportMenuOpen(false) }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [importMenuOpen])
+
+  function chooseImport(kind: 'midi' | 'ustx' | 'audio') {
+    setImportMenuOpen(false)
+    const input = kind === 'midi' ? midiImportInputRef.current : kind === 'ustx' ? ustxImportInputRef.current : audioImportInputRef.current
+    input?.click()
+  }
+
+  function handleImportFile(kind: 'midi' | 'ustx' | 'audio', event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    if (file) {
+      if (kind === 'midi') props.onImportMidi(file)
+      else if (kind === 'ustx') props.onImportUstx(file)
+      else props.onImportAudio(file)
+    }
+    event.target.value = ''
+  }
+
+  const allFolders = Array.from(new Set(props.projects.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
+  async function finishRecording(blob: Blob, startTicks: number, targetTrackId?: string, inputChannel = 0, punch?: { offsetSeconds: number; durationSeconds: number }) {
+    setRecordBusy(true)
+    setRecordError('')
+    try {
+      if (!blob.size) throw new Error('recording contained no audio data')
+      const encoded = await blob.arrayBuffer()
+      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
+      const decoder = new AudioContextClass() as AudioContext
+      try {
+        const decoded = await withTimeout(decoder.decodeAudioData(encoded.slice(0)), 5000, 'Recording decode')
+        if (!decoded.length || decoded.duration < 0.05) throw new Error('recording is too short or empty')
+        let captured = decoded
+        if (inputChannel > 0) {
+          if (decoded.numberOfChannels < inputChannel) {
+            throw new Error(`Input channel ${inputChannel} is unavailable; captured audio contains ${decoded.numberOfChannels || 'no'} channel${decoded.numberOfChannels === 1 ? '' : 's'}`)
+          }
+          captured = extractAudioBufferChannel(decoder, decoded, inputChannel - 1)
+        }
+        const compensated = trimAudioBuffer(decoder, captured, latencyCompMs / 1000)
+        if (compensated.duration < 0.05) throw new Error('recording is too short after latency compensation')
+        let output = compensated
+        if (punch) {
+          if (compensated.duration <= punch.offsetSeconds) throw new Error('recording stopped before the punch-in range')
+          output = cropAudioBuffer(decoder, compensated, punch.offsetSeconds, Math.min(compensated.duration, punch.offsetSeconds + punch.durationSeconds))
+        }
+        const wav = encodeWav(output)
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+        const file = new File([wav], `recording-${stamp}.wav`, { type: 'audio/wav' })
+        await withTimeout(importAudioClip(props.project.id, file, startTicks, targetTrackId), 10000, 'Recording import')
+      } finally {
+        void decoder.close().catch(() => {})
+      }
+    } catch (error: any) {
+      setRecordError(error?.message || String(error))
+    } finally {
+      setRecordBusy(false)
+    }
+  }
+
+  async function estimateRecordingLatency() {
+    setLatencyEstimateError('')
+    setRecordError('')
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setLatencyEstimateError('This browser does not expose microphone input for latency estimation')
+      return
+    }
+    setLatencyEstimateBusy(true)
+    let stream: MediaStream | null = null
+    let probeContext: AudioContext | null = null
+    try {
+      const requestedChannel = Math.max(0, Math.min(64, Math.round(props.recordingInputChannel || 0)))
+      const audioConstraints: MediaTrackConstraints = requestedChannel
+        ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: Math.max(2, requestedChannel) } }
+        : { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      if (props.recordingInputDeviceId) audioConstraints.deviceId = { exact: props.recordingInputDeviceId }
+      stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
+      props.onAudioInputRefresh?.()
+      const track = stream.getAudioTracks()[0]
+      const settings = track?.getSettings() || {}
+      const inputLatencySeconds = Number((settings as MediaTrackSettings & { latency?: number }).latency)
+      if (!Number.isFinite(inputLatencySeconds) || inputLatencySeconds < 0) {
+        throw new Error('This browser did not expose input-device latency; enter compensation manually or use an acoustic loopback measurement')
+      }
+      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
+      probeContext = new AudioContextClass() as AudioContext
+      const directOutputLatency = Number(probeContext.outputLatency)
+      const outputLatencySeconds = Number.isFinite(directOutputLatency) && directOutputLatency > 0
+        ? directOutputLatency
+        : Number(probeContext.baseLatency)
+      if (!Number.isFinite(outputLatencySeconds) || outputLatencySeconds < 0) {
+        throw new Error('This browser did not expose output latency; enter compensation manually or use an acoustic loopback measurement')
+      }
+      const inputMs = inputLatencySeconds * 1000
+      const outputMs = outputLatencySeconds * 1000
+      const unclampedMs = inputMs + outputMs
+      const totalMs = Math.max(0, Math.min(500, Math.round(unclampedMs)))
+      const info: LatencyEstimateInfo = {
+        totalMs,
+        unclampedMs,
+        clamped: totalMs !== Math.round(unclampedMs),
+        inputMs,
+        outputMs,
+        outputSource: Number.isFinite(directOutputLatency) && directOutputLatency > 0 ? 'AudioContext.outputLatency' : 'AudioContext.baseLatency fallback',
+        measuredAt: new Date().toISOString(),
+        deviceId: settings.deviceId ? String(settings.deviceId) : undefined,
+      }
+      setLatencyCompMs(totalMs)
+      setLatencyEstimate(info)
+      window.localStorage.setItem('openace_record_latency_comp_ms', String(totalMs))
+      window.localStorage.setItem('openace_record_latency_estimate', JSON.stringify(info))
+    } catch (error: any) {
+      setLatencyEstimateError(error?.message || String(error))
+    } finally {
+      stream?.getTracks().forEach(track => track.stop())
+      if (probeContext) void probeContext.close().catch(() => {})
+      setLatencyEstimateBusy(false)
+    }
+  }
+
+  async function startRecording(targetTrackIdOverride?: string) {
+    setRecordError('')
+    const activePunchRange = autoPunchEnabled ? propsRef.current.loopRange : null
+    if (autoPunchEnabled && (!activePunchRange || activePunchRange.end <= activePunchRange.start)) {
+      setRecordError('Automatic punch recording requires a valid loop range')
+      return
+    }
+    if (activePunchRange && Math.max(0, Math.round(propsRef.current.playheadTicks)) >= Math.round(activePunchRange.end)) {
+      setRecordError('Move the playhead before the punch-out locator to use automatic punch recording')
+      return
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setRecordError('This browser does not expose microphone recording.')
+      return
+    }
+    setRecordBusy(true)
+    try {
+      const requestedChannel = Math.max(0, Math.min(64, Math.round(props.recordingInputChannel || 0)))
+      const audioConstraints: MediaTrackConstraints = requestedChannel
+        ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: Math.max(2, requestedChannel) } }
+        : { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      if (props.recordingInputDeviceId) audioConstraints.deviceId = { exact: props.recordingInputDeviceId }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
+      props.onAudioInputRefresh?.()
+      recordStreamRef.current = stream
+      const settingsChannelCount = Number(stream.getAudioTracks()[0]?.getSettings().channelCount || 0)
+      if (requestedChannel && settingsChannelCount && settingsChannelCount < requestedChannel) {
+        throw new Error(`Input channel ${requestedChannel} is unavailable; this device exposes ${settingsChannelCount} channel${settingsChannelCount === 1 ? '' : 's'}`)
+      }
+      const captureStream = stream
+      const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(candidate => MediaRecorder.isTypeSupported(candidate))
+      const recorder = new MediaRecorder(captureStream, mimeType ? { mimeType } : undefined)
+      const chunks: Blob[] = []
+      // Capture the live position after asynchronous input-device acquisition, not the
+      // stale position from the click that merely requested microphone access.
+      const startTicks = Math.max(0, Math.round(propsRef.current.playheadTicks))
+      const targetTrackId = targetTrackIdOverride || props.recordingTrackId
+      const punchInTicks = activePunchRange ? Math.max(0, Math.round(activePunchRange.start)) : startTicks
+      const punchOutTicks = activePunchRange ? Math.max(punchInTicks + 1, Math.round(activePunchRange.end)) : 0
+      const timingProject = propsRef.current.project
+      const punch = activePunchRange
+        ? {
+            offsetSeconds: Math.max(0, ticksToSeconds(timingProject, punchInTicks) - ticksToSeconds(timingProject, startTicks)),
+            durationSeconds: Math.max(0.05, ticksToSeconds(timingProject, punchOutTicks) - ticksToSeconds(timingProject, punchInTicks)),
+          }
+        : undefined
+      if (activePunchRange && startTicks >= punchOutTicks) throw new Error('Move the playhead before the punch-out locator to use automatic punch recording')
+      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
+      recorder.onstop = () => {
+        stream.getTracks().forEach(track => track.stop())
+        recordStreamRef.current = null
+        recorderRef.current = null
+        punchSessionRef.current = null
+        void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), punch ? punchInTicks : startTicks, targetTrackId, requestedChannel, punch)
+      }
+      recorderRef.current = recorder
+      if (activePunchRange) punchSessionRef.current = { outTicks: punchOutTicks }
+      const beginCapture = () => {
+        recordStartedAtRef.current = performance.now()
+        setRecordElapsed(0)
+        recorder.start(250)
+        if (punch) {
+          if (punchStopTimerRef.current !== null) window.clearTimeout(punchStopTimerRef.current)
+          punchStopTimerRef.current = window.setTimeout(() => {
+            punchStopTimerRef.current = null
+            if (recorderRef.current === recorder && recorder.state !== 'inactive') stopRecording()
+          }, Math.max(50, (punch.offsetSeconds + punch.durationSeconds) * 1000))
+        }
+        setPreCounting(false)
+        setCountInBeat('')
+        setRecording(true)
+        setRecordBusy(false)
+        if (!propsRef.current.playing) {
+          recordingStartedPlaybackRef.current = true
+          propsRef.current.onPlayToggle()
+        }
+      }
+      if (preCountBars > 0) {
+        setPreCounting(true)
+        setRecordBusy(false)
+        const countIn = startCountIn(props.project, startTicks, preCountBars, (beat, total) => setCountInBeat(`${beat}/${total}`))
+        let discarded = false
+        countInCancelRef.current = () => {
+          discarded = true
+          countIn.cancel()
+          stream.getTracks().forEach(track => track.stop())
+          recordStreamRef.current = null
+          recorderRef.current = null
+          setPreCounting(false)
+          setCountInBeat('')
+          setRecording(false)
+          setRecordBusy(false)
+        }
+        const completed = await countIn.promise
+        countInCancelRef.current = null
+        if (!completed || discarded) return
+      }
+      beginCapture()
+    } catch (error: any) {
+      recordStreamRef.current?.getTracks().forEach(track => track.stop())
+      recordStreamRef.current = null
+      recorderRef.current = null
+      setRecording(false)
+      setRecordBusy(false)
+      setRecordError(error?.message || String(error))
+    }
+  }
+
+  function stopRecording() {
+    const recorder = recorderRef.current
+    if (!recorder || recorder.state === 'inactive') return
+    if (punchStopTimerRef.current !== null) {
+      window.clearTimeout(punchStopTimerRef.current)
+      window.clearInterval(punchStopTimerRef.current)
+      punchStopTimerRef.current = null
+    }
+    punchSessionRef.current = null
+    setRecording(false)
+    setRecordBusy(true)
+    recorder.stop()
+  }
+
+  function clearPunchStopTimer() {
+    if (punchStopTimerRef.current !== null) {
+      window.clearTimeout(punchStopTimerRef.current)
+      window.clearInterval(punchStopTimerRef.current)
+      punchStopTimerRef.current = null
+    }
+  }
+
+  function stopRecordingAndPlayback() {
+    clearPunchStopTimer()
+    const midiActive = Boolean(props.midiRecording)
+    const countInActive = Boolean(countInCancelRef.current)
+    if (!recording && !midiActive && !countInActive) return
+    if (countInActive) countInCancelRef.current?.()
+    if (recording) stopRecording()
+    if (midiActive) props.onMidiRecordToggle?.()
+    const shouldStopPlayback = props.playing || recordingStartedPlaybackRef.current
+    recordingStartedPlaybackRef.current = false
+    if (shouldStopPlayback) props.onStop()
+  }
+
+  async function startMidiRecording(trackIdOverride?: string) {
+    setRecordError('')
+    const activePunchRange = autoPunchEnabled ? propsRef.current.loopRange : null
+    if (autoPunchEnabled && (!activePunchRange || activePunchRange.end <= activePunchRange.start)) {
+      setRecordError('Automatic punch recording requires a valid loop range')
+      return
+    }
+    if (activePunchRange && Math.max(0, Math.round(propsRef.current.playheadTicks)) >= Math.round(activePunchRange.end)) {
+      setRecordError('Move the playhead before the punch-out locator to use automatic punch recording')
+      return
+    }
+    const beginCapture = () => {
+      const startTicks = Math.max(0, Math.round(propsRef.current.playheadTicks))
+      const punchInTicks = activePunchRange ? Math.max(0, Math.round(activePunchRange.start)) : startTicks
+      const punchOutTicks = activePunchRange ? Math.max(punchInTicks + 1, Math.round(activePunchRange.end)) : 0
+      const timingProject = propsRef.current.project
+      const punch = activePunchRange
+        ? {
+            startTicks: punchInTicks,
+            endTicks: punchOutTicks,
+            offsetSeconds: Math.max(0, ticksToSeconds(timingProject, punchInTicks) - ticksToSeconds(timingProject, startTicks)),
+            durationSeconds: Math.max(0.05, ticksToSeconds(timingProject, punchOutTicks) - ticksToSeconds(timingProject, punchInTicks)),
+          }
+        : undefined
+      if (activePunchRange && startTicks >= punchOutTicks) {
+        setRecordError('Move the playhead before the punch-out locator to use automatic punch recording')
+        return
+      }
+      setPreCounting(false)
+      setCountInBeat('')
+      propsRef.current.onMidiRecordToggle?.(trackIdOverride, punch ? { startTicks: punch.startTicks, endTicks: punch.endTicks } : undefined)
+      if (!propsRef.current.playing) {
+        recordingStartedPlaybackRef.current = true
+        propsRef.current.onPlayToggle()
+      }
+    }
+    if (preCountBars <= 0) {
+      beginCapture()
+      return
+    }
+    setPreCounting(true)
+    const countIn = startCountIn(props.project, Math.max(0, Math.round(props.playheadTicks)), preCountBars, (beat, total) => setCountInBeat(`${beat}/${total}`))
+    let discarded = false
+    countInCancelRef.current = () => {
+      discarded = true
+      countIn.cancel()
+      setPreCounting(false)
+      setCountInBeat('')
+    }
+    const completed = await countIn.promise
+    countInCancelRef.current = null
+    if (!completed || discarded) return
+    beginCapture()
+  }
+
+  function chooseRecordingMode(mode: 'audio' | 'midi') {
+    const trackId = props.armedTrackId
+    setRecordChoiceOpen(false)
+    if (!trackId) return
+    props.onRecordingMode?.(trackId, mode)
+    if (mode === 'midi') void startMidiRecording(trackId)
+    else void startRecording(trackId)
+  }
+
+  useEffect(() => {
+    if (!recordChoiceOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setRecordChoiceOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [recordChoiceOpen])
+
+  function toggleRecording() {
+    if (recordBusy || recordChoiceOpen) return
+    if (!recording && !preCounting && !props.midiRecording && props.recordingTrackEmpty && props.armedTrackId && props.recordingTrackType !== 'midi' && props.recordingTrackType !== 'ai_instrument') {
+      setRecordChoiceOpen(true)
+      return
+    }
+    if (props.recordingTrackType === 'vocal' || props.recordingTrackType === 'midi' || props.recordingTrackType === 'ai_instrument') {
+      if (preCounting) {
+        stopRecordingAndPlayback()
+        return
+      }
+      const wasRecording = Boolean(props.midiRecording)
+      if (wasRecording) {
+        clearPunchStopTimer()
+        props.onMidiRecordToggle?.()
+        const shouldStopPlayback = props.playing || recordingStartedPlaybackRef.current
+        recordingStartedPlaybackRef.current = false
+        if (shouldStopPlayback) props.onStop()
+      } else {
+        void startMidiRecording()
+      }
+      return
+    }
+    recording || preCounting ? stopRecordingAndPlayback() : void startRecording()
+  }
+
+  const anyRecording = recording || preCounting || Boolean(props.midiRecording)
+
+  useEffect(() => {
+    const punch = punchSessionRef.current
+    if (!recording || !punch) return
+    if (props.playheadTicks >= punch.outTicks) {
+      punchSessionRef.current = null
+      stopRecording()
+    }
+  }, [recording, props.playheadTicks])
+
+  useEffect(() => {
+    if (!recording) return
+    const timer = window.setInterval(() => setRecordElapsed((performance.now() - recordStartedAtRef.current) / 1000), 200)
+    return () => window.clearInterval(timer)
+  }, [recording])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (event.code === 'Space' && anyRecording) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        stopRecordingAndPlayback()
+        return
+      }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'r') {
+        event.preventDefault()
+        toggleRecording()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  })
+
+  useEffect(() => () => {
+    countInCancelRef.current?.()
+    if (punchStopTimerRef.current !== null) window.clearTimeout(punchStopTimerRef.current)
+    recorderRef.current?.state !== 'inactive' && recorderRef.current?.stop()
+    recordStreamRef.current?.getTracks().forEach(track => track.stop())
+  }, [])
+
+  useEffect(() => {
+    if (!managerOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setManagerOpen(false)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [managerOpen])
+  useEffect(() => {
+    if (!managerOpen) return
+    let cancelled = false
+    api.listTemplates().then(items => { if (!cancelled) setTemplates(items) }).catch(() => { if (!cancelled) setTemplates([]) })
+    return () => { cancelled = true }
+  }, [managerOpen])
+
+  async function saveCurrentTemplate() {
+    const name = templateName.trim()
+    if (!name) {
+      setTemplateMessage('Template name is required')
+      return
+    }
+    try {
+      await api.saveProject(props.project)
+      const saved = await api.saveTemplate(props.project.id, { name, description: templateDescription, tags: templateTags.split(',').map(tag => tag.trim()).filter(Boolean) })
+      setTemplates(await api.listTemplates())
+      setTemplateName(''); setTemplateDescription(''); setTemplateTags('')
+      setTemplateMessage(`Saved local template “${saved.name}”`)
+    } catch (error: any) {
+      setTemplateMessage(error?.message || String(error))
+    }
+  }
+
+  async function deleteTemplate(templateId: string) {
+    if (!window.confirm('Delete this local template? Instantiated projects keep their copied assets.')) return
+    try {
+      await api.deleteTemplate(templateId)
+      setTemplates(await api.listTemplates())
+      setTemplateMessage('Local template deleted')
+    } catch (error: any) {
+      setTemplateMessage(error?.message || String(error))
+    }
+  }
+
+  const visibleProjects = props.projects.filter(item => {
+    const query = search.trim().toLowerCase()
+    const matchesFolder = !folderFilter || (item.folders || []).includes(folderFilter)
+    return matchesFolder && (!query || item.title.toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query)) || (item.folders || []).some(folder => folder.toLowerCase().includes(query)))
+  })
+  const position = measurePosition(props.project, props.playheadTicks)
+  const bars = position.bar
+  const beats = position.beat
+  const subdivisions = position.subdivision
+  const tempoPoints = normalizedTempoMap(props.project)
+  const activeTempoPoint = tempoPoints.filter(point => point.ticks <= Math.max(0, props.playheadTicks)).pop() || tempoPoints[0]
+  const activeBpm = activeTempoPoint.bpm
+  const activeSignatureText = `${position.signature.numerator}/${position.signature.denominator}`
+
+  function commitSignatureEdit() {
+    if (signatureEdit === null) return
+    const match = signatureEdit.match(/^\s*(\d{1,2})\s*\/\s*(\d{1,2})\s*$/)
+    const numerator = match ? Number(match[1]) : 0
+    const denominator = match ? Number(match[2]) : 0
+    const validDenominator = denominator >= 1 && denominator <= 32 && (denominator & (denominator - 1)) === 0
+    if (!match || numerator < 1 || numerator > 32 || !validDenominator) {
+      setSignatureEditError('Use numerator/denominator; numerator 1–32, denominator a power of two up to 32')
+      return
+    }
+    props.onTimeSignatureChange(numerator, denominator)
+    setSignatureEdit(null)
+    setSignatureEditError('')
+  }
+
+  function onTempoPointerDown(event: React.PointerEvent<HTMLInputElement>) {
+    if (event.button !== 0) return
+    tempoDragRef.current = { pointerId: event.pointerId, startY: event.clientY, startBpm: activeBpm, moved: false }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function onTempoPointerMove(event: React.PointerEvent<HTMLInputElement>) {
+    const drag = tempoDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const deltaY = drag.startY - event.clientY
+    if (!drag.moved && Math.abs(deltaY) < 3) return
+    drag.moved = true
+    suppressTempoClickRef.current = true
+    event.preventDefault()
+    const next = Math.max(1, Math.min(360, Math.round((drag.startBpm + deltaY * 0.25) * 10) / 10))
+    if (next !== activeBpm) props.onBpmChange(next)
+  }
+
+  function finishTempoDrag(event: React.PointerEvent<HTMLInputElement>) {
+    const drag = tempoDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    if (drag.moved) {
+      event.preventDefault()
+      event.currentTarget.blur()
+    }
+    tempoDragRef.current = null
+    try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
+  }
+
   return (
     <header className="transport-bar">
       <div className="brand"><span className="brand-mark">OA</span><span>OpenACE Studio</span><span className="local-badge">LOCAL</span></div>
       <select className="project-select" value={props.project.id} onChange={e => props.onOpenProject(e.target.value)} title="Open project">
         {props.projects.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select>
-      <button className="new-project" onClick={props.onNewProject} title="New project">＋ New</button>
+      <button className="new-project" data-short="+" onClick={props.onNewProject} title="New project">＋ New</button>
+      <button className={`icon-button project-action ${managerOpen ? 'active' : ''}`} data-short="Proj" onClick={() => setManagerOpen(open => !open)} title="Project manager">Projects</button>
+      {managerOpen && (
+        <>
+          <div className="project-manager-backdrop" onClick={() => setManagerOpen(false)} />
+          <div className="project-manager-popover">
+          <input className="project-manager-search" autoFocus placeholder="Search projects…" value={search} onChange={event => setSearch(event.target.value)} />
+          <select className="project-folder-filter" value={folderFilter} onChange={event => setFolderFilter(event.target.value)} title="Filter by folder">
+            <option value="">All folders</option>
+            {allFolders.map(folder => <option key={folder} value={folder}>{folder}</option>)}
+          </select>
+          <div className="project-manager-list">
+            {visibleProjects.map(item => (
+                <div className={`project-manager-row ${item.id === props.project.id ? 'current' : ''}`} key={item.id}>
+                  <button className="project-open-button" onClick={() => { props.onOpenProject(item.id); setManagerOpen(false) }}>
+                    <strong>{item.pinned ? '★ ' : ''}{item.title}</strong>
+                    <span>{item.updated_at ? new Date(item.updated_at * 1000).toLocaleDateString() : 'recent'} · {item.track_count ?? '?'} tracks · {item.bpm ?? props.project.bpm} BPM{(item.tags || []).length ? ' · ' + (item.tags || []).map(tag => `#${tag}`).join(' ') : ''}{(item.folders || []).length ? ' · ' + (item.folders || []).map(folder => `▸${folder}`).join(' ') : ''}</span>
+                  </button>
+                  <button className={item.pinned ? 'pin active' : 'pin'} title={item.pinned ? 'Unpin project' : 'Pin project'} onClick={() => props.onUpdateProjectOrganization(item.id, { pinned: !item.pinned })}>{item.pinned ? '★' : '☆'}</button>
+                  <button className={tagEditor?.projectId === item.id ? 'active' : ''} title="Edit tags" onClick={() => setTagEditor(tagEditor?.projectId === item.id ? null : { projectId: item.id, value: (item.tags || []).join(', ') })}>Tags</button>
+                  <button className={folderEditor?.projectId === item.id ? 'active' : ''} title="Edit folders" onClick={() => setFolderEditor(folderEditor?.projectId === item.id ? null : { projectId: item.id, value: (item.folders || []).join(', ') })}>Folders</button>
+                  <button onClick={() => { props.onDuplicateProject(item.id); setManagerOpen(false) }}>Copy</button>
+                  <button className="danger" onClick={() => props.onDeleteProject(item.id)}>Delete</button>
+                  {tagEditor?.projectId === item.id && (
+                    <div className="project-tag-editor">
+                      <input
+                        autoFocus
+                        value={tagEditor.value}
+                        placeholder="comma-separated tags"
+                        onChange={event => setTagEditor({ projectId: item.id, value: event.target.value })}
+                        onKeyDown={event => {
+                          if (event.key === 'Escape') setTagEditor(null)
+                          if (event.key === 'Enter') {
+                            props.onUpdateProjectOrganization(item.id, { tags: tagEditor.value.split(',').map(tag => tag.trim()).filter(Boolean) })
+                            setTagEditor(null)
+                          }
+                        }}
+                      />
+                      <button onClick={() => {
+                        props.onUpdateProjectOrganization(item.id, { tags: tagEditor.value.split(',').map(tag => tag.trim()).filter(Boolean) })
+                        setTagEditor(null)
+                      }}>Save</button>
+                    </div>
+                  )}
+                  {folderEditor?.projectId === item.id && (
+                    <div className="project-tag-editor project-folder-editor">
+                      <input
+                        autoFocus
+                        value={folderEditor.value}
+                        placeholder="comma-separated folders"
+                        onChange={event => setFolderEditor({ projectId: item.id, value: event.target.value })}
+                        onKeyDown={event => {
+                          if (event.key === 'Escape') setFolderEditor(null)
+                          if (event.key === 'Enter') {
+                            props.onUpdateProjectOrganization(item.id, { folders: folderEditor.value.split(',').map(folder => folder.trim()).filter(Boolean) })
+                            setFolderEditor(null)
+                          }
+                        }}
+                      />
+                      <button onClick={() => {
+                        props.onUpdateProjectOrganization(item.id, { folders: folderEditor.value.split(',').map(folder => folder.trim()).filter(Boolean) })
+                        setFolderEditor(null)
+                      }}>Save</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            {!visibleProjects.length && <div className="empty-state">No projects</div>}
+          </div>
+          <div className="template-library-panel">
+            <div className="template-library-title">Local song templates <span>user-defined · no community/cloud parity</span></div>
+            <input className="template-name-input" placeholder="Template name" value={templateName} onChange={event => setTemplateName(event.target.value)} />
+            <input className="template-description-input" placeholder="Description (optional)" value={templateDescription} onChange={event => setTemplateDescription(event.target.value)} />
+            <input className="template-tags-input" placeholder="tags, comma-separated" value={templateTags} onChange={event => setTemplateTags(event.target.value)} />
+            <button className="template-save-button" onClick={() => void saveCurrentTemplate()}>Save current as template</button>
+            {templateMessage && <div className="template-message">{templateMessage}</div>}
+            <div className="template-library-list">
+              {templates.map(item => (
+                <div className="template-library-row" key={item.id}>
+                  <div className="template-summary"><strong>{item.name}</strong><span>{item.track_count ?? '?'} tracks · {Math.round((item.asset_bytes || 0) / 1024)} KB assets{(item.tags || []).length ? ' · ' + item.tags.map((tag: string) => `#${tag}`).join(' ') : ''}</span>{item.description && <span>{item.description}</span>}</div>
+                  <button className="template-instantiate-button" onClick={() => { props.onInstantiateTemplate(item.id); setManagerOpen(false) }}>Use</button>
+                  <button className="danger template-delete-button" onClick={() => void deleteTemplate(item.id)}>Delete</button>
+                </div>
+              ))}
+              {!templates.length && <div className="empty-state">No local templates</div>}
+            </div>
+          </div>
+          </div>
+        </>
+      )}
       <input className="title-input" value={props.project.title} onChange={e => props.onTitleChange(e.target.value)} />
       <div className="transport-controls">
         <button className="icon-button" title="Undo Ctrl+Z" disabled={!props.canUndo} onClick={props.onUndo}>↶</button>
         <button className="icon-button" title="Redo Ctrl+Y" disabled={!props.canRedo} onClick={props.onRedo}>↷</button>
+        <button className="icon-button back-start-button" title="Back to start — Enter" onClick={props.onBackToStart}>⏮</button>
         <button className="icon-button" title="Stop" onClick={props.onStop}>■</button>
+        <button className={props.loopEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} data-short="Lp" title="Loop playback" onClick={props.onLoopToggle}>Loop</button>
+        <button className={props.followPlayback ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} data-short="Flw" title="Follow playhead during playback" onClick={props.onFollowToggle}>Follow</button>
+        <button className={props.metronomeEnabled ? 'icon-button loop-toggle active' : 'icon-button loop-toggle'} data-short="Met" title="Metronome clicks during playback" onClick={props.onMetronomeToggle}>Metro</button>
+        <button className={`icon-button record-toggle ${anyRecording ? 'active' : ''}`} disabled={recordBusy} title={recordError || (anyRecording ? `Stop recording and playback — R/Space` : (props.recordingTrackType === 'vocal' || props.recordingTrackType === 'midi' || props.recordingTrackType === 'ai_instrument') ? 'Record MIDI at the playhead — R' : 'Record microphone audio at the playhead — R')} onClick={toggleRecording}>{recordBusy ? 'Saving…' : props.midiRecording ? '● MIDI' : preCounting ? `● Count ${countInBeat || '…'}` : recording ? `● ${recordElapsed.toFixed(1)}s` : '● Rec'}</button>
+        <button className={`icon-button record-prefs-toggle ${recordPrefsOpen ? 'active' : ''}`} title="Recording preferences — pre-count and latency compensation" onClick={() => setRecordPrefsOpen(open => !open)}>Rec⚙</button>
+        {recordPrefsOpen && (
+          <>
+            <div className="recording-prefs-backdrop" onClick={() => setRecordPrefsOpen(false)} />
+            <div className="recording-prefs-popover" onClick={event => event.stopPropagation()}>
+              <label>
+                <span>Pre-count</span>
+                <select
+                  aria-label="Recording pre-count"
+                  value={preCountBars}
+                  onChange={event => {
+                    const value = Number(event.target.value)
+                    setPreCountBars(value)
+                    window.localStorage.setItem('openace_record_precount_bars', String(value))
+                  }}
+                >
+                  <option value={0}>Off</option>
+                  <option value={1}>1 Bar</option>
+                  <option value={2}>2 Bars</option>
+                </select>
+              </label>
+              <label>
+                <span>Auto punch</span>
+                <input
+                  aria-label="Automatic punch recording"
+                  type="checkbox"
+                  checked={autoPunchEnabled}
+                  onChange={event => {
+                    const next = event.target.checked
+                    setAutoPunchEnabled(next)
+                    window.localStorage.setItem('openace_record_auto_punch', next ? 'on' : 'off')
+                  }}
+                />
+              </label>
+              <label>
+                <span>Latency comp</span>
+                <input
+                  aria-label="Recording latency compensation milliseconds"
+                  type="number"
+                  min="0"
+                  max="500"
+                  step="1"
+                  value={latencyCompMs}
+                  onChange={event => {
+                    const value = Math.max(0, Math.min(500, Number(event.target.value) || 0))
+                    setLatencyCompMs(value)
+                    window.localStorage.setItem('openace_record_latency_comp_ms', String(value))
+                  }}
+                />
+                <span>ms</span>
+              </label>
+              <button className="latency-estimate-button" disabled={latencyEstimateBusy} onClick={() => void estimateRecordingLatency()}>{latencyEstimateBusy ? 'Estimating…' : 'Auto-estimate'}</button>
+              {latencyEstimate && <p className="latency-estimate-detail" aria-label="Recording latency estimate detail">Last browser estimate: {latencyEstimate.totalMs}ms {latencyEstimate.clamped ? `applied, clamped from ${latencyEstimate.unclampedMs.toFixed(1)}ms` : 'total'} ({latencyEstimate.inputMs.toFixed(1)}ms input + {latencyEstimate.outputMs.toFixed(1)}ms output via {latencyEstimate.outputSource}).</p>}
+              {latencyEstimateError && <p className="latency-estimate-error" role="alert">{latencyEstimateError}</p>}
+              <p>Positive compensation trims that many milliseconds from the start of captured audio and shifts recorded MIDI notes earlier by the same amount, moving recorded transients/onsets earlier.</p>
+              <p>Auto-estimate is bounded to browser-reported input latency plus output/base latency for the currently selected input device; it is not an acoustic loopback measurement or ACE proprietary calibration.</p>
+              <p>Pre-count plays forced clicks first, then recording and playback begin at the marker; ACE’s documentation does not specify pre-roll playback during count-in.</p>
+              <p>Automatic punch uses the current loop range as punch locators, crops the real captured PCM to that range, and stops capture at punch-out while playback continues. This locator reuse is an explicit OpenACE interpretation because ACE does not document independent punch-marker internals.</p>
+            </div>
+          </>
+        )}
+        {recordChoiceOpen && (
+          <>
+            <div className="recording-prefs-backdrop" onClick={() => setRecordChoiceOpen(false)} />
+            <div className="recording-prefs-popover record-choice-popover" role="dialog" aria-label="Choose recording type" onClick={event => event.stopPropagation()}>
+              <strong>Record to empty track</strong>
+              <p>This track is empty. Choose whether to capture microphone audio or MIDI notes.</p>
+              <div className="record-choice-actions">
+                <button autoFocus onClick={() => chooseRecordingMode('audio')}>Audio</button>
+                <button onClick={() => chooseRecordingMode('midi')}>MIDI</button>
+              </div>
+            </div>
+          </>
+        )}
+        <button className={`icon-button mixer-toggle ${props.mixerOpen ? 'active' : ''}`} data-short="Mix" title="Open/collapse mixer — M" onClick={props.onMixerToggle}>Mix</button>
+        <button className={`icon-button virtual-midi-toggle ${props.virtualKeyboardActive ? 'active' : ''}`} title={`Virtual MIDI keyboard — / (octave ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}, velocity ${props.virtualKeyboardVelocity || 96})`} data-short="Keys" onClick={props.onVirtualKeyboardToggle}>{props.virtualKeyboardActive ? `Keys ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}·v${props.virtualKeyboardVelocity || 96}` : 'Keys'}</button>
         <button className={`play-button ${props.playing ? 'playing' : ''}`} title="Space" onClick={props.onPlayToggle}>{props.playing ? '❚❚' : '▶'}</button>
       </div>
+      {recordError && <button className="record-error" title={recordError} onClick={() => setRecordError('')}>Record failed</button>}
+      <button className={`save-state ${props.saveState}`} title={props.saveError || (props.saveState === 'saved' ? 'Project saved locally' : props.saveState === 'saving' ? 'Saving project…' : 'Save failed; click to retry')} onClick={props.saveState === 'error' ? props.onRetrySave : undefined}>{props.saveState === 'saved' ? 'Saved' : props.saveState === 'saving' ? 'Saving…' : 'Save failed — retry'}</button>
       <div className="position-readout">
-        <strong>{bars}.{beats}.{sixteenths}</strong>
+        <strong>{bars}.{beats}.{subdivisions}</strong>
         <span>{formatTime(props.project, props.playheadTicks)}</span>
       </div>
       <label className="tempo-box">BPM
-        <input type="number" min="30" max="300" step="0.1" value={props.project.bpm} onChange={e => props.onBpmChange(Number(e.target.value) || props.project.bpm)} />
+        <input
+          type="number"
+          min="1"
+          max="360"
+          step="0.1"
+          title="Drag vertically to adjust tempo; double-click to type an exact value"
+          value={activeBpm}
+          onPointerDown={onTempoPointerDown}
+          onPointerMove={onTempoPointerMove}
+          onPointerUp={finishTempoDrag}
+          onPointerCancel={finishTempoDrag}
+          onClick={event => {
+            if (suppressTempoClickRef.current) {
+              event.preventDefault()
+              suppressTempoClickRef.current = false
+            }
+          }}
+          onDoubleClick={event => event.currentTarget.select()}
+          onChange={e => { const value = Number(e.target.value); if (Number.isFinite(value)) props.onBpmChange(value) }}
+        />
       </label>
-      <label className="import-midi">Import MIDI
-        <input type="file" accept=".mid,.midi" onChange={e => e.target.files?.[0] && props.onImportMidi(e.target.files[0])} />
-      </label>
-      <label className="import-midi">Import audio
-        <input type="file" accept="audio/*,.wav,.mp3,.flac" onChange={e => e.target.files?.[0] && props.onImportAudio(e.target.files[0])} />
-      </label>
+      <input
+        className={`time-signature-input ${signatureEditError ? 'error' : ''}`}
+        aria-label="Time signature"
+        title={signatureEditError || 'Time signature for the section at the playhead; double-click to type numerator/denominator'}
+        value={signatureEdit ?? activeSignatureText}
+        readOnly={signatureEdit === null}
+        onDoubleClick={event => {
+          const input = event.currentTarget
+          setSignatureEdit(activeSignatureText)
+          setSignatureEditError('')
+          window.requestAnimationFrame(() => input.select())
+        }}
+        onChange={event => {
+          if (signatureEdit !== null) {
+            setSignatureEdit(event.target.value)
+            setSignatureEditError('')
+          }
+        }}
+        onBlur={commitSignatureEdit}
+        onKeyDown={event => {
+          if (signatureEdit === null) return
+          if (event.key === 'Enter') commitSignatureEdit()
+          if (event.key === 'Escape') {
+            setSignatureEdit(null)
+            setSignatureEditError('')
+          }
+        }}
+      />
+      <div className="import-menu-wrap">
+        <button
+          className={`icon-button import-menu-button ${importMenuOpen ? 'active' : ''} ${props.importingAudio ? 'importing' : ''}`}
+          data-short="Imp"
+          title="Import project, vocal score, or audio"
+          aria-haspopup="menu"
+          aria-expanded={importMenuOpen}
+          onClick={() => setImportMenuOpen(open => !open)}
+        >{props.importingAudio ? 'Importing…' : 'Import'}</button>
+        {importMenuOpen && (
+          <>
+            <div className="import-menu-backdrop" onClick={() => setImportMenuOpen(false)} />
+            <div className="import-menu-popover" role="menu" aria-label="Import files">
+              <button role="menuitem" onClick={() => chooseImport('midi')}>
+                <strong>MIDI / MusicXML</strong>
+                <span>.mid, .midi, .musicxml, .xml, .mxl project import</span>
+              </button>
+              <button role="menuitem" onClick={() => chooseImport('ustx')}>
+                <strong>USTX / UFDATA</strong>
+                <span>OpenUtau or UtaFormatix vocal project</span>
+              </button>
+              <button role="menuitem" disabled={props.importingAudio} onClick={() => chooseImport('audio')}>
+                <strong>{props.importingAudio ? 'Transcribing audio…' : 'Audio'}</strong>
+                <span>Import/transcribe wav, mp3, flac, or browser audio</span>
+              </button>
+            </div>
+          </>
+        )}
+        <input ref={midiImportInputRef} className="visually-hidden-file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl" onChange={event => handleImportFile('midi', event)} />
+        <input ref={ustxImportInputRef} className="visually-hidden-file" type="file" accept=".ustx,.zip,.ufdata" onChange={event => handleImportFile('ustx', event)} />
+        <input ref={audioImportInputRef} className="visually-hidden-file" type="file" accept="audio/*,.wav,.mp3,.flac" disabled={props.importingAudio} onChange={event => handleImportFile('audio', event)} />
+      </div>
     </header>
   )
 }

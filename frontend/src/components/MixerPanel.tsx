@@ -1,0 +1,1455 @@
+import { Fragment, useEffect, useRef, useState } from 'react'
+import type { EffectInstance, FxChainPreset, FxLibraryState, Project, Track } from '../types'
+import { projectMasterVolume } from '../types'
+import LevelMeter from './LevelMeter'
+import { api } from '../api'
+
+interface Props {
+  project: Project
+  selectedTrackId?: string
+  onSelect(trackId: string): void
+  onPatchTrack(trackId: string, patch: Partial<Track>): void
+  onMasterVolume(volume: number): void
+  onChordTrackPatch?(patch: { mute?: boolean; volume?: number }): void
+  onVideoTrackPatch?(patch: { mute?: boolean; solo?: boolean; volume?: number }): void
+  onMasterEffects?(effects: EffectInstance[]): void
+  onRoomSizeChange?(roomSize: 'studio_8' | 'choir_16' | 'church_30'): void
+  onSoloTrack(trackId: string, additive: boolean): void
+  getTrackLevel?(trackId: string): number
+  getMasterLevel?(): number
+  getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }
+  getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }
+  getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number }
+  audioInputDevices?: MediaDeviceInfo[]
+  midiInputDevices?: { id: string; name: string }[]
+  audioInputForTrack?(trackId: string): string
+  audioInputChannelForTrack?(trackId: string): number
+  onAudioInputChange?(trackId: string, deviceId: string): void
+  onAudioInputChannelChange?(trackId: string, channel: number): void
+  inputMonitorActive?(trackId: string): boolean
+  inputMonitorError?(trackId: string): string
+  onInputMonitorToggle?(trackId: string): void
+}
+
+function defaultEq3(): EffectInstance {
+  return {
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    type: 'eq3',
+    active: true,
+    bypassed: false,
+    eq3: {
+      low: { frequency_hz: 200, gain_db: 0, q: 0.707 },
+      mid: { frequency_hz: 1000, gain_db: 0, q: 0.9 },
+      high: { frequency_hz: 6000, gain_db: 0, q: 0.707 },
+    },
+  }
+}
+
+function defaultCompressor(): EffectInstance {
+  return {
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    type: 'little_compressor',
+    active: true,
+    bypassed: false,
+    little_compressor: { threshold_db: -18, ratio: 3, attack_ms: 12, release_ms: 180, makeup_db: 0, knee_db: 12 },
+  }
+}
+
+
+function defaultReverb(): EffectInstance {
+  return {
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    type: 'little_reverb',
+    active: true,
+    bypassed: false,
+    little_reverb: { preset: 'room', wet_percent: 20 },
+  }
+}
+
+
+function defaultDeEsser(): EffectInstance {
+  return {
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    type: 'little_deesser',
+    active: true,
+    bypassed: false,
+    little_deesser: { threshold_db: -30, frequency_hz: 6000, listen: false },
+  }
+}
+
+
+function defaultVocalEq(): EffectInstance {
+  return {
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    type: 'vocal_eq',
+    active: true,
+    bypassed: false,
+    vocal_eq: { preset: 'lead' },
+  }
+}
+
+function defaultLimiter(): EffectInstance {
+  return {
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    type: 'little_limiter',
+    active: true,
+    bypassed: false,
+    little_limiter: { gain_db: 0, ceiling_db: -0.3, attack_ms: 1, release_ms: 100 },
+  }
+}
+
+const effectFactories: Record<EffectInstance['type'], () => EffectInstance> = {
+  eq3: defaultEq3,
+  little_compressor: defaultCompressor,
+  little_reverb: defaultReverb,
+  little_deesser: defaultDeEsser,
+  vocal_eq: defaultVocalEq,
+  little_limiter: defaultLimiter,
+}
+
+const vocalEqPresets = ['choir', 'backing', 'lead', 'bright'] as const
+
+const reverbPresets = ['room', 'hall', 'church', 'cinematic'] as const
+
+let effectChainClipboard: EffectInstance[] = []
+
+function numberValue(value: string, min: number, max: number, fallback: number): number {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback
+}
+
+type EqBandKey = 'low' | 'mid' | 'high'
+
+function rbjCoefficients(kind: EqBandKey, frequencyHz: number, gainDb: number, q: number, sampleRate: number) {
+  const frequency = Math.min(frequencyHz, sampleRate * 0.45)
+  const amplitude = Math.pow(10, gainDb / 40)
+  const omega = 2 * Math.PI * frequency / sampleRate
+  const sine = Math.sin(omega)
+  const cosine = Math.cos(omega)
+  if (kind === 'mid') {
+    const alpha = sine / (2 * q)
+    const b0 = 1 + alpha * amplitude
+    const b1 = -2 * cosine
+    const b2 = 1 - alpha * amplitude
+    const a0 = 1 + alpha / amplitude
+    const a1 = -2 * cosine
+    const a2 = 1 - alpha / amplitude
+    return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+  }
+  const alpha = sine / Math.sqrt(2)
+  const beta = 2 * Math.sqrt(amplitude) * alpha
+  let b0: number, b1: number, b2: number, a0: number, a1: number, a2: number
+  if (kind === 'high') {
+    b0 = amplitude * ((amplitude + 1) + (amplitude - 1) * cosine + beta)
+    b1 = -2 * amplitude * ((amplitude - 1) + (amplitude + 1) * cosine)
+    b2 = amplitude * ((amplitude + 1) + (amplitude - 1) * cosine - beta)
+    a0 = (amplitude + 1) - (amplitude - 1) * cosine + beta
+    a1 = 2 * ((amplitude - 1) - (amplitude + 1) * cosine)
+    a2 = (amplitude + 1) - (amplitude - 1) * cosine - beta
+  } else {
+    b0 = amplitude * ((amplitude + 1) - (amplitude - 1) * cosine + beta)
+    b1 = 2 * amplitude * ((amplitude - 1) - (amplitude + 1) * cosine)
+    b2 = amplitude * ((amplitude + 1) - (amplitude - 1) * cosine - beta)
+    a0 = (amplitude + 1) + (amplitude - 1) * cosine + beta
+    a1 = -2 * ((amplitude - 1) + (amplitude + 1) * cosine)
+    a2 = (amplitude + 1) + (amplitude - 1) * cosine - beta
+  }
+  return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+}
+
+function biquadDbAt(coefficients: number[], frequencyHz: number, sampleRate: number): number {
+  const [b0, b1, b2, a1, a2] = coefficients
+  const omega = 2 * Math.PI * frequencyHz / sampleRate
+  const c1 = Math.cos(omega)
+  const s1 = Math.sin(omega)
+  const c2 = Math.cos(2 * omega)
+  const s2 = Math.sin(2 * omega)
+  const nr = b0 + b1 * c1 + b2 * c2
+  const ni = -b1 * s1 - b2 * s2
+  const dr = 1 + a1 * c1 + a2 * c2
+  const di = -a1 * s1 - a2 * s2
+  const magnitude = Math.sqrt((nr * nr + ni * ni) / Math.max(1e-12, dr * dr + di * di))
+  return 20 * Math.log10(Math.max(1e-8, magnitude))
+}
+
+function EqGraph(props: {
+  effect: EffectInstance
+  focusedBand: EqBandKey
+  onFocus(band: EqBandKey): void
+  onPatchValues(band: EqBandKey, values: Partial<{ frequency_hz: number; gain_db: number; q: number }>): void
+  getSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number }
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const dragBand = useRef<{ band: EqBandKey; dx: number; dy: number } | null>(null)
+  const propsRef = useRef(props)
+  propsRef.current = props
+  const defaults: Record<EqBandKey, { frequency_hz: number; gain_db: number; q: number }> = {
+    low: { frequency_hz: 200, gain_db: 0, q: 0.707 },
+    mid: { frequency_hz: 1000, gain_db: 0, q: 0.9 },
+    high: { frequency_hz: 6000, gain_db: 0, q: 0.707 },
+  }
+  const freqForX = (x: number, width: number) => 20 * Math.pow(1000, Math.max(0, Math.min(1, x / Math.max(1, width))))
+  const xForFreq = (frequency: number, width: number) => Math.log(frequency / 20) / Math.log(1000) * width
+  const gainForY = (y: number, height: number) => Math.max(-24, Math.min(24, 24 - (y / Math.max(1, height)) * 48))
+  const yForGain = (gain: number, height: number) => (24 - gain) / 48 * height
+  const hitBand = (x: number, y: number, width: number, height: number): EqBandKey | null => {
+    const eq = propsRef.current.effect.eq3
+    if (!eq) return null
+    let best: { band: EqBandKey; distance: number } | null = null
+    for (const band of ['low', 'mid', 'high'] as const) {
+      const hx = xForFreq(eq[band].frequency_hz, width)
+      const hy = yForGain(eq[band].gain_db, height)
+      const distance = Math.hypot(x - hx, y - hy)
+      if (distance < 13 && (!best || distance < best.distance)) best = { band, distance }
+    }
+    return best?.band || null
+  }
+
+  useEffect(() => {
+    let raf = 0
+    const draw = () => {
+      const canvas = canvasRef.current
+      const eq = propsRef.current.effect.eq3
+      if (canvas && eq) {
+        const width = Math.max(1, canvas.clientWidth || 220)
+        const height = 108
+        const dpr = Math.max(1, window.devicePixelRatio || 1)
+        if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+          canvas.width = Math.round(width * dpr)
+          canvas.height = Math.round(height * dpr)
+        }
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          ctx.clearRect(0, 0, width, height)
+          ctx.fillStyle = '#0a0f18'
+          ctx.fillRect(0, 0, width, height)
+          ctx.strokeStyle = 'rgba(112,130,170,.18)'
+          ctx.lineWidth = 1
+          for (const frequency of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+            const x = xForFreq(frequency, width)
+            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
+          }
+          for (const gain of [-18, -12, -6, 0, 6, 12, 18]) {
+            const y = yForGain(gain, height)
+            ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
+          }
+          const spectrum = propsRef.current.getSpectrum?.(propsRef.current.effect.id)
+          if (spectrum?.active && spectrum.data.length) {
+            ctx.fillStyle = 'rgba(64,142,255,.24)'
+            for (let x = 0; x < width; x += 2) {
+              const frequency = freqForX(x, width)
+              const bin = Math.max(0, Math.min(spectrum.data.length - 1, Math.round(frequency / (spectrum.sampleRate / 2) * (spectrum.data.length - 1))))
+              const amount = spectrum.data[bin] / 255
+              const barHeight = amount * height * 0.82
+              ctx.fillRect(x, height - barHeight, 1.5, barHeight)
+            }
+          }
+          const sampleRate = spectrum?.sampleRate || 48000
+          const coefficients = (['low', 'mid', 'high'] as const).map(band => rbjCoefficients(band, eq[band].frequency_hz, eq[band].gain_db, eq[band].q, sampleRate))
+          ctx.strokeStyle = '#83c7ff'
+          ctx.lineWidth = 1.8
+          ctx.beginPath()
+          for (let x = 0; x <= width; x += 2) {
+            const frequency = freqForX(x, width)
+            const db = coefficients.reduce((sum, item) => sum + biquadDbAt(item, frequency, sampleRate), 0)
+            const y = yForGain(Math.max(-24, Math.min(24, db)), height)
+            if (x === 0) ctx.moveTo(x, y)
+            else ctx.lineTo(x, y)
+          }
+          ctx.stroke()
+          for (const band of ['low', 'mid', 'high'] as const) {
+            const x = xForFreq(eq[band].frequency_hz, width)
+            const y = yForGain(eq[band].gain_db, height)
+            ctx.fillStyle = band === 'low' ? '#75d69c' : band === 'mid' ? '#ffd36e' : '#9fc7ff'
+            ctx.strokeStyle = propsRef.current.focusedBand === band ? '#ffffff' : 'rgba(0,0,0,.7)'
+            ctx.lineWidth = propsRef.current.focusedBand === band ? 2 : 1
+            ctx.beginPath(); ctx.arc(x, y, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+          }
+        }
+      }
+      raf = requestAnimationFrame(draw)
+    }
+    raf = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(raf)
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const onWheel = (event: WheelEvent) => {
+      const rect = canvas.getBoundingClientRect()
+      const band = hitBand(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height)
+      if (!band) return
+      event.preventDefault()
+      propsRef.current.onFocus(band)
+      if (band === 'mid') {
+        const current = propsRef.current.effect.eq3!.mid.q
+        propsRef.current.onPatchValues('mid', { q: Math.max(0.1, Math.min(18, Math.round((current + (event.deltaY < 0 ? 0.1 : -0.1)) * 10) / 10)) })
+      }
+    }
+    canvas.addEventListener('wheel', onWheel, { passive: false })
+    return () => canvas.removeEventListener('wheel', onWheel)
+  }, [])
+
+  const patchFromPointer = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragBand.current
+    if (!drag) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = event.clientX - rect.left - drag.dx
+    const y = event.clientY - rect.top - drag.dy
+    props.onPatchValues(drag.band, {
+      frequency_hz: Math.round(freqForX(x, rect.width)),
+      gain_db: Math.round(gainForY(y, rect.height) * 10) / 10,
+    })
+  }
+  return (
+    <canvas
+      ref={canvasRef}
+      className="eq-graph"
+      aria-label="interactive EQ spectrum graph"
+      onPointerDown={event => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        const band = hitBand(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height)
+        if (!band) return
+        props.onFocus(band)
+        const eq = props.effect.eq3!
+        const handleX = xForFreq(eq[band].frequency_hz, rect.width)
+        const handleY = yForGain(eq[band].gain_db, rect.height)
+        dragBand.current = { band, dx: (event.clientX - rect.left) - handleX, dy: (event.clientY - rect.top) - handleY }
+        event.currentTarget.setPointerCapture(event.pointerId)
+        patchFromPointer(event)
+      }}
+      onPointerMove={event => {
+        if (event.buttons & 1) patchFromPointer(event)
+      }}
+      onPointerUp={() => { dragBand.current = null }}
+      onDoubleClick={event => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        const band = hitBand(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height)
+        if (!band) return
+        props.onFocus(band)
+        props.onPatchValues(band, defaults[band])
+      }}
+      data-eq-graph="true"
+    />
+  )
+}
+
+function LimiterMonitor(props: {
+  effect: EffectInstance
+  getMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const propsRef = useRef(props)
+  propsRef.current = props
+
+  useEffect(() => {
+    let raf = 0
+    const outputHistory: number[] = []
+    const reductionHistory: number[] = []
+    const draw = () => {
+      const canvas = canvasRef.current
+      if (!canvas) return
+      const width = Math.max(1, canvas.clientWidth || 180)
+      const height = 74
+      const dpr = Math.max(1, window.devicePixelRatio || 1)
+      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+        canvas.width = Math.round(width * dpr)
+        canvas.height = Math.round(height * dpr)
+      }
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.clearRect(0, 0, width, height)
+      ctx.fillStyle = '#080d16'
+      ctx.fillRect(0, 0, width, height)
+      const reading = propsRef.current.getMeter?.(propsRef.current.effect.id) || { active: false, outputDb: -60, gainReductionDb: 0 }
+      outputHistory.push(Math.max(-60, Math.min(0, reading.outputDb)))
+      reductionHistory.push(Math.max(0, Math.min(24, reading.gainReductionDb)))
+      const maxPoints = Math.max(12, Math.floor(width / 3))
+      while (outputHistory.length > maxPoints) outputHistory.shift()
+      while (reductionHistory.length > maxPoints) reductionHistory.shift()
+      const yForDb = (db: number) => (0 - Math.max(-60, Math.min(0, db))) / 60 * height
+      ctx.strokeStyle = 'rgba(112,130,170,.2)'
+      ctx.lineWidth = 1
+      for (const db of [-48, -36, -24, -12, 0]) {
+        const y = yForDb(db)
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
+      }
+      const step = width / Math.max(1, maxPoints - 1)
+      const offset = width - (outputHistory.length - 1) * step
+      for (let index = 0; index < outputHistory.length; index++) {
+        const x = offset + index * step
+        const outputY = yForDb(outputHistory[index])
+        ctx.fillStyle = 'rgba(87,157,255,.34)'
+        ctx.fillRect(x, outputY, Math.max(1, step - 0.5), height - outputY)
+        const reductionHeight = reductionHistory[index] / 24 * height
+        ctx.fillStyle = 'rgba(255,190,73,.36)'
+        ctx.fillRect(x, height - reductionHeight, Math.max(1, step - 0.5), reductionHeight)
+      }
+      const ceiling = propsRef.current.effect.little_limiter?.ceiling_db ?? -0.3
+      const ceilingY = yForDb(ceiling)
+      ctx.strokeStyle = '#ff6f8e'
+      ctx.lineWidth = 1.4
+      ctx.beginPath(); ctx.moveTo(0, ceilingY); ctx.lineTo(width, ceilingY); ctx.stroke()
+      ctx.fillStyle = '#ffc2cf'
+      ctx.font = '9px Inter, sans-serif'
+      ctx.fillText(`${ceiling.toFixed(1)}dB ceiling`, 4, Math.max(10, ceilingY - 3))
+      ctx.fillStyle = reading.active ? '#bfe0ff' : '#65708a'
+      const reduction = reading.gainReductionDb
+      ctx.fillText(reading.active ? `out ${reading.outputDb.toFixed(1)}dB · GR ${reduction.toFixed(1)}dB` : 'inactive', 4, height - 5)
+      raf = requestAnimationFrame(draw)
+    }
+    raf = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(raf)
+  }, [])
+
+  return <canvas ref={canvasRef} className="limiter-monitor" aria-label="limiter output and gain reduction monitor" />
+}
+
+function CompressorMonitor(props: {
+  effect: EffectInstance
+  getMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }
+  onThreshold(value: number): void
+}) {
+  const inputFill = useRef<HTMLDivElement | null>(null)
+  const reductionFill = useRef<HTMLDivElement | null>(null)
+  const inputText = useRef<HTMLElement | null>(null)
+  const reductionText = useRef<HTMLElement | null>(null)
+  const getMeterRef = useRef(props.getMeter)
+  getMeterRef.current = props.getMeter
+
+  useEffect(() => {
+    let raf = 0
+    const tick = () => {
+      const reading = getMeterRef.current?.(props.effect.id) || { active: false, inputDb: -60, gainReductionDb: 0 }
+      const inputRatio = Math.max(0, Math.min(1, (reading.inputDb + 60) / 60))
+      const reductionRatio = Math.max(0, Math.min(1, reading.gainReductionDb / 24))
+      if (inputFill.current) inputFill.current.style.transform = `scaleY(${inputRatio})`
+      if (reductionFill.current) reductionFill.current.style.transform = `scaleY(${reductionRatio})`
+      if (inputText.current) inputText.current.textContent = reading.inputDb <= -59.95 ? '-∞' : `${reading.inputDb.toFixed(1)}dB`
+      if (reductionText.current) reductionText.current.textContent = `-${reading.gainReductionDb.toFixed(1)}dB`
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [props.effect.id])
+
+  const threshold = props.effect.type === 'little_deesser'
+    ? props.effect.little_deesser?.threshold_db ?? -30
+    : props.effect.little_compressor?.threshold_db ?? -18
+  const thresholdRatio = Math.max(0, Math.min(1, (threshold + 60) / 60))
+  const updateFromPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    const lane = event.currentTarget.getBoundingClientRect()
+    const ratio = Math.max(0, Math.min(1, 1 - ((event.clientY - lane.top) / Math.max(1, lane.height))))
+    props.onThreshold(Math.round((-60 + ratio * 60) * 2) / 2)
+  }
+  return (
+    <div className="comp-monitor" aria-label="compressor input and gain reduction monitor">
+      <div className="comp-monitor-copy">
+        <span>In</span>
+        <em ref={inputText}>-∞</em>
+      </div>
+      <div
+        className="comp-meter-lane input"
+        title="Drag vertically to set compressor threshold"
+        onPointerDown={event => {
+          event.currentTarget.setPointerCapture(event.pointerId)
+          updateFromPointer(event)
+        }}
+        onPointerMove={event => {
+          if (event.buttons & 1) updateFromPointer(event)
+        }}
+      >
+        <div ref={inputFill} className="comp-meter-fill input" />
+        <div className="comp-threshold-line" style={{ bottom: `${thresholdRatio * 100}%` }}>
+          <span>{threshold.toFixed(1)}</span>
+        </div>
+      </div>
+      <div className="comp-meter-lane reduction" title="Gain reduction — live compressor reduction in dB">
+        <div ref={reductionFill} className="comp-meter-fill reduction" />
+      </div>
+      <div className="comp-monitor-copy">
+        <span>GR</span>
+        <em ref={reductionText}>-0.0dB</em>
+      </div>
+    </div>
+  )
+}
+
+function FxLibraryModal(props: {
+  library: FxLibraryState | null
+  error: string
+  onClose(): void
+  onInsertEffect(kind: EffectInstance['type']): void
+  onApplyChain(chain: FxChainPreset): void
+  onToggleLike(kind: EffectInstance['type'], liked: boolean): void
+  onRenameChain(chain: FxChainPreset, name: string): void
+  onDeleteChain(chain: FxChainPreset): void
+}) {
+  const [tab, setTab] = useState<'all' | 'likes' | 'recent' | 'chains'>('all')
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState('all')
+  const [vendor, setVendor] = useState('all')
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const effects = props.library?.effects || []
+  const chains = props.library?.chains || []
+  const likes = new Set(props.library?.likes || [])
+  const categories = Array.from(new Set(effects.map(effect => effect.category)))
+  const normalized = query.trim().toLowerCase()
+  const recentRank = new Map((props.library?.recent || []).map((item, index) => [item.key, index]))
+  let visibleEffects = effects.filter(effect => {
+    if (vendor !== 'all' && effect.vendor !== vendor) return false
+    if (category !== 'all' && effect.category !== category) return false
+    if (normalized && !`${effect.name} ${effect.vendor} ${effect.category}`.toLowerCase().includes(normalized)) return false
+    if (tab === 'likes' && !likes.has(effect.key)) return false
+    if (tab === 'recent' && !recentRank.has(effect.key)) return false
+    return true
+  })
+  if (tab === 'recent') visibleEffects = [...visibleEffects].sort((a, b) => (recentRank.get(a.key) ?? 999) - (recentRank.get(b.key) ?? 999))
+  const visibleChains = chains.filter(chain => !normalized || `${chain.name} ${chain.vendor} ${chain.description || ''}`.toLowerCase().includes(normalized))
+  const showEffects = tab !== 'chains'
+  const showChains = tab === 'all' || tab === 'chains'
+  return (
+    <div className="fx-library-backdrop" role="presentation" onClick={props.onClose}>
+      <section className="fx-library-modal" role="dialog" aria-label="FX Library" onClick={event => event.stopPropagation()}>
+        <header className="fx-library-head">
+          <div>
+            <strong>FX Library</strong>
+            <span>Inserts process in series from top to bottom.</span>
+          </div>
+          <button aria-label="Close FX library" className="fx-icon-button" onClick={props.onClose}>×</button>
+        </header>
+        <div className="fx-library-toolbar">
+          <input aria-label="Search FX library" placeholder="Search effects and chains" value={query} onChange={event => setQuery(event.target.value)} autoFocus />
+          <select aria-label="FX type filter" value={category} onChange={event => setCategory(event.target.value)} disabled={tab === 'chains'}>
+            <option value="all">All types</option>
+            {categories.map(item => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </div>
+        <div className="fx-library-tabs" role="tablist">
+          {(['all', 'likes', 'recent', 'chains'] as const).map(item => (
+            <button key={item} role="tab" aria-selected={tab === item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'chains' ? 'FX Chain' : item[0].toUpperCase() + item.slice(1)}</button>
+          ))}
+        </div>
+        <div className="fx-library-body">
+          <nav className="fx-library-vendors" aria-label="FX vendors">
+            <button className={vendor === 'all' ? 'active' : ''} onClick={() => setVendor('all')}><span>All</span><em>{effects.length + chains.length}</em></button>
+            <button className={vendor === 'OpenACE' ? 'active' : ''} onClick={() => setVendor('OpenACE')}><span>OpenACE</span><em>{effects.length}</em></button>
+            <button className={vendor === 'chains' ? 'active' : ''} onClick={() => { setVendor('all'); setTab('chains') }}><span>FX Chain</span><em>{chains.length}</em></button>
+          </nav>
+          <div className="fx-library-results">
+            {props.error && <div className="fx-library-error">{props.error}</div>}
+            {!props.library && !props.error && <div className="fx-library-empty">Loading FX library…</div>}
+            {showEffects && visibleEffects.map(effect => (
+              <article className="fx-library-card" key={effect.key} data-effect-key={effect.key}>
+                <button className="fx-card-main" onClick={() => props.onInsertEffect(effect.key)}>
+                  <span className="fx-card-icon">{effect.name.split(/\s+/).map(part => part[0]).join('').slice(0, 2)}</span>
+                  <span className="fx-card-copy"><strong>{effect.name}</strong><em>{effect.vendor} · {effect.category}</em></span>
+                </button>
+                <button
+                  aria-label={`${likes.has(effect.key) ? 'Unlike' : 'Like'} ${effect.name}`}
+                  className={likes.has(effect.key) ? 'fx-like active' : 'fx-like'}
+                  onClick={() => props.onToggleLike(effect.key, !likes.has(effect.key))}
+                >♥</button>
+              </article>
+            ))}
+            {showChains && visibleChains.map(chain => (
+              <article className="fx-library-card chain" key={chain.id} data-chain-id={chain.id}>
+                {renamingId === chain.id ? (
+                  <div className="fx-chain-rename">
+                    <input aria-label="Rename FX chain" value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { props.onRenameChain(chain, renameValue); setRenamingId(null) } if (event.key === 'Escape') setRenamingId(null) }} autoFocus />
+                    <button onClick={() => { props.onRenameChain(chain, renameValue); setRenamingId(null) }}>Save</button>
+                    <button onClick={() => setRenamingId(null)}>Cancel</button>
+                  </div>
+                ) : (
+                  <button className="fx-card-main" onClick={() => props.onApplyChain(chain)}>
+                    <span className="fx-card-icon chain">FX</span>
+                    <span className="fx-card-copy"><strong>{chain.name}</strong><em>{chain.vendor} · {chain.effects.length} insert{chain.effects.length === 1 ? '' : 's'}</em><small>{chain.description || 'User-saved chain preset'}</small></span>
+                  </button>
+                )}
+                {chain.source === 'user' && renamingId !== chain.id && (
+                  <div className="fx-chain-actions">
+                    <button aria-label={`Rename ${chain.name}`} onClick={() => { setRenamingId(chain.id); setRenameValue(chain.name); setConfirmDeleteId(null) }}>Rename</button>
+                    <button aria-label={`Delete ${chain.name}`} className={confirmDeleteId === chain.id ? 'danger confirm' : 'danger'} onClick={() => {
+                      if (confirmDeleteId === chain.id) props.onDeleteChain(chain)
+                      else setConfirmDeleteId(chain.id)
+                    }}>{confirmDeleteId === chain.id ? 'Confirm' : 'Delete'}</button>
+                  </div>
+                )}
+              </article>
+            ))}
+            {props.library && ((showEffects && visibleEffects.length === 0) || (showChains && visibleChains.length === 0 && tab === 'chains') || (tab === 'all' && visibleEffects.length + visibleChains.length === 0)) && (
+              <div className="fx-library-empty">No matching effects or chains.</div>
+            )}
+          </div>
+        </div>
+        <footer className="fx-library-truth">OpenACE-authored built-ins/starting-point chains. User chains are stored locally in <code>{props.library?.path || 'data/fx_library'}</code>. Type filtering of built-ins is an explicit OpenACE extension; ACE proprietary presets and VST3/AU hosting are not copied or faked.</footer>
+      </section>
+    </div>
+  )
+}
+
+function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
+  const [focusedEqBands, setFocusedEqBands] = useState<Record<string, EqBandKey>>({})
+  const [selectedFxIds, setSelectedFxIds] = useState<string[]>([])
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null)
+  const [chipMenu, setChipMenu] = useState<{ x: number; y: number; effectId: string } | null>(null)
+  const [dropIndex, setDropIndex] = useState<number | null>(null)
+  const [collapsedFx, setCollapsedFx] = useState<Record<string, boolean>>({})
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [fxLibrary, setFxLibrary] = useState<FxLibraryState | null>(null)
+  const [libraryError, setLibraryError] = useState('')
+  const [saveChainDraft, setSaveChainDraft] = useState<{ name: string; effects: EffectInstance[]; error: string; saving: boolean } | null>(null)
+  const dragEffectId = useRef<string | null>(null)
+  useEffect(() => {
+    setSelectedFxIds([])
+    setSelectionAnchorId(null)
+    setChipMenu(null)
+    setDropIndex(null)
+  }, [props.title])
+  useEffect(() => {
+    if (!chipMenu) return
+    const close = () => setChipMenu(null)
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') setChipMenu(null) }
+    window.addEventListener('click', close)
+    window.addEventListener('keydown', key)
+    return () => {
+      window.removeEventListener('click', close)
+      window.removeEventListener('keydown', key)
+    }
+  }, [chipMenu])
+  useEffect(() => {
+    if (!libraryOpen) return
+    let cancelled = false
+    setLibraryError('')
+    api.fxLibrary().then(library => {
+      if (!cancelled) setFxLibrary(library)
+    }).catch(error => {
+      if (!cancelled) setLibraryError(error?.message || String(error))
+    })
+    return () => { cancelled = true }
+  }, [libraryOpen])
+  const blurLibraryFocus = () => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  }
+  const insertLibraryEffect = (kind: EffectInstance['type']) => {
+    props.onChange([...props.effects, effectFactories[kind]()])
+    blurLibraryFocus()
+    setLibraryOpen(false)
+    api.recordFxRecent(kind).then(setFxLibrary).catch(() => {})
+  }
+  const applyLibraryChain = (chain: FxChainPreset) => {
+    const additions = chain.effects.map(effect => ({
+      ...(JSON.parse(JSON.stringify(effect)) as EffectInstance),
+      id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+    }))
+    props.onChange([...props.effects, ...additions])
+    blurLibraryFocus()
+    setLibraryOpen(false)
+  }
+  const toggleLibraryLike = (kind: EffectInstance['type'], liked: boolean) => {
+    api.setFxLike(kind, liked).then(setFxLibrary).catch(error => setLibraryError(error?.message || String(error)))
+  }
+  const renameLibraryChain = (chain: FxChainPreset, name: string) => {
+    api.renameFxChain(chain.id, name).then(() => api.fxLibrary()).then(setFxLibrary).catch(error => setLibraryError(error?.message || String(error)))
+  }
+  const deleteLibraryChain = (chain: FxChainPreset) => {
+    api.deleteFxChain(chain.id).then(() => api.fxLibrary()).then(setFxLibrary).catch(error => setLibraryError(error?.message || String(error)))
+  }
+  const saveSelectedChain = () => {
+    if (!saveChainDraft || saveChainDraft.saving) return
+    const name = saveChainDraft.name.trim()
+    if (!name) {
+      setSaveChainDraft({ ...saveChainDraft, error: 'Name the FX chain before saving.' })
+      return
+    }
+    setSaveChainDraft({ ...saveChainDraft, saving: true, error: '' })
+    api.saveFxChain(name, saveChainDraft.effects).then(() => api.fxLibrary()).then(library => {
+      setFxLibrary(library)
+      setSaveChainDraft(null)
+    }).catch(error => {
+      setSaveChainDraft(current => current ? { ...current, saving: false, error: error?.message || String(error) } : current)
+    })
+  }
+
+  const patchEffect = (effectId: string, patch: Partial<EffectInstance>) => {
+    props.onChange(props.effects.map(effect => effect.id === effectId ? { ...effect, ...patch } : effect))
+  }
+  const patchBand = (effect: EffectInstance, band: 'low' | 'mid' | 'high', key: 'frequency_hz' | 'gain_db' | 'q', value: number) => {
+    if (!effect.eq3) return
+    patchEffect(effect.id, { eq3: { ...effect.eq3, [band]: { ...effect.eq3[band], [key]: value } } })
+  }
+  const patchBandValues = (effect: EffectInstance, band: 'low' | 'mid' | 'high', values: Partial<{ frequency_hz: number; gain_db: number; q: number }>) => {
+    if (!effect.eq3) return
+    patchEffect(effect.id, { eq3: { ...effect.eq3, [band]: { ...effect.eq3[band], ...values } } })
+  }
+  const patchCompressor = (effect: EffectInstance, key: 'threshold_db' | 'ratio' | 'attack_ms' | 'release_ms' | 'makeup_db', value: number) => {
+    if (!effect.little_compressor) return
+    patchEffect(effect.id, { little_compressor: { ...effect.little_compressor, [key]: value } })
+  }
+  const patchReverb = (effect: EffectInstance, key: 'preset' | 'wet_percent', value: string | number) => {
+    if (!effect.little_reverb) return
+    patchEffect(effect.id, { little_reverb: { ...effect.little_reverb, [key]: value } })
+  }
+  const patchDeEsser = (effect: EffectInstance, key: 'threshold_db' | 'frequency_hz' | 'listen', value: number | boolean) => {
+    if (!effect.little_deesser) return
+    patchEffect(effect.id, { little_deesser: { ...effect.little_deesser, [key]: value } })
+  }
+  const patchVocalEq = (effect: EffectInstance, preset: 'choir' | 'backing' | 'lead' | 'bright') => {
+    if (!effect.vocal_eq) return
+    patchEffect(effect.id, { vocal_eq: { preset } })
+  }
+  const patchLimiter = (effect: EffectInstance, key: 'gain_db' | 'ceiling_db' | 'attack_ms' | 'release_ms', value: number) => {
+    if (!effect.little_limiter) return
+    patchEffect(effect.id, { little_limiter: { ...effect.little_limiter, [key]: value } })
+  }
+  const orderedSelectedEffects = () => {
+    const selected = new Set(selectedFxIds)
+    return props.effects.filter(effect => selected.has(effect.id))
+  }
+  const selectEffect = (effect: EffectInstance, index: number, event: React.MouseEvent) => {
+    if (event.shiftKey && selectionAnchorId) {
+      const anchorIndex = props.effects.findIndex(item => item.id === selectionAnchorId)
+      if (anchorIndex >= 0) {
+        const [start, end] = anchorIndex <= index ? [anchorIndex, index] : [index, anchorIndex]
+        setSelectedFxIds(props.effects.slice(start, end + 1).map(item => item.id))
+        return
+      }
+    }
+    if (event.ctrlKey || event.metaKey) {
+      const selected = new Set(selectedFxIds)
+      if (selected.has(effect.id)) selected.delete(effect.id)
+      else selected.add(effect.id)
+      const ordered = props.effects.filter(item => selected.has(item.id)).map(item => item.id)
+      setSelectedFxIds(ordered)
+    } else {
+      setSelectedFxIds([effect.id])
+    }
+    setSelectionAnchorId(effect.id)
+  }
+  const cloneWithFreshIds = (effects: EffectInstance[]) => effects.map(effect => ({
+    ...JSON.parse(JSON.stringify(effect)) as EffectInstance,
+    id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+  }))
+  const copySelection = () => {
+    effectChainClipboard = JSON.parse(JSON.stringify(orderedSelectedEffects()))
+  }
+  const pasteClipboard = () => {
+    if (!effectChainClipboard.length) return
+    const clones = cloneWithFreshIds(effectChainClipboard)
+    const selected = new Set(selectedFxIds)
+    const lastSelectedIndex = Math.max(...props.effects.map((effect, index) => selected.has(effect.id) ? index : -1), -1)
+    const next = [...props.effects]
+    next.splice(lastSelectedIndex >= 0 ? lastSelectedIndex + 1 : next.length, 0, ...clones)
+    props.onChange(next)
+    setSelectedFxIds(clones.map(effect => effect.id))
+    setSelectionAnchorId(clones[0]?.id || null)
+  }
+  const mutateSelection = (mutator: (effect: EffectInstance) => EffectInstance) => {
+    const selected = new Set(selectedFxIds)
+    props.onChange(props.effects.map(effect => selected.has(effect.id) ? mutator({ ...effect }) : effect))
+  }
+  const deleteSelection = () => {
+    const selected = new Set(selectedFxIds)
+    props.onChange(props.effects.filter(effect => !selected.has(effect.id)))
+    setSelectedFxIds([])
+    setSelectionAnchorId(null)
+  }
+  const moveTo = (fromIndex: number, rawInsertIndex: number) => {
+    if (fromIndex < 0) return
+    const next = [...props.effects]
+    const [item] = next.splice(fromIndex, 1)
+    const insertIndex = rawInsertIndex > fromIndex ? rawInsertIndex - 1 : rawInsertIndex
+    next.splice(Math.max(0, Math.min(next.length, insertIndex)), 0, item)
+    props.onChange(next)
+  }
+  const move = (index: number, delta: number) => {
+    const target = index + delta
+    if (target < 0 || target >= props.effects.length) return
+    const next = [...props.effects]
+    const [item] = next.splice(index, 1)
+    next.splice(target, 0, item)
+    props.onChange(next)
+  }
+  return (
+    <div className="mixer-fx-drawer" onClick={event => event.stopPropagation()}>
+      <div className="mixer-fx-head">
+        <strong>{props.title} FX</strong>
+        <button className="icon-button" title="Close FX panel" onClick={props.onClose}>×</button>
+      </div>
+      <div
+        className="mixer-fx-chain"
+        onDragOver={event => {
+          if (dragEffectId.current && event.target === event.currentTarget) {
+            event.preventDefault()
+            setDropIndex(props.effects.length)
+          }
+        }}
+        onDrop={event => {
+          if (dragEffectId.current && event.target === event.currentTarget) {
+            event.preventDefault()
+            const fromIndex = props.effects.findIndex(item => item.id === dragEffectId.current)
+            moveTo(fromIndex, props.effects.length)
+            dragEffectId.current = null
+            setDropIndex(null)
+          }
+        }}
+      >
+        {props.effects.map((effect, index) => (
+          <Fragment key={effect.id}>
+            <div className={dropIndex === index ? 'fx-drop-line active' : 'fx-drop-line'} aria-hidden="true" />
+            <div
+              className={`fx-chip ${selectedFxIds.includes(effect.id) ? 'selected' : ''} ${effect.active ? effect.bypassed ? 'bypassed' : 'active' : 'deactivated'}`}
+              onClick={event => { selectEffect(effect, index, event); setChipMenu(null) }}
+              onContextMenu={event => {
+                event.preventDefault()
+                event.stopPropagation()
+                if (!selectedFxIds.includes(effect.id)) {
+                  setSelectedFxIds([effect.id])
+                  setSelectionAnchorId(effect.id)
+                }
+                setChipMenu({ x: event.clientX, y: event.clientY, effectId: effect.id })
+              }}
+              onDragOver={event => {
+                if (!dragEffectId.current) return
+                event.preventDefault()
+                const rect = event.currentTarget.getBoundingClientRect()
+                setDropIndex(event.clientY < rect.top + rect.height / 2 ? index : index + 1)
+              }}
+              onDrop={event => {
+                event.preventDefault()
+                const fromIndex = props.effects.findIndex(item => item.id === dragEffectId.current)
+                if (dropIndex !== null) moveTo(fromIndex, dropIndex)
+                dragEffectId.current = null
+                setDropIndex(null)
+              }}
+            >
+            <div
+              className="fx-chip-head"
+              draggable
+              onDragStart={event => {
+                dragEffectId.current = effect.id
+                event.dataTransfer.effectAllowed = 'move'
+                event.dataTransfer.setData('text/plain', effect.id)
+              }}
+              onDragEnd={() => { dragEffectId.current = null; setDropIndex(null) }}
+            >
+              <button
+                className="fx-power"
+                title={effect.active ? 'Deactivate — removes the effect from the signal path' : 'Activate effect'}
+                onClick={event => { event.stopPropagation(); patchEffect(effect.id, { active: !effect.active }) }}
+              >●</button>
+              <button
+                className="fx-mini fx-collapse"
+                title={collapsedFx[effect.id] ? 'Expand effect controls' : 'Collapse effect controls'}
+                onClick={event => { event.stopPropagation(); setCollapsedFx(current => ({ ...current, [effect.id]: !current[effect.id] })) }}
+              >{collapsedFx[effect.id] ? '▸' : '▾'}</button>
+              <span className="fx-name">{effect.type === 'little_compressor' ? 'Little Comp' : effect.type === 'little_reverb' ? 'Little Reverb' : effect.type === 'little_deesser' ? 'De-Esser' : effect.type === 'vocal_eq' ? 'Vocal EQ' : effect.type === 'little_limiter' ? 'Limiter' : 'EQ 3'}</span>
+              <button className={effect.bypassed ? 'fx-mini active' : 'fx-mini'} title="Bypass — keep settings but skip processing" onClick={event => { event.stopPropagation(); patchEffect(effect.id, { bypassed: !effect.bypassed }) }}>Byp</button>
+              <button className="fx-mini" disabled={index === 0} title="Move earlier in series" onClick={event => { event.stopPropagation(); move(index, -1) }}>↑</button>
+              <button className="fx-mini" disabled={index === props.effects.length - 1} title="Move later in series" onClick={event => { event.stopPropagation(); move(index, 1) }}>↓</button>
+              <button className="fx-mini danger" title="Delete effect" onClick={event => { event.stopPropagation(); props.onChange(props.effects.filter(item => item.id !== effect.id)) }}>×</button>
+            </div>
+            {!collapsedFx[effect.id] && effect.type === 'eq3' && effect.eq3 && (() => {
+              const band = focusedEqBands[effect.id] || 'mid'
+              return (
+                <>
+                  <EqGraph
+                    effect={effect}
+                    focusedBand={band}
+                    onFocus={nextBand => setFocusedEqBands(current => ({ ...current, [effect.id]: nextBand }))}
+                    onPatchValues={(targetBand, values) => patchBandValues(effect, targetBand, values)}
+                    getSpectrum={props.getEqSpectrum}
+                  />
+                  <div className="fx-band eq-focused-controls">
+                    <span className="fx-band-name">{band === 'low' ? 'Low shelf' : band === 'mid' ? 'Mid bell' : 'High shelf'}</span>
+                    <label>
+                      <span>Freq</span>
+                      <input
+                        aria-label={`${band} frequency`}
+                        type="number"
+                        min="20"
+                        max="20000"
+                        step="1"
+                        value={Math.round(effect.eq3[band].frequency_hz)}
+                        onChange={event => patchBand(effect, band, 'frequency_hz', numberValue(event.target.value, 20, 20000, effect.eq3![band].frequency_hz))}
+                      />
+                    </label>
+                    <label className="fx-gain-row">
+                      <span>Gain</span>
+                      <input
+                        aria-label={`${band} gain`}
+                        type="range"
+                        min="-24"
+                        max="24"
+                        step="0.1"
+                        value={effect.eq3[band].gain_db}
+                        onChange={event => patchBand(effect, band, 'gain_db', numberValue(event.target.value, -24, 24, 0))}
+                        onDoubleClick={() => patchBand(effect, band, 'gain_db', 0)}
+                      />
+                      <em>{effect.eq3[band].gain_db.toFixed(1)}dB</em>
+                    </label>
+                    {band === 'mid' && (
+                      <label>
+                        <span>Q</span>
+                        <input
+                          aria-label="mid Q"
+                          type="number"
+                          min="0.1"
+                          max="18"
+                          step="0.1"
+                          value={effect.eq3.mid.q}
+                          onChange={event => patchBand(effect, band, 'q', numberValue(event.target.value, 0.1, 18, effect.eq3!.mid.q))}
+                          onDoubleClick={() => patchBand(effect, band, 'q', 0.9)}
+                        />
+                      </label>
+                    )}
+                  </div>
+                </>
+              )
+            })()}
+            {!collapsedFx[effect.id] && effect.type === 'little_compressor' && effect.little_compressor && (
+              <div className="fx-band compressor-band">
+                <span className="fx-band-name">Dynamics</span>
+                <CompressorMonitor
+                  effect={effect}
+                  getMeter={props.getCompressorMeter}
+                  onThreshold={value => patchCompressor(effect, 'threshold_db', value)}
+                />
+                {([
+                  ['Threshold', 'threshold_db', -60, 0, 0.5, 'dB'],
+                  ['Ratio', 'ratio', 1, 20, 0.1, ':1'],
+                  ['Attack', 'attack_ms', 0.1, 250, 0.1, 'ms'],
+                  ['Release', 'release_ms', 10, 1000, 1, 'ms'],
+                  ['Gain', 'makeup_db', 0, 24, 0.1, 'dB'],
+                ] as const).map(([label, key, min, max, step, unit]) => (
+                  <label className="fx-gain-row" key={key}>
+                    <span>{label}</span>
+                    <input
+                      aria-label={`compressor ${label.toLowerCase()}`}
+                      type="range"
+                      min={min}
+                      max={max}
+                      step={step}
+                      value={effect.little_compressor![key]}
+                      onChange={event => patchCompressor(effect, key, numberValue(event.target.value, min, max, effect.little_compressor![key]))}
+                    />
+                    <em>{effect.little_compressor![key].toFixed(key === 'release_ms' ? 0 : 1)}{unit}</em>
+                  </label>
+                ))}
+              </div>
+            )}
+            {!collapsedFx[effect.id] && effect.type === 'little_reverb' && effect.little_reverb && (
+              <div className="fx-band reverb-band">
+                <span className="fx-band-name">Space</span>
+                <div className="reverb-preset-row">
+                  <button aria-label="previous reverb preset" className="fx-mini" onClick={() => {
+                    const index = reverbPresets.indexOf(effect.little_reverb!.preset)
+                    patchReverb(effect, 'preset', reverbPresets[(index + reverbPresets.length - 1) % reverbPresets.length])
+                  }}>‹</button>
+                  <strong>{effect.little_reverb.preset[0].toUpperCase() + effect.little_reverb.preset.slice(1)}</strong>
+                  <button aria-label="next reverb preset" className="fx-mini" onClick={() => {
+                    const index = reverbPresets.indexOf(effect.little_reverb!.preset)
+                    patchReverb(effect, 'preset', reverbPresets[(index + 1) % reverbPresets.length])
+                  }}>›</button>
+                </div>
+                <label className="fx-gain-row">
+                  <span>Dry/wet</span>
+                  <input aria-label="reverb dry wet" type="range" min="0" max="100" step="1" value={effect.little_reverb.wet_percent} onChange={event => patchReverb(effect, 'wet_percent', numberValue(event.target.value, 0, 100, 20))} />
+                  <em>{effect.little_reverb.wet_percent.toFixed(0)}%</em>
+                </label>
+              </div>
+            )}
+            {!collapsedFx[effect.id] && effect.type === 'little_deesser' && effect.little_deesser && (
+              <div className="fx-band deesser-band">
+                <span className="fx-band-name">Sibilance</span>
+                <CompressorMonitor
+                  effect={effect}
+                  getMeter={props.getCompressorMeter}
+                  onThreshold={value => patchDeEsser(effect, 'threshold_db', value)}
+                />
+                <label className="fx-gain-row">
+                  <span>Freq</span>
+                  <input aria-label="deesser frequency" type="range" min="2000" max="12000" step="10" value={effect.little_deesser.frequency_hz} onChange={event => patchDeEsser(effect, 'frequency_hz', numberValue(event.target.value, 2000, 12000, 6000))} />
+                  <em>{(effect.little_deesser.frequency_hz / 1000).toFixed(1)}k</em>
+                </label>
+                <button className={effect.little_deesser.listen ? 'fx-mini active deesser-listen' : 'fx-mini deesser-listen'} title="Listen — solo the sibilance after the crossover" onClick={() => patchDeEsser(effect, 'listen', !effect.little_deesser!.listen)}>Listen</button>
+              </div>
+            )}
+            {!collapsedFx[effect.id] && effect.type === 'little_limiter' && effect.little_limiter && (
+              <div className="fx-band limiter-band">
+                <span className="fx-band-name">Peak ceiling</span>
+                <LimiterMonitor effect={effect} getMeter={props.getLimiterMeter} />
+                {([
+                  ['Gain', 'gain_db', 0, 24, 0.1, 'dB'],
+                  ['Ceiling', 'ceiling_db', -12, 0, 0.1, 'dB'],
+                  ['Attack', 'attack_ms', 0.1, 30, 0.1, 'ms'],
+                  ['Release', 'release_ms', 10, 1000, 1, 'ms'],
+                ] as const).map(([label, key, min, max, step, unit]) => (
+                  <label className="fx-gain-row" key={key}>
+                    <span>{label}</span>
+                    <input
+                      aria-label={`limiter ${label.toLowerCase()}`}
+                      type="range"
+                      min={min}
+                      max={max}
+                      step={step}
+                      value={effect.little_limiter![key]}
+                      onChange={event => patchLimiter(effect, key, numberValue(event.target.value, min, max, effect.little_limiter![key]))}
+                    />
+                    <em>{effect.little_limiter![key].toFixed(key === 'release_ms' ? 0 : 1)}{unit}</em>
+                  </label>
+                ))}
+              </div>
+            )}
+            {!collapsedFx[effect.id] && effect.type === 'vocal_eq' && effect.vocal_eq && (
+              <div className="fx-band vocal-eq-band">
+                <span className="fx-band-name">Voice shape</span>
+                <div className="vocal-eq-grid">
+                  {vocalEqPresets.map(preset => (
+                    <button
+                      key={preset}
+                      aria-label={`vocal eq ${preset}`}
+                      className={effect.vocal_eq!.preset === preset ? 'vocal-eq-preset active' : 'vocal-eq-preset'}
+                      onClick={() => patchVocalEq(effect, preset)}
+                    >{preset[0].toUpperCase() + preset.slice(1)}</button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+          </Fragment>
+        ))}
+        <div className={dropIndex === props.effects.length ? 'fx-drop-line active end' : 'fx-drop-line end'} aria-hidden="true" />
+        {!props.effects.length && <div className="fx-empty">No inserts. Audio passes through unchanged.</div>}
+      </div>
+      <div className="fx-add-row">
+        <button className="fx-add insert-library" aria-label="Open FX library" onClick={() => setLibraryOpen(true)}>+ Insert</button>
+      </div>
+      {libraryOpen && (
+        <FxLibraryModal
+          library={fxLibrary}
+          error={libraryError}
+          onClose={() => { blurLibraryFocus(); setLibraryOpen(false) }}
+          onInsertEffect={insertLibraryEffect}
+          onApplyChain={applyLibraryChain}
+          onToggleLike={toggleLibraryLike}
+          onRenameChain={renameLibraryChain}
+          onDeleteChain={deleteLibraryChain}
+        />
+      )}
+      {saveChainDraft && (
+        <div className="fx-save-backdrop" role="presentation" onClick={() => !saveChainDraft.saving && setSaveChainDraft(null)}>
+          <section className="fx-save-dialog" role="dialog" aria-label="Save FX Chain" onClick={event => event.stopPropagation()}>
+            <strong>Save FX Chain</strong>
+            <span>{saveChainDraft.effects.length} selected insert{saveChainDraft.effects.length === 1 ? '' : 's'} will be stored locally and shared across projects.</span>
+            <input
+              aria-label="FX chain name"
+              placeholder="Chain name"
+              value={saveChainDraft.name}
+              disabled={saveChainDraft.saving}
+              onChange={event => setSaveChainDraft({ ...saveChainDraft, name: event.target.value, error: '' })}
+              onKeyDown={event => { if (event.key === 'Enter') saveSelectedChain(); if (event.key === 'Escape' && !saveChainDraft.saving) setSaveChainDraft(null) }}
+              autoFocus
+            />
+            {saveChainDraft.error && <div className="fx-library-error">{saveChainDraft.error}</div>}
+            <div className="fx-save-actions">
+              <button disabled={saveChainDraft.saving} onClick={() => setSaveChainDraft(null)}>Cancel</button>
+              <button className="primary" disabled={saveChainDraft.saving} onClick={saveSelectedChain}>{saveChainDraft.saving ? 'Saving…' : 'Save Chain'}</button>
+            </div>
+          </section>
+        </div>
+      )}
+      {chipMenu && (() => {
+        const target = props.effects.find(effect => effect.id === chipMenu.effectId)
+        const hasSelection = orderedSelectedEffects().length > 0
+        const nextBypassed = target ? !target.bypassed : true
+        const nextActive = target ? !target.active : true
+        return (
+          <div className="fx-chip-menu" style={{ left: chipMenu.x, top: chipMenu.y }} role="menu" onClick={event => event.stopPropagation()}>
+            <button disabled={!hasSelection} onClick={() => { copySelection(); setChipMenu(null) }}>Copy</button>
+            <button disabled={!effectChainClipboard.length} onClick={() => { pasteClipboard(); setChipMenu(null) }}>Paste</button>
+            <button disabled={!hasSelection} onClick={() => { deleteSelection(); setChipMenu(null) }}>Delete</button>
+            <button onClick={() => { setSelectedFxIds(props.effects.map(effect => effect.id)); setSelectionAnchorId(props.effects[0]?.id || null); setChipMenu(null) }}>Select All</button>
+            <button disabled={!hasSelection} onClick={() => { mutateSelection(effect => ({ ...effect, bypassed: nextBypassed })); setChipMenu(null) }}>{nextBypassed ? 'Bypass' : 'Clear Bypass'}</button>
+            <button disabled={!hasSelection} onClick={() => { mutateSelection(effect => ({ ...effect, active: nextActive })); setChipMenu(null) }}>{nextActive ? 'Activate' : 'Deactivate'}</button>
+            <button disabled={!hasSelection} onClick={() => {
+              const selected = orderedSelectedEffects().map(effect => JSON.parse(JSON.stringify(effect)) as EffectInstance)
+              setSaveChainDraft({ name: '', effects: selected, error: '', saving: false })
+              setChipMenu(null)
+            }}>Save FX Chain</button>
+          </div>
+        )
+      })()}
+      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q and plug-ins are not faked yet. Reverb spaces, Vocal EQ curves, and fixed de-esser ratio/envelope internals are explicit OpenACE approximations, not ACE proprietary DSP. Limiter uses a nominal 5ms lookahead (quantized to whole samples) with exact delay compensation; its meter is live output/reduction history, not certified loudness.</div>
+    </div>
+  )
+}
+
+function volumeDb(volume: number): string {
+  if (volume <= 0.0001) return '-∞ dB'
+  const db = 20 * Math.log10(volume)
+  return `${db >= 0 ? '+' : ''}${db.toFixed(1)} dB`
+}
+
+
+const roomSizeLabels = {
+  studio_8: '8 m × 8 m — Studio room',
+  choir_16: '16 m × 16 m — Choir hall',
+  church_30: '30 m × 30 m — Church',
+} as const
+
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value))
+}
+
+function RoomEffectPanel(props: {
+  project: Project
+  onPatchTrack(trackId: string, patch: Partial<Track>): void
+  onRoomSizeChange?(roomSize: 'studio_8' | 'choir_16' | 'church_30'): void
+  onClose(): void
+}) {
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const spaceRef = useRef<HTMLDivElement | null>(null)
+  const vocalTracks = props.project.tracks.filter(track => track.type === 'vocal')
+
+  const updateFromPointer = (trackId: string, clientX: number, clientY: number) => {
+    const rect = spaceRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const x = clamp(((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, -1, 1)
+    const micLineY = rect.top + rect.height * 0.82
+    const usable = Math.max(1, rect.height * 0.82)
+    const distance = clamp((micLineY - clientY) / usable, 0, 1)
+    props.onPatchTrack(trackId, { room_x: Number(x.toFixed(3)), room_distance: Number(distance.toFixed(3)) })
+  }
+
+  return (
+    <section className="room-effect-panel" aria-label="Room Effect">
+      <div className="room-effect-head">
+        <div>
+          <div className="room-effect-title">Room Effect</div>
+          <div className="room-effect-subtitle">Shared vocal space</div>
+        </div>
+        <select
+          aria-label="Room size"
+          value={props.project.room_size || 'studio_8'}
+          onChange={event => props.onRoomSizeChange?.(event.target.value as 'studio_8' | 'choir_16' | 'church_30')}
+        >
+          {Object.entries(roomSizeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <button className="icon-button" aria-label="Close Room Effect" onClick={props.onClose}>×</button>
+      </div>
+      <div
+        ref={spaceRef}
+        className="room-space"
+        onPointerMove={event => { if (draggingId) updateFromPointer(draggingId, event.clientX, event.clientY) }}
+        onPointerUp={() => setDraggingId(null)}
+        onPointerCancel={() => setDraggingId(null)}
+      >
+        <div className="room-back-wall">back</div>
+        <div className="room-mic-line"><span>mic line</span></div>
+        {vocalTracks.map(track => {
+          const x = clamp(track.room_x ?? 0, -1, 1)
+          const distance = clamp(track.room_distance ?? 0, 0, 1)
+          return (
+            <button
+              key={track.id}
+              type="button"
+              className="room-voice-marker"
+              aria-label={`${track.name} room position`}
+              data-track-id={track.id}
+              data-room-x={x}
+              data-room-distance={distance}
+              style={{
+                left: `${((x + 1) / 2) * 100}%`,
+                top: `${82 - distance * 82}%`,
+                background: track.color,
+              }}
+              title={`${track.name}: x ${x.toFixed(2)}, distance ${distance.toFixed(2)}`}
+              onPointerDown={event => {
+                event.preventDefault()
+                event.stopPropagation()
+                setDraggingId(track.id)
+                ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
+                updateFromPointer(track.id, event.clientX, event.clientY)
+              }}
+              onPointerMove={event => { if (draggingId === track.id) updateFromPointer(track.id, event.clientX, event.clientY) }}
+              onPointerUp={() => setDraggingId(null)}
+              onKeyDown={event => {
+                const step = event.shiftKey ? 0.1 : 0.03
+                let patch: Partial<Track> | null = null
+                if (event.key === 'ArrowLeft') patch = { room_x: Number(clamp(x - step, -1, 1).toFixed(3)) }
+                if (event.key === 'ArrowRight') patch = { room_x: Number(clamp(x + step, -1, 1).toFixed(3)) }
+                if (event.key === 'ArrowUp') patch = { room_distance: Number(clamp(distance + step, 0, 1).toFixed(3)) }
+                if (event.key === 'ArrowDown') patch = { room_distance: Number(clamp(distance - step, 0, 1).toFixed(3)) }
+                if (patch) {
+                  event.preventDefault()
+                  props.onPatchTrack(track.id, patch)
+                }
+              }}
+            >{track.name.slice(0, 1).toUpperCase()}</button>
+          )
+        })}
+      </div>
+      <div className="room-effect-truth">OpenACE spatial approximation; not ACE proprietary room DSP.</div>
+    </section>
+  )
+}
+
+export default function MixerPanel(props: Props) {
+  const [fxTarget, setFxTarget] = useState<{ kind: 'master' } | { kind: 'track'; trackId: string } | null>(null)
+  const [roomOpen, setRoomOpen] = useState(false)
+  const fxTrack = fxTarget?.kind === 'track' ? props.project.tracks.find(track => track.id === fxTarget.trackId) : undefined
+  const fxEffects = fxTarget?.kind === 'master' ? (props.project.master_effects || []) : (fxTrack?.effects || [])
+  const changeFxEffects = (effects: EffectInstance[]) => {
+    if (fxTarget?.kind === 'master') props.onMasterEffects?.(effects)
+    else if (fxTrack) props.onPatchTrack(fxTrack.id, { effects })
+  }
+  return (
+    <aside className="mixer-panel" aria-label="Mixer">
+      <div className="panel-title-row">
+        <div className="panel-title">Mixer</div>
+        {props.project.tracks.some(track => track.type === 'vocal') && (
+          <button className={roomOpen ? 'toggle active room-toggle' : 'toggle room-toggle'} title="Room Effect — shared vocal positioning" onClick={() => setRoomOpen(open => !open)}>Room</button>
+        )}
+        <span className="mixer-shortcut-hint">M</span>
+      </div>
+      {props.getMasterLevel && (
+        <div className="mixer-master-strip">
+          <div className="mixer-strip-title">Master</div>
+          <div className="mixer-fader-row">
+            <input
+              className="mixer-fader"
+              aria-label="Master volume"
+              title="Master fader — drag vertically; double-click resets to 0 dB"
+              type="range"
+              min="0"
+              max="2"
+              step="0.01"
+              value={projectMasterVolume(props.project)}
+              onChange={event => props.onMasterVolume(Number(event.target.value))}
+              onDoubleClick={() => props.onMasterVolume(1)}
+            />
+            <div className="mixer-db-readout">{volumeDb(projectMasterVolume(props.project))}</div>
+          </div>
+          <div className="mixer-buttons">
+            <button className={fxTarget?.kind === 'master' ? 'toggle active' : 'toggle'} title="Master insert effects" onClick={() => setFxTarget(fxTarget?.kind === 'master' ? null : { kind: 'master' })}>FX{(props.project.master_effects || []).length ? ` ${(props.project.master_effects || []).length}` : ''}</button>
+          </div>
+          <LevelMeter getLevel={props.getMasterLevel} />
+        </div>
+      )}
+      {roomOpen && (
+        <RoomEffectPanel
+          project={props.project}
+          onPatchTrack={props.onPatchTrack}
+          onRoomSizeChange={props.onRoomSizeChange}
+          onClose={() => setRoomOpen(false)}
+        />
+      )}
+      <div className="mixer-strips">
+        {props.project.chord_track && (
+          <div className="mixer-strip mixer-chord-strip" aria-label="Chord mixer strip" onClick={event => event.stopPropagation()}>
+            <div className="mixer-strip-head">
+              <span className="mixer-track-color chord-color" />
+              <span className="mixer-strip-name" title="Chord Track">Chord</span>
+            </div>
+            <div className="mixer-fader-row">
+              <input
+                className="mixer-fader"
+                aria-label="Chord volume"
+                title="Chord fader — drag vertically; double-click resets to −1.9 dB OpenACE default"
+                type="range"
+                min="0"
+                max="2"
+                step="0.01"
+                value={props.project.chord_track.volume}
+                onChange={event => props.onChordTrackPatch?.({ volume: Number(event.target.value) })}
+                onDoubleClick={() => props.onChordTrackPatch?.({ volume: 0.8 })}
+              />
+              <div className="mixer-db-readout">{volumeDb(props.project.chord_track.volume)}</div>
+            </div>
+            <div className="mixer-buttons">
+              <button className={props.project.chord_track.mute ? 'toggle active' : 'toggle'} title="Mute chord track" onClick={() => props.onChordTrackPatch?.({ mute: !props.project.chord_track!.mute })}>M</button>
+            </div>
+          </div>
+        )}
+        {props.project.video_track?.clip && (
+          <div className="mixer-strip mixer-video-strip" aria-label="Video mixer strip" onClick={event => event.stopPropagation()}>
+            <div className="mixer-strip-head">
+              <span className="mixer-track-color video-color" />
+              <span className="mixer-strip-name" title="Video Track">Video</span>
+            </div>
+            <div className="mixer-fader-row">
+              <input
+                className="mixer-fader"
+                aria-label="Video volume"
+                title="Video audio fader — drag vertically; double-click resets to −1.9 dB OpenACE default"
+                type="range"
+                min="0"
+                max="2"
+                step="0.01"
+                value={props.project.video_track.volume}
+                onChange={event => props.onVideoTrackPatch?.({ volume: Number(event.target.value) })}
+                onDoubleClick={() => props.onVideoTrackPatch?.({ volume: 0.8 })}
+              />
+              <div className="mixer-db-readout">{volumeDb(props.project.video_track.volume)}</div>
+            </div>
+            <div className="mixer-buttons">
+              <button className={props.project.video_track.mute ? 'toggle active' : 'toggle'} title="Mute video audio" onClick={() => props.onVideoTrackPatch?.({ mute: !props.project.video_track!.mute })}>M</button>
+              <button className={props.project.video_track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo video audio" onClick={() => props.onVideoTrackPatch?.({ solo: !props.project.video_track!.solo })}>S</button>
+            </div>
+          </div>
+        )}
+        {props.project.tracks.map(track => (
+          <div
+            key={track.id}
+            className={`mixer-strip ${track.id === props.selectedTrackId ? 'selected' : ''}`}
+            onClick={() => props.onSelect(track.id)}
+          >
+            <div className="mixer-strip-head">
+              <span className="mixer-track-color" style={{ background: track.color }} />
+              {track.id === props.selectedTrackId && <span className="record-arm-dot" title="Selected track is armed for recording" />}
+              <span className="mixer-strip-name" title={track.name}>{track.name}</span>
+            </div>
+            <div className="mixer-fader-row" onClick={event => event.stopPropagation()}>
+              <input
+                className="mixer-fader"
+                aria-label={`${track.name} volume`}
+                title="Track fader — drag vertically; double-click resets to 0 dB"
+                type="range"
+                min="0"
+                max="2"
+                step="0.01"
+                value={track.volume}
+                onChange={event => props.onPatchTrack(track.id, { volume: Number(event.target.value) })}
+                onDoubleClick={() => props.onPatchTrack(track.id, { volume: 1 })}
+              />
+              <div className="mixer-db-readout">{volumeDb(track.volume)}</div>
+            </div>
+            <div className="mixer-pan-row" onClick={event => event.stopPropagation()}>
+              <span>L</span>
+              <input
+                aria-label={`${track.name} pan`}
+                title="Pan — double-click resets to center"
+                type="range"
+                min="-1"
+                max="1"
+                step="0.01"
+                value={track.pan}
+                onChange={event => props.onPatchTrack(track.id, { pan: Number(event.target.value) })}
+                onDoubleClick={() => props.onPatchTrack(track.id, { pan: 0 })}
+              />
+              <span>R</span>
+            </div>
+            {(track.type === 'audio' || track.type === 'accompaniment') && props.onAudioInputChange && (
+              <label className="mixer-input-row audio-input" title="Audio input device and hardware channel. Auto uses the browser/device mix; numeric channels are validated at capture because browsers cannot enumerate interface channels before opening input." onClick={event => event.stopPropagation()}>
+                <span>Input</span>
+                <select
+                  aria-label={`${track.name} audio input`}
+                  value={props.audioInputForTrack?.(track.id) || ''}
+                  onChange={event => props.onAudioInputChange!(track.id, event.target.value)}
+                >
+                  <option value="">System default</option>
+                  {(props.audioInputDevices || []).map((device, index) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${index + 1}`}</option>)}
+                  {props.audioInputForTrack?.(track.id) && !(props.audioInputDevices || []).some(device => device.deviceId === props.audioInputForTrack?.(track.id)) && (
+                    <option value={props.audioInputForTrack(track.id)}>Unavailable input</option>
+                  )}
+                </select>
+                <input
+                  className="mixer-audio-channel"
+                  aria-label={`${track.name} audio input channel`}
+                  title="Input channel: empty/0 = Auto; 1-64 validated when recording or monitoring starts"
+                  type="number"
+                  min="0"
+                  max="64"
+                  step="1"
+                  placeholder="Auto"
+                  value={props.audioInputChannelForTrack?.(track.id) || ''}
+                  onChange={event => props.onAudioInputChannelChange?.(track.id, event.target.value === '' ? 0 : Number(event.target.value))}
+                />
+              </label>
+            )}
+            {(track.type === 'vocal' || track.type === 'midi' || track.type === 'ai_instrument') && (
+              <div className="mixer-input-row midi-input" title="MIDI input source for recording — All inputs/channels preserves the compatible default" onClick={event => event.stopPropagation()}>
+                <span>Input</span>
+                <select
+                  aria-label={`${track.name} MIDI input device`}
+                  value={track.midi_input_device_id || ''}
+                  onChange={event => {
+                    const deviceId = event.target.value || null
+                    const device = (props.midiInputDevices || []).find(item => item.id === deviceId)
+                    props.onPatchTrack(track.id, { midi_input_device_id: deviceId, midi_input_device_name: deviceId ? (device?.name || track.midi_input_device_name || 'MIDI input') : null })
+                  }}
+                >
+                  <option value="">All MIDI inputs</option>
+                  {(props.midiInputDevices || []).map(device => <option key={device.id} value={device.id}>{device.name}</option>)}
+                  {track.midi_input_device_id && !(props.midiInputDevices || []).some(device => device.id === track.midi_input_device_id) && (
+                    <option value={track.midi_input_device_id}>Unavailable: {track.midi_input_device_name || 'MIDI input'}</option>
+                  )}
+                </select>
+                <select
+                  className="mixer-midi-channel"
+                  aria-label={`${track.name} MIDI input channel`}
+                  value={track.midi_input_channel === null || track.midi_input_channel === undefined ? '' : String(track.midi_input_channel)}
+                  onChange={event => props.onPatchTrack(track.id, { midi_input_channel: event.target.value === '' ? null : Number(event.target.value) })}
+                >
+                  <option value="">All ch</option>
+                  {Array.from({ length: 16 }, (_, index) => <option key={index} value={index}>Ch {index + 1}</option>)}
+                </select>
+                {track.type === 'vocal' && (
+                  <select
+                    className="mixer-midi-mode"
+                    aria-label={`${track.name} MIDI input mode`}
+                    title="Vocal MIDI input mode. OpenACE interprets Monophonic as last-note-priority live monitoring; recorded vocal clips remain monophonic either way because exact ACE live-overlap semantics are undocumented."
+                    value={track.midi_input_mode || 'monophonic'}
+                    onChange={event => props.onPatchTrack(track.id, { midi_input_mode: event.target.value as 'monophonic' | 'polyphonic' })}
+                  >
+                    <option value="monophonic">Mono</option>
+                    <option value="polyphonic">Poly</option>
+                  </select>
+                )}
+              </div>
+            )}
+            <div className="mixer-buttons" onClick={event => event.stopPropagation()}>
+              <button className={track.mute ? 'toggle active' : 'toggle'} title="Mute" onClick={() => props.onPatchTrack(track.id, { mute: !track.mute })}>M</button>
+              <button className={track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => props.onSoloTrack(track.id, event.ctrlKey || event.metaKey)}>S</button>
+              <button className={fxTarget?.kind === 'track' && fxTarget.trackId === track.id ? 'toggle active' : 'toggle'} title="Track insert effects" onClick={() => setFxTarget(fxTarget?.kind === 'track' && fxTarget.trackId === track.id ? null : { kind: 'track', trackId: track.id })}>FX{(track.effects || []).length ? ` ${(track.effects || []).length}` : ''}</button>
+              {(track.type === 'audio' || track.type === 'accompaniment') && props.onInputMonitorToggle && (
+                <button
+                  className={props.inputMonitorActive?.(track.id) ? 'toggle active monitor' : 'toggle monitor'}
+                  title="Input monitoring — off by default; enable only with headphones to avoid feedback"
+                  onClick={() => props.onInputMonitorToggle!(track.id)}
+                >In</button>
+              )}
+              {(track.type === 'vocal' || track.type === 'midi' || track.type === 'ai_instrument') && (
+                <button
+                  className={track.midi_monitor_enabled !== false ? 'toggle active monitor midi-monitor' : 'toggle monitor midi-monitor'}
+                  aria-label={`${track.name} MIDI monitor`}
+                  title="MIDI monitor switch — on by default for MIDI-capable tracks. OpenACE uses a transparent simple synthesized audition tone because ACE does not document exact source monitoring timbres."
+                  onClick={() => props.onPatchTrack(track.id, { midi_monitor_enabled: track.midi_monitor_enabled === false })}
+                ><svg className="headphone-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10V8a5 5 0 0 1 10 0v2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><rect x="2" y="9" width="3" height="5" rx="1" fill="currentColor"/><rect x="11" y="9" width="3" height="5" rx="1" fill="currentColor"/></svg></button>
+              )}
+            </div>
+            {props.inputMonitorError?.(track.id) && <div className="mixer-monitor-error">{props.inputMonitorError(track.id)}</div>}
+            {props.getTrackLevel && <LevelMeter compact getLevel={() => props.getTrackLevel!(track.id)} />}
+          </div>
+        ))}
+      </div>
+      {fxTarget && (fxTarget.kind === 'master' || fxTrack) && (
+        <EffectsEditor
+          title={fxTarget.kind === 'master' ? 'Master' : fxTrack!.name}
+          effects={fxEffects}
+          onChange={changeFxEffects}
+          onClose={() => setFxTarget(null)}
+          getCompressorMeter={props.getCompressorMeter}
+          getLimiterMeter={props.getLimiterMeter}
+          getEqSpectrum={props.getEqSpectrum}
+        />
+      )}
+    </aside>
+  )
+}

@@ -5,27 +5,61 @@ import json
 import os
 import shutil
 import tempfile
+import time
+import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 import uvicorn
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
-from openace.core.models import Note, Project, RenderMode, Track, TrackType
-from openace.core.phonemes import PhonemeError, ensure_note_phonemes
-from openace.core.project_store import ProjectStore
+from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
+from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
+from openace.core.consolidation import consolidate_track_clips
+from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip, validate_video_track
+from openace.core.video_composer import create_video_composer_session, get_video_composer_session, prepare_video_music_scoring, record_video_composer_generation, video_composer_sessions
+from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
+from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event, validate_chord_track
+from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, set_clip_color as set_clip_color_operation, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
+from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
+from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_arrangement_time_range, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, resize_vocal_clip, split_vocal_clip_at, set_vocal_clip_disabled, copy_vocal_clip, paste_vocal_clip, duplicate_vocal_clip, delete_vocal_clip, split_vocal_note_range
+from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
+from openace.core.templates import LocalTemplateLibrary
+from openace.core.sample_library import LocalSampleLibrary
+from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
+from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
+from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_controller_curve, replace_midi_clip_notes, split_midi_clip, update_midi_clip
+from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
+from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
+from openace.core.render_fingerprint import vocal_render_input_hash
+from openace.core.vocal_rendering import build_independent_vocal_mix
+from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.mixed_file_imports import place_imported_mixed_file_batch
+from openace.core.musicxml_imports import place_imported_musicxml_project
+from openace.core.score_batch_imports import place_imported_score_file_batch
+from openace.core.audio_file_imports import copy_audio_imports_to_uploads, decoded_audio_cache, delete_audio_source_and_orphaned_decode_cache, place_imported_audio_file_batch, probe_audio_file, validate_audio_import_filename
+from openace.core.diagnostics import extract_f0, write_f0_json
+from openace.core.voice_library import VoiceLibrary
+from openace.core.instrument_library import InstrumentLibrary
+from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.core.score_range import slice_project_score_range
 from openace.core.timing import validate_absolute_beat_anchor
-from openace.exporters.master import export_lyrics_video, export_master_wav
+from openace.exporters.master import export_compressed_master, export_lyrics_video, export_master_wav, export_stems_zip
+from openace.exporters.video import VideoExportSettings, export_project_video
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
+from openace.exporters.ufdata import export_ufdata
 from openace.exporters.ustx import export_ustx
 from openace.exporters.vpr import export_vpr
-from openace.importers.audio import audio_to_midi_notes
-from openace.importers.midi import import_midi
+from openace.importers.audio import project_from_audio
+from openace.importers.midi import UnsupportedMidiLyricLanguageError, import_midi
+from openace.importers.musicxml import import_musicxml
+from openace.importers.ufdata import import_ufdata
+from openace.importers.ustx import import_ustx
 from openace.engines.vram import vram_manager
 
 from .events import event_bus
@@ -36,12 +70,21 @@ DATA = Path(os.environ.get("OPENACE_DATA_DIR", ROOT / "data"))
 PROJECTS = DATA / "projects"
 RENDERS = DATA / "renders"
 UPLOADS = DATA / "uploads"
+VOICES = DATA / "voices"
+INSTRUMENTS = DATA / "instruments"
 EXPORTS = DATA / "exports"
-for directory in (PROJECTS, RENDERS, UPLOADS, EXPORTS):
+TEMPLATES = DATA / "templates"
+TEMPLATE_INSTANCES = DATA / "template_instances"
+SAMPLES = DATA / "samples"
+for directory in (PROJECTS, RENDERS, UPLOADS, VOICES, INSTRUMENTS, EXPORTS, TEMPLATES, TEMPLATE_INSTANCES, SAMPLES):
     directory.mkdir(parents=True, exist_ok=True)
 
 store = ProjectStore(PROJECTS)
 render_service = RenderService(store, RENDERS)
+voice_library = VoiceLibrary(VOICES)
+instrument_library = InstrumentLibrary(INSTRUMENTS)
+template_library = LocalTemplateLibrary(TEMPLATES, TEMPLATE_INSTANCES)
+sample_library = LocalSampleLibrary(SAMPLES)
 
 app = FastAPI(title="OpenACE", version="0.1.0")
 app.add_middleware(
@@ -52,10 +95,77 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.mount("/renders", StaticFiles(directory=str(RENDERS)), name="renders")
+app.mount("/uploads", StaticFiles(directory=str(UPLOADS)), name="uploads")
+@app.on_event("startup")
+async def recover_interrupted_render_jobs():
+    for recovered_job in render_service.recover_interrupted_jobs():
+        render_service.enqueue_job(recovered_job.id)
+
+
+@app.on_event("shutdown")
+async def shutdown_render_queue():
+    await render_service.shutdown()
 
 
 class CreateProjectRequest(BaseModel):
     title: str = "Untitled OpenACE Project"
+
+
+class TemplateSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str = ""
+    tags: List[str] = Field(default_factory=list)
+
+
+class TemplateInstantiateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: Optional[str] = None
+
+
+class MidiSampleSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    clip_id: str
+    name: str
+    description: str = ""
+    tags: List[str] = Field(default_factory=list)
+
+
+class VocalSampleSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    track_id: str
+    clip_id: str
+    name: str
+    description: str = ""
+    tags: List[str] = Field(default_factory=list)
+
+
+class SampleInsertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_track_id: str
+    start_ticks: StrictInt = Field(ge=0)
+
+
+class ArrangementSampleSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    track_id: str
+    start_ticks: StrictInt = Field(ge=0)
+    end_ticks: StrictInt = Field(gt=0)
+    name: str
+    description: str = ""
+    tags: List[str] = Field(default_factory=list)
+
+
+class ProjectOrganizationRequest(BaseModel):
+    pinned: Optional[bool] = None
+    tags: Optional[List[str]] = None
+    folders: Optional[Union[List[str], str]] = None
 
 
 class CreateTrackRequest(BaseModel):
@@ -65,21 +175,235 @@ class CreateTrackRequest(BaseModel):
     color: str = "#7c5cff"
 
 
+class SplitNoteRequest(BaseModel):
+    split_ticks: int
+
+
+class MergeNotesRequest(BaseModel):
+    note_ids: List[str]
+
+
+class MelismaticNoteRequest(BaseModel):
+    start_ticks: int
+    duration_ticks: int
+    pitch: int
+
+
+class RippleDeleteRangeRequest(BaseModel):
+    start_ticks: int
+    end_ticks: int
+
+
+class PlaceMediaClipRequest(BaseModel):
+    media_name: str
+    start_ticks: int = 0
+    track_id: Optional[str] = None
+
+
+class ConsolidateClipsRequest(BaseModel):
+    clip_ids: List[str]
+
+
+class EffectAddRequest(BaseModel):
+    type: str = "eq3"
+
+
+class FxLikeRequest(BaseModel):
+    liked: bool
+
+
+class FxChainSaveRequest(BaseModel):
+    name: str
+    effects: List[Dict[str, Any]]
+
+
+class FxChainRenameRequest(BaseModel):
+    name: str
+
+
+class ApplyFxChainRequest(BaseModel):
+    target: str = "master"
+
+
+class MasterVolumeRequest(BaseModel):
+    volume: float
+
+
+class AudioClipProcessRequest(BaseModel):
+    operation: str
+    pitch_semitones: float = 0.0
+    formant_semitones: float = 0.0
+    tempo_factor: Optional[float] = None
+
+
+class AudioClipWarpRequest(BaseModel):
+    enabled: Optional[bool] = None
+    markers: Optional[List[WarpMarker]] = None
+    reset: bool = False
+    sync_project: bool = False
+    mode: Optional[str] = None
+    set_clip_start: Optional[float] = None
+    slide: Optional[float] = None
+
+
+class VideoTrackConfigRequest(BaseModel):
+    visible: Optional[bool] = None
+    mute: Optional[bool] = None
+    solo: Optional[bool] = None
+    volume: Optional[float] = None
+
+
+class VideoClipPatchRequest(BaseModel):
+    start_ticks: Optional[float] = None
+    fade_in_ticks: Optional[float] = None
+    fade_out_ticks: Optional[float] = None
+    gain_db: Optional[float] = None
+    label: Optional[str] = None
+
+
+class VideoComposerSessionRequest(BaseModel):
+    title: str = ""
+
+
+class VideoComposerGenerateRequest(BaseModel):
+    prompt: str
+    use_loop: bool = False
+
+
+class UnisonConfigureRequest(BaseModel):
+    enabled: Optional[bool] = None
+    offset_ms: Optional[float] = None
+    spread: Optional[float] = None
+
+
+class UnisonVoiceAddRequest(BaseModel):
+    voice_id: str
+    reference_voice_path: Optional[str] = None
+    gain: float = 1.0
+
+
+class UnisonVoicePatchRequest(BaseModel):
+    voice_id: Optional[str] = None
+    reference_voice_path: Optional[str] = None
+    gain: Optional[float] = None
+
+
+class UnisonReorderRequest(BaseModel):
+    direction: int
+
+
+class UnisonPresetSaveRequest(BaseModel):
+    name: str
+    tags: List[str] = []
+    language: str = "zh"
+
+
+class UnisonPresetPatchRequest(BaseModel):
+    name: Optional[str] = None
+    tags: Optional[List[str]] = None
+    language: Optional[str] = None
+
+
+class UnisonPresetApplyRequest(BaseModel):
+    preset_id: str
+
+
+class InstrumentUnisonPresetSaveRequest(BaseModel):
+    name: str
+    tags: List[str] = []
+
+
+class InstrumentUnisonPresetPatchRequest(BaseModel):
+    name: Optional[str] = None
+    tags: Optional[List[str]] = None
+
+
+class InstrumentUnisonPresetApplyRequest(BaseModel):
+    preset_id: str
+
+
+class VocalDoublesRequest(BaseModel):
+    count: int = 2
+    similarity: float = 87.5
+    randomize_user_pitch: bool = False
+    seed: Optional[int] = None
+
+
+class MidiClipCreateRequest(BaseModel):
+    track_id: str
+    start_ticks: int = 0
+    duration_ticks: int = 0
+    name: str = "MIDI Clip"
+
+
+class MidiClipNotesRequest(BaseModel):
+    notes: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class ChordTrackConfigRequest(BaseModel):
+    visible: Optional[bool] = None
+    mute: Optional[bool] = None
+    volume: Optional[float] = None
+
+
+class ChordClipCreateRequest(BaseModel):
+    start_ticks: int = 0
+
+
+class ChordEventUpdateRequest(BaseModel):
+    root: Optional[int] = None
+    quality: Optional[str] = None
+    bass_pc: Optional[int] = None
+
+
+class ChordResizeRequest(BaseModel):
+    duration_ticks: int
+
+
+class ChordLoopRequest(BaseModel):
+    loop_count: int
+
+
+class PhonemeTimingRequest(BaseModel):
+    symbols: List[str]
+    duration_ms: float
+
+
+
 class NoteRequest(BaseModel):
     start_ticks: int
     duration_ticks: int
     pitch: int
     lyric: str = ""
     velocity: int = 90
+    clip_id: Optional[str] = None
 
 
 class RenderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     track_id: Optional[str] = None
     source_audio: Optional[str] = None
     reference_voice: Optional[str] = None
     caption: str = ""
-    start_s: float = 0.0
-    end_s: float = -1.0
+    lyrics: str = ""
+    start_s: Optional[float] = None
+    end_s: Optional[float] = None
+    clip_id: Optional[str] = None
+    pitch_shift: int = 0
+    auto_shift: bool = False
+    duration_seconds: Optional[float] = None
+    arrangement_start_ticks: Optional[int] = None
+    music_track_classes: Optional[List[str]] = None
+    music_track: Optional[str] = None
+    cover_strength: Optional[float] = None
+    repaint_strength: Optional[float] = None
+    sound_pitch_shift: float = 0.0
+    sound_loudness: float = 1.0
+    speech_voice: str = "en_US-lessac-medium"
+    speech_speed: float = 1.0
+    speech_pitch: float = 0.0
+    speech_loudness: float = 1.0
 
 
 def get_project(project_id: str) -> Project:
@@ -91,14 +415,103 @@ def get_project(project_id: str) -> Project:
 
 def validate_project_editing_invariants(project: Project) -> None:
     try:
+        for track in project.tracks:
+            automation_sources = [track.automation, *((clip.automation) for clip in track.vocal_clips or [])]
+            for automation in automation_sources:
+                for point in automation.pitch_cents:
+                    if point.value < -600 or point.value > 600:
+                        raise ValueError("pitch_cents values must be within ±600 cents")
+                    if point.absolute_pitch is not None and not 0.0 <= point.absolute_pitch <= 127.0:
+                        raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
         for track in project.vocal_tracks():
-            for note in track.notes:
-                if note.lyric.strip():
-                    ensure_note_phonemes(note, track.language)
-            validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm)
+            ordered = sorted(track.notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
+            for previous, following in zip(ordered, ordered[1:]):
+                if following.start_ticks < previous.start_ticks + previous.duration_ticks:
+                    raise ValueError("vocal notes may not overlap on a monophonic track; trim or move the conflicting note")
+            ensure_ordered_note_phonemes(
+                track.notes,
+                lambda note: effective_note_language(note, track),
+                lambda note: project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0,
+            )
+            validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
     except (PhonemeError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
+
+
+def _render_job_id_for_path(raw_path: str, project_id: str) -> Optional[str]:
+    parts = Path(raw_path).parts
+    try:
+        index = parts.index(project_id)
+    except ValueError:
+        return None
+    if index + 1 < len(parts) and parts[index + 1].startswith("job_"):
+        return parts[index + 1]
+    return None
+
+
+def _unacknowledged_render_job(job_id: Optional[str], awareness_timestamp: float, acknowledged_jobs: Optional[set[str]] = None) -> bool:
+    if not job_id:
+        return False
+    if acknowledged_jobs and job_id in acknowledged_jobs:
+        return False
+    job = render_service.jobs.get(job_id)
+    if job is None or job.status not in {"running", "completed"}:
+        return False
+    completed_at = job.finished_at
+    if completed_at is None and job.status == "running":
+        # Project integration happens immediately before final job completion. Treat
+        # already-integrated output from that tiny window as fresh rather than losing it.
+        completed_at = time.time()
+    return bool(completed_at and completed_at > awareness_timestamp)
+
+
+def merge_unacknowledged_render_outputs(current: Project, incoming: Project) -> Project:
+    """Merge job-generated output into a stale whole-project autosave.
+
+    Whole-project saves cannot express intent per object. Render metadata is not
+    user-editable, so current output state is always authoritative for a track that
+    still exists. Fresh job-created tracks/clips are preserved only when the incoming
+    project's last-edit timestamp predates job completion; once the client knew about
+    them, deleting them is honored.
+    """
+    awareness = float(incoming.updated_at or 0)
+    acknowledged_jobs = set(incoming.render_job_awareness or {})
+    incoming_tracks = {track.id: track for track in incoming.tracks}
+    for current_track in current.tracks:
+        incoming_track = incoming_tracks.get(current_track.id)
+        if incoming_track is None:
+            if _unacknowledged_render_job(current_track.created_by_job_id, awareness, acknowledged_jobs):
+                incoming.tracks.append(current_track.model_copy(deep=True))
+            continue
+
+        incoming_track.render_path = current_track.render_path
+        incoming_track.render_revision = current_track.render_revision
+        incoming_track.render_fingerprint = current_track.render_fingerprint
+
+        incoming_clips = {clip.id: clip for clip in incoming_track.clips}
+        for current_clip in current_track.clips:
+            job_ids = [
+                current_clip.created_by_job_id,
+                current_clip.updated_by_job_id,
+                _render_job_id_for_path(current_clip.path, current.id),
+            ]
+            if not any(_unacknowledged_render_job(job_id, awareness, acknowledged_jobs) for job_id in job_ids):
+                continue
+            incoming_clip = incoming_clips.get(current_clip.id)
+            if incoming_clip is None:
+                if current_clip.created_by_job_id:
+                    incoming_track.clips.append(current_clip.model_copy(deep=True))
+                continue
+            incoming_clip.path = current_clip.path
+            # Repaint output is a full-length replacement aligned with the original
+            # source file; duration remains a user-controlled trim, not job output.
+            incoming_clip.label = current_clip.label
+            incoming_clip.created_by_job_id = current_clip.created_by_job_id
+            incoming_clip.updated_by_job_id = current_clip.updated_by_job_id
+            if current_clip.transcribed_lyrics and not incoming_clip.transcribed_lyrics:
+                incoming_clip.transcribed_lyrics = [item.model_copy(deep=True) for item in current_clip.transcribed_lyrics]
+    return incoming
 
 def publish_project(project: Project) -> None:
     event_bus.publish("project_updated", {"project_id": project.id, "project": project.model_dump(mode="json")})
@@ -111,6 +524,37 @@ def internal_project_updated(payload: Dict[str, Any]):
     # loopback by default; exposing it publicly is an operator-level network decision.
     project = Project.model_validate(payload)
     publish_project(project)
+    return {"ok": True}
+
+
+@app.post("/api/internal/media-updated")
+def internal_media_updated(payload: Dict[str, Any]):
+    action = str(payload.get("action") or "updated")
+    media = payload.get("media") or {}
+    event_bus.publish("media_library", {"action": action, "media": media})
+    return {"ok": True}
+
+
+@app.post("/api/internal/voice-library-updated")
+def internal_voice_library_updated(payload: Dict[str, Any]):
+    action = str(payload.get("action") or "updated")
+    event_bus.publish("voice_library", dict(payload, action=action))
+    return {"ok": True}
+
+
+@app.post("/api/internal/instrument-library-updated")
+def internal_instrument_library_updated(payload: Dict[str, Any]):
+    action = str(payload.get("action") or "updated")
+    event_bus.publish("instrument_library", dict(payload, action=action))
+    return {"ok": True}
+
+
+@app.post("/api/internal/project-deleted")
+def internal_project_deleted(payload: Dict[str, Any]):
+    project_id = str(payload.get("project_id") or "")
+    if not project_id:
+        raise HTTPException(400, "project_id is required")
+    event_bus.publish("project_deleted", {"project_id": project_id})
     return {"ok": True}
 
 
@@ -156,24 +600,441 @@ def read_project(project_id: str):
     return get_project(project_id).model_dump(mode="json")
 
 
+class RoomSizeRequest(BaseModel):
+    room_size: str
+
+
+@app.post("/api/projects/{project_id}/master-volume")
+def update_master_volume(project_id: str, request: MasterVolumeRequest):
+    project = get_project(project_id)
+    try:
+        volume = set_project_master_volume(project, request.volume)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "master_volume": volume}
+
+
+
+@app.post("/api/projects/{project_id}/room-size")
+def update_room_size(project_id: str, request: RoomSizeRequest):
+    project = get_project(project_id)
+    try:
+        room_size = set_project_room_size(project, request.room_size)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "room_size": room_size}
+
+
+def _effect_error(exc: Exception):
+    if isinstance(exc, KeyError):
+        return HTTPException(404, str(exc))
+    return HTTPException(422, str(exc))
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/effects")
+def add_track_effect(project_id: str, track_id: str, request: EffectAddRequest):
+    project = get_project(project_id)
+    try:
+        effect = add_effect_operation(project, request.type, track_id)
+    except (KeyError, ValueError) as exc:
+        raise _effect_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return effect.model_dump(mode="json")
+
+
+@app.patch("/api/projects/{project_id}/tracks/{track_id}/effects/{effect_id}")
+def patch_track_effect(project_id: str, track_id: str, effect_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        effect = update_effect_operation(project, effect_id, payload, track_id)
+    except (KeyError, ValueError) as exc:
+        raise _effect_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return effect.model_dump(mode="json")
+
+
+@app.delete("/api/projects/{project_id}/tracks/{track_id}/effects/{effect_id}")
+def remove_track_effect(project_id: str, track_id: str, effect_id: str):
+    project = get_project(project_id)
+    try:
+        delete_effect_operation(project, effect_id, track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"deleted": True, "effect": effect_id}
+
+
+@app.get("/api/fx-library")
+def read_fx_library():
+    return library_payload(library_root(DATA))
+
+
+@app.put("/api/fx-library/likes/{effect_type}")
+def update_fx_like(effect_type: str, request: FxLikeRequest):
+    try:
+        set_effect_like(library_root(DATA), effect_type, request.liked)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return library_payload(library_root(DATA))
+
+
+@app.post("/api/fx-library/recent/{effect_type}")
+def update_fx_recent(effect_type: str):
+    try:
+        record_effect_use(library_root(DATA), effect_type)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return library_payload(library_root(DATA))
+
+
+@app.post("/api/fx-library/chains")
+def create_fx_chain(request: FxChainSaveRequest):
+    try:
+        return save_user_chain(library_root(DATA), request.name, request.effects)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.patch("/api/fx-library/chains/{chain_id}")
+def patch_fx_chain(chain_id: str, request: FxChainRenameRequest):
+    try:
+        return rename_user_chain(library_root(DATA), chain_id, request.name)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.delete("/api/fx-library/chains/{chain_id}")
+def remove_fx_chain(chain_id: str):
+    try:
+        delete_user_chain(library_root(DATA), chain_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"deleted": True, "chain": chain_id}
+
+
+@app.post("/api/projects/{project_id}/apply-fx-chain/{chain_id}")
+def apply_project_fx_chain(project_id: str, chain_id: str, request: ApplyFxChainRequest):
+    project = get_project(project_id)
+    try:
+        additions = apply_chain_to_project(project, request.target, chain_id, library_root(DATA))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "effects": [effect.model_dump(mode="json") for effect in additions]}
+
+
+@app.post("/api/projects/{project_id}/master-effects")
+def add_master_effect(project_id: str, request: EffectAddRequest):
+    project = get_project(project_id)
+    try:
+        effect = add_effect_operation(project, request.type, None)
+    except (KeyError, ValueError) as exc:
+        raise _effect_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return effect.model_dump(mode="json")
+
+
+@app.patch("/api/projects/{project_id}/master-effects/{effect_id}")
+def patch_master_effect(project_id: str, effect_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        effect = update_effect_operation(project, effect_id, payload, None)
+    except (KeyError, ValueError) as exc:
+        raise _effect_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return effect.model_dump(mode="json")
+
+
+@app.delete("/api/projects/{project_id}/master-effects/{effect_id}")
+def remove_master_effect(project_id: str, effect_id: str):
+    project = get_project(project_id)
+    try:
+        delete_effect_operation(project, effect_id, None)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"deleted": True, "effect": effect_id}
+
+
+def merge_atomic_video_state(current: Project, incoming: Project) -> Project:
+    """Preserve server-side atomic Video Track operations in an older full-project snapshot.
+
+    Full-project autosaves are user snapshots, not linear database transactions: they may
+    legitimately be older while still carrying newer user edits elsewhere. Video import,
+    replacement, and detach are server-side atomic operations, so merge those facts without
+    discarding ordinary user-editable video controls from the snapshot.
+    """
+    current_clip = current.video_track.clip
+    incoming_clip = incoming.video_track.clip
+    if current_clip is None:
+        return incoming
+    if incoming_clip is None:
+        incoming.video_track.clip = current_clip.model_copy(deep=True)
+    elif incoming_clip.id != current_clip.id:
+        # Replacement creates a new clip id server-side. Keep the replacement identity,
+        # media metadata, and detach linkage, while retaining timing/fade/gain edits from
+        # the user's snapshot because ACE replacement preservation is only an explicit
+        # OpenACE interpretation and those controls remain user editable.
+        editable = {
+            "start_ticks": incoming_clip.start_ticks,
+            "fade_in_ticks": incoming_clip.fade_in_ticks,
+            "fade_out_ticks": incoming_clip.fade_out_ticks,
+            "gain_db": incoming_clip.gain_db,
+        }
+        incoming.video_track.clip = current_clip.model_copy(deep=True, update=editable)
+    elif current_clip.audio_detached and not incoming_clip.audio_detached:
+        incoming_clip.audio_detached = True
+        incoming_clip.detached_clip_id = current_clip.detached_clip_id
+    elif not current_clip.audio_detached and incoming_clip.audio_detached:
+        stale_detached_id = incoming_clip.detached_clip_id
+        incoming_clip.audio_detached = False
+        incoming_clip.detached_clip_id = None
+        if stale_detached_id:
+            for track in incoming.tracks:
+                track.clips = [item for item in track.clips if item.id != stale_detached_id]
+            incoming.tracks = [track for track in incoming.tracks if track.clips or track.notes]
+
+    detached_id = current_clip.detached_clip_id if current_clip.audio_detached else None
+    incoming_detached = incoming.video_track.clip
+    if detached_id and incoming_detached and incoming_detached.audio_detached:
+        incoming_has_clip = any(item.id == detached_id for track in incoming.tracks for item in track.clips)
+        if not incoming_has_clip:
+            source_track = next((track for track in current.tracks if any(item.id == detached_id for item in track.clips)), None)
+            if source_track is not None:
+                existing_track = next((track for track in incoming.tracks if track.id == source_track.id), None)
+                if existing_track is None:
+                    incoming.tracks.append(source_track.model_copy(deep=True))
+                else:
+                    source_clip = next((item for item in source_track.clips if item.id == detached_id), None)
+                    if source_clip is not None:
+                        existing_track.clips.append(source_clip.model_copy(deep=True))
+    return incoming
+
+
+def merge_atomic_video_composer_state(current: Project, incoming: Project) -> Project:
+    """Preserve server-owned Video Composer chat sessions across full-project snapshots."""
+    current_sessions = video_composer_sessions(current)
+    incoming_sessions = video_composer_sessions(incoming)
+    if not current_sessions:
+        return incoming
+    merged = {str(session.get("id")): session for session in incoming_sessions if session.get("id")}
+    changed = False
+    for session in current_sessions:
+        session_id = str(session.get("id") or "")
+        if not session_id:
+            continue
+        existing = merged.get(session_id)
+        if existing is None or len(session.get("messages") or []) >= len(existing.get("messages") or []):
+            merged[session_id] = session
+            changed = True
+    if changed or len(merged) != len(incoming_sessions):
+        ordered = sorted(merged.values(), key=lambda item: float(item.get("created_at") or 0.0))
+        metadata = dict(incoming.metadata or {})
+        metadata["video_composer_sessions"] = ordered
+        incoming.metadata = metadata
+    return incoming
+
+
 @app.put("/api/projects/{project_id}")
 def update_project(project_id: str, payload: Dict[str, Any]):
     # Validate the complete project graph before saving. This endpoint is used by the
     # workstation for undoable high-level operations; atomic note endpoints below are
     # preferred for editing.
-    project = Project.model_validate(payload)
+    try:
+        project = Project.model_validate(payload)
+    except ValidationError as exc:
+        detail = [{"loc": list(error.get("loc", ())), "msg": error.get("msg", "invalid value"), "type": error.get("type", "value_error")} for error in exc.errors(include_url=False)]
+        raise HTTPException(422, detail) from exc
     if project.id != project_id:
         raise HTTPException(400, "project id mismatch")
     validate_project_editing_invariants(project)
+    try:
+        validate_chord_track(project)
+        validate_video_track(project)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    try:
+        current = store.get(project_id)
+        if project.updated_at + 1e-6 < current.updated_at:
+            project = merge_atomic_video_state(current, project)
+        project = merge_atomic_video_composer_state(current, project)
+        project = merge_unacknowledged_render_outputs(current, project)
+        try:
+            retarget_warp_markers_for_tempo_change(current, project, UPLOADS)
+        except ValueError as exc:
+            raise HTTPException(422, f"tempo-following warp re-render failed: {exc}") from exc
+        validate_project_editing_invariants(project)
+    except KeyError:
+        pass
     store.save(project)
     publish_project(project)
     return project.model_dump(mode="json")
+
+
+@app.patch("/api/projects/{project_id}/organization")
+def update_project_organization(project_id: str, request: ProjectOrganizationRequest):
+    try:
+        project = store.get(project_id)
+    except KeyError as exc:
+        raise HTTPException(404, "project not found") from exc
+    metadata = dict(project.metadata or {})
+    if request.pinned is not None:
+        metadata["pinned"] = bool(request.pinned)
+    if request.tags is not None:
+        metadata["tags"] = normalize_project_tags(request.tags)
+    if request.folders is not None:
+        metadata["folders"] = normalize_project_folders(request.folders)
+    project.metadata = metadata
+    project.save(store.path_for(project.id))
+    publish_project(project)
+    return project.model_dump(mode="json")
+
+
+@app.get("/api/templates")
+def list_project_templates(query: str = ""):
+    return template_library.list_templates(query)
+
+
+@app.post("/api/projects/{project_id}/templates")
+def save_project_template(project_id: str, request: TemplateSaveRequest):
+    try:
+        project = store.get(project_id)
+        return template_library.save_template(project, request.name, request.description, request.tags)
+    except KeyError as exc:
+        raise HTTPException(404, "project not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/templates/{template_id}/instantiate")
+def instantiate_project_template(template_id: str, request: TemplateInstantiateRequest):
+    try:
+        project = template_library.instantiate(template_id, store, request.title)
+    except KeyError as exc:
+        raise HTTPException(404, "template not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    publish_project(project)
+    return project.model_dump(mode="json")
+
+
+@app.delete("/api/templates/{template_id}")
+def delete_project_template(template_id: str):
+    try:
+        deleted = template_library.delete_template(template_id)
+    except KeyError as exc:
+        raise HTTPException(404, "template not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not deleted:
+        raise HTTPException(404, "template not found")
+    return {"ok": True}
+
+
+@app.get("/api/samples")
+def list_sample_clips(query: str = ""):
+    return sample_library.list_samples(query)
+
+
+@app.post("/api/projects/{project_id}/samples/midi")
+def save_midi_sample(project_id: str, request: MidiSampleSaveRequest):
+    try:
+        project = store.get(project_id)
+        return sample_library.save_midi_sample(project, request.clip_id, request.name, request.description, request.tags)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/samples/vocal")
+def save_vocal_sample(project_id: str, request: VocalSampleSaveRequest):
+    try:
+        project = store.get(project_id)
+        return sample_library.save_vocal_sample(project, request.track_id, request.clip_id, request.name, request.description, request.tags)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/samples/arrangement")
+def save_arrangement_sample(project_id: str, request: ArrangementSampleSaveRequest):
+    try:
+        project = store.get(project_id)
+        return sample_library.save_arrangement_sample(project, request.track_id, request.start_ticks, request.end_ticks, request.name, request.description, request.tags)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/samples/{sample_id}/insert")
+def insert_sample_clip(project_id: str, sample_id: str, request: SampleInsertRequest):
+    try:
+        project = store.get(project_id)
+        result = sample_library.insert_sample(project, sample_id, request.target_track_id, request.start_ticks)
+        store.save(project)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    publish_project(project)
+    payload = {key: (value.model_dump(mode="json") if hasattr(value, "model_dump") else value) for key, value in result.items() if key != "project"}
+    payload["project"] = project.model_dump(mode="json")
+    return payload
+
+
+@app.delete("/api/samples/{sample_id}")
+def delete_sample_clip(sample_id: str):
+    try:
+        deleted = sample_library.delete_sample(sample_id)
+    except KeyError as exc:
+        raise HTTPException(404, "sample not found") from exc
+    if not deleted:
+        raise HTTPException(404, "sample not found")
+    return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/duplicate")
+def duplicate_project(project_id: str):
+    try:
+        source = store.get(project_id)
+    except KeyError as exc:
+        raise HTTPException(404, "project not found") from exc
+    duplicate = Project.model_validate(source.model_dump())
+    duplicate.id = new_id("project")
+    duplicate.title = f"{source.title} Copy"
+    duplicate.metadata = dict(source.metadata or {})
+    duplicate.metadata["pinned"] = False
+    duplicate.touch()
+    store.save(duplicate)
+    publish_project(duplicate)
+    return duplicate.model_dump(mode="json")
 
 
 @app.delete("/api/projects/{project_id}")
 def delete_project(project_id: str):
     if not store.delete(project_id):
         raise HTTPException(404, "project not found")
+    template_library.cleanup_instance_assets(project_id)
     event_bus.publish("project_deleted", {"project_id": project_id})
     return {"ok": True}
 
@@ -185,6 +1046,1268 @@ def create_track(project_id: str, request: CreateTrackRequest):
     store.save(project)
     publish_project(project)
     return track.model_dump(mode="json")
+
+
+@app.patch("/api/projects/{project_id}/tracks/{track_id}")
+def patch_track(project_id: str, track_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        track = update_track_operation(project, track_id, payload)
+        validate_project_editing_invariants(project)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return track.model_dump(mode="json")
+
+
+def _video_error(exc: Exception):
+    if isinstance(exc, KeyError):
+        return HTTPException(404, str(exc))
+    return HTTPException(422, str(exc))
+
+
+def _uploaded_video_temp(file: UploadFile) -> Path:
+    suffix = Path(file.filename or "video.mp4").suffix.lower() or ".mp4"
+    UPLOADS.mkdir(parents=True, exist_ok=True)
+    temporary = UPLOADS / f"{new_id('uploadtmp')}{suffix}"
+    with temporary.open("wb") as handle:
+        shutil.copyfileobj(file.file, handle)
+    return temporary
+
+
+@app.patch("/api/projects/{project_id}/video-track")
+def patch_video_track(project_id: str, request: VideoTrackConfigRequest):
+    project = get_project(project_id)
+    try:
+        state = configure_video_track(project, request.visible, request.mute, request.solo, request.volume)
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return state.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/video-track/import")
+async def import_video_track_clip(project_id: str, file: UploadFile = File(...), start_ticks: int = Form(0)):
+    project = get_project(project_id)
+    temporary = _uploaded_video_temp(file)
+    try:
+        clip = import_video_clip(project, temporary, UPLOADS, start_ticks, Path(file.filename or "").stem, move_source=True)
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/video-track/replace")
+async def replace_video_track_clip(project_id: str, file: UploadFile = File(...)):
+    project = get_project(project_id)
+    temporary = _uploaded_video_temp(file)
+    try:
+        clip = replace_video_clip(project, temporary, UPLOADS, Path(file.filename or "").stem, move_source=True)
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.patch("/api/projects/{project_id}/video-track/clip")
+def patch_video_track_clip(project_id: str, request: VideoClipPatchRequest):
+    project = get_project(project_id)
+    try:
+        clip = update_video_clip(project, request.model_dump(exclude_unset=True))
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/video-track/detach-audio")
+def detach_video_track_audio(project_id: str):
+    project = get_project(project_id)
+    try:
+        clip = detach_video_audio(project, UPLOADS)
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/video-track/reattach-audio")
+def reattach_video_track_audio(project_id: str):
+    project = get_project(project_id)
+    try:
+        clip = reattach_video_audio(project)
+    except Exception as exc:
+        raise _video_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.get("/api/projects/{project_id}/video-composer")
+def get_video_composer_state(project_id: str):
+    project = get_project(project_id)
+    return {"sessions": video_composer_sessions(project)}
+
+
+@app.post("/api/projects/{project_id}/video-composer/sessions")
+def create_video_composer_chat_session(project_id: str, request: VideoComposerSessionRequest):
+    project = get_project(project_id)
+    if project.video_track.clip is None:
+        raise HTTPException(422, "Video Composer requires an imported video")
+    session = create_video_composer_session(project, request.title)
+    store.save(project)
+    publish_project(project)
+    return session
+
+
+@app.post("/api/projects/{project_id}/video-composer/sessions/{session_id}/generate-music")
+async def generate_video_composer_music(project_id: str, session_id: str, request: VideoComposerGenerateRequest):
+    project = get_project(project_id)
+    try:
+        existing_session = get_video_composer_session(project, session_id)
+        prior_prompts = [message.get("text", "") for message in existing_session.get("messages", []) if message.get("role") == "user"]
+        prepared = await asyncio.to_thread(prepare_video_music_scoring, project, request.prompt, request.use_loop, prior_prompts)
+        job = render_service.create_job(
+            project_id,
+            RenderMode.TEXT2MUSIC,
+            caption=prepared["caption"],
+            duration_seconds=prepared["duration_seconds"],
+            arrangement_start_ticks=prepared["start_ticks"],
+        )
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    record_video_composer_generation(project, session_id, request.prompt, prepared, job.id)
+    store.save(project)
+    publish_project(project)
+    render_service.enqueue_job(job.id)
+    return {
+        "session": get_video_composer_session(project, session_id),
+        "job": job.model_dump(mode="json"),
+        "analysis": prepared["analysis"],
+        "caption": prepared["caption"],
+    }
+
+
+def _unison_error(exc: Exception):
+    if isinstance(exc, KeyError):
+        return HTTPException(404, str(exc))
+    return HTTPException(422, str(exc))
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unison/configure")
+def configure_track_unison(project_id: str, track_id: str, request: UnisonConfigureRequest):
+    project = get_project(project_id)
+    try:
+        track = configure_unison(project, track_id, request.enabled, request.offset_ms, request.spread)
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return track.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unison/voices")
+def add_track_unison_voice(project_id: str, track_id: str, request: UnisonVoiceAddRequest):
+    project = get_project(project_id)
+    try:
+        voice = add_unison_voice(project, track_id, request.voice_id, request.reference_voice_path, request.gain)
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return voice.model_dump(mode="json")
+
+
+@app.patch("/api/projects/{project_id}/tracks/{track_id}/unison/voices/{voice_row_id}")
+def patch_track_unison_voice(project_id: str, track_id: str, voice_row_id: str, request: UnisonVoicePatchRequest):
+    project = get_project(project_id)
+    try:
+        voice = update_unison_voice(project, track_id, voice_row_id, request.model_dump(exclude_unset=True))
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return voice.model_dump(mode="json")
+
+
+@app.delete("/api/projects/{project_id}/tracks/{track_id}/unison/voices/{voice_row_id}")
+def delete_track_unison_voice(project_id: str, track_id: str, voice_row_id: str):
+    project = get_project(project_id)
+    try:
+        delete_unison_voice(project, track_id, voice_row_id)
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unison/voices/{voice_row_id}/duplicate")
+def duplicate_track_unison_voice(project_id: str, track_id: str, voice_row_id: str):
+    project = get_project(project_id)
+    try:
+        voice = duplicate_unison_voice(project, track_id, voice_row_id)
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return voice.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unison/voices/{voice_row_id}/reorder")
+def reorder_track_unison_voice(project_id: str, track_id: str, voice_row_id: str, request: UnisonReorderRequest):
+    project = get_project(project_id)
+    try:
+        reorder_unison_voice(project, track_id, voice_row_id, request.direction)
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"ok": True}
+
+
+@app.get("/api/unison-presets")
+def list_unison_presets():
+    return [preset.model_dump(mode="json") for preset in voice_library.list_unison_presets()]
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unison/presets")
+def save_track_unison_preset(project_id: str, track_id: str, request: UnisonPresetSaveRequest):
+    project = get_project(project_id)
+    try:
+        snapshot = unison_preset_snapshot(project, track_id)
+        preset = voice_library.save_unison_preset(request.name, request.tags, request.language, snapshot["offset_ms"], snapshot["spread"], snapshot["voices"])
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    event_bus.publish("voice_library", {"action": "unison_preset_saved", "preset": preset.model_dump(mode="json")})
+    return preset.model_dump(mode="json")
+
+
+@app.patch("/api/unison-presets/{preset_id}")
+def patch_unison_preset(preset_id: str, request: UnisonPresetPatchRequest):
+    try:
+        preset = voice_library.update_unison_preset(preset_id, request.name, request.tags, request.language)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    event_bus.publish("voice_library", {"action": "unison_preset_updated", "preset": preset.model_dump(mode="json")})
+    return preset.model_dump(mode="json")
+
+
+@app.delete("/api/unison-presets/{preset_id}")
+def delete_unison_preset_endpoint(preset_id: str):
+    try:
+        preset = voice_library.delete_unison_preset(preset_id)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    event_bus.publish("voice_library", {"action": "unison_preset_deleted", "preset_id": preset_id})
+    return {"ok": True, "deleted": preset.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/unison/apply-preset")
+def apply_track_unison_preset(project_id: str, track_id: str, request: UnisonPresetApplyRequest):
+    project = get_project(project_id)
+    try:
+        preset = voice_library.get_unison_preset(request.preset_id)
+        track = apply_unison_preset(project, track_id, preset)
+        validate_project_editing_invariants(project)
+    except Exception as exc:
+        raise _unison_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")}
+
+
+@app.get("/api/instrument-unison-presets")
+def list_instrument_unison_presets():
+    return [preset.model_dump(mode="json") for preset in instrument_library.list_presets()]
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/instrument-unison/presets")
+def save_track_instrument_unison_preset(project_id: str, track_id: str, request: InstrumentUnisonPresetSaveRequest):
+    project = get_project(project_id)
+    try:
+        snapshot = instrument_unison_preset_snapshot(project, track_id)
+        preset = instrument_library.save_preset(request.name, request.tags, snapshot["offset_ms"], snapshot["spread"], snapshot["layers"])
+    except Exception as exc:
+        raise _midi_clip_error(exc) from exc
+    event_bus.publish("instrument_library", {"action": "instrument_unison_preset_saved", "preset": preset.model_dump(mode="json")})
+    return preset.model_dump(mode="json")
+
+
+@app.patch("/api/instrument-unison-presets/{preset_id}")
+def patch_instrument_unison_preset(preset_id: str, request: InstrumentUnisonPresetPatchRequest):
+    try:
+        preset = instrument_library.update_preset(preset_id, request.name, request.tags)
+    except Exception as exc:
+        raise _midi_clip_error(exc) from exc
+    event_bus.publish("instrument_library", {"action": "instrument_unison_preset_updated", "preset": preset.model_dump(mode="json")})
+    return preset.model_dump(mode="json")
+
+
+@app.delete("/api/instrument-unison-presets/{preset_id}")
+def delete_instrument_unison_preset_endpoint(preset_id: str):
+    try:
+        preset = instrument_library.delete_preset(preset_id)
+    except Exception as exc:
+        raise _midi_clip_error(exc) from exc
+    event_bus.publish("instrument_library", {"action": "instrument_unison_preset_deleted", "preset_id": preset_id})
+    return {"ok": True, "deleted": preset.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/instrument-unison/apply-preset")
+def apply_track_instrument_unison_preset(project_id: str, track_id: str, request: InstrumentUnisonPresetApplyRequest):
+    project = get_project(project_id)
+    try:
+        preset = instrument_library.get_preset(request.preset_id)
+        track = apply_instrument_unison_preset(project, track_id, preset)
+    except Exception as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")}
+
+
+def _midi_clip_error(exc: Exception):
+    if isinstance(exc, KeyError):
+        return HTTPException(404, str(exc))
+    return HTTPException(422, str(exc))
+
+
+@app.get("/api/instruments")
+def read_instrument_catalog():
+    availability = render_service.instrument_engine.availability_error()
+    return {
+        "backend": "midi-ddsp",
+        "available": availability is None,
+        "availability_error": availability,
+        "truth_boundary": "Apache-2.0 MIDI-DDSP/URMP open neural instrument approximation; not ACE Studio proprietary AI instruments",
+        "instruments": [
+            {"name": name, "program": int(meta["program"]), "category": meta["category"]}
+            for name, meta in sorted(AI_INSTRUMENTS.items())
+        ],
+    }
+
+
+@app.post("/api/projects/{project_id}/ai-instrument-tracks")
+def create_ai_instrument_track_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        track = create_ai_instrument_track(project, str(payload.get("instrument_name") or ""), payload.get("name"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/instrument-unison")
+def configure_instrument_unison_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        track = configure_instrument_unison(project, track_id, payload.get("enabled"), payload.get("offset_ms"), payload.get("spread"))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/instrument-unison/layers")
+def add_instrument_unison_layer_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        layer = add_instrument_unison_layer(project, track_id, payload.get("instrument_name"), float(payload.get("gain", 1.0)))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "layer": layer.model_dump(mode="json")}
+
+
+@app.patch("/api/projects/{project_id}/tracks/{track_id}/instrument-unison/layers/{layer_id}")
+def update_instrument_unison_layer_endpoint(project_id: str, track_id: str, layer_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        layer = update_instrument_unison_layer(project, track_id, layer_id, payload)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "layer": layer.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/instrument-unison/layers/{layer_id}/duplicate")
+def duplicate_instrument_unison_layer_endpoint(project_id: str, track_id: str, layer_id: str):
+    project = get_project(project_id)
+    try:
+        layer = duplicate_instrument_unison_layer(project, track_id, layer_id)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "layer": layer.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/instrument-unison/layers/{layer_id}/move")
+def move_instrument_unison_layer_endpoint(project_id: str, track_id: str, layer_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        reorder_instrument_unison_layer(project, track_id, layer_id, int(payload.get("direction", 1)))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json")}
+
+
+@app.delete("/api/projects/{project_id}/tracks/{track_id}/instrument-unison/layers/{layer_id}")
+def delete_instrument_unison_layer_endpoint(project_id: str, track_id: str, layer_id: str):
+    project = get_project(project_id)
+    try:
+        delete_instrument_unison_layer(project, track_id, layer_id)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "deleted": True}
+
+
+@app.post("/api/projects/{project_id}/midi-tracks")
+def create_midi_track_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        track = create_midi_track(project, str(payload.get("name") or "MIDI Track"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/midi-clips")
+def create_midi_clip_endpoint(project_id: str, request: MidiClipCreateRequest):
+    project = get_project(project_id)
+    try:
+        clip = create_midi_clip(project, request.track_id, request.start_ticks, request.duration_ticks or None, request.name)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.patch("/api/projects/{project_id}/midi-clips/{clip_id}")
+def patch_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        clip = update_midi_clip(project, clip_id, payload)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.put("/api/projects/{project_id}/midi-clips/{clip_id}/controllers/{controller_key}")
+def replace_midi_clip_controller_curve_endpoint(project_id: str, clip_id: str, controller_key: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        clip = replace_midi_clip_controller_curve(project, clip_id, controller_key, payload.get("points", []))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.put("/api/projects/{project_id}/midi-clips/{clip_id}/notes")
+def replace_midi_clip_notes_endpoint(project_id: str, clip_id: str, request: MidiClipNotesRequest):
+    project = get_project(project_id)
+    try:
+        clip = replace_midi_clip_notes(project, clip_id, request.notes)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/midi-clips/{clip_id}/split")
+def split_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        first, second = split_midi_clip(project, clip_id, int(payload.get("split_ticks")))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/midi-clips/{clip_id}/duplicate")
+def duplicate_midi_clip_endpoint(project_id: str, clip_id: str):
+    project = get_project(project_id)
+    try:
+        duplicate = duplicate_midi_clip(project, clip_id)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": duplicate.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/midi-clips/{clip_id}/paste")
+def paste_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        clip, type_conversion = paste_midi_clip(
+            project,
+            clip_id,
+            str(payload.get("target_track_id") or ""),
+            int(payload.get("start_ticks")),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json"), "type_conversion": type_conversion}
+
+
+@app.post("/api/projects/{project_id}/midi-clips/{clip_id}/move")
+def move_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        clip, type_conversion = move_midi_clip(
+            project,
+            clip_id,
+            str(payload.get("target_track_id") or ""),
+            int(payload.get("start_ticks")),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json"), "type_conversion": type_conversion}
+
+
+@app.post("/api/projects/{project_id}/import-midi-clips")
+async def import_midi_clips_endpoint(
+    project_id: str,
+    file: UploadFile = File(...),
+    track_id: str = Form(""),
+    start_ticks: int = Form(0),
+):
+    project = get_project(project_id)
+    suffix = Path(file.filename or "input.mid").suffix or ".mid"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        imported = import_midi(tmp_path, title=Path(file.filename or "Imported MIDI").stem, general_midi=True)
+        result = place_imported_midi_project(project, imported, track_id or None, start_ticks)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _midi_clip_error(exc) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
+
+
+@app.post("/api/projects/{project_id}/import-vocal-midi")
+async def import_vocal_midi_endpoint(
+    project_id: str,
+    file: UploadFile = File(...),
+    track_id: str = Form(""),
+    start_ticks: int = Form(0),
+    split_polyphony: bool = Form(False),
+):
+    project = get_project(project_id)
+    filename = file.filename or "input.mid"
+    suffix = Path(filename).suffix.lower()
+    if suffix not in {".mid", ".midi"}:
+        raise HTTPException(status_code=400, detail="vocal MIDI drag import requires a .mid or .midi file")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        try:
+            imported = import_midi(tmp_path, title=Path(filename).stem, split_polyphony=split_polyphony)
+        except UnsupportedMidiLyricLanguageError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (EOFError, OSError, TypeError, ValueError) as exc:
+            raise HTTPException(422, f"invalid MIDI file: {exc}") from exc
+        result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except HTTPException:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
+
+
+@app.post("/api/projects/{project_id}/import-musicxml")
+@app.post("/api/projects/{project_id}/import-vocal-musicxml", include_in_schema=False)
+async def import_musicxml_arrangement_endpoint(
+    project_id: str,
+    file: UploadFile = File(...),
+    track_id: str = Form(""),
+    start_ticks: int = Form(0),
+):
+    project = get_project(project_id)
+    filename = file.filename or "input.musicxml"
+    suffix = Path(filename).suffix.lower()
+    if suffix not in {".musicxml", ".xml", ".mxl"}:
+        raise HTTPException(status_code=400, detail="MusicXML arrangement drag import requires a .musicxml, .xml, or .mxl file")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        try:
+            imported = import_musicxml(tmp_path, title=Path(filename).stem)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        result = place_imported_musicxml_project(project, imported, track_id or None, start_ticks)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except HTTPException:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
+
+
+def parse_arrangement_score_file(path: Path, filename: str, split_polyphony: bool = False) -> tuple[str, Project]:
+    suffix = Path(filename).suffix.lower()
+    title = Path(filename).stem
+    if suffix in {".mid", ".midi"}:
+        return "midi", import_midi(path, title=title, split_polyphony=split_polyphony)
+    if suffix in {".musicxml", ".xml", ".mxl"}:
+        return "musicxml", import_musicxml(path, title=title)
+    if suffix == ".ufdata":
+        return "ufdata", import_ufdata(path, title=title)
+    raise ValueError("score file batch supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata files")
+
+
+@app.post("/api/projects/{project_id}/import-score-files")
+async def import_score_files_endpoint(
+    project_id: str,
+    files: List[UploadFile] = File(...),
+    track_id: str = Form(""),
+    start_ticks: int = Form(0),
+    split_polyphony: bool = Form(False),
+):
+    project = get_project(project_id)
+    if len(files) < 2:
+        raise HTTPException(status_code=400, detail="multi-file score import requires at least two score files")
+    temp_paths: list[Path] = []
+    try:
+        try:
+            for upload in files:
+                filename = upload.filename or "input.mid"
+                suffix = Path(filename).suffix.lower()
+                if suffix not in {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}:
+                    raise ValueError("score file batch supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata files")
+                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                    shutil.copyfileobj(upload.file, tmp)
+                    temp_paths.append(Path(tmp.name))
+            imported_items = [
+                parse_arrangement_score_file(path, upload.filename or "input.mid", split_polyphony)
+                for path, upload in zip(temp_paths, files)
+            ]
+            result = place_imported_score_file_batch(project, imported_items, track_id or None, start_ticks)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+    finally:
+        for path in temp_paths:
+            path.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
+
+
+@app.post("/api/projects/{project_id}/import-vocal-ufdata")
+async def import_vocal_ufdata_endpoint(
+    project_id: str,
+    file: UploadFile = File(...),
+    track_id: str = Form(""),
+    start_ticks: int = Form(0),
+):
+    project = get_project(project_id)
+    filename = file.filename or "input.ufdata"
+    suffix = Path(filename).suffix.lower()
+    if suffix != ".ufdata":
+        raise HTTPException(status_code=400, detail="vocal Ufdata drag import requires a .ufdata file")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        try:
+            imported = import_ufdata(tmp_path, title=Path(filename).stem)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks, source_format="Ufdata")
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except HTTPException:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    store.save(project)
+    publish_project(project)
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "track_results": result["track_results"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
+
+
+@app.post("/api/projects/{project_id}/clips/range/delete")
+def delete_clip_time_range_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = delete_clip_time_range_operation(project, int(payload.get("start_ticks")), int(payload.get("end_ticks")))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/clips/range/disabled")
+def set_clip_time_range_disabled_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = set_clip_time_range_disabled_operation(project, int(payload.get("start_ticks")), int(payload.get("end_ticks")), bool(payload.get("disabled", True)))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/clips/range/move")
+def move_clip_time_range_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = move_clip_time_range_operation(project, int(payload.get("start_ticks")), int(payload.get("end_ticks")), int(payload.get("delta_ticks")))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/arrangement-range/move")
+def move_arrangement_range_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        media_ids_raw = payload.get("media_track_ids") or []
+        vocal_ids_raw = payload.get("vocal_track_ids") or []
+        if not isinstance(media_ids_raw, list) or not isinstance(vocal_ids_raw, list):
+            raise ValueError("media_track_ids and vocal_track_ids must be arrays")
+        result = move_arrangement_time_range(
+            project,
+            [str(item) for item in media_ids_raw],
+            [str(item) for item in vocal_ids_raw],
+            int(payload.get("start_ticks")),
+            int(payload.get("end_ticks")),
+            int(payload.get("delta_ticks")),
+            int(payload.get("track_delta") or 0),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+
+@app.post("/api/projects/{project_id}/arrangement-range/duplicate")
+def duplicate_arrangement_range_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        media_ids_raw = payload.get("media_track_ids") or []
+        vocal_ids_raw = payload.get("vocal_track_ids") or []
+        if not isinstance(media_ids_raw, list) or not isinstance(vocal_ids_raw, list):
+            raise ValueError("media_track_ids and vocal_track_ids must be arrays")
+        result = duplicate_arrangement_time_range(
+            project,
+            [str(item) for item in media_ids_raw],
+            [str(item) for item in vocal_ids_raw],
+            int(payload.get("start_ticks")),
+            int(payload.get("end_ticks")),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/arrangement-range/paste")
+def paste_arrangement_range_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        audio_items = payload.get("audio_items") or []
+        midi_items = payload.get("midi_items") or []
+        vocal_items = payload.get("vocal_items") or []
+        if not isinstance(audio_items, list) or not isinstance(midi_items, list) or not isinstance(vocal_items, list):
+            raise ValueError("audio_items, midi_items, and vocal_items must be arrays")
+        result = paste_arrangement_time_range(project, audio_items, midi_items, vocal_items, int(payload.get("cursor_ticks")))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/clips/range/split")
+def split_clip_time_range_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = split_clip_time_range_operation(project, int(payload.get("start_ticks")), int(payload.get("end_ticks")))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-range/copy")
+def copy_vocal_range_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        notes = copy_vocal_note_range(project, track_id, int(payload.get("start_ticks")), int(payload.get("end_ticks")), zero_based=True)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"notes": [note.model_dump(mode="json") for note in notes], "count": len(notes)}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-range/split")
+def split_vocal_range_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = split_vocal_note_range(project, track_id, int(payload.get("start_ticks")), int(payload.get("end_ticks")))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-clips/{clip_id}/disabled")
+def set_vocal_clip_disabled_endpoint(project_id: str, track_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = set_vocal_clip_disabled(project, track_id, clip_id, bool(payload.get("disabled")))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-clips/{clip_id}/copy")
+def copy_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str):
+    project = get_project(project_id)
+    try:
+        return copy_vocal_clip(project, track_id, clip_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-clips/paste")
+def paste_vocal_clip_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = paste_vocal_clip(project, track_id, payload.get("clipboard"), int(payload.get("start_ticks")))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-clips/{clip_id}/duplicate")
+def duplicate_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str, payload: Dict[str, Any] | None = None):
+    project = get_project(project_id)
+    payload = payload or {}
+    try:
+        result = duplicate_vocal_clip(project, track_id, clip_id, payload.get("start_ticks"))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.delete("/api/projects/{project_id}/tracks/{track_id}/vocal-clips/{clip_id}")
+def delete_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str):
+    project = get_project(project_id)
+    try:
+        result = delete_vocal_clip(project, track_id, clip_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-clips/{clip_id}/resize")
+def resize_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = resize_vocal_clip(project, track_id, clip_id, int(payload.get("start_ticks")), int(payload.get("end_ticks")))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-clips/{clip_id}/split")
+def split_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = split_vocal_clip_at(project, track_id, clip_id, int(payload.get("split_ticks")))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-range/delete")
+def delete_vocal_range_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = delete_vocal_note_range(project, track_id, int(payload.get("start_ticks")), int(payload.get("end_ticks")))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-range/move")
+def move_vocal_range_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        result = move_vocal_note_range(project, track_id, int(payload.get("start_ticks")), int(payload.get("end_ticks")), int(payload.get("delta_ticks")))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/vocal-ranges/move")
+def move_vocal_ranges_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        track_ids = [str(item) for item in payload.get("track_ids") or []]
+        result = move_vocal_note_ranges(project, track_ids, int(payload.get("start_ticks")), int(payload.get("end_ticks")), int(payload.get("delta_ticks")), int(payload.get("track_delta") or 0))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-notes/paste")
+def paste_vocal_notes_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        notes = [Note.model_validate(item) for item in payload.get("notes") or []]
+        pasted = paste_vocal_notes(project, track_id, notes, int(payload.get("start_ticks")))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "notes": [note.model_dump(mode="json") for note in pasted], "count": len(pasted)}
+
+
+@app.post("/api/projects/{project_id}/vocal-notes/paste-multi")
+def paste_vocal_note_ranges_endpoint(project_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        raw_operations = payload.get("operations")
+        if not isinstance(raw_operations, list):
+            raise ValueError("operations must be an array")
+        operations = []
+        for item in raw_operations:
+            if not isinstance(item, dict):
+                raise ValueError("each multi-vocal paste operation must be an object")
+            operations.append({
+                "track_id": item.get("track_id"),
+                "notes": [Note.model_validate(note) for note in item.get("notes") or []],
+                "start_ticks": int(item.get("start_ticks")),
+            })
+        result = paste_vocal_note_ranges(project, operations)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), **result}
+
+
+@app.post("/api/projects/{project_id}/clips/{clip_id}/color")
+def set_clip_color_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        kind, clip = set_clip_color_operation(project, clip_id, payload.get("color"))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "kind": kind, "clip": clip.model_dump(mode="json")}
+
+
+@app.delete("/api/projects/{project_id}/midi-clips/{clip_id}")
+def delete_midi_clip_endpoint(project_id: str, clip_id: str):
+    project = get_project(project_id)
+    try:
+        deleted = delete_midi_clip(project, clip_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "deleted": deleted}
+
+
+def _chord_error(exc: Exception):
+    if isinstance(exc, KeyError):
+        return HTTPException(404, str(exc))
+    return HTTPException(422, str(exc))
+
+
+@app.patch("/api/projects/{project_id}/chord-track")
+def patch_chord_track(project_id: str, request: ChordTrackConfigRequest):
+    project = get_project(project_id)
+    try:
+        state = configure_chord_track(project, request.visible, request.mute, request.volume)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "chord_track": state.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/chord-track/clips")
+def create_chord_clip_endpoint(project_id: str, request: ChordClipCreateRequest):
+    project = get_project(project_id)
+    try:
+        clip = create_default_chord_clip(project, request.start_ticks)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.patch("/api/projects/{project_id}/chord-track/clips/{clip_id}")
+def patch_chord_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        if "duration_ticks" in payload:
+            clip = resize_chord_clip(project, clip_id, int(payload["duration_ticks"]))
+        elif "loop_count" in payload:
+            clip = set_chord_clip_loops(project, clip_id, int(payload["loop_count"]))
+        else:
+            raise ValueError("chord clip patch requires duration_ticks or loop_count")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _chord_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/chord-track/clips/{clip_id}/move")
+def move_chord_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        clip = move_chord_clip(project, clip_id, int(payload.get("start_ticks")))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _chord_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/chord-track/clips/{clip_id}/duplicate")
+def duplicate_chord_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        raw_start = payload.get("start_ticks")
+        clip = duplicate_chord_clip(project, clip_id, None if raw_start is None else int(raw_start))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _chord_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.delete("/api/projects/{project_id}/chord-track/clips/{clip_id}")
+def delete_chord_clip_endpoint(project_id: str, clip_id: str):
+    project = get_project(project_id)
+    try:
+        delete_chord_clip(project, clip_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "deleted": True}
+
+
+@app.post("/api/projects/{project_id}/chord-track/clips/{clip_id}/chords")
+def insert_chord_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        chord = insert_chord_after(project, clip_id, payload.get("after_chord_id"))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _chord_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "chord": chord.model_dump(mode="json")}
+
+
+@app.patch("/api/projects/{project_id}/chord-track/clips/{clip_id}/chords/{chord_id}")
+def patch_chord_endpoint(project_id: str, clip_id: str, chord_id: str, payload: Dict[str, Any]):
+    project = get_project(project_id)
+    try:
+        if "duration_ticks" in payload:
+            chord = resize_chord_event(project, clip_id, chord_id, int(payload["duration_ticks"]))
+        else:
+            chord = update_chord_event(project, clip_id, chord_id, payload.get("root"), payload.get("quality"), payload.get("bass_pc") if "bass_pc" in payload else ...)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _chord_error(exc) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "chord": chord.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-doubles")
+def vocal_doubles(project_id: str, track_id: str, request: VocalDoublesRequest):
+    project = get_project(project_id)
+    try:
+        created = create_vocal_doubles(project, track_id, request.count, request.similarity, request.randomize_user_pitch, request.seed)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, PhonemeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "tracks": [track.model_dump(mode="json") for track in created]}
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/notes")
@@ -220,6 +2343,60 @@ def update_note(project_id: str, track_id: str, note_id: str, payload: Dict[str,
     return updated.model_dump(mode="json")
 
 
+@app.post("/api/projects/{project_id}/editing/ripple-delete-range")
+def ripple_delete_range(project_id: str, request: RippleDeleteRangeRequest):
+    project = get_project(project_id)
+    try:
+        result = ripple_delete_time_range(project, request.start_ticks, request.end_ticks)
+    except (ValueError, PhonemeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return result
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/notes/{note_id}/split")
+def split_note(project_id: str, track_id: str, note_id: str, request: SplitNoteRequest):
+    project = get_project(project_id)
+    try:
+        first, second = split_note_operation(project, track_id, note_id, request.split_ticks)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, PhonemeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/notes/{note_id}/melisma")
+def insert_melisma(project_id: str, track_id: str, note_id: str, request: MelismaticNoteRequest):
+    project = get_project(project_id)
+    try:
+        melisma, notes = insert_melismatic_note(project, track_id, note_id, request.start_ticks, request.duration_ticks, request.pitch)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, PhonemeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return {"melisma": melisma.model_dump(mode="json"), "notes": [note.model_dump(mode="json") for note in notes]}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/notes/merge")
+def merge_notes(project_id: str, track_id: str, request: MergeNotesRequest):
+    project = get_project(project_id)
+    try:
+        merged = merge_notes_operation(project, track_id, request.note_ids)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, PhonemeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.save(project)
+    publish_project(project)
+    return merged.model_dump(mode="json")
+
+
 @app.delete("/api/projects/{project_id}/tracks/{track_id}/notes/{note_id}")
 def delete_note(project_id: str, track_id: str, note_id: str):
     project = get_project(project_id)
@@ -234,38 +2411,284 @@ def delete_note(project_id: str, track_id: str, note_id: str):
     return {"ok": True}
 
 
+@app.post("/api/phonemes/time")
+def time_manual_phonemes(request: PhonemeTimingRequest):
+    try:
+        tokens = tokens_from_symbols(request.symbols)
+        return [item.model_dump(mode="json") for item in timed_phonemes(tokens, request.duration_ms)]
+    except PhonemeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/independent-vocal-mix")
+def materialize_independent_vocal_mix(project_id: str, track_id: str, payload: Optional[Project] = None):
+    """Materialize the exact clip-independent vocal arrangement mix for playback/export.
+
+    The browser may pass its current project snapshot so a just-edited breath does not
+    depend on the debounced project save having landed first. The snapshot is used only
+    for validation/cache identity; it is not persisted by this endpoint.
+    """
+    project = payload or get_project(project_id)
+    if project.id != project_id:
+        raise HTTPException(422, "independent vocal mix project snapshot id does not match the URL")
+    try:
+        track = project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if track.type != TrackType.VOCAL:
+        raise HTTPException(404, "independent vocal mix is not available")
+    try:
+        mix = build_independent_vocal_mix(project, track, render_service.render_root / project_id / "vocal_independent_mixes")
+    except RuntimeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if mix is None:
+        raise HTTPException(409, "fresh independent vocal clip mix is unavailable; render the current vocal clips")
+    return {"path": str(mix)}
+
+
+@app.get("/api/projects/{project_id}/tracks/{track_id}/rendered-f0")
+def rendered_f0(project_id: str, track_id: str):
+    """Return extracted F0 for a fresh vocal render so pitch tools can inspect real output."""
+    project = get_project(project_id)
+    try:
+        track = project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if track.type != TrackType.VOCAL:
+        raise HTTPException(404, "fresh vocal render is not available")
+    assembled_fresh = bool(
+        track.render_path
+        and Path(track.render_path).exists()
+        and track.render_fingerprint
+        and track.render_fingerprint == vocal_render_input_hash(project, track)
+    )
+    if assembled_fresh:
+        wav = Path(track.render_path)
+        f0_path = wav.parent / "f0.json"
+        source = "fresh-rendered-f0"
+    else:
+        try:
+            independent_mix = build_independent_vocal_mix(project, track, render_service.render_root / project_id / "vocal_independent_mixes")
+        except RuntimeError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if independent_mix is not None:
+            wav = independent_mix
+            f0_path = wav.parent / f"{wav.stem}.f0.json"
+            source = "fresh-independent-clip-f0"
+        else:
+            if not track.render_path:
+                raise HTTPException(404, "fresh vocal render is not available")
+            raise HTTPException(409, "vocal render is stale; render the current score before inspecting rendered pitch")
+    if not wav.exists():
+        raise HTTPException(404, "vocal render file is missing")
+    if not f0_path.exists():
+        try:
+            times, values = extract_f0(wav)
+            write_f0_json(f0_path, times, values)
+        except RuntimeError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    try:
+        payload = json.loads(f0_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(500, "rendered F0 cache is unreadable") from exc
+    payload["source"] = source
+    return payload
+
+
 @app.post("/api/projects/{project_id}/render/vocal")
-async def render_vocal(project_id: str, request: RenderRequest, background: BackgroundTasks):
+async def render_vocal(project_id: str, request: RenderRequest):
     if not request.track_id:
         raise HTTPException(400, "track_id is required")
     get_project(project_id)
-    job = render_service.create_job(project_id, RenderMode.SVS_SCORE, request.track_id)
-    background.add_task(render_service.run_vocal_render, job.id)
+    try:
+        job = render_service.create_job(project_id, RenderMode.SVS_SCORE, request.track_id, lyrics=request.lyrics, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/instrument")
+async def render_instrument(project_id: str, request: RenderRequest):
+    if not request.track_id:
+        raise HTTPException(400, "track_id is required")
+    get_project(project_id)
+    try:
+        job = render_service.create_job(project_id, RenderMode.INSTRUMENT_RENDER, request.track_id, lyrics=request.lyrics, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
     return job.model_dump(mode="json")
 
 
 @app.post("/api/projects/{project_id}/render/vocal2bgm")
-async def render_vocal2bgm(project_id: str, request: RenderRequest, background: BackgroundTasks):
+async def render_vocal2bgm(project_id: str, request: RenderRequest):
     get_project(project_id)
-    job = render_service.create_job(project_id, RenderMode.VOCAL2BGM, request.track_id)
-    background.add_task(render_service.run_music_generation, job.id, request.source_audio, request.caption)
+    try:
+        job = render_service.create_job(project_id, RenderMode.VOCAL2BGM, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, music_track_classes=request.music_track_classes, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/instrument-layer")
+async def render_instrument_layer(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    try:
+        job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, start_s=request.start_s, end_s=request.end_s, clip_id=request.clip_id, music_track=request.music_track, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/extract-stem")
+async def render_extract_stem(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    try:
+        job = render_service.create_job(project_id, RenderMode.EXTRACT_STEM, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, music_track=request.music_track, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/cover")
+async def render_cover(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    try:
+        job = render_service.create_job(project_id, RenderMode.COVER, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/music-enhance")
+async def render_music_enhance(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    if request.start_s is None or request.end_s is None:
+        raise HTTPException(422, "music enhancement requires start_s and end_s")
+    if request.repaint_strength is not None:
+        raise HTTPException(422, "repaint_strength applies only to ACE-Step repaint jobs")
+    try:
+        job = await render_service.create_music_enhancement_job_async(project_id, float(request.start_s), float(request.end_s), request.caption, request.lyrics, request.cover_strength)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/sound-generate")
+async def render_sound_generate(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    if request.start_s is None or request.end_s is None:
+        raise HTTPException(422, "sound generation requires start_s and end_s")
+    try:
+        job = render_service.create_job(
+            project_id,
+            RenderMode.SOUND_GENERATE,
+            source_audio=request.source_audio,
+            caption=request.caption,
+            start_s=float(request.start_s),
+            end_s=float(request.end_s),
+            sound_pitch_shift=request.sound_pitch_shift,
+            sound_loudness=request.sound_loudness,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/speech-generate")
+async def render_speech_generate(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    allowed_fields = {"caption", "arrangement_start_ticks", "speech_voice", "speech_speed", "speech_pitch", "speech_loudness"}
+    wrong_fields = sorted(request.model_fields_set - allowed_fields)
+    if wrong_fields:
+        raise HTTPException(422, "speech generation does not use render fields: " + ", ".join(wrong_fields))
+    if request.arrangement_start_ticks is None:
+        raise HTTPException(422, "speech generation requires arrangement_start_ticks")
+    try:
+        job = render_service.create_job(
+            project_id,
+            RenderMode.SPEECH_GENERATE,
+            caption=request.caption,
+            arrangement_start_ticks=int(request.arrangement_start_ticks),
+            speech_voice=request.speech_voice,
+            speech_speed=request.speech_speed,
+            speech_pitch=request.speech_pitch,
+            speech_loudness=request.speech_loudness,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/text2music")
+async def render_text2music(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    try:
+        job = render_service.create_job(
+            project_id,
+            RenderMode.TEXT2MUSIC,
+            caption=request.caption,
+            lyrics=request.lyrics,
+            duration_seconds=request.duration_seconds,
+            arrangement_start_ticks=request.arrangement_start_ticks,
+            cover_strength=request.cover_strength,
+            repaint_strength=request.repaint_strength,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
     return job.model_dump(mode="json")
 
 
 @app.post("/api/projects/{project_id}/render/repaint")
-async def render_repaint(project_id: str, request: RenderRequest, background: BackgroundTasks):
+async def render_repaint(project_id: str, request: RenderRequest):
     get_project(project_id)
-    job = render_service.create_job(project_id, RenderMode.REPAINT, request.track_id)
-    background.add_task(render_service.run_music_generation, job.id, request.source_audio, request.caption, request.start_s, request.end_s)
+    try:
+        job = render_service.create_job(project_id, RenderMode.REPAINT, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, start_s=request.start_s, end_s=request.end_s, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/separate")
+async def render_separation(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    try:
+        job = render_service.create_job(project_id, RenderMode.SEPARATE, request.track_id, source_audio=request.source_audio, lyrics=request.lyrics, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
     return job.model_dump(mode="json")
 
 
 @app.post("/api/projects/{project_id}/render/svc")
-async def render_svc(project_id: str, request: RenderRequest, background: BackgroundTasks):
+async def render_svc(project_id: str, request: RenderRequest):
     get_project(project_id)
-    job = render_service.create_job(project_id, RenderMode.SVC, request.track_id)
-    background.add_task(render_service.run_svc, job.id, request.source_audio, request.reference_voice)
+    try:
+        job = render_service.create_job(project_id, RenderMode.SVC, request.track_id, source_audio=request.source_audio, reference_voice=request.reference_voice, lyrics=request.lyrics, clip_id=request.clip_id, pitch_shift=request.pitch_shift, auto_shift=request.auto_shift, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
     return job.model_dump(mode="json")
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str):
+    try:
+        return render_service.cancel_job(job_id).model_dump(mode="json")
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.get("/api/jobs/{job_id}")
@@ -280,29 +2703,732 @@ def list_jobs():
     return [job.model_dump(mode="json") for job in sorted(render_service.jobs.values(), key=lambda j: j.created_at, reverse=True)]
 
 
+class VoiceRenameRequest(BaseModel):
+    name: str
+
+
+class VoiceTrimRequest(BaseModel):
+    start_seconds: float
+    end_seconds: float
+
+
+class VoiceLikeRequest(BaseModel):
+    liked: bool
+
+
+class MediaOrganizationRequest(BaseModel):
+    tags: Optional[List[str]] = None
+    folders: Optional[List[str]] = None
+    display_name: Optional[str] = None
+
+
+class SmartCollectionRequest(BaseModel):
+    name: str
+    match: str = "all"
+    rules: List[Dict[str, str]]
+
+
+@app.get("/api/voices")
+def list_voices():
+    return [voice.model_dump(mode="json") for voice in voice_library.list()]
+
+
+@app.get("/api/voice-library")
+def read_voice_library():
+    return voice_library.library_payload()
+
+
+@app.put("/api/voice-library/likes/{voice_id}")
+def update_voice_like(voice_id: str, request: VoiceLikeRequest):
+    try:
+        voice_library.set_voice_like(voice_id, request.liked)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    payload = voice_library.library_payload()
+    event_bus.publish("voice_library", {"action": "state", "voice_id": voice_id})
+    return payload
+
+
+@app.post("/api/voice-library/recent/{voice_id}")
+def update_voice_recent(voice_id: str):
+    try:
+        voice_library.record_voice_use(voice_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    payload = voice_library.library_payload()
+    event_bus.publish("voice_library", {"action": "state", "voice_id": voice_id})
+    return payload
+
+
+@app.post("/api/voices")
+async def create_voice(file: UploadFile = File(...)):
+    try:
+        voice = voice_library.create(file.filename or "reference.wav", file.file)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    event_bus.publish("voice_library", {"action": "created", "voice": voice.model_dump(mode="json")})
+    return voice.model_dump(mode="json")
+
+
+@app.get("/api/voices/{voice_id}/audio")
+def voice_audio(voice_id: str):
+    try:
+        voice = voice_library.get(voice_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    path = Path(voice.path).resolve()
+    if not voice_library.audio_path_allowed(voice, path) or not path.exists():
+        raise HTTPException(404, "voice audio not found")
+    return FileResponse(str(path), filename=path.name)
+
+
+@app.post("/api/voices/{voice_id}/trim")
+def trim_voice(voice_id: str, request: VoiceTrimRequest):
+    try:
+        voice = voice_library.create_trimmed_copy(voice_id, request.start_seconds, request.end_seconds)
+        event_bus.publish("voice_library", {"action": "created", "voice": voice.model_dump(mode="json")})
+        return voice.model_dump(mode="json")
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.patch("/api/voices/{voice_id}")
+def rename_voice(voice_id: str, request: VoiceRenameRequest):
+    try:
+        updated = voice_library.rename(voice_id, request.name)
+        event_bus.publish("voice_library", {"action": "renamed", "voice": updated.model_dump(mode="json")})
+        return updated.model_dump(mode="json")
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.delete("/api/voices/{voice_id}")
+def delete_voice(voice_id: str, unassign: bool = False):
+    try:
+        result = delete_voice_with_project_cleanup(store, voice_library, voice_id, unassign=unassign, publish_project=publish_project)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    event_bus.publish("voice_library", {"action": "deleted", "voice_id": voice_id, "unassigned": result["unassigned"]})
+    return {"ok": True, **result}
+
+
+@app.get("/api/uploads/{media_name}/decoded-audio")
+def decoded_uploaded_audio(media_name: str):
+    path = media_path_for(media_name)
+    try:
+        decoded = decoded_audio_cache(path, UPLOADS.parent / "decoded_audio")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return FileResponse(str(decoded), filename=f"{path.stem}.wav", media_type="audio/wav")
+
+
 @app.post("/api/upload")
 async def upload_file(file: UploadFile = File(...)):
     safe = Path(file.filename or "upload.bin").name
-    destination = UPLOADS / safe
+    destination = UPLOADS / f"{new_id('upload')}_{safe}"
     with destination.open("wb") as handle:
         shutil.copyfileobj(file.file, handle)
+    entry = media_entry(destination) if destination.suffix.lower() in AUDIO_MEDIA_EXTENSIONS else {"id": destination.name, "name": safe, "path": str(destination)}
+    publish_media_library("created", entry)
     return {"path": str(destination), "name": safe, "size": destination.stat().st_size}
 
 
+AUDIO_MEDIA_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
+
+
+def media_path_for(media_name: str) -> Path:
+    safe = Path(media_name).name
+    path = (UPLOADS / safe).resolve()
+    root = UPLOADS.resolve()
+    if path.parent != root or not path.exists() or not path.is_file():
+        raise HTTPException(404, "media file not found")
+    return path
+
+
+def media_metadata_path() -> Path:
+    return UPLOADS / "media_metadata.json"
+
+
+def load_media_metadata() -> Dict[str, Any]:
+    path = media_metadata_path()
+    if not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_media_metadata(metadata: Dict[str, Any]) -> None:
+    path = media_metadata_path()
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def clean_media_labels(values: Optional[List[str]], field: str) -> List[str]:
+    if values is None:
+        return []
+    cleaned = []
+    for value in values:
+        item = str(value).strip()
+        if not item:
+            continue
+        if len(item) > 40:
+            raise ValueError(f"media {field} must be at most 40 characters")
+        if item not in cleaned:
+            cleaned.append(item)
+    return cleaned[:24]
+
+
+def media_entry(path: Path) -> Dict[str, Any]:
+    parts = path.name.split("_", 2)
+    display_name = parts[2] if len(parts) == 3 else path.name
+    entry: Dict[str, Any] = {
+        "id": path.name,
+        "name": display_name,
+        "file_name": path.name,
+        "path": str(path),
+        "size": path.stat().st_size,
+        "modified_at": path.stat().st_mtime,
+        "valid": False,
+    }
+    try:
+        info = probe_audio_file(path, decode_exact=False)
+        entry.update({
+            "valid": True,
+            "duration_seconds": float(info["duration_seconds"]),
+            "sample_rate": int(info["sample_rate"]),
+            "channels": int(info["channels"]),
+        })
+    except Exception as exc:
+        entry["error"] = str(exc)
+    organization = load_media_metadata().get(path.name) or {}
+    entry["tags"] = list(organization.get("tags") or [])
+    entry["folders"] = list(organization.get("folders") or [])
+    if organization.get("display_name"):
+        entry["name"] = str(organization["display_name"])
+        entry["display_name"] = entry["name"]
+    return entry
+
+
+def media_file_in_use(path: Path) -> List[str]:
+    target = str(path.resolve())
+    users = []
+    for summary in store.list():
+        try:
+            candidate = store.get(summary["id"])
+        except Exception:
+            continue
+        if any(str(Path(clip.path).resolve()) == target for track in candidate.tracks for clip in track.clips):
+            users.append(candidate.id)
+    return users
+
+
+def publish_media_library(action: str, media: Dict[str, Any]) -> None:
+    event_bus.publish("media_library", {"action": action, "media": media})
+
+
+@app.get("/api/media")
+def list_media_files():
+    files = []
+    for path in sorted(UPLOADS.iterdir(), key=lambda item: item.stat().st_mtime, reverse=True):
+        if path.is_file() and path.suffix.lower() in AUDIO_MEDIA_EXTENSIONS:
+            files.append(media_entry(path))
+    return files
+
+
+@app.get("/api/media/smart-collections")
+def list_media_smart_collections():
+    return load_smart_collections(UPLOADS)
+
+
+@app.post("/api/media/smart-collections")
+def create_media_smart_collection(request: SmartCollectionRequest):
+    try:
+        collection = upsert_smart_collection(UPLOADS, request.model_dump())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    publish_media_library("smart_collection_updated", collection)
+    return collection
+
+
+@app.patch("/api/media/smart-collections/{collection_id}")
+def update_media_smart_collection(collection_id: str, request: SmartCollectionRequest):
+    try:
+        collection = upsert_smart_collection(UPLOADS, request.model_dump(), collection_id)
+    except KeyError as exc:
+        raise HTTPException(404, "smart collection not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    publish_media_library("smart_collection_updated", collection)
+    return collection
+
+
+@app.delete("/api/media/smart-collections/{collection_id}")
+def delete_media_smart_collection(collection_id: str):
+    try:
+        collection = delete_smart_collection(UPLOADS, collection_id)
+    except KeyError as exc:
+        raise HTTPException(404, "smart collection not found") from exc
+    publish_media_library("smart_collection_deleted", collection)
+    return {"ok": True, "deleted": collection}
+
+
+@app.patch("/api/media/{media_name}/organization")
+def update_media_organization(media_name: str, request: MediaOrganizationRequest):
+    path = media_path_for(media_name)
+    try:
+        tags = clean_media_labels(request.tags, "tags") if request.tags is not None else None
+        folders = clean_media_labels(request.folders, "folders") if request.folders is not None else None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    metadata = load_media_metadata()
+    current = dict(metadata.get(path.name) or {})
+    if tags is not None:
+        current["tags"] = tags
+    if folders is not None:
+        current["folders"] = folders
+    if request.display_name is not None:
+        display = request.display_name.strip()
+        if len(display) > 120:
+            raise HTTPException(422, "media display name must be 120 characters or fewer")
+        if display:
+            current["display_name"] = display
+        else:
+            current.pop("display_name", None)
+    if current.get("tags") or current.get("folders") or current.get("display_name"):
+        metadata[path.name] = current
+    else:
+        metadata.pop(path.name, None)
+    save_media_metadata(metadata)
+    entry = media_entry(path)
+    publish_media_library("updated", entry)
+    return entry
+
+
+@app.delete("/api/media/{media_name}")
+def delete_media_file(media_name: str):
+    path = media_path_for(media_name)
+    entry = media_entry(path)
+    users = media_file_in_use(path)
+    if users:
+        raise HTTPException(409, f"media file is used by arrangement clips in {len(users)} project(s); remove those clips before deleting it")
+    delete_audio_source_and_orphaned_decode_cache(path, UPLOADS, UPLOADS.parent / "decoded_audio")
+    metadata = load_media_metadata()
+    if metadata.pop(path.name, None) is not None:
+        save_media_metadata(metadata)
+    publish_media_library("deleted", entry)
+    return {"ok": True, "deleted": entry}
+
+
+@app.post("/api/projects/{project_id}/media/clip")
+def place_media_clip(project_id: str, request: PlaceMediaClipRequest):
+    project = get_project(project_id)
+    path = media_path_for(request.media_name)
+    try:
+        info = probe_audio_file(path)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if request.track_id:
+        try:
+            track = project.track(request.track_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        if track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+            raise HTTPException(422, "imported audio clips can only be placed on audio/accompaniment tracks; select an audio/accompaniment track or omit track_id")
+    else:
+        track = project.add_track(Track(name=f"Audio — {Path(media_entry(path)['name']).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
+    duration_ticks = project.seconds_to_ticks_from(max(0, request.start_ticks), float(info["duration_seconds"]))
+    clip = AudioClip(path=str(path), start_ticks=max(0, request.start_ticks), duration_ticks=duration_ticks, label=Path(media_entry(path)["name"]).stem)
+    auto_analyze_long_clip_tempo(project, clip)
+    track.clips.append(clip)
+    track.clips.sort(key=lambda item: item.start_ticks)
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/clips/consolidate")
+def consolidate_clips(project_id: str, track_id: str, request: ConsolidateClipsRequest):
+    project = get_project(project_id)
+    try:
+        track = project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    try:
+        consolidated, output = consolidate_track_clips(project, track, request.clip_ids, UPLOADS)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    validate_project_editing_invariants(project)
+    store.save(project)
+    publish_project(project)
+    media = media_entry(output)
+    publish_media_library("created", media)
+    return {
+        "project": project.model_dump(mode="json"),
+        "track": track.model_dump(mode="json"),
+        "clip": consolidated.model_dump(mode="json"),
+        "media": media,
+    }
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/clips/{clip_id}/process")
+def process_clip(project_id: str, track_id: str, clip_id: str, request: AudioClipProcessRequest):
+    project = get_project(project_id)
+    try:
+        track = project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    clip = next((item for item in track.clips if item.id == clip_id), None)
+    if clip is None:
+        raise HTTPException(404, f"audio clip not found: {clip_id}")
+    try:
+        updated, output, analyzed_bpm = process_audio_clip(
+            project,
+            clip,
+            request.operation,
+            UPLOADS,
+            pitch_semitones=request.pitch_semitones,
+            formant_semitones=request.formant_semitones,
+            tempo_factor=request.tempo_factor,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    validate_project_editing_invariants(project)
+    store.save(project)
+    publish_project(project)
+    media = None
+    if output is not None:
+        media = media_entry(output)
+        publish_media_library("created", media)
+    return {
+        "project": project.model_dump(mode="json"),
+        "track": track.model_dump(mode="json"),
+        "clip": updated.model_dump(mode="json"),
+        "media": media,
+        "analyzed_bpm": analyzed_bpm,
+    }
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/clips/{clip_id}/warp")
+def warp_clip(project_id: str, track_id: str, clip_id: str, request: AudioClipWarpRequest):
+    project = get_project(project_id)
+    try:
+        track = project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    clip = next((item for item in track.clips if item.id == clip_id), None)
+    if clip is None:
+        raise HTTPException(404, f"audio clip not found: {clip_id}")
+    output = None
+    try:
+        if request.reset:
+            updated, output = reset_clip_warp_markers(project, clip, UPLOADS)
+        elif request.sync_project:
+            updated, output = sync_clip_warp_to_project(project, clip, UPLOADS)
+        elif request.mode is not None:
+            updated, output = set_clip_warp_mode(project, clip, request.mode, UPLOADS)
+        elif request.set_clip_start is not None:
+            updated, output = set_clip_start_at_warp_position(project, clip, request.set_clip_start, UPLOADS)
+        elif request.slide is not None:
+            updated, output = slide_clip_warp(project, clip, request.slide, UPLOADS)
+        elif request.markers is not None:
+            updated, output = update_clip_warp_markers(project, clip, request.markers, UPLOADS)
+        elif request.enabled is not None:
+            updated, output = set_clip_warp_enabled(project, clip, bool(request.enabled), UPLOADS)
+        else:
+            raise ValueError("warp request requires enabled, markers, mode, set_clip_start, slide, reset, or sync_project")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    validate_project_editing_invariants(project)
+    store.save(project)
+    publish_project(project)
+    media = None
+    if output is not None:
+        media = media_entry(output)
+        publish_media_library("created", media)
+    return {
+        "project": project.model_dump(mode="json"),
+        "track": track.model_dump(mode="json"),
+        "clip": updated.model_dump(mode="json"),
+        "media": media,
+    }
+
+
+@app.post("/api/projects/{project_id}/tracks/{track_id}/clips/{clip_id}/vocal-to-midi")
+async def vocal_clip_to_midi(project_id: str, track_id: str, clip_id: str):
+    project = get_project(project_id)
+    try:
+        source_track = project.track(track_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    clip = next((item for item in source_track.clips if item.id == clip_id), None)
+    if clip is None:
+        raise HTTPException(404, f"audio clip not found: {clip_id}")
+    try:
+        track, provenance = await asyncio.to_thread(vocal_midi_track_from_clip, project, clip)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    validate_project_editing_invariants(project)
+    store.save(project)
+    publish_project(project)
+    return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "provenance": provenance}
+
+
+@app.post("/api/projects/{project_id}/import-arrangement-files")
+async def import_mixed_arrangement_files_endpoint(
+    project_id: str,
+    files: List[UploadFile] = File(...),
+    start_ticks: int = Form(0),
+    split_polyphony: bool = Form(False),
+):
+    project = get_project(project_id)
+    if len(files) < 2:
+        raise HTTPException(400, "mixed arrangement import requires at least two files")
+    temporary: list[tuple[Path, str]] = []
+    copied: list[tuple[Path, str]] = []
+    try:
+        try:
+            names = [upload.filename or "input.mid" for upload in files]
+            suffixes = [Path(name).suffix.lower() for name in names]
+            score_suffixes = {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}
+            audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
+            if any(suffix not in score_suffixes | audio_suffixes for suffix in suffixes):
+                raise ValueError("mixed arrangement import supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata and .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif/.ape files")
+            if not any(suffix in score_suffixes for suffix in suffixes) or not any(suffix in audio_suffixes for suffix in suffixes):
+                raise ValueError("mixed arrangement import requires at least one supported score file and one supported audio file")
+            parsed_items: list[tuple[str, Any, str] | None] = []
+            audio_sources: list[tuple[Path, str]] = []
+            audio_positions: list[int] = []
+            for index, (upload, filename, suffix) in enumerate(zip(files, names, suffixes)):
+                tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+                with tmp:
+                    shutil.copyfileobj(upload.file, tmp)
+                temp_path = Path(tmp.name)
+                temporary.append((temp_path, filename))
+                if suffix in score_suffixes:
+                    parsed_items.append(("score", parse_arrangement_score_file(temp_path, filename, split_polyphony), filename))
+                else:
+                    safe = validate_audio_import_filename(filename)
+                    audio_sources.append((temp_path, safe))
+                    audio_positions.append(index)
+                    parsed_items.append(None)
+            copied = copy_audio_imports_to_uploads(audio_sources, UPLOADS)
+            for position, audio_item in zip(audio_positions, copied):
+                parsed_items[position] = ("audio", audio_item, audio_item[1])
+            items = [item for item in parsed_items if item is not None]
+            result = place_imported_mixed_file_batch(project, items, start_ticks)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            for destination, _ in copied:
+                destination.unlink(missing_ok=True)
+            raise HTTPException(422, str(exc)) from exc
+    finally:
+        for temp_path, _ in temporary:
+            temp_path.unlink(missing_ok=True)
+
+    store.save(project)
+    publish_project(project)
+    for destination, _ in copied:
+        publish_media_library("created", media_entry(destination))
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+        "vocal_tracks_imported": result["vocal_tracks_imported"],
+        "vocal_notes_imported": result["vocal_notes_imported"],
+        "instrumental_parts_imported": result["instrumental_parts_imported"],
+        "instrumental_tracks_imported": result["instrumental_tracks_imported"],
+        "instrumental_clips_imported": result["instrumental_clips_imported"],
+        "audio_files_imported": result["audio_files_imported"],
+        "ppq_scaled": result["ppq_scaled"],
+        "tempo_map_imported": result["tempo_map_imported"],
+    }
+
+
+@app.post("/api/projects/{project_id}/import-audio-files")
+async def import_audio_files_endpoint(
+    project_id: str,
+    files: List[UploadFile] = File(...),
+    track_id: str = Form(""),
+    start_ticks: int = Form(0),
+):
+    project = get_project(project_id)
+    if not files:
+        raise HTTPException(400, "audio file import requires at least one audio file")
+    temporary: list[tuple[Path, str]] = []
+    copied: list[tuple[Path, str]] = []
+    try:
+        for upload in files:
+            safe = validate_audio_import_filename(upload.filename or "audio.wav")
+            suffix = Path(safe).suffix.lower()
+            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+            with tmp:
+                shutil.copyfileobj(upload.file, tmp)
+            temporary.append((Path(tmp.name), safe))
+        copied = copy_audio_imports_to_uploads(temporary, UPLOADS)
+        result = place_imported_audio_file_batch(project, copied, track_id or None, start_ticks)
+    except KeyError as exc:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        for destination, _ in copied:
+            destination.unlink(missing_ok=True)
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        for temp_path, _ in temporary:
+            temp_path.unlink(missing_ok=True)
+
+    store.save(project)
+    publish_project(project)
+    for destination, _ in copied:
+        publish_media_library("created", media_entry(destination))
+    return {
+        "project": project.model_dump(mode="json"),
+        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
+        "file_results": result["file_results"],
+        "files_imported": result["files_imported"],
+    }
+
+
+@app.post("/api/projects/{project_id}/clips/import")
+async def import_audio_clip(project_id: str, file: UploadFile = File(...), start_ticks: int = Form(0), track_id: Optional[str] = Form(None)):
+    project = get_project(project_id)
+    suffix = Path(file.filename or "clip.wav").suffix or ".wav"
+    safe = Path(file.filename or "clip.wav").name
+    if track_id:
+        try:
+            track = project.track(track_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        if track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+            raise HTTPException(422, "imported audio clips can only be placed on audio/accompaniment tracks; select an audio/accompaniment track or omit track_id")
+    destination = UPLOADS / f"{new_id('clip')}_{safe}"
+    with destination.open("wb") as handle:
+        shutil.copyfileobj(file.file, handle)
+    try:
+        info = probe_audio_file(destination)
+    except ValueError as exc:
+        destination.unlink(missing_ok=True)
+        raise HTTPException(422, str(exc)) from exc
+    if not track_id:
+        track = project.add_track(Track(name=f"Audio — {Path(safe).stem}", type=TrackType.AUDIO, color="#ff8f5a"))
+    duration_ticks = project.seconds_to_ticks_from(max(0, start_ticks), float(info["duration_seconds"]))
+    clip = AudioClip(path=str(destination), start_ticks=max(0, start_ticks), duration_ticks=duration_ticks, label=Path(safe).stem)
+    auto_analyze_long_clip_tempo(project, clip)
+    track.clips.append(clip)
+    track.clips.sort(key=lambda item: item.start_ticks)
+    store.save(project)
+    publish_project(project)
+    publish_media_library("created", media_entry(destination))
+    return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
+
+
 @app.post("/api/import/midi")
-async def import_midi_file(file: UploadFile = File(...)):
+async def import_midi_file(file: UploadFile = File(...), general_midi: bool = Form(False)):
     suffix = Path(file.filename or "input.mid").suffix or ".mid"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         shutil.copyfileobj(file.file, tmp)
         tmp_path = Path(tmp.name)
     try:
-        project = import_midi(tmp_path, title=Path(file.filename or "Imported MIDI").stem)
+        project = import_midi(tmp_path, title=Path(file.filename or "Imported MIDI").stem, general_midi=general_midi)
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")
     finally:
         tmp_path.unlink(missing_ok=True)
 
+
+@app.post("/api/import/musicxml")
+async def import_musicxml_file(file: UploadFile = File(...), mode: str = Form("auto")):
+    suffix = Path(file.filename or "input.musicxml").suffix.lower() or ".musicxml"
+    if suffix not in {".musicxml", ".xml", ".mxl"}:
+        raise HTTPException(status_code=400, detail="MusicXML import requires .musicxml, .xml, or .mxl")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        project = import_musicxml(tmp_path, title=Path(file.filename or "Imported MusicXML").stem, mode=mode)
+        store.save(project)
+        publish_project(project)
+        return project.model_dump(mode="json")
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+@app.post("/api/import/ustx")
+async def import_ustx_file(file: UploadFile = File(...)):
+    suffix = Path(file.filename or "input.ustx").suffix or ".ustx"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        source_path = tmp_path
+        if suffix.lower() == ".zip":
+            package_dir = UPLOADS / "ustx_packages" / Path(tempfile.mkdtemp(prefix="pkg_")).name
+            package_dir.mkdir(parents=True, exist_ok=False)
+            try:
+                with zipfile.ZipFile(tmp_path) as archive:
+                    for member in archive.infolist():
+                        name = Path(member.filename)
+                        if name.is_absolute() or ".." in name.parts:
+                            raise RuntimeError(f"unsafe USTX package path: {member.filename}")
+                        mode = (member.external_attr >> 16) & 0o170000
+                        if mode == 0o120000:
+                            raise RuntimeError(f"unsafe USTX package symlink: {member.filename}")
+                        if member.is_dir():
+                            continue
+                        target = package_dir / name
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        with archive.open(member) as src, target.open("wb") as dst:
+                            shutil.copyfileobj(src, dst)
+                candidates = sorted(package_dir.rglob("*.ustx"))
+                if len(candidates) != 1:
+                    raise RuntimeError(f"USTX package must contain exactly one .ustx file, found {len(candidates)}")
+                source_path = candidates[0]
+            except Exception:
+                shutil.rmtree(package_dir, ignore_errors=True)
+                raise
+        project = import_ustx(source_path)
+        store.save(project)
+        publish_project(project)
+        return project.model_dump(mode="json")
+    except RuntimeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+@app.post("/api/import/ufdata")
+async def import_ufdata_file(file: UploadFile = File(...)):
+    suffix = Path(file.filename or "input.ufdata").suffix.lower() or ".ufdata"
+    if suffix != ".ufdata":
+        raise HTTPException(status_code=400, detail="Ufdata import requires .ufdata")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        project = import_ufdata(tmp_path)
+        store.save(project)
+        publish_project(project)
+        return project.model_dump(mode="json")
+    except RuntimeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 @app.post("/api/import/audio")
 async def import_audio_file(file: UploadFile = File(...)):
@@ -311,12 +3437,7 @@ async def import_audio_file(file: UploadFile = File(...)):
         shutil.copyfileobj(file.file, tmp)
         tmp_path = Path(tmp.name)
     try:
-        project = Project(title=Path(file.filename or "Imported Audio").stem)
-        track = project.add_track(Track(name="Imported Vocal", color="#7c5cff"))
-        track.notes = audio_to_midi_notes(tmp_path, project)
-        track.notes.sort(key=lambda n: (n.start_ticks, n.pitch))
-        if not track.notes:
-            raise HTTPException(422, "no stable monophonic pitch contour found; refusing fabricated notes")
+        project = await asyncio.to_thread(project_from_audio, tmp_path, Path(file.filename or "Imported Audio").stem)
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")
@@ -327,28 +3448,94 @@ async def import_audio_file(file: UploadFile = File(...)):
 
 
 @app.get("/api/projects/{project_id}/export/{fmt}")
-def export_project(project_id: str, fmt: str):
+def export_project(
+    project_id: str,
+    fmt: str,
+    start_ticks: int | None = None,
+    end_ticks: int | None = None,
+    range_mode: str = "video",
+    file_type: str = "mp4",
+    video_codec: str = "h264",
+    audio_codec: str = "aac",
+    width: int | None = None,
+    height: int | None = None,
+    frame_rate: float | None = None,
+    video_bitrate: str = "8M",
+    audio_bitrate: str = "320k",
+    use_source_codecs: bool = False,
+    include_lyrics: bool = True,
+    include_phonemes: bool = True,
+    merge_tracks: bool = False,
+    track_ids: str | None = None,
+):
     project = get_project(project_id)
     safe_title = "".join(ch if ch.isalnum() or ch in " _-" else "_" for ch in project.title).strip() or "openace"
     mapping = {
         "mid": (export_midi, EXPORTS / f"{safe_title}.mid"),
         "lrc": (export_lrc, EXPORTS / f"{safe_title}.lrc"),
         "ustx": (export_ustx, EXPORTS / f"{safe_title}.ustx"),
+        "ufdata": (export_ufdata, EXPORTS / f"{safe_title}.ufdata"),
         "svp": (export_svp, EXPORTS / f"{safe_title}.svp"),
         "vpr": (export_vpr, EXPORTS / f"{safe_title}.vpr"),
     }
+    if (start_ticks is None) != (end_ticks is None):
+        raise HTTPException(422, "export range requires both start_ticks and end_ticks")
+    if start_ticks is not None and (start_ticks < 0 or end_ticks <= start_ticks):
+        raise HTTPException(422, "export range must satisfy 0 <= start_ticks < end_ticks")
+    if start_ticks is not None and fmt in {"mp4", "lrc", "ustx", "svp", "vpr"}:
+        raise HTTPException(422, f"range export is currently supported for audio masters/stems plus MIDI/UFDATA score slices, not {fmt}")
+    if track_ids and start_ticks is None:
+        raise HTTPException(422, "track_ids requires a MIDI/UFDATA score export range")
+    if track_ids and fmt not in {"mid", "ufdata"}:
+        raise HTTPException(422, "track_ids is currently supported only for MIDI/UFDATA score-range export")
     if fmt == "wav":
         path = EXPORTS / f"{safe_title}.wav"
-        export_master_wav(project, path)
+        export_master_wav(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
+    elif fmt == "stems":
+        path = EXPORTS / f"{safe_title}_stems.zip"
+        export_stems_zip(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
+    elif fmt in {"mp3", "flac", "ogg"}:
+        path = EXPORTS / f"{safe_title}.{fmt}"
+        export_compressed_master(project, path, fmt, start_ticks=start_ticks, end_ticks=end_ticks)
     elif fmt == "mp4":
         wav = EXPORTS / f"{safe_title}.wav"
         if not wav.exists():
             export_master_wav(project, wav)
         path = EXPORTS / f"{safe_title}.mp4"
         export_lyrics_video(project, wav, path)
+    elif fmt == "video":
+        try:
+            settings = VideoExportSettings(
+                file_type=file_type,
+                video_codec=video_codec,
+                audio_codec=audio_codec,
+                width=width,
+                height=height,
+                frame_rate=frame_rate,
+                video_bitrate=video_bitrate,
+                audio_bitrate=audio_bitrate,
+                use_source_codecs=use_source_codecs,
+            )
+            suffix = settings.file_type
+            path = EXPORTS / f"{safe_title}_video.{suffix}"
+            export_project_video(project, path, range_mode=range_mode, settings=settings, start_ticks=start_ticks, end_ticks=end_ticks)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     elif fmt in mapping:
         func, path = mapping[fmt]
-        func(project, path)
+        export_project = project
+        if start_ticks is not None and fmt in {"mid", "ufdata"}:
+            selected_track_ids = [item.strip() for item in (track_ids or "").split(",") if item.strip()] if track_ids is not None else None
+            if selected_track_ids is not None:
+                known_ids = {track.id for track in project.tracks}
+                unknown = [track_id for track_id in selected_track_ids if track_id not in known_ids]
+                if unknown:
+                    raise HTTPException(422, f"unknown score export track ids: {', '.join(unknown)}")
+            export_project = slice_project_score_range(project, start_ticks, end_ticks, track_ids=selected_track_ids)
+        if fmt == "ufdata":
+            func(export_project, path, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
+        else:
+            func(export_project, path)
     else:
         raise HTTPException(400, f"unsupported export format: {fmt}")
     return FileResponse(str(path), filename=path.name)
