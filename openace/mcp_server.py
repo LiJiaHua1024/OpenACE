@@ -24,6 +24,7 @@ from openace.core.fx_library import apply_chain_to_project, chain_for_target, de
 from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, paste_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, resize_vocal_clip, set_vocal_clip_disabled, split_vocal_clip_at, copy_vocal_clip, paste_vocal_clip, duplicate_vocal_clip, delete_vocal_clip, split_vocal_note_range
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
+from openace.core.templates import LocalTemplateLibrary
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -51,6 +52,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("OPENACE_DATA_DIR", ROOT / "data"))
 store = ProjectStore(DATA / "projects")
 render_service = RenderService(store, DATA / "renders")
+template_library = LocalTemplateLibrary(DATA / "templates", DATA / "template_instances")
 
 
 def notify_web(project) -> None:
@@ -132,6 +134,30 @@ def get_project(project_id: str) -> str:
     return dumps(store.get(project_id).model_dump(mode="json"))
 
 
+def save_project_template(project_id: str, name: str, description: str = "", tags: str = "") -> str:
+    """Save a project as a local user-defined song template with independent packaged media assets; not ACE community/cloud template parity."""
+    project = store.get(project_id)
+    result = template_library.save_template(project, name, description, [item.strip() for item in tags.split(",") if item.strip()])
+    return json.dumps(result, ensure_ascii=False)
+
+
+def list_project_templates(query: str = "") -> str:
+    """List/search local user-defined song templates. No community catalog or cloud download behavior is implied."""
+    return json.dumps(template_library.list_templates(query), ensure_ascii=False)
+
+
+def instantiate_project_template(template_id: str, title: Optional[str] = None) -> str:
+    """Instantiate a local template as a new independent project with copied/remapped assets."""
+    project = template_library.instantiate(template_id, store, title)
+    notify_web(project)
+    return json.dumps(project.model_dump(mode="json"), ensure_ascii=False)
+
+
+def delete_project_template(template_id: str) -> str:
+    """Delete a local template without deleting already instantiated project assets."""
+    return json.dumps({"ok": template_library.delete_template(template_id)})
+
+
 def duplicate_project(project_id: str, title: Optional[str] = None) -> str:
     source = store.get(project_id)
     duplicate = type(source).model_validate(source.model_dump())
@@ -162,6 +188,7 @@ def organize_project(project_id: str, pinned: Optional[bool] = None, tags: Optio
 def delete_project(project_id: str) -> str:
     if not store.delete(project_id):
         raise KeyError(f"project not found: {project_id}")
+    template_library.cleanup_instance_assets(project_id)
     notify_project_deleted(project_id)
     return dumps({"deleted": True, "project_id": project_id})
 
@@ -1635,6 +1662,10 @@ def build_mcp_server():
     mcp.tool()(create_project)
     mcp.tool()(list_projects)
     mcp.tool()(get_project)
+    mcp.tool()(save_project_template)
+    mcp.tool()(list_project_templates)
+    mcp.tool()(instantiate_project_template)
+    mcp.tool()(delete_project_template)
     mcp.tool()(duplicate_project)
     mcp.tool()(organize_project)
     mcp.tool()(delete_project)

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { importAudioClip } from '../api'
+import { api, importAudioClip } from '../api'
 import type { Project } from '../types'
 import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
 
@@ -55,6 +55,7 @@ interface Props {
   onDuplicateProject(projectId?: string): void
   onDeleteProject(projectId?: string): void
   onUpdateProjectOrganization(projectId: string, patch: { pinned?: boolean; tags?: string[]; folders?: string[] }): void
+  onInstantiateTemplate(templateId: string): void
 }
 
 
@@ -223,6 +224,11 @@ function formatTime(project: Project, ticks: number) {
 
 export default function TransportBar(props: Props) {
   const [managerOpen, setManagerOpen] = useState(false)
+  const [templates, setTemplates] = useState<any[]>([])
+  const [templateName, setTemplateName] = useState('')
+  const [templateDescription, setTemplateDescription] = useState('')
+  const [templateTags, setTemplateTags] = useState('')
+  const [templateMessage, setTemplateMessage] = useState('')
   const [importMenuOpen, setImportMenuOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [tagEditor, setTagEditor] = useState<{ projectId: string; value: string } | null>(null)
@@ -683,6 +689,41 @@ export default function TransportBar(props: Props) {
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [managerOpen])
+  useEffect(() => {
+    if (!managerOpen) return
+    let cancelled = false
+    api.listTemplates().then(items => { if (!cancelled) setTemplates(items) }).catch(() => { if (!cancelled) setTemplates([]) })
+    return () => { cancelled = true }
+  }, [managerOpen])
+
+  async function saveCurrentTemplate() {
+    const name = templateName.trim()
+    if (!name) {
+      setTemplateMessage('Template name is required')
+      return
+    }
+    try {
+      await api.saveProject(props.project)
+      const saved = await api.saveTemplate(props.project.id, { name, description: templateDescription, tags: templateTags.split(',').map(tag => tag.trim()).filter(Boolean) })
+      setTemplates(await api.listTemplates())
+      setTemplateName(''); setTemplateDescription(''); setTemplateTags('')
+      setTemplateMessage(`Saved local template “${saved.name}”`)
+    } catch (error: any) {
+      setTemplateMessage(error?.message || String(error))
+    }
+  }
+
+  async function deleteTemplate(templateId: string) {
+    if (!window.confirm('Delete this local template? Instantiated projects keep their copied assets.')) return
+    try {
+      await api.deleteTemplate(templateId)
+      setTemplates(await api.listTemplates())
+      setTemplateMessage('Local template deleted')
+    } catch (error: any) {
+      setTemplateMessage(error?.message || String(error))
+    }
+  }
+
   const visibleProjects = props.projects.filter(item => {
     const query = search.trim().toLowerCase()
     const matchesFolder = !folderFilter || (item.folders || []).includes(folderFilter)
@@ -815,6 +856,24 @@ export default function TransportBar(props: Props) {
                 </div>
               ))}
             {!visibleProjects.length && <div className="empty-state">No projects</div>}
+          </div>
+          <div className="template-library-panel">
+            <div className="template-library-title">Local song templates <span>user-defined · no community/cloud parity</span></div>
+            <input className="template-name-input" placeholder="Template name" value={templateName} onChange={event => setTemplateName(event.target.value)} />
+            <input className="template-description-input" placeholder="Description (optional)" value={templateDescription} onChange={event => setTemplateDescription(event.target.value)} />
+            <input className="template-tags-input" placeholder="tags, comma-separated" value={templateTags} onChange={event => setTemplateTags(event.target.value)} />
+            <button className="template-save-button" onClick={() => void saveCurrentTemplate()}>Save current as template</button>
+            {templateMessage && <div className="template-message">{templateMessage}</div>}
+            <div className="template-library-list">
+              {templates.map(item => (
+                <div className="template-library-row" key={item.id}>
+                  <div className="template-summary"><strong>{item.name}</strong><span>{item.track_count ?? '?'} tracks · {Math.round((item.asset_bytes || 0) / 1024)} KB assets{(item.tags || []).length ? ' · ' + item.tags.map((tag: string) => `#${tag}`).join(' ') : ''}</span>{item.description && <span>{item.description}</span>}</div>
+                  <button className="template-instantiate-button" onClick={() => { props.onInstantiateTemplate(item.id); setManagerOpen(false) }}>Use</button>
+                  <button className="danger template-delete-button" onClick={() => void deleteTemplate(item.id)}>Delete</button>
+                </div>
+              ))}
+              {!templates.length && <div className="empty-state">No local templates</div>}
+            </div>
           </div>
           </div>
         </>

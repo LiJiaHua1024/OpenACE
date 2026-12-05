@@ -26,6 +26,7 @@ from openace.core.fx_library import apply_chain_to_project, chain_for_target, de
 from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, paste_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, resize_vocal_clip, set_vocal_clip_disabled, split_vocal_clip_at, copy_vocal_clip, paste_vocal_clip, duplicate_vocal_clip, delete_vocal_clip, split_vocal_note_range
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
+from openace.core.templates import LocalTemplateLibrary
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -60,6 +61,10 @@ def emit(value: Any) -> None:
 def services() -> tuple[ProjectStore, RenderService]:
     store = ProjectStore(DATA / "projects")
     return store, RenderService(store, DATA / "renders")
+
+
+def template_library() -> LocalTemplateLibrary:
+    return LocalTemplateLibrary(DATA / "templates", DATA / "template_instances")
 
 
 def notify_web(project) -> None:
@@ -147,6 +152,28 @@ def cmd_create_project(args) -> None:
     emit(project.model_dump(mode="json"))
 
 
+def cmd_save_template(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    result = template_library().save_template(project, args.name, args.description or "", args.tags.split(",") if args.tags else [])
+    emit(result)
+
+
+def cmd_list_templates(args) -> None:
+    emit(template_library().list_templates(args.query or ""))
+
+
+def cmd_instantiate_template(args) -> None:
+    store, _ = services()
+    project = template_library().instantiate(args.template, store, args.title)
+    notify_web(project)
+    emit(project.model_dump(mode="json"))
+
+
+def cmd_delete_template(args) -> None:
+    emit({"ok": template_library().delete_template(args.template)})
+
+
 def cmd_duplicate_project(args) -> None:
     store, _ = services()
     source = store.get(args.project)
@@ -179,6 +206,7 @@ def cmd_delete_project(args) -> None:
     store, _ = services()
     if not store.delete(args.project):
         raise SystemExit("project not found")
+    template_library().cleanup_instance_assets(args.project)
     notify_project_deleted(args.project)
     emit({"deleted": True, "project": args.project})
 
@@ -1646,6 +1674,26 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("create-project")
     p.add_argument("--title", default="Untitled OpenACE Project")
     p.set_defaults(func=cmd_create_project)
+
+    p = sub.add_parser("save-template")
+    p.add_argument("project")
+    p.add_argument("--name", required=True)
+    p.add_argument("--description", default="")
+    p.add_argument("--tags", default="")
+    p.set_defaults(func=cmd_save_template)
+
+    p = sub.add_parser("list-templates")
+    p.add_argument("--query", default="")
+    p.set_defaults(func=cmd_list_templates)
+
+    p = sub.add_parser("instantiate-template")
+    p.add_argument("template")
+    p.add_argument("--title")
+    p.set_defaults(func=cmd_instantiate_template)
+
+    p = sub.add_parser("delete-template")
+    p.add_argument("template")
+    p.set_defaults(func=cmd_delete_template)
 
     p = sub.add_parser("duplicate-project")
     p.add_argument("project")

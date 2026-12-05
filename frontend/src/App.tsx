@@ -1274,6 +1274,19 @@ export default function App() {
     } catch (e: any) { setError(e.message || String(e)) }
   }, [setProjectRef, applyLoopFromProject])
 
+  const instantiateTemplateById = useCallback(async (templateId: string) => {
+    try {
+      const next = await api.instantiateTemplate(templateId)
+      setProjectList(await api.listProjects())
+      setProjectRef(next)
+      applyLoopFromProject(next)
+      setSelectedTrackId(next.tracks[0]?.id)
+      setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
+      setSourceAudio('')
+      setSourceClipId(undefined)
+    } catch (e: any) { setError(e.message || String(e)) }
+  }, [setProjectRef, applyLoopFromProject])
+
   const deleteProjectById = useCallback(async (projectId?: string) => {
     const current = projectRef.current
     const targetId = projectId || current?.id
@@ -3328,6 +3341,7 @@ export default function App() {
         onDuplicateProject={duplicateProjectById}
         onDeleteProject={deleteProjectById}
         onUpdateProjectOrganization={updateProjectOrganization}
+        onInstantiateTemplate={instantiateTemplateById}
         onImportMidi={file => void handleImportedProject(/\.(musicxml|xml|mxl)$/i.test(file.name) ? importMusicXML(file) : importMidi(file))}
         onImportUstx={file => void handleImportedProject(/\.ufdata$/i.test(file.name) ? importUfdata(file) : importUstx(file))}
         onImportAudio={handleImportAudio}

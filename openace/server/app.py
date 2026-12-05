@@ -28,6 +28,7 @@ from openace.core.editing import add_effect as add_effect_operation, create_voca
 from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
 from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_arrangement_time_range, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, resize_vocal_clip, split_vocal_clip_at, set_vocal_clip_disabled, copy_vocal_clip, paste_vocal_clip, duplicate_vocal_clip, delete_vocal_clip, split_vocal_note_range
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
+from openace.core.templates import LocalTemplateLibrary
 from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_controller_curve, replace_midi_clip_notes, split_midi_clip, update_midi_clip
@@ -71,13 +72,16 @@ UPLOADS = DATA / "uploads"
 VOICES = DATA / "voices"
 INSTRUMENTS = DATA / "instruments"
 EXPORTS = DATA / "exports"
-for directory in (PROJECTS, RENDERS, UPLOADS, VOICES, INSTRUMENTS, EXPORTS):
+TEMPLATES = DATA / "templates"
+TEMPLATE_INSTANCES = DATA / "template_instances"
+for directory in (PROJECTS, RENDERS, UPLOADS, VOICES, INSTRUMENTS, EXPORTS, TEMPLATES, TEMPLATE_INSTANCES):
     directory.mkdir(parents=True, exist_ok=True)
 
 store = ProjectStore(PROJECTS)
 render_service = RenderService(store, RENDERS)
 voice_library = VoiceLibrary(VOICES)
 instrument_library = InstrumentLibrary(INSTRUMENTS)
+template_library = LocalTemplateLibrary(TEMPLATES, TEMPLATE_INSTANCES)
 
 app = FastAPI(title="OpenACE", version="0.1.0")
 app.add_middleware(
@@ -102,6 +106,20 @@ async def shutdown_render_queue():
 
 class CreateProjectRequest(BaseModel):
     title: str = "Untitled OpenACE Project"
+
+
+class TemplateSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str = ""
+    tags: List[str] = Field(default_factory=list)
+
+
+class TemplateInstantiateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: Optional[str] = None
 
 
 class ProjectOrganizationRequest(BaseModel):
@@ -849,6 +867,47 @@ def update_project_organization(project_id: str, request: ProjectOrganizationReq
     return project.model_dump(mode="json")
 
 
+@app.get("/api/templates")
+def list_project_templates(query: str = ""):
+    return template_library.list_templates(query)
+
+
+@app.post("/api/projects/{project_id}/templates")
+def save_project_template(project_id: str, request: TemplateSaveRequest):
+    try:
+        project = store.get(project_id)
+        return template_library.save_template(project, request.name, request.description, request.tags)
+    except KeyError as exc:
+        raise HTTPException(404, "project not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/templates/{template_id}/instantiate")
+def instantiate_project_template(template_id: str, request: TemplateInstantiateRequest):
+    try:
+        project = template_library.instantiate(template_id, store, request.title)
+    except KeyError as exc:
+        raise HTTPException(404, "template not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    publish_project(project)
+    return project.model_dump(mode="json")
+
+
+@app.delete("/api/templates/{template_id}")
+def delete_project_template(template_id: str):
+    try:
+        deleted = template_library.delete_template(template_id)
+    except KeyError as exc:
+        raise HTTPException(404, "template not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not deleted:
+        raise HTTPException(404, "template not found")
+    return {"ok": True}
+
+
 @app.post("/api/projects/{project_id}/duplicate")
 def duplicate_project(project_id: str):
     try:
@@ -870,6 +929,7 @@ def duplicate_project(project_id: str):
 def delete_project(project_id: str):
     if not store.delete(project_id):
         raise HTTPException(404, "project not found")
+    template_library.cleanup_instance_assets(project_id)
     event_bus.publish("project_deleted", {"project_id": project_id})
     return {"ok": True}
 

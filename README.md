@@ -230,3 +230,5 @@ Karaoke MP4 export includes one-click scene templates backed by real animated st
 
 
 Playback output-clock stalls now trigger one race-safe automatic engine rebuild/restart instead of requiring a manual retry; Stop or project switching cancels the pending recovery.
+
+The project manager also includes a truthful local-only song-template library: saving packages existing absolute media/render/reference/video/warp references with SHA-256 integrity metadata, instantiation creates a new independent project with copied/remapped assets, and deleting a template does not remove already instantiated project assets. This is not ACE community Creative Library parity: no cloud catalog, collection/download counts, author metrics, or community distribution is faked.
