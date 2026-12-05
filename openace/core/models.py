@@ -605,20 +605,21 @@ class Track(BaseModel):
         """
         effective = self.automation.model_copy(deep=True)
         lanes = list(CLIP_VOCAL_CONTROL_LANES)
-        for clip in sorted(self.vocal_clips or [], key=lambda item: (item.start_ticks, item.id)):
-            if clip.disabled:
-                continue
-            clip_start = int(clip.start_ticks)
-            clip_end = clip_start + int(clip.duration_ticks)
-            for lane in lanes:
-                points = [
-                    point.model_copy(deep=True)
-                    for point in getattr(clip.automation, lane)
-                    if clip_start <= int(point.ticks) < clip_end
-                ]
-                getattr(effective, lane).extend(points)
+        # End-boundary vertices are interpolation context, not extra sounding time.
+        # Later clips win exact shared boundaries because the preceding shell is
+        # half-open for audible ownership while still contributing its end vertex.
+        boundary_sorted_clips = sorted(self.vocal_clips or [], key=lambda item: (item.start_ticks, item.id))
         for lane in lanes:
-            setattr(effective, lane, sorted(getattr(effective, lane), key=lambda point: point.ticks))
+            by_tick = {int(point.ticks): point.model_copy(deep=True) for point in getattr(effective, lane)}
+            for clip in boundary_sorted_clips:
+                if clip.disabled:
+                    continue
+                clip_start = int(clip.start_ticks)
+                clip_end = clip_start + int(clip.duration_ticks)
+                for point in getattr(clip.automation, lane):
+                    if clip_start <= int(point.ticks) <= clip_end:
+                        by_tick[int(point.ticks)] = point.model_copy(deep=True)
+            setattr(effective, lane, sorted(by_tick.values(), key=lambda point: point.ticks))
         return effective
 
     def add_note(self, note: Note) -> Note:

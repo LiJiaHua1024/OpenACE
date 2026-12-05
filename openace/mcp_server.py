@@ -148,6 +148,12 @@ def save_vocal_sample(project_id: str, track_id: str, clip_id: str, name: str, d
     return json.dumps(sample_library.save_vocal_sample(project, track_id, clip_id, name, description, [item.strip() for item in tags.split(",") if item.strip()]), ensure_ascii=False)
 
 
+def save_arrangement_sample(project_id: str, track_id: str, start_ticks: int, end_ticks: int, name: str, description: str = "", tags: str = "") -> str:
+    """Save one vocal/MIDI arrangement score range as a local editable sample; multi-lane/audio/community capture is not implied."""
+    project = store.get(project_id)
+    return json.dumps(sample_library.save_arrangement_sample(project, track_id, start_ticks, end_ticks, name, description, [item.strip() for item in tags.split(",") if item.strip()]), ensure_ascii=False)
+
+
 def list_sample_clips(query: str = "") -> str:
     """List/search local editable sample clips. No community catalog or cloud download behavior is implied."""
     return json.dumps(sample_library.list_samples(query), ensure_ascii=False)
@@ -1697,6 +1703,7 @@ def build_mcp_server():
     mcp.tool()(get_project)
     mcp.tool()(save_midi_sample)
     mcp.tool()(save_vocal_sample)
+    mcp.tool()(save_arrangement_sample)
     mcp.tool()(list_sample_clips)
     mcp.tool()(insert_sample_clip)
     mcp.tool()(delete_sample_clip)

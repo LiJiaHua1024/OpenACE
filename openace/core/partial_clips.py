@@ -718,7 +718,7 @@ def copy_vocal_clip(project: Project, track_id: str, clip_id: str) -> dict:
         seen = set()
         for source in (clip.automation, track.automation):
             for point in getattr(source, lane):
-                if not (clip_start <= int(point.ticks) < clip_end):
+                if not (clip_start <= int(point.ticks) <= clip_end):
                     continue
                 key = int(point.ticks)
                 if key in seen:
@@ -899,12 +899,57 @@ def delete_vocal_clip(project: Project, track_id: str, clip_id: str) -> dict:
     }
 
 
+def _automation_boundary_point(points: list[EnvelopePoint], ticks: int) -> EnvelopePoint | None:
+    """Return the exact interpolated automation vertex at one clip boundary."""
+    ordered = sorted(points, key=lambda point: point.ticks)
+    if not ordered:
+        return None
+    exact = [point for point in ordered if int(point.ticks) == ticks]
+    if exact:
+        return exact[-1].model_copy(deep=True)
+    from openace.core.expression import envelope_value
+    value = envelope_value(ordered, ticks)
+    curve = "linear"
+    voiced = None
+    absolute_pitch = None
+    first = ordered[0]
+    last = ordered[-1]
+    if ticks < int(first.ticks):
+        curve = "step"
+        absolute_pitch = first.absolute_pitch
+    elif ticks > int(last.ticks):
+        voiced = last.voiced
+        absolute_pitch = last.absolute_pitch
+    else:
+        for left, right in zip(ordered, ordered[1:]):
+            if int(left.ticks) < ticks < int(right.ticks):
+                curve = left.curve
+                voiced = left.voiced
+                if left.curve == "step":
+                    absolute_pitch = left.absolute_pitch
+                elif (left.absolute_pitch is None) != (right.absolute_pitch is None):
+                    raise ValueError("cannot split pitch_cents across a mixed absolute/relative linear segment because one boundary vertex cannot preserve its note-reference-dependent curve")
+                elif left.absolute_pitch is not None and right.absolute_pitch is not None:
+                    span = max(1e-9, int(right.ticks) - int(left.ticks))
+                    ratio = (ticks - int(left.ticks)) / span
+                    absolute_pitch = float(left.absolute_pitch) + (float(right.absolute_pitch) - float(left.absolute_pitch)) * ratio
+                break
+    return EnvelopePoint(ticks=ticks, value=value, curve=curve, voiced=voiced, absolute_pitch=absolute_pitch)
+
+
+def _upsert_automation_point(points: list[EnvelopePoint], boundary: EnvelopePoint) -> list[EnvelopePoint]:
+    """Replace or insert one exact-tick automation vertex."""
+    result = [point.model_copy(deep=True) for point in points if int(point.ticks) != int(boundary.ticks)]
+    result.append(boundary)
+    return sorted(result, key=lambda point: point.ticks)
+
+
 def _filter_vocal_clip_automation_to_shell(clip: VocalClip) -> None:
     """Drop clip-owned Vocal Control outside the current shell after destructive edit."""
     start = int(clip.start_ticks)
     end = start + int(clip.duration_ticks)
     for lane in VocalAutomation.model_fields:
-        setattr(clip.automation, lane, [point for point in getattr(clip.automation, lane) if start <= int(point.ticks) < end])
+        setattr(clip.automation, lane, [point for point in getattr(clip.automation, lane) if start <= int(point.ticks) <= end])
 
 
 def resize_vocal_clip(project: Project, track_id: str, clip_id: str, start_ticks: int, end_ticks: int) -> dict:
@@ -995,6 +1040,11 @@ def split_vocal_clip_at(project: Project, track_id: str, clip_id: str, split_tic
     first = clip.model_copy(deep=True)
     first.duration_ticks = split - clip_start
     _filter_vocal_clip_automation_to_shell(first)
+    for lane in CLIP_VOCAL_CONTROL_LANES:
+        boundary = _automation_boundary_point(getattr(clip.automation, lane), split)
+        if boundary is not None:
+            setattr(first.automation, lane, _upsert_automation_point(getattr(first.automation, lane), boundary))
+            setattr(second.automation, lane, _upsert_automation_point(getattr(second.automation, lane), boundary))
     clips: list[VocalClip] = []
     for item in track.vocal_clips or []:
         if item.id == clip_id:

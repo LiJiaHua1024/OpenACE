@@ -634,14 +634,53 @@ export default function RenderPanel(props: Props) {
     }
   }
 
+  async function saveArrangementSelectionSample() {
+    const selection = props.arrangementScoreSelection
+    if (!selection || selection.endTicks <= selection.startTicks) {
+      setSampleMessage('Drag an arrangement score marquee selection before saving a range sample')
+      return
+    }
+    const coveredTrackIds = selection.coveredTrackIds?.length ? selection.coveredTrackIds : selection.trackIds
+    if (coveredTrackIds.length !== 1) {
+      setSampleMessage('Bounded local range samples currently require exactly one vocal or MIDI/AI-instrument track; multi-track/audio/video capture is not flattened')
+      return
+    }
+    if (!selection.trackIds.length) {
+      setSampleMessage('Arrangement range samples support only vocal or MIDI/AI-instrument score tracks; audio/video content is unsupported')
+      return
+    }
+    const track = props.project.tracks.find(item => item.id === selection.trackIds[0])
+    if (!track || (track.type !== 'vocal' && track.type !== 'midi' && track.type !== 'ai_instrument')) {
+      setSampleMessage('Arrangement range samples support only vocal or MIDI/AI-instrument score tracks; audio/video content is unsupported')
+      return
+    }
+    try {
+      await api.saveProject(props.project)
+      const saved = await api.saveArrangementSample(props.project.id, {
+        track_id: track.id,
+        start_ticks: selection.startTicks,
+        end_ticks: selection.endTicks,
+        name: sampleName.trim() || `${track.name} selection ${selection.startTicks}–${selection.endTicks}`,
+        description: sampleDescription,
+        tags: sampleTags.split(',').map(tag => tag.trim()).filter(Boolean),
+      })
+      setSamples(await api.listSamples())
+      setSampleName(''); setSampleDescription(''); setSampleTags('')
+      setSampleMessage(`Saved arrangement range sample “${saved.name}”`)
+    } catch (sampleError: any) {
+      setSampleMessage(sampleError?.message || String(sampleError))
+    }
+  }
+
   async function insertSampleAtPlayhead(sample: any) {
     if (!activeSampleTarget) {
       setSampleMessage('No compatible vocal or MIDI/AI-instrument target track exists')
       return
     }
-    const compatible = sample.kind === 'vocal' ? activeSampleTarget.type === 'vocal' : activeSampleTarget.type === 'midi' || activeSampleTarget.type === 'ai_instrument'
+    const vocalSample = sample.kind === 'vocal' || sample.kind === 'vocal_arrangement'
+    const compatible = vocalSample ? activeSampleTarget.type === 'vocal' : activeSampleTarget.type === 'midi' || activeSampleTarget.type === 'ai_instrument'
     if (!compatible) {
-      setSampleMessage(sample.kind === 'vocal' ? 'Choose a vocal target track for this vocal sample' : 'Choose a MIDI or AI-instrument target track for this MIDI sample')
+      setSampleMessage(vocalSample ? 'Choose a vocal target track for this vocal sample' : 'Choose a MIDI or AI-instrument target track for this MIDI sample')
       return
     }
     props.beginTransaction?.()
@@ -1624,6 +1663,8 @@ export default function RenderPanel(props: Props) {
         <input className="sample-description-input" placeholder="Description (optional)" value={sampleDescription} onChange={event => setSampleDescription(event.target.value)} />
         <input className="sample-tags-input" placeholder="tags, comma-separated" value={sampleTags} onChange={event => setSampleTags(event.target.value)} />
         <button className="wide-action secondary sample-save-button" disabled={!activeSampleSource} onClick={() => void saveSelectedSample()}>Save selected clip as sample</button>
+        <button className="wide-action secondary sample-save-range-button" onClick={() => void saveArrangementSelectionSample()}>Save arrangement selection as sample</button>
+        {props.arrangementScoreSelection && props.arrangementScoreSelection.endTicks > props.arrangementScoreSelection.startTicks && <div className="hint">Arrangement selection ticks {props.arrangementScoreSelection.startTicks}–{props.arrangementScoreSelection.endTicks} on {(props.arrangementScoreSelection.coveredTrackIds || props.arrangementScoreSelection.trackIds).length} covered track(s), including {props.arrangementScoreSelection.trackIds.length} score track(s); bounded capture requires exactly one score track and no audio/video.</div>}
         <div className="sample-browser-row">
           <input className="sample-search-input" placeholder="Search local samples" value={sampleSearch} onChange={event => setSampleSearch(event.target.value)} />
           <select className="sample-target-select" value={activeSampleTarget?.id || ''} onChange={event => setSampleTargetTrackId(event.target.value)} title="Insertion target track">

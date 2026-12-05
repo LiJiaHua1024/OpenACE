@@ -55,7 +55,7 @@ def test_clip_local_input_localizes_only_owned_and_in_span_automation_and_breath
     track.breaths = [Breath(start_ticks=480, duration_ticks=120), Breath(start_ticks=1440, duration_ticks=120)]
     spec = build_vocal_clip_render_input(project, track, clip)
     assert [point.ticks for point in spec.track.automation.dynamic] == [0, 480, 960]
-    assert [point.value for point in spec.track.automation.dynamic] == [0.2, 0.8, 0.8]
+    assert [point.value for point in spec.track.automation.dynamic] == [0.2, 0.8, 1.0]
     assert [point.ticks for point in spec.track.automation.air] == [0, 240, 960]
     assert [point.value for point in spec.track.automation.air] == [0.7, 0.7, 0.7]
     assert [breath.start_ticks for breath in spec.track.breaths] == [0]

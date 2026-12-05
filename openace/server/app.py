@@ -15,7 +15,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
@@ -148,7 +148,18 @@ class SampleInsertRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     target_track_id: str
-    start_ticks: int = Field(ge=0)
+    start_ticks: StrictInt = Field(ge=0)
+
+
+class ArrangementSampleSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    track_id: str
+    start_ticks: StrictInt = Field(ge=0)
+    end_ticks: StrictInt = Field(gt=0)
+    name: str
+    description: str = ""
+    tags: List[str] = Field(default_factory=list)
 
 
 class ProjectOrganizationRequest(BaseModel):
@@ -958,6 +969,17 @@ def save_vocal_sample(project_id: str, request: VocalSampleSaveRequest):
     try:
         project = store.get(project_id)
         return sample_library.save_vocal_sample(project, request.track_id, request.clip_id, request.name, request.description, request.tags)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/samples/arrangement")
+def save_arrangement_sample(project_id: str, request: ArrangementSampleSaveRequest):
+    try:
+        project = store.get(project_id)
+        return sample_library.save_arrangement_sample(project, request.track_id, request.start_ticks, request.end_ticks, request.name, request.description, request.tags)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:

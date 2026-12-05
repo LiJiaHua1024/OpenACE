@@ -169,6 +169,12 @@ def cmd_save_vocal_sample(args) -> None:
     emit(sample_library().save_vocal_sample(project, args.track, args.clip, args.name, args.description or "", args.tags.split(",") if args.tags else []))
 
 
+def cmd_save_arrangement_sample(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    emit(sample_library().save_arrangement_sample(project, args.track, args.start_ticks, args.end_ticks, args.name, args.description or "", args.tags.split(",") if args.tags else []))
+
+
 def cmd_list_samples(args) -> None:
     emit(sample_library().list_samples(args.query or ""))
 
@@ -1724,6 +1730,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--description", default="")
     p.add_argument("--tags", default="")
     p.set_defaults(func=cmd_save_vocal_sample)
+
+    p = sub.add_parser("save-arrangement-sample")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("--start-ticks", type=int, required=True)
+    p.add_argument("--end-ticks", type=int, required=True)
+    p.add_argument("--name", required=True)
+    p.add_argument("--description", default="")
+    p.add_argument("--tags", default="")
+    p.set_defaults(func=cmd_save_arrangement_sample)
 
     p = sub.add_parser("list-samples")
     p.add_argument("--query", default="")

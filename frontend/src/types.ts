@@ -605,4 +605,5 @@ export interface ArrangementScoreSelection {
   startTicks: number
   endTicks: number
   trackIds: string[]
+  coveredTrackIds?: string[]
 }

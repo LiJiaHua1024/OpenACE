@@ -481,14 +481,16 @@ export default function ArrangementView(props: Props) {
   const [rangeSelection, setRangeSelection] = useState<RangeSelectionState | null>(null)
   const [vocalRangeDragPreview, setVocalRangeDragPreview] = useState<{ startTicks: number; endTicks: number; deltaTicks: number; trackIds: string[] } | null>(null)
 
-  const scoreSelectionKey = rangeSelection ? `${rangeSelection.startTicks}:${rangeSelection.endTicks}:${scoreExportTrackIds(rangeSelection).join(',')}` : ''
+  const coveredSelectionTrackIds = rangeSelection ? [...new Set([...(rangeSelection.scoreTrackIds || []), ...rangeSelection.items.map(item => item.trackId)])].sort() : []
+  const scoreSelectionKey = rangeSelection ? `${rangeSelection.startTicks}:${rangeSelection.endTicks}:${scoreExportTrackIds(rangeSelection).join(',')}:${coveredSelectionTrackIds.join(',')}` : ''
   useEffect(() => {
     if (!rangeSelection) {
       props.onScoreSelectionChange?.(null)
       return
     }
     const trackIds = scoreExportTrackIds(rangeSelection)
-    props.onScoreSelectionChange?.(trackIds.length ? { startTicks: rangeSelection.startTicks, endTicks: rangeSelection.endTicks, trackIds } : null)
+    const coveredTrackIds = [...new Set([...(rangeSelection.scoreTrackIds || []), ...rangeSelection.items.map(item => item.trackId)])].sort()
+    props.onScoreSelectionChange?.(trackIds.length || coveredTrackIds.length ? { startTicks: rangeSelection.startTicks, endTicks: rangeSelection.endTicks, trackIds, coveredTrackIds } : null)
   }, [scoreSelectionKey])
   const arrangementHoverRef = useRef(false)
   const [mediaDropTarget, setMediaDropTarget] = useState<{ x: number; y: number; height: number } | null>(null)

@@ -46,6 +46,7 @@ export const api = {
   listSamples: (query = '') => request<any[]>(`/api/samples${query ? `?query=${encodeURIComponent(query)}` : ''}`),
   saveMidiSample: (projectId: string, payload: { clip_id: string; name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/samples/midi`, json({ method: 'POST', body: JSON.stringify(payload) })),
   saveVocalSample: (projectId: string, payload: { track_id: string; clip_id: string; name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/samples/vocal`, json({ method: 'POST', body: JSON.stringify(payload) })),
+  saveArrangementSample: (projectId: string, payload: { track_id: string; start_ticks: number; end_ticks: number; name: string; description?: string; tags?: string[] }) => request<any>(`/api/projects/${projectId}/samples/arrangement`, json({ method: 'POST', body: JSON.stringify(payload) })),
   insertSample: (projectId: string, sampleId: string, payload: { target_track_id: string; start_ticks: number }) => request<any>(`/api/projects/${projectId}/samples/${encodeURIComponent(sampleId)}/insert`, json({ method: 'POST', body: JSON.stringify(payload) })),
   deleteSample: (sampleId: string) => request<any>(`/api/samples/${encodeURIComponent(sampleId)}`, { method: 'DELETE' }),
   updateProjectOrganization: (projectId: string, patch: { pinned?: boolean; tags?: string[]; folders?: string[] }) => request<Project>(`/api/projects/${projectId}/organization`, json({ method: 'PATCH', body: JSON.stringify(patch) })),

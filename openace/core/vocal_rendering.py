@@ -237,7 +237,7 @@ def build_vocal_clip_render_input(project: Project, track: Track, clip: VocalCli
         clip_points = [
             point
             for point in getattr(clip.automation, lane)
-            if start <= int(point.ticks) < end
+            if start <= int(point.ticks) <= end
         ]
         legacy_points = list(getattr(track.automation, lane))
         legacy_ticks = [int(point.ticks) for point in sorted(legacy_points, key=lambda point: point.ticks)]

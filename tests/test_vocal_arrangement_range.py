@@ -552,8 +552,8 @@ def test_split_vocal_clip_at_truthfully_splits_note_and_shell():
     assert [(note.start_ticks, note.duration_ticks, note.lyric) for note in track.notes] == [(0, 480, "你"), (480, 480, "-")]
     assert track.notes[0].clip_id == track.vocal_clips[0].id
     assert track.notes[1].clip_id == track.vocal_clips[1].id
-    assert [point.ticks for point in track.vocal_clips[0].automation.pitch_cents] == [240]
-    assert [point.ticks for point in track.vocal_clips[1].automation.pitch_cents] == [720]
+    assert [(point.ticks, point.value) for point in track.vocal_clips[0].automation.pitch_cents] == [(240, 100), (480, 0)]
+    assert [(point.ticks, point.value) for point in track.vocal_clips[1].automation.pitch_cents] == [(480, 0), (720, -100)]
     with pytest.raises(ValueError, match="inside the clip"):
         split_vocal_clip_at(project, track.id, clip.id, 480)
 
