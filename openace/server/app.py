@@ -338,6 +338,8 @@ class RenderRequest(BaseModel):
     music_track: Optional[str] = None
     cover_strength: Optional[float] = None
     repaint_strength: Optional[float] = None
+    sound_pitch_shift: float = 0.0
+    sound_loudness: float = 1.0
 
 
 def get_project(project_id: str) -> Project:
@@ -384,8 +386,10 @@ def _render_job_id_for_path(raw_path: str, project_id: str) -> Optional[str]:
     return None
 
 
-def _unacknowledged_render_job(job_id: Optional[str], awareness_timestamp: float) -> bool:
+def _unacknowledged_render_job(job_id: Optional[str], awareness_timestamp: float, acknowledged_jobs: Optional[set[str]] = None) -> bool:
     if not job_id:
+        return False
+    if acknowledged_jobs and job_id in acknowledged_jobs:
         return False
     job = render_service.jobs.get(job_id)
     if job is None or job.status not in {"running", "completed"}:
@@ -408,11 +412,12 @@ def merge_unacknowledged_render_outputs(current: Project, incoming: Project) -> 
     them, deleting them is honored.
     """
     awareness = float(incoming.updated_at or 0)
+    acknowledged_jobs = set(incoming.render_job_awareness or {})
     incoming_tracks = {track.id: track for track in incoming.tracks}
     for current_track in current.tracks:
         incoming_track = incoming_tracks.get(current_track.id)
         if incoming_track is None:
-            if _unacknowledged_render_job(current_track.created_by_job_id, awareness):
+            if _unacknowledged_render_job(current_track.created_by_job_id, awareness, acknowledged_jobs):
                 incoming.tracks.append(current_track.model_copy(deep=True))
             continue
 
@@ -427,7 +432,7 @@ def merge_unacknowledged_render_outputs(current: Project, incoming: Project) -> 
                 current_clip.updated_by_job_id,
                 _render_job_id_for_path(current_clip.path, current.id),
             ]
-            if not any(_unacknowledged_render_job(job_id, awareness) for job_id in job_ids):
+            if not any(_unacknowledged_render_job(job_id, awareness, acknowledged_jobs) for job_id in job_ids):
                 continue
             incoming_clip = incoming_clips.get(current_clip.id)
             if incoming_clip is None:
@@ -2398,6 +2403,28 @@ async def render_music_enhance(project_id: str, request: RenderRequest):
         raise HTTPException(422, "repaint_strength applies only to ACE-Step repaint jobs")
     try:
         job = await render_service.create_music_enhancement_job_async(project_id, float(request.start_s), float(request.end_s), request.caption, request.lyrics, request.cover_strength)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    render_service.enqueue_job(job.id)
+    return job.model_dump(mode="json")
+
+
+@app.post("/api/projects/{project_id}/render/sound-generate")
+async def render_sound_generate(project_id: str, request: RenderRequest):
+    get_project(project_id)
+    if request.start_s is None or request.end_s is None:
+        raise HTTPException(422, "sound generation requires start_s and end_s")
+    try:
+        job = render_service.create_job(
+            project_id,
+            RenderMode.SOUND_GENERATE,
+            source_audio=request.source_audio,
+            caption=request.caption,
+            start_s=float(request.start_s),
+            end_s=float(request.end_s),
+            sound_pitch_shift=request.sound_pitch_shift,
+            sound_loudness=request.sound_loudness,
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     render_service.enqueue_job(job.id)

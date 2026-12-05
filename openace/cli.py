@@ -651,6 +651,23 @@ def cmd_text2music(args) -> None:
     emit(result.model_dump(mode="json"))
 
 
+def cmd_sound_generate(args) -> None:
+    store, service = services()
+    job = service.create_job(
+        args.project,
+        RenderMode.SOUND_GENERATE,
+        source_audio=args.reference_audio,
+        caption=args.prompt,
+        start_s=args.start,
+        end_s=args.end,
+        sound_pitch_shift=args.pitch,
+        sound_loudness=args.loudness,
+    )
+    result = asyncio.run(service.run_music_generation(job.id, job.source_audio, args.prompt, args.start, args.end))
+    notify_web(store.get(args.project))
+    emit(result.model_dump(mode="json"))
+
+
 def cmd_video_compose(args) -> None:
     store, service = services()
     project = store.get(args.project)
@@ -1789,6 +1806,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--start-ticks", type=int, default=0, help="arrangement insertion position")
     p.add_argument("--lyrics", default="", help="optional lyrics for a lyric-guided ACE-Step song; omit or use [Instrumental] for instrumental output")
     p.set_defaults(func=cmd_text2music)
+
+    p = sub.add_parser("sound-generate")
+    p.add_argument("project")
+    p.add_argument("--start", type=float, required=True, help="arrangement selection start in seconds")
+    p.add_argument("--end", type=float, required=True, help="arrangement selection end in seconds; length must be 1-120 seconds")
+    p.add_argument("--prompt", required=True, help="sound effect, ambience, or texture prompt")
+    p.add_argument("--reference-audio", default=None, help="optional single reference audio file up to 30 seconds/10 MB; real generated audio is looped or trimmed to the exact selection duration")
+    p.add_argument("--pitch", type=float, default=0.0, help="post-generation pitch shift in semitones, -12 to +12")
+    p.add_argument("--loudness", type=float, default=1.0, help="post-generation loudness scale, x0.5 to x2")
+    p.set_defaults(func=cmd_sound_generate)
 
     p = sub.add_parser("video-compose")
     p.add_argument("project")

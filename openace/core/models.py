@@ -50,6 +50,7 @@ class RenderMode(str, Enum):
     EXTRACT_STEM = "extract_stem"
     COVER = "cover"
     MUSIC_ENHANCE = "music_enhance"
+    SOUND_GENERATE = "sound_generate"
 
 
 class Phoneme(BaseModel):
@@ -840,6 +841,7 @@ class Project(BaseModel):
     room_size: Literal["studio_8", "choir_16", "church_30"] = "studio_8"
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
+    render_job_awareness: Dict[str, float] = Field(default_factory=dict)
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
     def touch(self) -> None:
@@ -1212,6 +1214,8 @@ class RenderJob(BaseModel):
     music_track: str = ""
     cover_strength: Optional[float] = None
     repaint_strength: Optional[float] = None
+    sound_pitch_shift: float = 0.0
+    sound_loudness: float = 1.0
     pitch_shift: int = 0
     auto_shift: bool = False
 

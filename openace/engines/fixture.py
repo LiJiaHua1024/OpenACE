@@ -177,6 +177,13 @@ class FixtureMusicEngine:
 
     def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]", cancellation=None, progress=None) -> Path:
         require_fixture_enabled()
+        delay = float(os.environ.get("OPENACE_CI_FIXTURE_DELAY_SECONDS", "0") or 0)
+        if delay > 0:
+            deadline = time.time() + delay
+            while time.time() < deadline:
+                if cancellation is not None and cancellation.cancelled:
+                    raise JobCancelled("render job cancelled")
+                time.sleep(min(0.05, deadline - time.time()))
         sr = 24000
         n = int(max(1.0, duration) * sr)
         t = np.arange(n) / sr

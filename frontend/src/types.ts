@@ -401,6 +401,7 @@ export interface Project {
   room_size?: 'studio_8' | 'choir_16' | 'church_30'
   created_at: number
   updated_at: number
+  render_job_awareness?: Record<string, number>
   metadata: Record<string, any>
 }
 
@@ -566,6 +567,8 @@ export interface RenderJob {
   music_track_classes?: string[]
   music_track?: string
   cover_strength?: number | null
+  sound_pitch_shift?: number
+  sound_loudness?: number
   pitch_shift?: number
   auto_shift?: boolean
 }

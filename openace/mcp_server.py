@@ -766,6 +766,28 @@ async def text2music(project_id: str, caption: str, duration_seconds: float, arr
     return dumps(result.model_dump(mode="json"))
 
 
+async def sound_generate(project_id: str, start_s: float, end_s: float, prompt: str, reference_audio: str = "", pitch: float = 0.0, loudness: float = 1.0) -> str:
+    """Generate a bounded local sound-effect/ambience approximation inside an arrangement time selection.
+
+    This uses the real local ACE-Step music model (text2music, or cover conditioning for one
+    reference up to 30 seconds/10 MB), then real pitch/loudness postprocessing. It is not
+    SeedAudio or ElevenLabs sound-effect model parity.
+    """
+    job = render_service.create_job(
+        project_id,
+        RenderMode.SOUND_GENERATE,
+        source_audio=reference_audio or None,
+        caption=prompt,
+        start_s=start_s,
+        end_s=end_s,
+        sound_pitch_shift=pitch,
+        sound_loudness=loudness,
+    )
+    result = await render_service.run_music_generation(job.id, job.source_audio, prompt, start_s, end_s)
+    notify_web(store.get(project_id))
+    return dumps(result.model_dump(mode="json"))
+
+
 async def video_compose_music(project_id: str, prompt: str, session_id: str = "", use_loop: bool = False) -> str:
     """Score the project video with measurable local visual signals plus real ACE-Step text2music.
 
@@ -1637,6 +1659,7 @@ def build_mcp_server():
     mcp.tool()(extract_stem)
     mcp.tool()(cover_generate)
     mcp.tool()(text2music)
+    mcp.tool()(sound_generate)
     mcp.tool()(video_compose_music)
     mcp.tool()(music_enhance)
     mcp.tool()(repaint)

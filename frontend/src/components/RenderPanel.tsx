@@ -51,6 +51,14 @@ function overlappingRepaintClip(project: Project, startS: number, endS: number, 
 const ACESTEP_TRACK_NAMES = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 const DEFAULT_BGM_TRACKS = ['drums', 'bass', 'keyboard', 'guitar']
 const ACESTEP_LAYER_TRACKS = ACESTEP_TRACK_NAMES.filter(name => name !== 'vocals' && name !== 'backing_vocals')
+const SOUND_PROMPT_EXAMPLES = [
+  'Heavy rain falling on a cobblestone street',
+  'A distant thunderstorm rolling over empty hills',
+  'Metallic impact with a short industrial echo',
+  'Cold wind moving through pine trees',
+  'Granular texture rising into a bright shimmer',
+  'Soft room ambience with occasional cloth movement',
+]
 
 const KARAOKE_SCENE_TEMPLATES = [
   {
@@ -83,6 +91,12 @@ export default function RenderPanel(props: Props) {
   const [enhanceCaption, setEnhanceCaption] = useState('orchestral cinematic enhancement preserving the source structure')
   const [enhanceLyrics, setEnhanceLyrics] = useState('')
   const [enhanceConsistency, setEnhanceConsistency] = useState(1.0)
+  const [soundPrompt, setSoundPrompt] = useState('')
+  const [soundExampleOffset, setSoundExampleOffset] = useState(0)
+  const [soundReferenceAudio, setSoundReferenceAudio] = useState('')
+  const [soundReferenceName, setSoundReferenceName] = useState('')
+  const [soundPitch, setSoundPitch] = useState('0')
+  const [soundLoudness, setSoundLoudness] = useState('1')
   const repaintStart = props.repaintRange.start
   const repaintEnd = props.repaintRange.end
   const [busy, setBusy] = useState<string | null>(null)
@@ -1355,6 +1369,64 @@ export default function RenderPanel(props: Props) {
         </div>
         <button disabled={!repaintClip || repaintEnd <= repaintStart || busy === 'repaint'} className="wide-action secondary repaint-selection-button" title={repaintClip ? `Repaint ${repaintClip.label || repaintClip.path.split('/').pop()} using source-file timing, target lyrics, and balanced consistency strength` : 'Draw a region overlapping an accompaniment clip'} onClick={() => repaintClip && run('repaint', () => api.repaint(props.project.id, repaintClip.path, repaintStart, repaintEnd, caption, repaintClip.id, { lyrics: repaintLyrics, repaintStrength: repaintConsistency }))}>Repaint selection</button>
         {repaintClip && <div className="hint repaint-target">target: {repaintClip.label || repaintClip.path.split('/').pop()} · strength {repaintConsistency.toFixed(2)}{repaintLyrics.trim() ? ' · lyric-guided' : ' · instrumental'}</div>}
+        <div className="add-layer-panel sound-generator-panel">
+          <div className="inspire-me-title">Sound Generator <span>bounded local ACE-Step approximation</span></div>
+          <div className="hint">Uses the Alt-drag time selection for insertion position and duration. This is not SeedAudio or ElevenLabs sound-effect model parity.</div>
+          <label className="field-label">Model
+            <select className="sound-model-select" value="openace-acestep" disabled title="Only the local open ACE-Step approximation is available; proprietary SeedAudio/ElevenLabs models are not bundled or faked">
+              <option value="openace-acestep">OpenACE ACE-Step approximation</option>
+            </select>
+          </label>
+          <textarea
+            className="sound-prompt-input"
+            rows={3}
+            maxLength={1000}
+            placeholder="Describe the sound effect, ambience, or texture"
+            value={soundPrompt}
+            onChange={event => setSoundPrompt(event.target.value)}
+          />
+          {!soundPrompt.trim() && (
+            <div className="sound-examples">
+              {[0, 1, 2].map(index => {
+                const example = SOUND_PROMPT_EXAMPLES[(soundExampleOffset + index) % SOUND_PROMPT_EXAMPLES.length]
+                return <button type="button" key={example} className="sound-example-button" onClick={() => setSoundPrompt(example)}>{example}</button>
+              })}
+              <button type="button" className="sound-example-shuffle" onClick={() => setSoundExampleOffset((soundExampleOffset + 3) % SOUND_PROMPT_EXAMPLES.length)}>Shuffle examples</button>
+            </div>
+          )}
+          <label className="field-label">Reference audio optional · one file ≤30s/10MB
+            <input
+              className="sound-reference-input"
+              type="file"
+              accept="audio/*,.wav,.mp3,.flac,.ogg,.aiff,.aif,.ape"
+              onChange={event => {
+                const file = event.target.files?.[0]
+                event.target.value = ''
+                if (!file) return
+                void uploadFile(file).then(uploaded => {
+                  setSoundReferenceAudio(uploaded.path)
+                  setSoundReferenceName(file.name)
+                }).catch(exc => setError(`Reference upload failed: ${exc instanceof Error ? exc.message : String(exc)}`))
+              }}
+            />
+          </label>
+          {soundReferenceAudio && <div className="hint sound-reference-chip">reference: {soundReferenceName || soundReferenceAudio.split('/').pop()} <button type="button" className="sound-reference-clear" onClick={() => { setSoundReferenceAudio(''); setSoundReferenceName('') }}>Remove</button></div>}
+          <div className="repaint-grid sound-settings-grid">
+            <label>Pitch <span className="hint-inline">{Number(soundPitch) || 0}st</span>
+              <input className="sound-pitch-slider" type="range" min="-12" max="12" step="1" value={soundPitch} onChange={event => setSoundPitch(event.target.value)} onDoubleClick={() => setSoundPitch('0')} title="Real Rubber Band pitch postprocessing; double-click resets" />
+            </label>
+            <label>Loudness <span className="hint-inline">x{(Number(soundLoudness) || 1).toFixed(2)}</span>
+              <input className="sound-loudness-slider" type="range" min="0.5" max="2" step="0.05" value={soundLoudness} onChange={event => setSoundLoudness(event.target.value)} onDoubleClick={() => setSoundLoudness('1')} title="Real post-generation gain; double-click resets" />
+            </label>
+          </div>
+          <button
+            disabled={!layerTimeSelection || !soundPrompt.trim() || (layerTimeSelection.endS - layerTimeSelection.startS) < 1 || (layerTimeSelection.endS - layerTimeSelection.startS) > 120 || busy === 'sound-generate'}
+            className="wide-action secondary sound-generate-button"
+            title={soundReferenceAudio ? 'Generate with one reference through truthful ACE-Step cover conditioning; real generated audio is looped or trimmed to the exact selection duration' : 'Generate a prompt-conditioned instrumental texture with real local ACE-Step text2music at the time-selection duration'}
+            onClick={() => layerTimeSelection && run('sound-generate', () => api.soundGenerate(props.project.id, layerTimeSelection, soundPrompt, { referenceAudio: soundReferenceAudio || undefined, pitch: Math.max(-12, Math.min(12, Number(soundPitch) || 0)), loudness: Math.max(0.5, Math.min(2, Number(soundLoudness) || 1)) }))}
+          >Generate sound in selection</button>
+          {layerTimeSelection && <div className="hint sound-selection-source">sound selection: {layerTimeSelection.startS.toFixed(2)}–{layerTimeSelection.endS.toFixed(2)}s · {(layerTimeSelection.endS - layerTimeSelection.startS).toFixed(2)}s</div>}
+        </div>
         <div className="add-layer-panel music-enhancer-panel">
           <div className="inspire-me-title">Music Enhancer <span>bounded local cover slice</span></div>
           <div className="hint">Uses the exact audible project master inside the Alt-drag selection. No automatic analysis or cloud session behavior is claimed.</div>

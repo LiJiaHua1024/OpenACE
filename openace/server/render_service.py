@@ -6,6 +6,7 @@ import json
 import math
 import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -14,6 +15,7 @@ import numpy as np
 import soundfile as sf
 
 from openace.core.audio import read_audio
+from openace.core.audio_file_imports import probe_audio_file
 from openace.core.audio_editing import auto_analyze_clip_on_placement
 from openace.core.breath import BreathProcessingResult, apply_breath_events, load_reference_audio
 from openace.core.diagnostics import extract_f0, rendered_vocal_acoustic_metrics, write_acoustic_metrics, write_diagnostic, write_f0_json
@@ -53,6 +55,100 @@ def _path_identity(path: str) -> str:
         return str(Path(path).resolve())
     except OSError:
         return str(path)
+
+
+def postprocess_generated_sound(path: Path, pitch_semitones: float, loudness: float, target_duration_seconds: Optional[float] = None) -> None:
+    """Apply real pitch/gain postprocessing and fit the exact requested duration."""
+    filters = []
+    pitch = float(pitch_semitones)
+    gain = float(loudness)
+    info = sf.info(str(path))
+    target_frames = int(info.frames)
+    if target_duration_seconds is not None:
+        if not math.isfinite(float(target_duration_seconds)) or float(target_duration_seconds) <= 0:
+            raise ValueError("generated-sound target duration must be positive")
+        target_frames = int(round(float(target_duration_seconds) * float(info.samplerate)))
+    if target_frames <= 0:
+        raise ValueError("generated-sound target duration must be positive")
+    duration_fit_needed = target_frames != int(info.frames)
+    if abs(pitch) > 1e-9:
+        ratio = 2.0 ** (pitch / 12.0)
+        filters.append(
+            f"rubberband=pitch={ratio:.9f}:transients=crisp:formant=preserved:pitchq=quality:channels=together"
+        )
+    if abs(gain - 1.0) > 1e-9:
+        filters.append(f"volume={gain:.9f}")
+    if not filters and not duration_fit_needed:
+        return
+    if abs(pitch) > 1e-9 and int(info.frames) >= target_frames:
+        # ffmpeg's Rubber Band filter can drop a small processing tail. Pad the
+        # finite input before pitch conversion, then trim back so the preserved
+        # tail is real processed audio rather than digital silence. A looped
+        # short reference already has future real audio, so it needs no pad.
+        filters.insert(0, f"apad=pad_len={max(1, info.samplerate // 2)}")
+    if abs(pitch) > 1e-9 or duration_fit_needed:
+        filters.append(f"atrim=end_sample={int(target_frames)}")
+    temporary = path.with_name(f"{path.stem}.postprocess.wav")
+    temporary.unlink(missing_ok=True)
+    input_args = ["-stream_loop", "-1"] if int(info.frames) < target_frames else []
+    completed = subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-v", "error", "-y", *input_args, "-i", str(path),
+            "-af", ",".join(filters), "-c:a", "pcm_s24le", str(temporary),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if completed.returncode != 0 or not temporary.exists() or temporary.stat().st_size <= 44:
+        temporary.unlink(missing_ok=True)
+        raise ValueError((completed.stderr or "generated-sound postprocessing failed").strip())
+    processed_info = sf.info(str(temporary))
+    if int(processed_info.frames) != int(target_frames):
+        temporary.unlink(missing_ok=True)
+        raise ValueError("generated-sound postprocessing changed the output duration")
+    os.replace(temporary, path)
+
+
+def validate_sound_reference(path_value: str, snapshot_root: Path) -> tuple[str, float]:
+    """Validate then snapshot one bounded reference file for durable queued execution."""
+    path = Path(path_value)
+    if not path.exists() or not path.is_file():
+        raise ValueError("sound reference audio file does not exist")
+    if path.stat().st_size > 10 * 1024 * 1024:
+        raise ValueError("sound reference audio must be at most 10 MB")
+    probe_audio_file(path, decode_exact=True)
+    payload = path.read_bytes()
+    if len(payload) > 10 * 1024 * 1024:
+        raise ValueError("sound reference audio must be at most 10 MB")
+    digest = hashlib.sha256(payload).hexdigest()
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    snapshot = snapshot_root / f"{digest}.wav"
+    # Decode the exact immutable payload bytes, not the still-user-writable
+    # original path, so a concurrent mutation cannot change what this job will
+    # consume after validation. Store PCM rather than the original container so
+    # ffmpeg-only formats such as APE remain valid inputs to the local backend.
+    suffix = path.suffix.lower() if len(path.suffix) <= 16 else ".wav"
+    source_copy = snapshot_root / f"input-{digest}-{time.time_ns()}{suffix}"
+    source_copy.write_bytes(payload)
+    try:
+        decoded, sample_rate = read_audio(source_copy)
+    finally:
+        source_copy.unlink(missing_ok=True)
+    frames = int(decoded.shape[0] if getattr(decoded, "ndim", 1) > 1 else len(decoded))
+    duration = frames / float(sample_rate)
+    if duration <= 0 or duration > 30.0:
+        raise ValueError("sound reference audio must be longer than zero and at most 30 seconds")
+    temporary = snapshot_root / f"decode-{digest}-{time.time_ns()}.wav"
+    sf.write(str(temporary), decoded, sample_rate, subtype="PCM_24")
+    os.replace(temporary, snapshot)
+    probe = probe_audio_file(snapshot, decode_exact=True)
+    duration = float(probe["duration_seconds"])
+    if duration <= 0 or duration > 30.0:
+        snapshot.unlink(missing_ok=True)
+        raise ValueError("sound reference audio must be longer than zero and at most 30 seconds")
+    return str(snapshot), duration
 
 
 def clip_source_offset_seconds(project: Project, clip: AudioClip) -> float:
@@ -318,6 +414,8 @@ class RenderService:
             return bool(job.source_audio)
         if job.mode in {RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
             return bool(job.source_audio) and bool(job.caption.strip()) and job.cover_strength is not None
+        if job.mode == RenderMode.SOUND_GENERATE:
+            return bool(job.caption.strip()) and job.duration_seconds is not None and job.arrangement_start_ticks is not None and job.start_s is not None and job.end_s is not None
         if job.mode == RenderMode.TEXT2MUSIC:
             return bool(job.caption.strip()) and job.duration_seconds is not None and job.arrangement_start_ticks is not None
         if job.mode in {RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM}:
@@ -394,7 +492,7 @@ class RenderService:
     def recovery_coro(self, job: RenderJob):
         if job.mode == RenderMode.SVS_SCORE:
             return self.run_vocal_render(job.id)
-        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
+        if job.mode in {RenderMode.VOCAL2BGM, RenderMode.REPAINT, RenderMode.TEXT2MUSIC, RenderMode.INSTRUMENT_LAYER, RenderMode.EXTRACT_STEM, RenderMode.COVER, RenderMode.MUSIC_ENHANCE, RenderMode.SOUND_GENERATE}:
             self._restore_independent_mix_source(job)
             return self.run_music_generation(
                 job.id,
@@ -550,12 +648,23 @@ class RenderService:
         music_track: Optional[str] = None,
         cover_strength: Optional[float] = None,
         repaint_strength: Optional[float] = None,
+        sound_pitch_shift: float = 0.0,
+        sound_loudness: float = 1.0,
     ) -> RenderJob:
         source_start_s = None
         source_end_s = None
         requested_arrangement_start_ticks = arrangement_start_ticks
         arrangement_start_ticks = None
         pitch_shift = int(pitch_shift)
+        sound_pitch_shift = float(sound_pitch_shift)
+        sound_loudness = float(sound_loudness)
+        if mode != RenderMode.SOUND_GENERATE and (sound_pitch_shift != 0.0 or sound_loudness != 1.0):
+            raise ValueError("sound_pitch_shift/sound_loudness apply only to sound-generation jobs")
+        if mode == RenderMode.SOUND_GENERATE:
+            if not math.isfinite(sound_pitch_shift) or not -12.0 <= sound_pitch_shift <= 12.0:
+                raise ValueError("sound-generation pitch shift must be between -12 and +12 semitones")
+            if not math.isfinite(sound_loudness) or not 0.5 <= sound_loudness <= 2.0:
+                raise ValueError("sound-generation loudness must be between x0.5 and x2")
         if mode != RenderMode.SVC and (pitch_shift != 0 or auto_shift):
             raise ValueError("pitch_shift/auto_shift apply only to SVC conversion jobs")
         if pitch_shift < -24 or pitch_shift > 24:
@@ -673,6 +782,27 @@ class RenderService:
             info = sf.info(str(source_audio))
             source_end_s = info.frames / float(info.samplerate)
             clip_id = None
+        elif mode == RenderMode.SOUND_GENERATE:
+            project = self.store.get(project_id)
+            if not caption.strip():
+                raise ValueError("sound generation requires a non-empty prompt")
+            if len(caption) > 1000:
+                raise ValueError("sound generation prompt must be at most 1000 characters")
+            if start_s is None or end_s is None or not math.isfinite(float(start_s)) or not math.isfinite(float(end_s)):
+                raise ValueError("sound generation requires a finite arrangement time selection")
+            if float(start_s) < 0:
+                raise ValueError("sound generation selection start must be nonnegative")
+            selection_seconds = float(end_s) - float(start_s)
+            if not 1.0 <= selection_seconds <= 120.0:
+                raise ValueError("sound generation selection length must be between 1 and 120 seconds")
+            arrangement_start_ticks = project.seconds_to_ticks(float(start_s))
+            duration_seconds = selection_seconds
+            lyrics = ""
+            clip_id = None
+            if source_audio:
+                source_audio, _reference_duration = validate_sound_reference(str(source_audio), self.render_root.parent / "sound_inputs" / project_id)
+                source_start_s = 0.0
+                source_end_s = _reference_duration
         elif mode == RenderMode.TEXT2MUSIC:
             self.store.get(project_id)
             if not caption.strip():
@@ -714,11 +844,13 @@ class RenderService:
             source_start_s=source_start_s,
             source_end_s=source_end_s,
             arrangement_start_ticks=arrangement_start_ticks,
-            duration_seconds=float(duration_seconds) if mode == RenderMode.TEXT2MUSIC and duration_seconds is not None else None,
+            duration_seconds=float(duration_seconds) if mode in {RenderMode.TEXT2MUSIC, RenderMode.SOUND_GENERATE} and duration_seconds is not None else None,
             music_track_classes=normalized_music_tracks,
             music_track=normalized_music_track,
             cover_strength=normalized_cover_strength,
             repaint_strength=normalized_repaint_strength,
+            sound_pitch_shift=sound_pitch_shift if mode == RenderMode.SOUND_GENERATE else 0.0,
+            sound_loudness=sound_loudness if mode == RenderMode.SOUND_GENERATE else 1.0,
             pitch_shift=pitch_shift if mode == RenderMode.SVC else 0,
             auto_shift=bool(auto_shift) if mode == RenderMode.SVC else False,
         )
@@ -1431,6 +1563,26 @@ class RenderService:
                 engine_end_s = job.source_end_s if job.source_end_s is not None else end_s
                 await asyncio.to_thread(self.music_engine.repaint, Path(source_audio), wav, engine_start_s, engine_end_s, caption, job.lyrics, float(job.repaint_strength if job.repaint_strength is not None else 0.5), cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 self.raise_if_cancelled(job_id)
+            elif job.mode == RenderMode.SOUND_GENERATE:
+                if job.source_audio:
+                    await asyncio.to_thread(
+                        self.music_engine.cover_generate,
+                        Path(job.source_audio),
+                        wav,
+                        caption,
+                        cover_strength=1.0,
+                        lyrics="",
+                        cover_noise_strength=0.5,
+                        cancellation=self.cancellation_token(job_id),
+                        progress=self._progress_callback(job_id),
+                    )
+                else:
+                    duration_seconds = float(job.duration_seconds or 0.0)
+                    if duration_seconds <= 0:
+                        raise ValueError("sound generation requires a positive selection duration")
+                    await asyncio.to_thread(self.music_engine.text_to_music, wav, caption, duration_seconds, project.bpm, "[Instrumental]", cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                self.raise_if_cancelled(job_id)
+                await asyncio.to_thread(postprocess_generated_sound, wav, job.sound_pitch_shift, job.sound_loudness, float(job.duration_seconds or 0.0))
             elif job.mode == RenderMode.TEXT2MUSIC:
                 duration_seconds = float(job.duration_seconds or 0.0)
                 if duration_seconds <= 0:
@@ -1502,6 +1654,10 @@ class RenderService:
                 accompaniment = completion_project.add_track(
                     Track(name="Music Enhancer", type=TrackType.AUDIO, color="#d88cff", created_by_job_id=job.id)
                 )
+            elif job.mode == RenderMode.SOUND_GENERATE:
+                accompaniment = completion_project.add_track(
+                    Track(name="Sound Generator", type=TrackType.AUDIO, color="#e5a44f", created_by_job_id=job.id)
+                )
             elif job.mode == RenderMode.EXTRACT_STEM:
                 stem_name = job.music_track.replace("_", " ").title()
                 accompaniment = completion_project.add_track(
@@ -1550,6 +1706,8 @@ class RenderService:
                         clip_label = "ACE-Step cover"
                     elif job.mode == RenderMode.MUSIC_ENHANCE:
                         clip_label = "Enhanced selection"
+                    elif job.mode == RenderMode.SOUND_GENERATE:
+                        clip_label = "Generated sound"
                     else:
                         clip_label = "Vocal2BGM"
                     generated_clip = AudioClip(

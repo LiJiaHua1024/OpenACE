@@ -882,6 +882,9 @@ export default function App() {
   const projectRef = useRef<Project | null>(null)
   const transactionBase = useRef<Project | null>(null)
   const undoAncestry = useRef<string[]>([])
+  const localRenderJobIds = useRef<Set<string>>(new Set())
+  const undoIntegratedRenderJobs = useRef<Set<string>>(new Set())
+  const renderJobAwareness = useRef<Record<string, number>>({})
   const lastDirectEdit = useRef<{ key: string; time: number }>({ key: '', time: 0 })
   const locallyDeletingProjectId = useRef<string | null>(null)
   const saveTimer = useRef<number | null>(null)
@@ -903,9 +906,31 @@ export default function App() {
   loopEnabledRef.current = loopEnabled
 
   const setProjectRef = useCallback((value: Project | null) => {
+    if (value) {
+      const awareness = { ...(value.render_job_awareness || {}), ...renderJobAwareness.current }
+      const now = Date.now() / 1000
+      for (const track of value.tracks || []) {
+        if (track.created_by_job_id && !awareness[track.created_by_job_id]) {
+          awareness[track.created_by_job_id] = now
+          renderJobAwareness.current[track.created_by_job_id] = now
+        }
+        for (const clip of track.clips || []) {
+          if (clip.created_by_job_id && !awareness[clip.created_by_job_id]) {
+            awareness[clip.created_by_job_id] = now
+            renderJobAwareness.current[clip.created_by_job_id] = now
+          }
+        }
+      }
+      value.render_job_awareness = awareness
+    }
     projectRef.current = value
     if (value?.id) window.localStorage.setItem('openace_current_project_id', value.id)
     setProject(value)
+  }, [])
+
+  const handleJobCreated = useCallback((job: RenderJob) => {
+    localRenderJobIds.current.add(job.id)
+    setJobs(current => [job, ...current.filter(item => item.id !== job.id)])
   }, [])
 
   const rememberUndoSignature = useCallback((target: Project) => {
@@ -1017,7 +1042,21 @@ export default function App() {
         }
         if (incoming && projectRef.current && incoming.id === projectRef.current.id && incoming.updated_at > projectRef.current.updated_at) {
           const signature = undoSemanticSignature(incoming)
-          if (!undoAncestry.current.includes(signature) && !api.recentLocalProjectMutation()) {
+          const currentProject = projectRef.current
+          const currentJobClipIds = new Set<string>((currentProject?.tracks || []).flatMap(track => (track.clips || []).map(clip => clip.created_by_job_id).filter((jobId): jobId is string => Boolean(jobId))))
+          const newlyCreatedJobIds = new Set<string>(
+            incoming.tracks.flatMap(track => (track.clips || []).map(clip => clip.created_by_job_id).filter((jobId): jobId is string => Boolean(jobId)))
+              .filter(jobId => !currentJobClipIds.has(jobId) && !undoIntegratedRenderJobs.current.has(jobId))
+          )
+          const mutationWindow = api.recentLocalProjectMutation()
+          // Job-created clip insertion is additive output rather than a lossy
+          // whole-project rewrite. Make it undoable regardless of whether it was
+          // initiated by this browser, the API, CLI, MCP, or another client.
+          if (newlyCreatedJobIds.size && currentProject) {
+            for (const jobId of newlyCreatedJobIds) undoIntegratedRenderJobs.current.add(jobId)
+            setPast(items => [...items.slice(-80), clone(currentProject)])
+            setFuture([])
+          } else if (!undoAncestry.current.includes(signature) && !mutationWindow) {
             setPast([])
             setFuture([])
           }
@@ -3578,12 +3617,12 @@ export default function App() {
           updateProject={updateProject}
           beginTransaction={beginTransaction}
           endTransaction={endTransaction}
-          onJobCreated={job => setJobs(current => [job, ...current.filter(j => j.id !== job.id)])}
+          onJobCreated={handleJobCreated}
           arrangementScoreSelection={arrangementScoreSelection}
         />
       </div>
       {videoMonitorOpen && project.video_track?.clip && (
-        <VideoMonitor project={project} playing={playing} playheadTicks={playheadTicks} loopRange={loopRange} jobs={jobs} onJobCreated={job => setJobs(current => [job, ...current.filter(j => j.id !== job.id)])} onClose={() => setVideoMonitorOpen(false)} />
+        <VideoMonitor project={project} playing={playing} playheadTicks={playheadTicks} loopRange={loopRange} jobs={jobs} onJobCreated={handleJobCreated} onClose={() => setVideoMonitorOpen(false)} />
       )}
       {error && <div className="error-banner global" onClick={() => setError('')}>{error}</div>}
     </div>
