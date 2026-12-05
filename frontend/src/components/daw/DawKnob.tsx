@@ -128,18 +128,18 @@ export function DawKnob(props: DawKnobProps) {
       }}
     >
       <svg className="oa-knob-svg" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-        <circle cx={cx} cy={cy} r={r - 3.5} fill="#14161b" stroke="#2a2f3d" strokeWidth="1" />
-        <path d={arcPath(cx, cy, r, startAngle, endAngle)} fill="none" stroke="#2a2f3d" strokeWidth="2.2" strokeLinecap="round" />
+        <circle cx={cx} cy={cy} r={r - 3.5} fill="#141518" stroke="#363942" strokeWidth="1" />
+        <path d={arcPath(cx, cy, r, startAngle, endAngle)} fill="none" stroke="#30333c" strokeWidth="1.9" strokeLinecap="round" />
         {hasArc && (
-          <path d={arcPath(cx, cy, r, arcLow, arcHigh)} fill="none" stroke="var(--oa-accent)" strokeWidth="2.4" strokeLinecap="round" />
+          <path d={arcPath(cx, cy, r, arcLow, arcHigh)} fill="none" stroke="var(--oa-accent)" strokeWidth="2.1" strokeLinecap="round" />
         )}
         <line
           x1={pointerInner.x}
           y1={pointerInner.y}
           x2={pointerOuter.x}
           y2={pointerOuter.y}
-          stroke="#f3f5f8"
-          strokeWidth="1.8"
+          stroke="#f0f2f6"
+          strokeWidth="1.7"
           strokeLinecap="round"
         />
       </svg>

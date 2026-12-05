@@ -11,7 +11,7 @@ import { zoomTimelineAt } from '../timelineZoom'
 
 const LABEL_WIDTH = 64
 const RULER_HEIGHT = 24
-const ROW_HEIGHT = 34
+const ROW_HEIGHT = 62
 
 function hexChannels(color: string): [number, number, number] {
   const normalized = color.trim().replace('#', '')
@@ -33,7 +33,7 @@ function shadeColor(color: string, amount: number) {
 function clipTextColor(color: string) {
   const [r, g, b] = hexChannels(color)
   const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
-  return luminance > 0.48 ? '#071013' : '#f3f7fa'
+  return luminance > 0.34 ? '#101216' : '#f3f5f8'
 }
 
 function fittedCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number) {
@@ -778,168 +778,240 @@ export default function ArrangementView(props: Props) {
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
       const height = rect.height
-      ctx.fillStyle = '#14161b'; ctx.fillRect(0, 0, width, height)
+      ctx.fillStyle = '#111214'; ctx.fillRect(0, 0, width, height)
       const barTicks = musicalBarTicks(props.project, scrollTicks)
       const endTicks = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + barTicks
-      for (let t = Math.floor(scrollTicks / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
-        const x = Math.floor(xForTick(t)) + 0.5
-        const measureStart = isMeasureStart(props.project, t)
-        ctx.strokeStyle = measureStart ? '#2d3140' : isBeatStart(props.project, t) ? '#222633' : '#1b1e28'
-        ctx.beginPath(); ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, height); ctx.stroke()
-      }
-      ctx.fillStyle = '#1c1f27'; ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
-      ctx.fillStyle = '#1c1f27'; ctx.fillRect(0, 0, LABEL_WIDTH, height)
-      ctx.strokeStyle = '#2d3140'; ctx.beginPath(); ctx.moveTo(0, arrangementScrollTop + RULER_HEIGHT - .5); ctx.lineTo(width, arrangementScrollTop + RULER_HEIGHT - .5); ctx.stroke()
-      ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, height); ctx.stroke()
 
       props.project.tracks.forEach((track, index) => {
         const y = RULER_HEIGHT + index * ROW_HEIGHT
-        ctx.fillStyle = index % 2 ? '#14161b' : '#181b22'
+        ctx.fillStyle = index % 2 ? '#111214' : '#131418'
         ctx.fillRect(0, y, width, ROW_HEIGHT)
-        ctx.strokeStyle = '#222633'; ctx.beginPath(); ctx.moveTo(0, Math.floor(y) + 0.5); ctx.lineTo(width, Math.floor(y) + 0.5); ctx.stroke()
         if (track.id === props.selectedTrackId) {
-          ctx.fillStyle = 'rgba(59, 130, 246, 0.08)'; ctx.fillRect(0, y, width, ROW_HEIGHT)
+          ctx.fillStyle = 'rgba(82, 116, 255, 0.095)'; ctx.fillRect(0, y, width, ROW_HEIGHT)
         }
-        ctx.fillStyle = track.color; ctx.fillRect(0, y + 5, 4, ROW_HEIGHT - 10)
-        ctx.fillStyle = '#e2e8f0d9'; ctx.font = '500 9px Inter, system-ui, sans-serif'
-        ctx.fillText(track.name, 8, y + 20, 50)
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)'
+        ctx.beginPath(); ctx.moveTo(0, Math.floor(y) + 0.5); ctx.lineTo(width, Math.floor(y) + 0.5); ctx.stroke()
+      })
+
+      for (let t = Math.floor(scrollTicks / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
+        const x = Math.floor(xForTick(t)) + 0.5
+        const measureStart = isMeasureStart(props.project, t)
+        const beatStart = !measureStart && isBeatStart(props.project, t)
+        if (measureStart) {
+          ctx.setLineDash([])
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)'
+        } else if (beatStart) {
+          ctx.setLineDash([2, 3])
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)'
+        } else {
+          ctx.setLineDash([])
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)'
+        }
+        ctx.beginPath(); ctx.moveTo(x, RULER_HEIGHT); ctx.lineTo(x, height); ctx.stroke()
+      }
+      ctx.setLineDash([])
+      ctx.fillStyle = '#15161a'; ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
+      ctx.fillStyle = '#111214'; ctx.fillRect(0, 0, LABEL_WIDTH, height)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, height); ctx.stroke()
+
+      props.project.tracks.forEach((track, index) => {
+        const y = RULER_HEIGHT + index * ROW_HEIGHT
+        const typeTag = track.type === 'vocal' ? 'Vocal' : track.type === 'midi' ? 'MIDI' : track.type === 'ai_instrument' ? 'AI' : 'Audio'
+        ctx.fillStyle = '#545966'
+        ctx.font = '500 9px Inter, system-ui, sans-serif'
+        ctx.textAlign = 'right'
+        ctx.fillText(typeTag, LABEL_WIDTH - 8, y + ROW_HEIGHT / 2 + 3)
+        ctx.textAlign = 'left'
+
+        const clipTop = y + 3
+        const clipH = ROW_HEIGHT - 6
+        const headerH = 19
+        const bodyTop = clipTop + headerH
+        const bodyH = clipH - headerH
 
         if (track.type === 'vocal') {
           for (const group of vocalClipViews(track, ppq)) {
             const x = xForTick(group.start)
             const w = Math.max(10, ((group.end - group.start) / ppq) * pxPerBeat)
             const clipColor = group.color || track.color
-            const grad = ctx.createLinearGradient(x, y, x, y + ROW_HEIGHT)
-            grad.addColorStop(0, group.disabled ? '#4a4d52' : clipColor); grad.addColorStop(1, '#25272b')
-            ctx.fillStyle = grad
-            ctx.beginPath(); ctx.roundRect(x, y + 4, w, ROW_HEIGHT - 8, 4); ctx.fill()
+            const r = Math.min(5, w / 2)
             const clipSelected = !!group.id && props.selectedVocalClipId === group.id && track.id === props.selectedTrackId
-            ctx.strokeStyle = clipSelected ? '#ffffff' : shadeColor(clipColor, 0.18)
-            ctx.lineWidth = clipSelected ? 2 : 1
-            ctx.stroke()
-            ctx.lineWidth = 1
-            ctx.fillStyle = '#ffffffcc'; ctx.font = '9px Inter'
-            if (w > 32) {
-              const label = group.id ? `${group.name}${group.count ? ` · ${group.count}` : ''}` : `${group.count} notes`
-              ctx.fillText(fittedCanvasText(ctx, label, w - 10), x + 5, y + 21)
+            ctx.save()
+            ctx.beginPath(); ctx.roundRect(x, clipTop, w, clipH, r); ctx.clip()
+            ctx.fillStyle = group.disabled ? 'rgba(67, 70, 79, 0.45)' : colorAlpha(clipColor, 0.34)
+            ctx.fillRect(x, clipTop, w, clipH)
+            ctx.fillStyle = group.disabled ? '#43464f' : clipColor
+            ctx.fillRect(x, clipTop, w, headerH)
+            if (w > 22) {
+              ctx.fillStyle = group.disabled ? '#d0d5df' : clipTextColor(clipColor)
+              ctx.font = '600 10.5px Inter, system-ui, sans-serif'
+              const label = fittedCanvasText(ctx, group.name, Math.max(0, w - 12))
+              if (label) ctx.fillText(label, x + 6, clipTop + 13)
             }
+            const groupNotes = track.notes.filter(note => (
+              group.id ? note.clip_id === group.id : (note.start_ticks >= group.start && note.start_ticks <= group.end)
+            ))
+            if (groupNotes.length && !group.disabled) {
+              const pitches = groupNotes.map(note => note.pitch)
+              const low = Math.min(...pitches)
+              const high = Math.max(...pitches)
+              const span = Math.max(8, high - low + 2)
+              const centerPitch = (low + high) / 2
+              const minPitch = centerPitch - span / 2
+              const totalSpanTicks = Math.max(1, group.end - group.start)
+              ctx.fillStyle = 'rgba(12, 14, 18, 0.78)'
+              for (const note of groupNotes) {
+                const nx = x + 3 + ((note.start_ticks - group.start) / totalSpanTicks) * Math.max(1, w - 6)
+                const nw = Math.max(2, (note.duration_ticks / totalSpanTicks) * Math.max(1, w - 6))
+                const ny = bodyTop + 4 + (1 - (note.pitch - minPitch) / span) * (bodyH - 10)
+                ctx.fillRect(nx, ny, nw, 2)
+              }
+            }
+            ctx.restore()
+            ctx.strokeStyle = clipSelected ? '#ffffff' : (group.disabled ? '#555863' : colorAlpha(clipColor, 0.76))
+            ctx.lineWidth = clipSelected ? 1.8 : 1
+            ctx.beginPath(); ctx.roundRect(x + 0.5, clipTop + 0.5, Math.max(1, w - 1), clipH - 1, r); ctx.stroke()
+            ctx.lineWidth = 1
           }
         }
         for (const midiClip of track.midi_clips || []) {
           const x = xForTick(midiClip.start_ticks)
           const w = Math.max(14, (midiClip.duration_ticks / ppq) * pxPerBeat)
+          const r = Math.min(5, w / 2)
           const clipSelected = props.selectedMidiClipId === midiClip.id && track.id === props.selectedTrackId
           const clipColor = midiClip.color || track.color || '#5aa7ff'
-          const fill = midiClip.disabled ? '#2c344880' : colorAlpha(clipColor, 0.76)
-          ctx.fillStyle = fill
-          ctx.beginPath(); ctx.roundRect(x, y + 4, w, ROW_HEIGHT - 8, 4); ctx.fill()
-          ctx.strokeStyle = clipSelected ? '#ffffff' : shadeColor(clipColor, 0.18)
-          ctx.lineWidth = clipSelected ? 2 : 1
-          ctx.stroke()
-          ctx.lineWidth = 1
-          ctx.fillStyle = 'rgba(7, 10, 17, 0.9)'
-          ctx.beginPath(); ctx.roundRect(x + 1, y + 5, Math.max(0, w - 2), 10, 3); ctx.fill()
-          ctx.fillStyle = clipTextColor(clipColor); ctx.font = '9px Inter'
-          if (w > 42) {
-            const label = fittedCanvasText(ctx, midiClip.name || 'MIDI', Math.max(0, w - 10))
-            if (label) ctx.fillText(label, x + 5, y + 13)
+          ctx.save()
+          ctx.beginPath(); ctx.roundRect(x, clipTop, w, clipH, r); ctx.clip()
+          ctx.fillStyle = midiClip.disabled ? 'rgba(67, 70, 79, 0.45)' : colorAlpha(clipColor, 0.32)
+          ctx.fillRect(x, clipTop, w, clipH)
+          ctx.fillStyle = midiClip.disabled ? '#43464f' : clipColor
+          ctx.fillRect(x, clipTop, w, headerH)
+          if (w > 32) {
+            ctx.fillStyle = midiClip.disabled ? '#d0d5df' : clipTextColor(clipColor)
+            ctx.font = '600 10.5px Inter, system-ui, sans-serif'
+            const label = fittedCanvasText(ctx, midiClip.name || 'MIDI', Math.max(0, w - 12))
+            if (label) ctx.fillText(label, x + 6, clipTop + 13)
           }
           const visibleNotes = (midiClip.notes || []).filter(note => note.start_ticks < midiClip.duration_ticks)
           if (visibleNotes.length) {
             const pitches = visibleNotes.map(note => note.pitch)
             const low = Math.min(...pitches)
             const high = Math.max(...pitches)
-            const span = Math.max(1, high - low + 1)
-            ctx.fillStyle = colorAlpha(clipTextColor(clipColor) === '#071013' ? '#071013' : '#f3f7fa', 0.86)
+            const span = Math.max(8, high - low + 2)
+            const centerPitch = (low + high) / 2
+            const minPitch = centerPitch - span / 2
+            ctx.fillStyle = midiClip.disabled ? 'rgba(137, 145, 166, 0.4)' : 'rgba(12, 14, 18, 0.80)'
             for (const note of visibleNotes) {
-              const nx = x + Math.max(0, (note.start_ticks / midiClip.duration_ticks) * (w - 6)) + 3
-              const nw = Math.max(1.5, (Math.min(note.duration_ticks, midiClip.duration_ticks - note.start_ticks) / midiClip.duration_ticks) * (w - 6))
-              const ny = y + 15 + (1 - (note.pitch - low + 0.5) / span) * (ROW_HEIGHT - 22)
-              ctx.fillRect(nx, ny, nw, 1.8)
+              const nx = x + Math.max(0, (note.start_ticks / midiClip.duration_ticks) * Math.max(1, w - 6)) + 3
+              const nw = Math.max(2, (Math.min(note.duration_ticks, midiClip.duration_ticks - note.start_ticks) / midiClip.duration_ticks) * Math.max(1, w - 6))
+              const ny = bodyTop + 4 + (1 - (note.pitch - minPitch) / span) * (bodyH - 10)
+              ctx.fillRect(nx, ny, nw, 2)
             }
-          } else if (w > 54) {
-            ctx.fillStyle = '#cfe5ff88'; ctx.font = '8px Inter'; ctx.fillText('double-click to edit', x + 5, y + ROW_HEIGHT - 8)
+          } else if (w > 64) {
+            ctx.fillStyle = 'rgba(220, 226, 238, 0.45)'; ctx.font = '500 8.5px Inter, system-ui, sans-serif'; ctx.fillText('double-click to edit', x + 6, bodyTop + bodyH - 8)
           }
           const midiFadeInWidth = Math.min(w / 2, ((midiClip.fade_in_ticks || 0) / ppq) * pxPerBeat)
           const midiFadeOutWidth = Math.min(w / 2, ((midiClip.fade_out_ticks || 0) / ppq) * pxPerBeat)
-          ctx.strokeStyle = '#ffffffb8'
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)'
           ctx.lineWidth = 1
           if (midiFadeInWidth > 1) {
-            ctx.beginPath(); ctx.moveTo(x + 1, y + ROW_HEIGHT - 7); ctx.lineTo(x + midiFadeInWidth, y + 7); ctx.stroke()
+            ctx.beginPath(); ctx.moveTo(x + 1, clipTop + clipH - 2); ctx.lineTo(x + midiFadeInWidth, bodyTop + 1); ctx.stroke()
           }
           if (midiFadeOutWidth > 1) {
-            ctx.beginPath(); ctx.moveTo(x + w - midiFadeOutWidth, y + 7); ctx.lineTo(x + w - 1, y + ROW_HEIGHT - 7); ctx.stroke()
+            ctx.beginPath(); ctx.moveTo(x + w - midiFadeOutWidth, bodyTop + 1); ctx.lineTo(x + w - 1, clipTop + clipH - 2); ctx.stroke()
           }
-          ctx.fillStyle = '#ffffffd8'
-          ctx.fillRect(x + Math.max(1, midiFadeInWidth) - 2, y + 5, 4, 6)
-          ctx.fillRect(x + w - Math.max(1, midiFadeOutWidth) - 2, y + 5, 4, 6)
+          if (midiFadeInWidth > 1 || clipSelected) {
+            ctx.fillStyle = '#ffffffd8'
+            ctx.fillRect(x + Math.max(2, midiFadeInWidth) - 2, clipTop + 2, 4, 6)
+          }
+          if (midiFadeOutWidth > 1 || clipSelected) {
+            ctx.fillStyle = '#ffffffd8'
+            ctx.fillRect(x + w - Math.max(2, midiFadeOutWidth) - 2, clipTop + 2, 4, 6)
+          }
           for (const interval of midiCrossfadeIntervals(track, midiClip)) {
             const sx = xForTick(interval.startTicks)
             const ex = xForTick(interval.endTicks)
             if (ex < x || sx > x + w) continue
-            ctx.fillStyle = '#58d8ff20'
-            ctx.fillRect(sx, y + 6, ex - sx, ROW_HEIGHT - 12)
-            ctx.strokeStyle = '#74e4ffcc'
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.12)'
+            ctx.fillRect(sx, bodyTop, ex - sx, bodyH)
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)'
             ctx.lineWidth = 1.2
             ctx.beginPath()
             for (let step = 0; step <= 12; step++) {
               const position = interval.startTicks + (interval.endTicks - interval.startTicks) * step / 12
               const gx = xForTick(position)
               const gain = midiCrossfadeGainAt(track, midiClip, position)
-              const gy = y + ROW_HEIGHT - 7 - gain * (ROW_HEIGHT - 14)
+              const gy = clipTop + clipH - 3 - gain * (bodyH - 6)
               if (step === 0) ctx.moveTo(gx, gy)
               else ctx.lineTo(gx, gy)
             }
             ctx.stroke()
             if (interval.role === 'incoming' && ex - sx > 34) {
-              ctx.fillStyle = '#bdf2ff'
-              ctx.font = '7px Inter'
-              ctx.fillText('XF', sx + Math.max(3, (ex - sx) / 2 - 6), y + 11)
+              ctx.fillStyle = '#e5ebf5'
+              ctx.font = '600 7.5px Inter, system-ui, sans-serif'
+              ctx.fillText('XF', sx + Math.max(3, (ex - sx) / 2 - 6), bodyTop + 10)
             }
           }
           if (midiClip.disabled) {
-            ctx.fillStyle = '#05070bb5'; ctx.beginPath(); ctx.roundRect(x, y + 6, w, ROW_HEIGHT - 12, 4); ctx.fill()
-            ctx.fillStyle = '#aeb6c9'; ctx.font = '8px Inter'; if (w > 46) ctx.fillText('Disabled', x + 5, y + ROW_HEIGHT - 7)
+            ctx.fillStyle = 'rgba(8, 9, 12, 0.55)'; ctx.fillRect(x, bodyTop, w, bodyH)
+            ctx.fillStyle = '#aeb6c9'; ctx.font = '8.5px Inter, system-ui, sans-serif'; if (w > 46) ctx.fillText('Disabled', x + 6, clipTop + clipH - 7)
           }
+          ctx.restore()
+          ctx.strokeStyle = clipSelected ? '#ffffff' : (midiClip.disabled ? '#555863' : colorAlpha(clipColor, 0.76))
+          ctx.lineWidth = clipSelected ? 1.8 : 1
+          ctx.beginPath(); ctx.roundRect(x + 0.5, clipTop + 0.5, Math.max(1, w - 1), clipH - 1, r); ctx.stroke()
+          ctx.lineWidth = 1
         }
         for (const clip of track.clips) {
           const duration = clip.duration_ticks || ppq * 8
           const x = xForTick(clip.start_ticks)
           const w = Math.max(14, (duration / ppq) * pxPerBeat)
+          const r = Math.min(5, w / 2)
           const clipColor = clip.color || track.color || '#25b995'
-          ctx.fillStyle = clip.disabled ? '#32394988' : colorAlpha(clipColor, 0.72)
-          ctx.beginPath(); ctx.roundRect(x, y + 4, w, ROW_HEIGHT - 8, 4); ctx.fill()
           const clipSelected = selectedClips.some(item => item.trackId === track.id && item.clipId === clip.id)
-          ctx.strokeStyle = clipSelected ? '#ffffff' : (clip.disabled ? '#667085' : shadeColor(clipColor, 0.18))
-          ctx.lineWidth = clipSelected ? 2 : 1
-          ctx.stroke()
-          ctx.lineWidth = 1
-          ctx.fillStyle = '#eafff86e'
-          ctx.fillRect(x + 1, y + 8, 2, ROW_HEIGHT - 16)
-          ctx.fillRect(x + w - 3, y + 8, 2, ROW_HEIGHT - 16)
-          ctx.fillStyle = 'rgba(7, 10, 17, 0.9)'
-          ctx.beginPath(); ctx.roundRect(x + 1, y + 5, Math.max(0, w - 2), 10, 3); ctx.fill()
-          ctx.fillStyle = clipTextColor(clipColor); ctx.font = '9px Inter'
-          if (w > 40) {
-            const label = fittedCanvasText(ctx, clip.label || 'audio', Math.max(0, w - 10))
-            if (label) ctx.fillText(label, x + 5, y + 13)
+          ctx.save()
+          ctx.beginPath(); ctx.roundRect(x, clipTop, w, clipH, r); ctx.clip()
+          ctx.fillStyle = clip.disabled ? 'rgba(67, 70, 79, 0.45)' : colorAlpha(clipColor, 0.38)
+          ctx.fillRect(x, clipTop, w, clipH)
+          ctx.fillStyle = clip.disabled ? '#43464f' : clipColor
+          ctx.fillRect(x, clipTop, w, headerH)
+          if (w > 32) {
+            ctx.fillStyle = clip.disabled ? '#d0d5df' : clipTextColor(clipColor)
+            ctx.font = '600 10.5px Inter, system-ui, sans-serif'
+            const maxLabelWidth = clip.analyzed_bpm && w > 110 ? w - 62 : w - 12
+            const label = fittedCanvasText(ctx, clip.label || 'Audio', Math.max(0, maxLabelWidth))
+            if (label) ctx.fillText(label, x + 6, clipTop + 13)
           }
-          if (clip.analyzed_bpm && w > 92) {
-            ctx.fillStyle = '#8be5c7'; ctx.font = '8px Inter'; ctx.fillText(`${clip.analyzed_bpm.toFixed(1)} BPM`, x + Math.max(44, w - 43), y + 13)
+          if ((clip.processing_history || []).length && w > 120) {
+            ctx.fillStyle = 'rgba(16, 18, 22, 0.72)'; ctx.font = '700 8px Inter, system-ui, sans-serif'
+            ctx.fillText('FX', x + w - (clip.analyzed_bpm ? 58 : 20), clipTop + 13)
           }
-          if ((clip.processing_history || []).length && w > 116) {
-            ctx.fillStyle = '#d7b6ff'; ctx.font = '8px Inter'; ctx.fillText('FX', x + 5, y + 13)
+          if (clip.analyzed_bpm && w > 110) {
+            ctx.fillStyle = 'rgba(16, 18, 22, 0.72)'; ctx.font = '600 8px Inter, system-ui, sans-serif'
+            ctx.textAlign = 'right'
+            ctx.fillText(`${clip.analyzed_bpm.toFixed(1)} BPM`, x + w - 6, clipTop + 13)
+            ctx.textAlign = 'left'
           }
           const waveform = waveforms[clip.path]
           if (waveform) {
-            ctx.strokeStyle = clip.disabled ? '#8991a65a' : colorAlpha(clipTextColor(clipColor) === '#071013' ? '#071013' : '#f3f7fa', 0.48)
+            const centerL = bodyTop + bodyH * 0.28
+            const centerR = bodyTop + bodyH * 0.72
+            const maxAmp = bodyH * 0.22
+            ctx.strokeStyle = 'rgba(14, 16, 20, 0.22)'
             ctx.lineWidth = 1
-            const center = y + ROW_HEIGHT / 2 + 2
-            const usable = Math.max(1, w - 10)
+            ctx.beginPath()
+            ctx.moveTo(x + 2, centerL); ctx.lineTo(x + w - 2, centerL)
+            ctx.moveTo(x + 2, centerR); ctx.lineTo(x + w - 2, centerR)
+            ctx.stroke()
+
+            ctx.strokeStyle = clip.disabled ? 'rgba(137, 145, 166, 0.35)' : 'rgba(14, 16, 20, 0.82)'
+            ctx.lineWidth = 1
+            const usable = Math.max(1, w - 6)
             const sourceOffset = secondsBetweenTicks(props.project, clip.start_ticks - (clip.offset_ticks || 0), clip.start_ticks)
             const visibleDuration = tickDurationSeconds(props.project, clip.start_ticks, duration)
             const startRatio = Math.max(0, Math.min(1, sourceOffset / Math.max(0.001, waveform.durationSeconds)))
             const endRatio = Math.max(startRatio, Math.min(1, (sourceOffset + visibleDuration) / Math.max(0.001, waveform.durationSeconds)))
+            ctx.beginPath()
             for (let px = 0; px < usable; px++) {
               const ratio = startRatio + (px / usable) * (endRatio - startRatio)
               const index = Math.min(waveform.peaks.length - 1, Math.floor(ratio * waveform.peaks.length))
@@ -951,19 +1023,21 @@ export default function ArrangementView(props: Props) {
                 fadeOut ? Math.max(0, Math.min(1, (duration - clipTickPosition) / fadeOut)) : 1,
               )
               const fadeGain = manualFadeGain * crossfadeGainAt(track, clip, clip.start_ticks + clipTickPosition)
-              const amp = Math.max(0.35, waveform.peaks[index] * (ROW_HEIGHT - 15) * 0.48 * fadeGain)
-              const wx = x + 5 + px
-              ctx.beginPath(); ctx.moveTo(wx, center - amp); ctx.lineTo(wx, center + amp); ctx.stroke()
+              const amp = Math.max(0.5, waveform.peaks[index] * maxAmp * fadeGain)
+              const wx = x + 3 + px + 0.5
+              ctx.moveTo(wx, centerL - amp); ctx.lineTo(wx, centerL + amp)
+              ctx.moveTo(wx, centerR - amp); ctx.lineTo(wx, centerR + amp)
             }
+            ctx.stroke()
           } else if (w > 74) {
-            ctx.fillStyle = '#b9fff088'; ctx.font = '8px Inter'; ctx.fillText('analyzing waveform…', x + 6, y + ROW_HEIGHT - 9)
+            ctx.fillStyle = 'rgba(220, 226, 238, 0.45)'; ctx.font = '8px Inter, system-ui, sans-serif'; ctx.fillText('analyzing waveform…', x + 6, bodyTop + bodyH - 8)
           }
           const transcribedLyrics = clip.transcribed_lyrics || []
           if (transcribedLyrics.length) {
             const lyricSourceOffset = secondsBetweenTicks(props.project, clip.start_ticks - (clip.offset_ticks || 0), clip.start_ticks)
             const lyricVisibleDuration = tickDurationSeconds(props.project, clip.start_ticks, duration)
             const lyricVisibleEnd = lyricSourceOffset + lyricVisibleDuration
-            ctx.font = '8px Inter'
+            ctx.font = '500 8px Inter, system-ui, sans-serif'
             let lastLyricX = -Infinity
             for (const word of transcribedLyrics) {
               if (word.end < lyricSourceOffset || word.start > lyricVisibleEnd) continue
@@ -973,57 +1047,65 @@ export default function ArrangementView(props: Props) {
               if (lyricX < x - 1 || lyricX > x + w - 4) continue
               const drawX = Math.max(lyricX, x + 4)
               if (drawX - lastLyricX < 18) continue
-              ctx.fillStyle = '#fff0a8e6'
-              ctx.fillText(word.text, drawX, y + ROW_HEIGHT - 7, Math.max(18, x + w - drawX - 5))
+              ctx.fillStyle = 'rgba(243, 245, 248, 0.86)'
+              ctx.fillText(word.text, drawX, clipTop + clipH - 5, Math.max(18, x + w - drawX - 5))
               lastLyricX = drawX
             }
           }
           const fadeInWidth = Math.min(w / 2, ((clip.fade_in_ticks || 0) / ppq) * pxPerBeat)
           const fadeOutWidth = Math.min(w / 2, ((clip.fade_out_ticks || 0) / ppq) * pxPerBeat)
-          ctx.strokeStyle = '#ffffffb8'
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)'
           ctx.lineWidth = 1
           if (fadeInWidth > 1) {
-            ctx.beginPath(); ctx.moveTo(x + 1, y + ROW_HEIGHT - 7); ctx.lineTo(x + fadeInWidth, y + 7); ctx.stroke()
+            ctx.beginPath(); ctx.moveTo(x + 1, clipTop + clipH - 2); ctx.lineTo(x + fadeInWidth, bodyTop + 1); ctx.stroke()
           }
           if (fadeOutWidth > 1) {
-            ctx.beginPath(); ctx.moveTo(x + w - fadeOutWidth, y + 7); ctx.lineTo(x + w - 1, y + ROW_HEIGHT - 7); ctx.stroke()
+            ctx.beginPath(); ctx.moveTo(x + w - fadeOutWidth, bodyTop + 1); ctx.lineTo(x + w - 1, clipTop + clipH - 2); ctx.stroke()
           }
-          ctx.fillStyle = '#ffffffd8'
-          ctx.fillRect(x + Math.max(1, fadeInWidth) - 2, y + 5, 4, 6)
-          ctx.fillRect(x + w - Math.max(1, fadeOutWidth) - 2, y + 5, 4, 6)
+          if (fadeInWidth > 1 || clipSelected) {
+            ctx.fillStyle = '#ffffffd8'
+            ctx.fillRect(x + Math.max(2, fadeInWidth) - 2, clipTop + 2, 4, 6)
+          }
+          if (fadeOutWidth > 1 || clipSelected) {
+            ctx.fillStyle = '#ffffffd8'
+            ctx.fillRect(x + w - Math.max(2, fadeOutWidth) - 2, clipTop + 2, 4, 6)
+          }
           for (const interval of crossfadeIntervals(track, clip)) {
             const sx = xForTick(interval.startTicks)
             const ex = xForTick(interval.endTicks)
             if (ex < x || sx > x + w) continue
-            ctx.fillStyle = '#58d8ff20'
-            ctx.fillRect(sx, y + 6, ex - sx, ROW_HEIGHT - 12)
-            ctx.strokeStyle = '#74e4ffcc'
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.12)'
+            ctx.fillRect(sx, bodyTop, ex - sx, bodyH)
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)'
             ctx.lineWidth = 1.2
             ctx.beginPath()
             for (let step = 0; step <= 12; step++) {
               const position = interval.startTicks + (interval.endTicks - interval.startTicks) * step / 12
               const gx = xForTick(position)
               const gain = crossfadeGainAt(track, clip, position)
-              const gy = y + ROW_HEIGHT - 7 - gain * (ROW_HEIGHT - 14)
+              const gy = clipTop + clipH - 3 - gain * (bodyH - 6)
               if (step === 0) ctx.moveTo(gx, gy)
               else ctx.lineTo(gx, gy)
             }
             ctx.stroke()
             if (interval.role === 'incoming' && ex - sx > 34) {
-              ctx.fillStyle = '#bdf2ff'
-              ctx.font = '7px Inter'
-              ctx.fillText('XF', sx + 3, y + 11)
+              ctx.fillStyle = '#e5ebf5'
+              ctx.font = '600 7.5px Inter, system-ui, sans-serif'
+              ctx.fillText('XF', sx + 3, bodyTop + 10)
             }
           }
           if (clip.disabled) {
-            ctx.fillStyle = '#05070bb5'
-            ctx.beginPath(); ctx.roundRect(x, y + 6, w, ROW_HEIGHT - 12, 4); ctx.fill()
-            ctx.strokeStyle = clipSelected ? '#ffffffaa' : '#566074'
-            ctx.stroke()
+            ctx.fillStyle = 'rgba(8, 9, 12, 0.55)'
+            ctx.fillRect(x, bodyTop, w, bodyH)
             ctx.fillStyle = '#aeb6c9'
-            ctx.font = '8px Inter'
-            if (w > 46) ctx.fillText('Disabled', x + 5, y + ROW_HEIGHT - 7)
+            ctx.font = '8.5px Inter, system-ui, sans-serif'
+            if (w > 46) ctx.fillText('Disabled', x + 6, clipTop + clipH - 7)
           }
+          ctx.restore()
+          ctx.strokeStyle = clipSelected ? '#ffffff' : (clip.disabled ? '#555863' : colorAlpha(clipColor, 0.76))
+          ctx.lineWidth = clipSelected ? 1.8 : 1
+          ctx.beginPath(); ctx.roundRect(x + 0.5, clipTop + 0.5, Math.max(1, w - 1), clipH - 1, r); ctx.stroke()
+          ctx.lineWidth = 1
         }
       })
       if (rangeSelection && rangeSelection.endTicks > rangeSelection.startTicks) {
@@ -1110,11 +1192,18 @@ export default function ArrangementView(props: Props) {
         ctx.strokeRect(x1 + .5, y1 + .5, x2 - x1, y2 - y1)
         ctx.setLineDash([])
       }
-      ctx.fillStyle = '#1c1f27'
+      ctx.fillStyle = '#15161a'
       ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
-      ctx.strokeStyle = '#2d3140'
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
       ctx.beginPath(); ctx.moveTo(0, arrangementScrollTop + RULER_HEIGHT - .5); ctx.lineTo(width, arrangementScrollTop + RULER_HEIGHT - .5); ctx.stroke()
-      ctx.fillStyle = '#9ea6b8'
+      for (let t = Math.floor(scrollTicks / snapGrid) * snapGrid; t < endTicks; t += snapGrid) {
+        if (!isBeatStart(props.project, t)) continue
+        const x = Math.floor(xForTick(t)) + 0.5
+        if (x < LABEL_WIDTH || x > width) continue
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
+        ctx.beginPath(); ctx.moveTo(x, arrangementScrollTop + RULER_HEIGHT - 3); ctx.lineTo(x, arrangementScrollTop + RULER_HEIGHT); ctx.stroke()
+      }
+      ctx.fillStyle = '#8e94a3'
       ctx.font = '500 10px Inter, system-ui, sans-serif'
       for (let bar = barForTick(props.project, scrollTicks); ticksForBar(props.project, bar) < endTicks; bar++) {
         const tick = ticksForBar(props.project, bar)

@@ -76,65 +76,80 @@ export default function ChordLane(props: Props) {
       if (!ctx) return
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
-      ctx.fillStyle = '#14161b'; ctx.fillRect(0, 0, width, HEIGHT)
+      ctx.fillStyle = '#121316'; ctx.fillRect(0, 0, width, HEIGHT)
       const endTick = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
       for (let bar = Math.max(0, barForTick(props.project, scrollTicks) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
         const x = Math.floor(xForTick(ticksForBar(props.project, bar))) + 0.5
-        ctx.strokeStyle = '#2a2f3e'
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
-        ctx.fillStyle = '#6b7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(String(bar + 1), x + 3, 10)
+        ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(String(bar + 1), x + 3, 9)
       }
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'
+      ctx.beginPath(); ctx.moveTo(0, HEIGHT - .5); ctx.lineTo(width, HEIGHT - .5); ctx.stroke()
       for (const clip of state.clips) {
         const repetitions = (clip.loop_count || 0) + 1
         const baseX = xForTick(clip.start_ticks)
         const cycleW = Math.max(8, (clip.duration_ticks / ppq) * pxPerBeat)
         const totalW = cycleW * repetitions
         if (baseX + totalW < LABEL_WIDTH || baseX > width) continue
+        const topBarH = 12
+        const boxTop = CLIP_TOP
+        const boxH = CLIP_HEIGHT + 4
         for (let repeat = 0; repeat < repetitions; repeat++) {
           const x = baseX + repeat * cycleW
-          ctx.fillStyle = repeat ? '#1b2b3488' : '#183442cc'
-          ctx.strokeStyle = repeat ? '#38bdf866' : '#38bdf8'
-          ctx.lineWidth = 1.1
-          ctx.beginPath(); ctx.roundRect(x + 1, CLIP_TOP, cycleW - 2, CLIP_HEIGHT, 5); ctx.fill(); ctx.stroke()
-          if (repeat) {
-            ctx.setLineDash([4, 3]); ctx.strokeStyle = '#7dd3fc70'; ctx.strokeRect(x + 3.5, CLIP_TOP + 3.5, cycleW - 7, CLIP_HEIGHT - 7); ctx.setLineDash([])
+          const r = Math.min(4, cycleW / 2)
+          ctx.save()
+          ctx.beginPath(); ctx.roundRect(x + 1, boxTop, cycleW - 2, boxH, r); ctx.clip()
+          ctx.fillStyle = repeat ? 'rgba(236, 114, 198, 0.50)' : '#ec72c6'
+          ctx.fillRect(x + 1, boxTop, cycleW - 2, topBarH)
+          ctx.fillStyle = '#17181d'
+          ctx.fillRect(x + 1, boxTop + topBarH, cycleW - 2, boxH - topBarH)
+          if (cycleW > 40 && repeat === 0) {
+            ctx.fillStyle = '#101216'
+            ctx.font = '600 8.5px Inter, system-ui, sans-serif'
+            ctx.fillText('Chord', x + 5, boxTop + 9.5)
           }
           for (const chord of sortedChords(clip)) {
             const cx = x + (chord.start_ticks / clip.duration_ticks) * cycleW
             const cw = Math.max(3, (chord.duration_ticks / clip.duration_ticks) * cycleW)
             const isSelected = selected?.clipId === clip.id && selected.chordId === chord.id
-            ctx.fillStyle = isSelected ? 'rgba(56, 189, 248, 0.42)' : 'rgba(56, 189, 248, 0.12)'
-            ctx.fillRect(cx + 1, CLIP_TOP + 4, Math.max(1, cw - 2), CLIP_HEIGHT - 8)
-            ctx.strokeStyle = isSelected ? '#ffffff' : 'rgba(186, 230, 253, 0.25)'
-            ctx.strokeRect(Math.floor(cx) + .5, CLIP_TOP + 4.5, Math.max(1, cw - 1), CLIP_HEIGHT - 9)
+            ctx.fillStyle = isSelected ? 'rgba(82, 116, 255, 0.28)' : 'rgba(255, 255, 255, 0.03)'
+            ctx.fillRect(cx + 1, boxTop + topBarH + 1, Math.max(1, cw - 2), boxH - topBarH - 2)
+            ctx.strokeStyle = isSelected ? '#ffffff' : 'rgba(255, 255, 255, 0.12)'
+            ctx.strokeRect(Math.floor(cx) + .5, boxTop + topBarH + 1.5, Math.max(1, cw - 1), boxH - topBarH - 3)
             if (cw > 26 && repeat === 0) {
-              ctx.fillStyle = isSelected ? '#ffffff' : '#e0f2fe'
+              ctx.fillStyle = isSelected ? '#ffffff' : '#d6dae2'
               ctx.font = '600 9px Inter, system-ui, sans-serif'
-              ctx.fillText(chordLabel(chord), cx + 5, CLIP_TOP + 21, cw - 8)
+              ctx.fillText(chordLabel(chord), cx + 5, boxTop + topBarH + 13.5, cw - 8)
             }
+            const chordEndTicks = chord.start_ticks + chord.duration_ticks
             const boundary = cx + cw
-            const next = sortedChords(clip).find(item => item.start_ticks >= boundary)
-            if (cw > 18 && (!next || next.start_ticks > boundary + 1) && repeat === 0) {
-              ctx.fillStyle = '#bae6fd99'; ctx.font = '600 10px Inter, system-ui, sans-serif'; ctx.fillText('+', boundary + 2, CLIP_TOP + 15)
+            const next = sortedChords(clip).find(item => item.start_ticks >= chordEndTicks)
+            if (cw > 18 && chordEndTicks < clip.duration_ticks - 1 && (!next || next.start_ticks > chordEndTicks + 1) && repeat === 0) {
+              ctx.fillStyle = '#9ba1ae'; ctx.font = '600 10px Inter, system-ui, sans-serif'; ctx.fillText('+', boundary + 2, boxTop + topBarH + 12)
             }
           }
+          ctx.restore()
+          ctx.strokeStyle = repeat ? 'rgba(236, 114, 198, 0.45)' : 'rgba(236, 114, 198, 0.78)'
+          ctx.lineWidth = 1
+          ctx.beginPath(); ctx.roundRect(x + 1.5, boxTop + 0.5, Math.max(1, cycleW - 3), boxH - 1, r); ctx.stroke()
         }
         const loopX = Math.min(baseX + totalW - 35, width - 45)
         if ((clip.loop_count || 0) === 0 && totalW > 52) {
-          ctx.fillStyle = '#1c1f27'; ctx.strokeStyle = '#38bdf888'
-          ctx.beginPath(); ctx.roundRect(loopX, 2, 34, 12, 4); ctx.fill(); ctx.stroke()
-          ctx.fillStyle = '#bae6fd'; ctx.font = '600 7px Inter, system-ui, sans-serif'; ctx.fillText('Loop +', loopX + 4, 10)
+          ctx.fillStyle = '#191a1f'; ctx.strokeStyle = 'rgba(236, 114, 198, 0.55)'
+          ctx.beginPath(); ctx.roundRect(loopX, 2, 34, 11, 3); ctx.fill(); ctx.stroke()
+          ctx.fillStyle = '#f5bce6'; ctx.font = '600 7px Inter, system-ui, sans-serif'; ctx.fillText('Loop +', loopX + 4, 9.5)
         } else if ((clip.loop_count || 0) > 0) {
-          ctx.fillStyle = '#bae6fd'; ctx.font = '600 7px Inter, system-ui, sans-serif'; ctx.fillText(`×${(clip.loop_count || 0) + 1}`, baseX + totalW - 18, 10)
+          ctx.fillStyle = '#f5bce6'; ctx.font = '600 7px Inter, system-ui, sans-serif'; ctx.fillText(`×${(clip.loop_count || 0) + 1}`, baseX + totalW - 18, 9.5)
         }
       }
       const playheadX = Math.floor(xForTick(props.playheadTicks)) + 0.5
       if (playheadX >= LABEL_WIDTH && playheadX < width) {
-        ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke(); ctx.lineWidth = 1
+        ctx.strokeStyle = '#e6ebf5'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke(); ctx.lineWidth = 1
       }
-      ctx.fillStyle = '#1c1f27'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
-      ctx.strokeStyle = '#2d3140'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#c6cedd'; ctx.font = '600 9px Inter, system-ui, sans-serif'; ctx.fillText('CHORD', 7, 13)
+      ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
+      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText('Chord', 7, 15)
       ctx.restore()
     }
     draw()

@@ -173,22 +173,22 @@ export default function TempoLane(props: Props) {
       if (!ctx) return
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
-      ctx.fillStyle = '#14161b'; ctx.fillRect(0, 0, width, HEIGHT)
+      ctx.fillStyle = '#121316'; ctx.fillRect(0, 0, width, HEIGHT)
       const visibleEnd = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq
       const barTicks = musicalBarTicks(props.project, scrollTicks)
       for (let t = Math.floor(scrollTicks / grid) * grid; t < visibleEnd; t += grid) {
         const x = Math.floor(xForTick(t)) + 0.5
-        ctx.strokeStyle = isMeasureStart(props.project, t) ? '#313646' : isBeatStart(props.project, t) ? '#232734' : '#1b1e28'
+        ctx.strokeStyle = isMeasureStart(props.project, t) ? 'rgba(255, 255, 255, 0.09)' : isBeatStart(props.project, t) ? 'rgba(255, 255, 255, 0.04)' : 'rgba(255, 255, 255, 0.02)'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
       }
-      ctx.strokeStyle = '#2d3344'
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
       ctx.setLineDash([3, 4])
       for (const bpm of [minimum, maximum]) {
         const y = Math.floor(yForBpm(bpm)) + 0.5
         ctx.beginPath(); ctx.moveTo(LABEL_WIDTH, y); ctx.lineTo(width, y); ctx.stroke()
       }
       ctx.setLineDash([])
-      ctx.strokeStyle = '#252934'
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'
       ctx.beginPath(); ctx.moveTo(0, HEIGHT - .5); ctx.lineTo(width, HEIGHT - .5); ctx.stroke()
 
       const start = Math.max(0, scrollTicks - ppq)
@@ -241,16 +241,16 @@ export default function TempoLane(props: Props) {
 
       const playheadX = Math.floor(xForTick(props.playheadTicks)) + 0.5
       if (playheadX >= LABEL_WIDTH && playheadX < width) {
-        ctx.strokeStyle = '#f43f5e'
+        ctx.strokeStyle = '#e6ebf5'
         ctx.lineWidth = 1.4
         ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke()
         ctx.lineWidth = 1
       }
 
-      ctx.fillStyle = '#1c1f27'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
-      ctx.strokeStyle = '#2d3140'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#c6cedd'; ctx.font = '600 9px Inter, system-ui, sans-serif'; ctx.fillText('TEMPO', 7, 11)
-      ctx.fillStyle = '#7b8499'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.bpm.toFixed(1)} BPM`, 7, 20)
+      ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
+      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText('Tempo', 7, 12)
+      ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.bpm.toFixed(0)} BPM`, 7, 22)
       ctx.restore()
     }
     draw()

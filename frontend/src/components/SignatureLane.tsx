@@ -78,28 +78,30 @@ export default function SignatureLane(props: Props) {
       if (!ctx) return
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
-      ctx.fillStyle = '#14161b'; ctx.fillRect(0, 0, width, HEIGHT)
+      ctx.fillStyle = '#121316'; ctx.fillRect(0, 0, width, HEIGHT)
       const endTick = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
       for (let bar = Math.max(0, barForTick(props.project, scrollTicks) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
         const tick = ticksForBar(props.project, bar)
         const x = Math.floor(xForTick(tick)) + 0.5
-        ctx.strokeStyle = '#2a2f3e'
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
-        ctx.fillStyle = '#6b7280'
+        ctx.fillStyle = '#6c7280'
         ctx.font = '500 8px Inter, system-ui, sans-serif'
         ctx.fillText(String(bar + 1), x + 3, 10)
       }
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'
+      ctx.beginPath(); ctx.moveTo(0, HEIGHT - .5); ctx.lineTo(width, HEIGHT - .5); ctx.stroke()
       for (const point of markers) {
         const x = xForTick(ticksForBar(props.project, point.bar))
         if (x + CARD_WIDTH < LABEL_WIDTH || x > width + 8) continue
         const selected = selectedBar === point.bar
-        ctx.fillStyle = point.bar === 0 ? 'rgba(59, 130, 246, 0.22)' : '#252936'
-        ctx.strokeStyle = selected ? '#ffffff' : point.bar === 0 ? '#3b82f6' : '#60a5fa'
-        ctx.lineWidth = selected ? 1.6 : 1.1
+        ctx.fillStyle = point.bar === 0 ? 'rgba(255, 255, 255, 0.06)' : '#1a1b20'
+        ctx.strokeStyle = selected ? '#ffffff' : 'rgba(255, 255, 255, 0.14)'
+        ctx.lineWidth = selected ? 1.5 : 1
         ctx.beginPath()
         ctx.roundRect(x + 1, CARD_TOP, CARD_WIDTH, CARD_HEIGHT, 4)
         ctx.fill(); ctx.stroke()
-        ctx.fillStyle = selected ? '#ffffff' : '#e2e8f0'
+        ctx.fillStyle = selected ? '#ffffff' : '#d6dae2'
         ctx.font = '600 10.5px Inter, system-ui, sans-serif'
         ctx.fillText(`${point.numerator}/${point.denominator}`, x + 9, CARD_TOP + 16)
         ctx.lineWidth = 1
@@ -117,15 +119,15 @@ export default function SignatureLane(props: Props) {
       }
       const playheadX = Math.floor(xForTick(props.playheadTicks)) + 0.5
       if (playheadX >= LABEL_WIDTH && playheadX < width) {
-        ctx.strokeStyle = '#f43f5e'
+        ctx.strokeStyle = '#e6ebf5'
         ctx.lineWidth = 1.4
         ctx.beginPath(); ctx.moveTo(playheadX, 0); ctx.lineTo(playheadX, HEIGHT); ctx.stroke()
         ctx.lineWidth = 1
       }
-      ctx.fillStyle = '#1c1f27'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
-      ctx.strokeStyle = '#2d3140'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#c6cedd'; ctx.font = '600 9px Inter, system-ui, sans-serif'; ctx.fillText('SIG', 10, 17)
-      ctx.fillStyle = '#7b8499'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.time_signature.numerator}/${props.project.time_signature.denominator}`, 9, 32)
+      ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
+      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText('Signature', 7, 17)
+      ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.time_signature.numerator}/${props.project.time_signature.denominator}`, 7, 30)
       ctx.restore()
     }
     draw()

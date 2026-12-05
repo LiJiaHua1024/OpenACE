@@ -53,24 +53,26 @@ export default function VideoLane(props: Props) {
       if (!ctx) return
       ctx.save(); ctx.scale(dpr, dpr)
       const width = rect.width
-      ctx.fillStyle = '#14161b'; ctx.fillRect(0, 0, width, HEIGHT)
+      ctx.fillStyle = '#121316'; ctx.fillRect(0, 0, width, HEIGHT)
       const endTick = scrollTicks + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
       for (let bar = Math.max(0, barForTick(props.project, scrollTicks) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
         const x = Math.floor(xForTick(ticksForBar(props.project, bar))) + 0.5
-        ctx.strokeStyle = '#2a2f3e'; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
-        ctx.fillStyle = '#6b7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(String(bar + 1), x + 3, 10)
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
+        ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(String(bar + 1), x + 3, 10)
       }
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'
+      ctx.beginPath(); ctx.moveTo(0, HEIGHT - .5); ctx.lineTo(width, HEIGHT - .5); ctx.stroke()
       if (clip) {
         const x = xForTick(clip.start_ticks)
         const w = Math.max(8, (clip.duration_ticks / ppq) * pxPerBeat)
         if (x + w >= LABEL_WIDTH && x <= width) {
-          ctx.fillStyle = clip.audio_detached ? '#1f2633cc' : '#262c42cc'
-          ctx.strokeStyle = clip.audio_detached ? '#64748b' : '#818cf8'
+          ctx.fillStyle = clip.audio_detached ? '#1c1e24cc' : '#242736cc'
+          ctx.strokeStyle = clip.audio_detached ? '#525866' : '#818cf8'
           ctx.lineWidth = 1.1
           ctx.beginPath(); ctx.roundRect(x + 1, CLIP_TOP, w - 2, CLIP_HEIGHT, 5); ctx.fill(); ctx.stroke()
-          ctx.fillStyle = '#e2e8f0'; ctx.font = '600 10px Inter, system-ui, sans-serif'
+          ctx.fillStyle = '#e2e5ec'; ctx.font = '600 10px Inter, system-ui, sans-serif'
           ctx.fillText(`▸ ${clip.label || 'Video'}`, x + 8, CLIP_TOP + 14)
-          ctx.fillStyle = '#94a3b8'; ctx.font = '500 8px Inter, system-ui, sans-serif'
+          ctx.fillStyle = '#9298a6'; ctx.font = '500 8px Inter, system-ui, sans-serif'
           ctx.fillText(`${clip.width}×${clip.height} · ${clip.has_audio ? (clip.audio_detached ? 'audio detached' : 'embedded audio') : 'no audio'}`, x + 8, CLIP_TOP + 26)
           if ((clip.fade_in_ticks || 0) > 0) {
             const fw = (clip.fade_in_ticks! / ppq) * pxPerBeat
@@ -82,15 +84,15 @@ export default function VideoLane(props: Props) {
           }
         }
       } else {
-        ctx.fillStyle = '#6b7280'; ctx.font = '500 10px Inter, system-ui, sans-serif'; ctx.fillText('Import a video file onto the Video Track', LABEL_WIDTH + 12, 34)
+        ctx.fillStyle = '#6c7280'; ctx.font = '500 10px Inter, system-ui, sans-serif'; ctx.fillText('Import a video file onto the Video Track', LABEL_WIDTH + 12, 34)
       }
       const px = Math.floor(xForTick(props.playheadTicks)) + 0.5
       if (px >= LABEL_WIDTH && px < width) {
-        ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, HEIGHT); ctx.stroke(); ctx.lineWidth = 1
+        ctx.strokeStyle = '#e6ebf5'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, HEIGHT); ctx.stroke(); ctx.lineWidth = 1
       }
-      ctx.fillStyle = '#1c1f27'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
-      ctx.strokeStyle = '#2d3140'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#7b8499'; ctx.font = '600 8px Inter, system-ui, sans-serif'; ctx.fillText('VIDEO', 6, 52)
+      ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
+      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText('Video', 7, 50)
       ctx.restore()
     }
     draw()

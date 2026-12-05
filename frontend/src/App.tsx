@@ -3464,6 +3464,8 @@ export default function App() {
             onSoloTrack={soloTrackAce}
             getTrackLevel={getTrackLevel}
             getMasterLevel={getMasterLevel}
+            getLoudness={getLoudness}
+            onResetLoudness={resetLoudness}
             getCompressorMeter={getCompressorMeter}
             getLimiterMeter={getLimiterMeter}
             getEqSpectrum={getEqSpectrum}

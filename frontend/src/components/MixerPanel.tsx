@@ -1,10 +1,11 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Headphones, Heart, Power, X } from 'lucide-react'
-import type { EffectInstance, FxChainPreset, FxLibraryState, Project, Track } from '../types'
+import type { EffectInstance, FxChainPreset, FxLibraryState, LoudnessReading, Project, Track } from '../types'
 import { projectMasterVolume } from '../types'
 import LevelMeter from './LevelMeter'
+import LoudnessMeter from './LoudnessMeter'
 import { api } from '../api'
-import { DawSelect, DawSlider } from './daw'
+import { DawKnob, DawSelect, DawSlider } from './daw'
 
 interface Props {
   project: Project
@@ -19,6 +20,8 @@ interface Props {
   onSoloTrack(trackId: string, additive: boolean): void
   getTrackLevel?(trackId: string): number
   getMasterLevel?(): number
+  getLoudness?(): LoudnessReading
+  onResetLoudness?(): void
   getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }
   getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }
   getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number }
@@ -224,9 +227,9 @@ function EqGraph(props: {
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
           ctx.clearRect(0, 0, width, height)
-          ctx.fillStyle = '#0a0f18'
+          ctx.fillStyle = '#0d0e11'
           ctx.fillRect(0, 0, width, height)
-          ctx.strokeStyle = 'rgba(112,130,170,.18)'
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
           ctx.lineWidth = 1
           for (const frequency of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
             const x = xForFreq(frequency, width)
@@ -364,7 +367,7 @@ function LimiterMonitor(props: {
       if (!ctx) return
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, width, height)
-      ctx.fillStyle = '#080d16'
+      ctx.fillStyle = '#0d0e11'
       ctx.fillRect(0, 0, width, height)
       const reading = propsRef.current.getMeter?.(propsRef.current.effect.id) || { active: false, outputDb: -60, gainReductionDb: 0 }
       outputHistory.push(Math.max(-60, Math.min(0, reading.outputDb)))
@@ -373,7 +376,7 @@ function LimiterMonitor(props: {
       while (outputHistory.length > maxPoints) outputHistory.shift()
       while (reductionHistory.length > maxPoints) reductionHistory.shift()
       const yForDb = (db: number) => (0 - Math.max(-60, Math.min(0, db))) / 60 * height
-      ctx.strokeStyle = 'rgba(112,130,170,.2)'
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
       ctx.lineWidth = 1
       for (const db of [-48, -36, -24, -12, 0]) {
         const y = yForDb(db)
@@ -607,7 +610,7 @@ function FxLibraryModal(props: {
   )
 }
 
-function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
+function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChange(effects: EffectInstance[]): void; onClose(): void; roomSection?: ReactNode; getCompressorMeter?(effectId: string): { active: boolean; inputDb: number; gainReductionDb: number }; getLimiterMeter?(effectId: string): { active: boolean; outputDb: number; gainReductionDb: number }; getEqSpectrum?(effectId: string): { active: boolean; data: Uint8Array; sampleRate: number } }) {
   const [focusedEqBands, setFocusedEqBands] = useState<Record<string, EqBandKey>>({})
   const [selectedFxIds, setSelectedFxIds] = useState<string[]>([])
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null)
@@ -789,14 +792,158 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
     next.splice(target, 0, item)
     props.onChange(next)
   }
+  const eqEffect = props.effects.find(item => item.type === 'eq3' && item.eq3)
+  const verbEffect = props.effects.find(item => item.type === 'little_reverb' && item.little_reverb)
+  const upsertEqGain = (band: EqBandKey, value: number) => {
+    if (eqEffect && eqEffect.eq3) {
+      patchBand(eqEffect, band, 'gain_db', value)
+      return
+    }
+    const created = defaultEq3()
+    created.eq3![band].gain_db = value
+    props.onChange([...props.effects, created])
+  }
+  const upsertReverb = (key: 'preset' | 'wet_percent', value: string | number) => {
+    if (verbEffect && verbEffect.little_reverb) {
+      patchReverb(verbEffect, key, value)
+      return
+    }
+    const created = defaultReverb()
+    if (key === 'preset') created.little_reverb!.preset = value as EffectInstance['little_reverb'] extends infer R ? R extends { preset: infer P } ? P : never : never
+    else created.little_reverb!.wet_percent = Number(value)
+    props.onChange([...props.effects, created])
+  }
+  const basicEffectsActive = Boolean(
+    (eqEffect && eqEffect.active && !eqEffect.bypassed) ||
+    (verbEffect && verbEffect.active && !verbEffect.bypassed) ||
+    (!eqEffect && !verbEffect),
+  )
+
   return (
-    <div className="mixer-fx-drawer" onClick={event => event.stopPropagation()}>
+    <div className="mixer-fx-drawer v2-fx-panel" onClick={event => event.stopPropagation()}>
       <div className="mixer-fx-head">
-        <strong>{props.title} FX</strong>
+        <strong>FX panel: {props.title}</strong>
         <button type="button" className="icon-button" title="Close FX panel" aria-label="Close FX panel" onClick={props.onClose}>
-          <X size={13} aria-hidden="true" />
+          <ChevronLeft size={14} aria-hidden="true" />
         </button>
       </div>
+      <section className="fx-basic-card" aria-label="Basic Effects">
+        <div className="fx-basic-card-head">
+          <button
+            type="button"
+            className={`fx-card-power ${basicEffectsActive ? 'active' : ''}`}
+            title="Toggle Basic Effects"
+            onClick={() => {
+              const nextActive = !basicEffectsActive
+              props.onChange(props.effects.map(item => (item.type === 'eq3' || item.type === 'little_reverb') ? { ...item, active: nextActive } : item))
+            }}
+          >
+            <Power size={12} aria-hidden="true" />
+          </button>
+          <strong>Basic Effects</strong>
+        </div>
+        <div className="fx-basic-row">
+          <button
+            type="button"
+            className={`fx-basic-badge ${eqEffect?.active ? 'active' : ''}`}
+            title={eqEffect ? 'Toggle EQ 3' : 'Add EQ 3'}
+            onClick={() => {
+              if (eqEffect) patchEffect(eqEffect.id, { active: !eqEffect.active })
+              else props.onChange([...props.effects, defaultEq3()])
+            }}
+          >
+            <span>EQ</span>
+            <em>3</em>
+          </button>
+          <div className="fx-basic-knobs">
+            {(['low', 'mid', 'high'] as const).map(band => (
+              <DawKnob
+                key={band}
+                size={26}
+                bipolar
+                min={-24}
+                max={24}
+                step={0.1}
+                defaultValue={0}
+                label={band[0].toUpperCase() + band.slice(1)}
+                ariaLabel={`EQ ${band} gain`}
+                value={eqEffect?.eq3?.[band].gain_db ?? 0}
+                onChange={val => upsertEqGain(band, numberValue(String(val), -24, 24, 0))}
+                formatValue={v => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`}
+              />
+            ))}
+          </div>
+        </div>
+        <div className="fx-basic-row fx-verb-row">
+          <button
+            type="button"
+            className={`fx-basic-badge ${verbEffect?.active ? 'active' : ''}`}
+            title={verbEffect ? 'Toggle Reverb' : 'Add Little Reverb'}
+            onClick={() => {
+              if (verbEffect) patchEffect(verbEffect.id, { active: !verbEffect.active })
+              else props.onChange([...props.effects, defaultReverb()])
+            }}
+          >
+            <span>VE</span>
+            <em>RB</em>
+          </button>
+          <div className="fx-verb-stepper">
+            <button
+              type="button"
+              aria-label="previous basic reverb preset"
+              onClick={() => {
+                const current = verbEffect?.little_reverb?.preset || 'room'
+                const idx = reverbPresets.indexOf(current)
+                upsertReverb('preset', reverbPresets[(idx + reverbPresets.length - 1) % reverbPresets.length])
+              }}
+            >
+              <ChevronLeft size={12} aria-hidden="true" />
+            </button>
+            <span>{((verbEffect?.little_reverb?.preset || 'room')[0].toUpperCase() + (verbEffect?.little_reverb?.preset || 'room').slice(1))}</span>
+            <button
+              type="button"
+              aria-label="next basic reverb preset"
+              onClick={() => {
+                const current = verbEffect?.little_reverb?.preset || 'room'
+                const idx = reverbPresets.indexOf(current)
+                upsertReverb('preset', reverbPresets[(idx + 1) % reverbPresets.length])
+              }}
+            >
+              <ChevronRight size={12} aria-hidden="true" />
+            </button>
+          </div>
+          <DawKnob
+            size={26}
+            min={0}
+            max={100}
+            step={1}
+            defaultValue={20}
+            label="Dry/wet"
+            ariaLabel="Basic reverb dry wet"
+            value={verbEffect?.little_reverb?.wet_percent ?? 20}
+            onChange={val => upsertReverb('wet_percent', numberValue(String(val), 0, 100, 20))}
+            formatValue={v => `${Math.round(v)}%`}
+          />
+        </div>
+        <div className="fx-quick-tiles">
+          <button type="button" className="fx-quick-tile" title="Insert Vocal EQ" onClick={() => props.onChange([...props.effects, effectFactories.vocal_eq()])}>
+            <span className="fx-tile-code"><span>EQ</span><em>V</em></span>
+            <span className="fx-tile-plus">+</span>
+          </button>
+          <button type="button" className="fx-quick-tile" title="Insert Little Compressor" onClick={() => props.onChange([...props.effects, effectFactories.little_compressor()])}>
+            <span className="fx-tile-code"><span>CO</span><em>MP</em></span>
+            <span className="fx-tile-plus">+</span>
+          </button>
+          <button type="button" className="fx-quick-tile" title="Insert De-Esser" onClick={() => props.onChange([...props.effects, effectFactories.little_deesser()])}>
+            <span className="fx-tile-code"><span>DE</span><em>ES</em></span>
+            <span className="fx-tile-plus">+</span>
+          </button>
+          <button type="button" className="fx-quick-tile" title="Insert Limiter" onClick={() => props.onChange([...props.effects, effectFactories.little_limiter()])}>
+            <span className="fx-tile-code"><span>LI</span><em>M</em></span>
+            <span className="fx-tile-plus">+</span>
+          </button>
+        </div>
+      </section>
       <div
         className="mixer-fx-chain"
         onDragOver={event => {
@@ -1055,11 +1202,12 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
           </Fragment>
         ))}
         <div className={dropIndex === props.effects.length ? 'fx-drop-line active end' : 'fx-drop-line end'} aria-hidden="true" />
-        {!props.effects.length && <div className="fx-empty">No inserts. Audio passes through unchanged.</div>}
+        {!props.effects.length && <div className="fx-empty fx-empty-subtle">No inserts. Audio passes through unchanged.</div>}
       </div>
       <div className="fx-add-row">
         <button className="fx-add insert-library" aria-label="Open FX library" onClick={() => setLibraryOpen(true)}>+ Insert</button>
       </div>
+      {props.roomSection}
       {libraryOpen && (
         <FxLibraryModal
           library={fxLibrary}
@@ -1115,7 +1263,10 @@ function EffectsEditor(props: { title: string; effects: EffectInstance[]; onChan
           </div>
         )
       })()}
-      <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q and plug-ins are not faked yet. Reverb spaces, Vocal EQ curves, and fixed de-esser ratio/envelope internals are explicit OpenACE approximations, not ACE proprietary DSP. Limiter uses a nominal 5ms lookahead (quantized to whole samples) with exact delay compensation; its meter is live output/reduction history, not certified loudness.</div>
+      <details className="fx-truth-details">
+        <summary>DSP notes</summary>
+        <div className="fx-truth-note">Shelf filters use the fixed WebAudio/export slope; compressor uses a fixed documented internal knee. Shelf Q and plug-ins are not faked yet. Reverb spaces, Vocal EQ curves, and fixed de-esser ratio/envelope internals are explicit OpenACE approximations, not ACE proprietary DSP. Limiter uses a nominal 5ms lookahead (quantized to whole samples) with exact delay compensation; its meter is live output/reduction history, not certified loudness.</div>
+      </details>
     </div>
   )
 }
@@ -1127,10 +1278,22 @@ function volumeDb(volume: number): string {
 }
 
 
-const roomSizeLabels = {
-  studio_8: '8 m × 8 m — Studio room',
-  choir_16: '16 m × 16 m — Choir hall',
-  church_30: '30 m × 30 m — Church',
+const roomSizeShortLabels = {
+  studio_8: 'StudioRoom',
+  choir_16: 'ChoirHall',
+  church_30: 'Church',
+} as const
+
+const roomSizeDimensions = {
+  studio_8: '8m×8m',
+  choir_16: '16m×16m',
+  church_30: '30m×30m',
+} as const
+
+const roomSizeSpanMeters = {
+  studio_8: 8,
+  choir_16: 16,
+  church_30: 30,
 } as const
 
 function clamp(value: number, min: number, max: number) {
@@ -1139,13 +1302,22 @@ function clamp(value: number, min: number, max: number) {
 
 function RoomEffectPanel(props: {
   project: Project
+  focusedTrackId?: string
+  standalone?: boolean
   onPatchTrack(trackId: string, patch: Partial<Track>): void
   onRoomSizeChange?(roomSize: 'studio_8' | 'choir_16' | 'church_30'): void
-  onClose(): void
+  onClose?(): void
 }) {
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const spaceRef = useRef<HTMLDivElement | null>(null)
   const vocalTracks = props.project.tracks.filter(track => track.type === 'vocal')
+  const roomKey = props.project.room_size || 'studio_8'
+  const spanM = roomSizeSpanMeters[roomKey]
+  const activeTrack = vocalTracks.find(t => t.id === (draggingId || props.focusedTrackId)) || vocalTracks[0]
+  const activeX = clamp(activeTrack?.room_x ?? 0, -1, 1)
+  const activeDist = clamp(activeTrack?.room_distance ?? 0, 0, 1)
+  const posXMeters = (activeX * (spanM / 2)).toFixed(1)
+  const posYMeters = (activeDist * (spanM * 0.82)).toFixed(1)
 
   const updateFromPointer = (trackId: string, clientX: number, clientY: number) => {
     const rect = spaceRef.current?.getBoundingClientRect()
@@ -1158,22 +1330,29 @@ function RoomEffectPanel(props: {
   }
 
   return (
-    <section className="room-effect-panel" aria-label="Room Effect">
+    <section className={`room-effect-panel v2-room-card ${props.standalone ? 'standalone-room-drawer' : ''}`} aria-label="Room Effect" onClick={event => event.stopPropagation()}>
       <div className="room-effect-head">
-        <div>
+        <div className="room-head-left">
+          <span className="fx-card-power active" aria-hidden="true">
+            <Power size={12} />
+          </span>
           <div className="room-effect-title">Room Effect</div>
-          <div className="room-effect-subtitle">Shared vocal space</div>
         </div>
-        <DawSelect
-          compact
-          ariaLabel="Room size"
-          value={props.project.room_size || 'studio_8'}
-          onChange={value => props.onRoomSizeChange?.(value as 'studio_8' | 'choir_16' | 'church_30')}
-          options={Object.entries(roomSizeLabels).map(([value, label]) => ({ value, label }))}
-        />
-        <button type="button" className="icon-button" aria-label="Close Room Effect" onClick={props.onClose}>
-          <X size={13} aria-hidden="true" />
-        </button>
+        <div className="room-head-right">
+          <DawSelect
+            compact
+            ariaLabel="Room size"
+            value={roomKey}
+            onChange={value => props.onRoomSizeChange?.(value as 'studio_8' | 'choir_16' | 'church_30')}
+            options={Object.entries(roomSizeShortLabels).map(([value, label]) => ({ value, label }))}
+          />
+          <div className="room-dim-badge">{roomSizeDimensions[roomKey]}</div>
+        </div>
+        {props.onClose && (
+          <button type="button" className="icon-button" aria-label="Close Room Effect" onClick={props.onClose}>
+            <X size={12} aria-hidden="true" />
+          </button>
+        )}
       </div>
       <div
         ref={spaceRef}
@@ -1182,8 +1361,19 @@ function RoomEffectPanel(props: {
         onPointerUp={() => setDraggingId(null)}
         onPointerCancel={() => setDraggingId(null)}
       >
-        <div className="room-back-wall">back</div>
-        <div className="room-mic-line"><span>mic line</span></div>
+        <svg className="room-stage-svg" viewBox="0 0 240 120" preserveAspectRatio="none" aria-hidden="true">
+          <polygon points="34,10 206,10 232,102 8,102" fill="#1a1c22" stroke="#4d5363" strokeWidth="1.2" />
+          <line x1="120" y1="10" x2="120" y2="102" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
+          <line x1="15" y1="84" x2="225" y2="84" stroke="rgba(255,255,255,0.18)" strokeWidth="1" strokeDasharray="4 4" />
+          <g transform="translate(120, 95)" stroke="#7b8294" fill="#23262f" strokeWidth="1.2">
+            <rect x="-7" y="-11" width="14" height="20" rx="7" />
+            <line x1="-4" y1="-4" x2="4" y2="-4" />
+            <line x1="-4" y1="0" x2="4" y2="0" />
+            <line x1="-4" y1="4" x2="4" y2="4" />
+            <line x1="0" y1="9" x2="0" y2="15" />
+            <ellipse cx="0" cy="17" rx="8" ry="2.5" fill="none" />
+          </g>
+        </svg>
         {vocalTracks.map(track => {
           const x = clamp(track.room_x ?? 0, -1, 1)
           const distance = clamp(track.room_distance ?? 0, 0, 1)
@@ -1191,7 +1381,7 @@ function RoomEffectPanel(props: {
             <button
               key={track.id}
               type="button"
-              className="room-voice-marker"
+              className={`room-voice-marker ${activeTrack?.id === track.id ? 'focused' : ''}`}
               aria-label={`${track.name} room position`}
               data-track-id={track.id}
               data-room-x={x}
@@ -1227,6 +1417,16 @@ function RoomEffectPanel(props: {
           )
         })}
       </div>
+      <div className="room-coords-row">
+        <div className="room-coord-pill">
+          <span>Position X</span>
+          <strong>{posXMeters}m</strong>
+        </div>
+        <div className="room-coord-pill">
+          <span>Position Y</span>
+          <strong>{posYMeters}m</strong>
+        </div>
+      </div>
       <div className="room-effect-truth">OpenACE spatial approximation; not ACE proprietary room DSP.</div>
     </section>
   )
@@ -1235,254 +1435,315 @@ function RoomEffectPanel(props: {
 export default function MixerPanel(props: Props) {
   const [fxTarget, setFxTarget] = useState<{ kind: 'master' } | { kind: 'track'; trackId: string } | null>(null)
   const [roomOpen, setRoomOpen] = useState(false)
+  const mixerHeadRef = useRef<HTMLDivElement | null>(null)
+  const mixerHeadroomRef = useRef<HTMLDivElement | null>(null)
+  const mixerScrollRef = useRef<HTMLDivElement | null>(null)
+  const mixerInnerRef = useRef<HTMLDivElement | null>(null)
+  const [mixerHeadSpacer, setMixerHeadSpacer] = useState(0)
+  const [mixerTopPadding, setMixerTopPadding] = useState(0)
+  const [mixerViewportHeight, setMixerViewportHeight] = useState(0)
+
+  useEffect(() => {
+    const updateMixerGeometry = () => {
+      const scroll = mixerScrollRef.current
+      const arrangement = document.querySelector('.arrangement-view')
+      if (!scroll || !arrangement) return
+      const arrangementRect = arrangement.getBoundingClientRect()
+      const headBottom = mixerHeadRef.current?.getBoundingClientRect().bottom || 0
+      const headroomHeight = mixerHeadroomRef.current?.getBoundingClientRect().height || 0
+      const spacer = headBottom > 0 ? Math.max(0, Math.round(arrangementRect.top + 24 - headBottom - headroomHeight)) : 0
+      const desiredPadding = headBottom > 0
+        ? arrangementRect.top + 24 - (headBottom + spacer + headroomHeight)
+        : arrangementRect.top + 24 - scroll.getBoundingClientRect().top
+      const padding = Math.max(0, Math.round(desiredPadding))
+      setMixerHeadSpacer(spacer)
+      setMixerTopPadding(padding)
+      setMixerViewportHeight(Math.max(120, Math.round(padding + arrangementRect.height - 24 + 8)))
+    }
+    updateMixerGeometry()
+    window.addEventListener('resize', updateMixerGeometry)
+    const arrangement = document.querySelector('.arrangement-view')
+    const observer = arrangement ? new ResizeObserver(updateMixerGeometry) : null
+    if (arrangement && observer) observer.observe(arrangement)
+    if (mixerScrollRef.current && observer) observer.observe(mixerScrollRef.current)
+    return () => {
+      window.removeEventListener('resize', updateMixerGeometry)
+      observer?.disconnect()
+    }
+  })
+
+  useEffect(() => {
+    const scroll = mixerScrollRef.current
+    const inner = mixerInnerRef.current
+    const arrangement = document.querySelector('.arrangement-view') as HTMLElement | null
+    if (!scroll || !inner || !arrangement) return
+    const syncMixerTransform = () => {
+      inner.style.transform = `translateY(${-arrangement.scrollTop}px)`
+    }
+    const forwardWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      arrangement.scrollTop += event.deltaY
+    }
+    syncMixerTransform()
+    arrangement.addEventListener('scroll', syncMixerTransform, { passive: true })
+    scroll.addEventListener('wheel', forwardWheel, { passive: false })
+    return () => {
+      arrangement.removeEventListener('scroll', syncMixerTransform)
+      scroll.removeEventListener('wheel', forwardWheel)
+    }
+  })
+
   const fxTrack = fxTarget?.kind === 'track' ? props.project.tracks.find(track => track.id === fxTarget.trackId) : undefined
   const fxEffects = fxTarget?.kind === 'master' ? (props.project.master_effects || []) : (fxTrack?.effects || [])
   const changeFxEffects = (effects: EffectInstance[]) => {
     if (fxTarget?.kind === 'master') props.onMasterEffects?.(effects)
     else if (fxTrack) props.onPatchTrack(fxTrack.id, { effects })
   }
+  const hasVocalTrack = props.project.tracks.some(track => track.type === 'vocal')
+  const embeddedRoomNode = fxTarget && fxTrack?.type === 'vocal' ? (
+    <RoomEffectPanel
+      project={props.project}
+      focusedTrackId={fxTrack.id}
+      onPatchTrack={props.onPatchTrack}
+      onRoomSizeChange={props.onRoomSizeChange}
+    />
+  ) : null
+
   return (
-    <aside className="mixer-panel" aria-label="Mixer">
-      <div className="panel-title-row">
+    <aside className="mixer-panel v2-mixer-panel" aria-label="Mixer">
+      <div ref={mixerHeadRef} className="panel-title-row v2-mixer-head">
         <div className="panel-title">Mixer</div>
-        {props.project.tracks.some(track => track.type === 'vocal') && (
+        {hasVocalTrack && (
           <button className={roomOpen ? 'toggle active room-toggle' : 'toggle room-toggle'} title="Room Effect — shared vocal positioning" onClick={() => setRoomOpen(open => !open)}>Room</button>
         )}
         <span className="mixer-shortcut-hint">M</span>
       </div>
-      {props.getMasterLevel && (
-        <div className="mixer-master-strip">
-          <div className="mixer-master-head">
-            <div className="mixer-strip-title">Master</div>
-            <button type="button" className={fxTarget?.kind === 'master' ? 'toggle active' : 'toggle'} title="Master insert effects" onClick={() => setFxTarget(fxTarget?.kind === 'master' ? null : { kind: 'master' })}>FX{(props.project.master_effects || []).length ? ` ${(props.project.master_effects || []).length}` : ''}</button>
-          </div>
-          <div className="mixer-fader-row">
+      <div ref={mixerHeadroomRef} className="mixer-headroom" style={{ marginTop: mixerHeadSpacer || undefined }}>
+        {props.project.chord_track && (
+          <div className="mixer-strip mixer-chord-strip" aria-label="Chord mixer strip" onClick={event => event.stopPropagation()}>
+            <span className="mixer-track-color chord-color" />
+            <span className="mixer-strip-name" title="Chord Track">Chord</span>
+            <button type="button" className={props.project.chord_track.mute ? 'toggle active' : 'toggle'} title="Mute chord track" onClick={() => props.onChordTrackPatch?.({ mute: !props.project.chord_track!.mute })}>M</button>
             <DawSlider
               inputClassName="mixer-fader"
-              ariaLabel="Master volume"
-              title="Master fader — drag horizontally; double-click resets to 0 dB"
+              ariaLabel="Chord volume"
+              title={`Chord fader (${volumeDb(props.project.chord_track.volume)}) — double-click resets`}
               min={0}
               max={2}
               step={0.01}
-              defaultValue={1}
-              value={projectMasterVolume(props.project)}
-              onChange={props.onMasterVolume}
+              defaultValue={0.8}
+              value={props.project.chord_track.volume}
+              onChange={value => props.onChordTrackPatch?.({ volume: value })}
             />
-            <div className="mixer-db-readout">{volumeDb(projectMasterVolume(props.project))}</div>
           </div>
-          <LevelMeter getLevel={props.getMasterLevel} />
-        </div>
-      )}
-      {roomOpen && (
+        )}
+        {props.project.video_track?.clip && (
+          <div className="mixer-strip mixer-video-strip" aria-label="Video mixer strip" onClick={event => event.stopPropagation()}>
+            <span className="mixer-track-color video-color" />
+            <span className="mixer-strip-name" title="Video Track">Video</span>
+            <button type="button" className={props.project.video_track.mute ? 'toggle active' : 'toggle'} title="Mute video audio" onClick={() => props.onVideoTrackPatch?.({ mute: !props.project.video_track!.mute })}>M</button>
+            <button type="button" className={props.project.video_track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo video audio" onClick={() => props.onVideoTrackPatch?.({ solo: !props.project.video_track!.solo })}>S</button>
+            <DawSlider
+              inputClassName="mixer-fader"
+              ariaLabel="Video volume"
+              title={`Video audio fader (${volumeDb(props.project.video_track.volume)}) — double-click resets`}
+              min={0}
+              max={2}
+              step={0.01}
+              defaultValue={0.8}
+              value={props.project.video_track.volume}
+              onChange={value => props.onVideoTrackPatch?.({ volume: value })}
+            />
+          </div>
+        )}
+        {props.getMasterLevel && (
+          <div className="mixer-master-strip">
+            <div className="mixer-strip-title">Master</div>
+            <div className="mixer-meter-fader" title={`Master volume (${volumeDb(projectMasterVolume(props.project))}) — double-click resets to 0 dB`}>
+              <LevelMeter getLevel={props.getMasterLevel} />
+              <DawSlider
+                className="mixer-vol-bar"
+                inputClassName="mixer-fader"
+                ariaLabel="Master volume"
+                title={`Master fader (${volumeDb(projectMasterVolume(props.project))}) — double-click resets to 0 dB`}
+                min={0}
+                max={2}
+                step={0.01}
+                defaultValue={1}
+                value={projectMasterVolume(props.project)}
+                onChange={props.onMasterVolume}
+              />
+            </div>
+            <button type="button" className={fxTarget?.kind === 'master' ? 'toggle active' : 'toggle'} title="Master insert effects" onClick={() => setFxTarget(fxTarget?.kind === 'master' ? null : { kind: 'master' })}>FX{(props.project.master_effects || []).length ? ` ${(props.project.master_effects || []).length}` : ''}</button>
+          </div>
+        )}
+      </div>
+      {roomOpen && !(fxTarget && fxTrack?.type === 'vocal') && (
         <RoomEffectPanel
           project={props.project}
+          standalone
+          focusedTrackId={props.selectedTrackId}
           onPatchTrack={props.onPatchTrack}
           onRoomSizeChange={props.onRoomSizeChange}
           onClose={() => setRoomOpen(false)}
         />
       )}
-      <div className="mixer-strips">
-        {props.project.chord_track && (
-          <div className="mixer-strip mixer-chord-strip" aria-label="Chord mixer strip" onClick={event => event.stopPropagation()}>
-            <div className="mixer-strip-head">
-              <span className="mixer-track-color chord-color" />
-              <span className="mixer-strip-name" title="Chord Track">Chord</span>
-            </div>
-            <div className="mixer-fader-row">
-              <DawSlider
-                inputClassName="mixer-fader"
-                ariaLabel="Chord volume"
-                title="Chord fader — double-click resets to −1.9 dB OpenACE default"
-                min={0}
-                max={2}
-                step={0.01}
-                defaultValue={0.8}
-                value={props.project.chord_track.volume}
-                onChange={value => props.onChordTrackPatch?.({ volume: value })}
-              />
-              <div className="mixer-db-readout">{volumeDb(props.project.chord_track.volume)}</div>
-            </div>
-            <div className="mixer-buttons">
-              <button type="button" className={props.project.chord_track.mute ? 'toggle active' : 'toggle'} title="Mute chord track" onClick={() => props.onChordTrackPatch?.({ mute: !props.project.chord_track!.mute })}>M</button>
-            </div>
-          </div>
-        )}
-        {props.project.video_track?.clip && (
-          <div className="mixer-strip mixer-video-strip" aria-label="Video mixer strip" onClick={event => event.stopPropagation()}>
-            <div className="mixer-strip-head">
-              <span className="mixer-track-color video-color" />
-              <span className="mixer-strip-name" title="Video Track">Video</span>
-            </div>
-            <div className="mixer-fader-row">
-              <DawSlider
-                inputClassName="mixer-fader"
-                ariaLabel="Video volume"
-                title="Video audio fader — double-click resets to −1.9 dB OpenACE default"
-                min={0}
-                max={2}
-                step={0.01}
-                defaultValue={0.8}
-                value={props.project.video_track.volume}
-                onChange={value => props.onVideoTrackPatch?.({ volume: value })}
-              />
-              <div className="mixer-db-readout">{volumeDb(props.project.video_track.volume)}</div>
-            </div>
-            <div className="mixer-buttons">
-              <button type="button" className={props.project.video_track.mute ? 'toggle active' : 'toggle'} title="Mute video audio" onClick={() => props.onVideoTrackPatch?.({ mute: !props.project.video_track!.mute })}>M</button>
-              <button type="button" className={props.project.video_track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo video audio" onClick={() => props.onVideoTrackPatch?.({ solo: !props.project.video_track!.solo })}>S</button>
-            </div>
-          </div>
-        )}
-        {props.project.tracks.map(track => (
-          <div
-            key={track.id}
-            className={`mixer-strip ${track.id === props.selectedTrackId ? 'selected' : ''}`}
-            onClick={() => props.onSelect(track.id)}
-          >
-            <div className="mixer-strip-head">
-              <span className="mixer-track-color" style={{ background: track.color }} />
-              {track.id === props.selectedTrackId && <span className="record-arm-dot" title="Selected track is armed for recording" />}
-              <span className="mixer-strip-name" title={track.name}>{track.name}</span>
-            </div>
-            <div className="mixer-fader-row" onClick={event => event.stopPropagation()}>
-              <DawSlider
-                inputClassName="mixer-fader"
-                ariaLabel={`${track.name} volume`}
-                title="Track fader — double-click resets to 0 dB"
-                min={0}
-                max={2}
-                step={0.01}
-                defaultValue={1}
-                value={track.volume}
-                onChange={value => props.onPatchTrack(track.id, { volume: value })}
-              />
-              <div className="mixer-db-readout">{volumeDb(track.volume)}</div>
-            </div>
-            <div className="mixer-pan-row" onClick={event => event.stopPropagation()}>
-              <span>L</span>
-              <DawSlider
-                ariaLabel={`${track.name} pan`}
-                title="Pan — double-click resets to center"
-                min={-1}
-                max={1}
-                step={0.01}
-                defaultValue={0}
-                bipolar
-                value={track.pan}
-                onChange={value => props.onPatchTrack(track.id, { pan: value })}
-              />
-              <span>R</span>
-            </div>
-            {(track.type === 'audio' || track.type === 'accompaniment') && props.onAudioInputChange && (
-              <label className="mixer-input-row audio-input" title="Audio input device and hardware channel. Auto uses the browser/device mix; numeric channels are validated at capture because browsers cannot enumerate interface channels before opening input." onClick={event => event.stopPropagation()}>
-                <span>Input</span>
-                <DawSelect
-                  compact
-                  ariaLabel={`${track.name} audio input`}
-                  value={props.audioInputForTrack?.(track.id) || ''}
-                  onChange={value => props.onAudioInputChange!(track.id, value)}
-                  options={[
-                    { value: '', label: 'System default' },
-                    ...(props.audioInputDevices || []).map((device, index) => ({ value: device.deviceId, label: device.label || `Microphone ${index + 1}` })),
-                    ...(props.audioInputForTrack?.(track.id) && !(props.audioInputDevices || []).some(device => device.deviceId === props.audioInputForTrack?.(track.id))
-                      ? [{ value: props.audioInputForTrack(track.id), label: 'Unavailable input' }]
-                      : []),
-                  ]}
+      <div
+        ref={mixerScrollRef}
+        className="mixer-strips"
+        style={{ paddingTop: mixerTopPadding, height: mixerViewportHeight || undefined }}
+      >
+        <div ref={mixerInnerRef} className="mixer-strips-inner">
+          {props.project.tracks.map(track => (
+            <div
+              key={track.id}
+              data-track-id={track.id}
+              className={`mixer-strip ${track.id === props.selectedTrackId ? 'selected' : ''}`}
+              onClick={() => props.onSelect(track.id)}
+            >
+              <span className="mixer-strip-name sr-only-inline">{track.name}</span>
+              <div className="v2-mixer-row1" onClick={event => event.stopPropagation()}>
+                <DawSlider
+                  className="mixer-pan-bar"
+                  ariaLabel={`${track.name} pan`}
+                  title="Pan — double-click resets to center"
+                  min={-1}
+                  max={1}
+                  step={0.01}
+                  defaultValue={0}
+                  bipolar
+                  value={track.pan}
+                  onChange={value => props.onPatchTrack(track.id, { pan: value })}
                 />
-                <input
-                  className="mixer-audio-channel"
-                  aria-label={`${track.name} audio input channel`}
-                  title="Input channel: empty/0 = Auto; 1-64 validated when recording or monitoring starts"
-                  type="number"
-                  min="0"
-                  max="64"
-                  step="1"
-                  placeholder="Auto"
-                  value={props.audioInputChannelForTrack?.(track.id) || ''}
-                  onChange={event => props.onAudioInputChannelChange?.(track.id, event.target.value === '' ? 0 : Number(event.target.value))}
-                />
-              </label>
-            )}
-            {(track.type === 'vocal' || track.type === 'midi' || track.type === 'ai_instrument') && (
-              <div className="mixer-input-row midi-input" title="MIDI input source for recording — All inputs/channels preserves the compatible default" onClick={event => event.stopPropagation()}>
-                <span>Input</span>
-                <DawSelect
-                  compact
-                  ariaLabel={`${track.name} MIDI input device`}
-                  value={track.midi_input_device_id || ''}
-                  onChange={val => {
-                    const deviceId = val || null
-                    const device = (props.midiInputDevices || []).find(item => item.id === deviceId)
-                    props.onPatchTrack(track.id, { midi_input_device_id: deviceId, midi_input_device_name: deviceId ? (device?.name || track.midi_input_device_name || 'MIDI input') : null })
-                  }}
-                  options={[
-                    { value: '', label: 'All MIDI inputs' },
-                    ...(props.midiInputDevices || []).map(device => ({ value: device.id, label: device.name })),
-                    ...(track.midi_input_device_id && !(props.midiInputDevices || []).some(device => device.id === track.midi_input_device_id)
-                      ? [{ value: track.midi_input_device_id, label: `Unavailable: ${track.midi_input_device_name || 'MIDI input'}` }]
-                      : []),
-                  ]}
-                />
-                <DawSelect
-                  compact
-                  selectClassName="mixer-midi-channel"
-                  ariaLabel={`${track.name} MIDI input channel`}
-                  value={track.midi_input_channel === null || track.midi_input_channel === undefined ? '' : String(track.midi_input_channel)}
-                  onChange={val => props.onPatchTrack(track.id, { midi_input_channel: val === '' ? null : Number(val) })}
-                  options={[
-                    { value: '', label: 'All ch' },
-                    ...Array.from({ length: 16 }, (_, index) => ({ value: String(index), label: `Ch ${index + 1}` })),
-                  ]}
-                />
-                {track.type === 'vocal' && (
-                  <DawSelect
-                    compact
-                    selectClassName="mixer-midi-mode"
-                    ariaLabel={`${track.name} MIDI input mode`}
-                    title="Vocal MIDI input mode. OpenACE interprets Monophonic as last-note-priority live monitoring; recorded vocal clips remain monophonic either way because exact ACE live-overlap semantics are undocumented."
-                    value={track.midi_input_mode || 'monophonic'}
-                    onChange={val => props.onPatchTrack(track.id, { midi_input_mode: val as 'monophonic' | 'polyphonic' })}
-                    options={[
-                      { value: 'monophonic', label: 'Mono' },
-                      { value: 'polyphonic', label: 'Poly' },
-                    ]}
+                <div className="mixer-meter-fader" title={`${track.name} · ${volumeDb(track.volume)} — double-click resets to 0 dB`}>
+                  {props.getTrackLevel && <LevelMeter getLevel={() => props.getTrackLevel!(track.id)} />}
+                  <DawSlider
+                    className="mixer-vol-bar"
+                    inputClassName="mixer-fader"
+                    ariaLabel={`${track.name} volume`}
+                    title={`Track fader (${volumeDb(track.volume)}) — double-click resets to 0 dB`}
+                    min={0}
+                    max={2}
+                    step={0.01}
+                    defaultValue={1}
+                    value={track.volume}
+                    onChange={value => props.onPatchTrack(track.id, { volume: value })}
                   />
+                </div>
+              </div>
+              <div className="v2-mixer-row2" onClick={event => event.stopPropagation()}>
+                <button type="button" className={track.mute ? 'toggle active' : 'toggle'} title="Mute" onClick={() => props.onPatchTrack(track.id, { mute: !track.mute })}>M</button>
+                <button type="button" className={track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => props.onSoloTrack(track.id, event.ctrlKey || event.metaKey)}>S</button>
+                <button type="button" className={(fxTarget?.kind === 'track' && fxTarget.trackId === track.id) || (track.effects || []).length ? 'toggle active fx-btn' : 'toggle fx-btn'} title="Track insert effects" onClick={() => setFxTarget(fxTarget?.kind === 'track' && fxTarget.trackId === track.id ? null : { kind: 'track', trackId: track.id })}>FX{(track.effects || []).length ? ` ${(track.effects || []).length}` : ''}</button>
+                {(track.type === 'audio' || track.type === 'accompaniment') && props.onInputMonitorToggle && (
+                  <button
+                    type="button"
+                    className={props.inputMonitorActive?.(track.id) ? 'toggle active monitor' : 'toggle monitor'}
+                    title="Input monitoring — off by default; enable only with headphones to avoid feedback"
+                    onClick={() => props.onInputMonitorToggle!(track.id)}
+                  >In</button>
+                )}
+                {(track.type === 'vocal' || track.type === 'midi' || track.type === 'ai_instrument') && (
+                  <button
+                    type="button"
+                    className={track.midi_monitor_enabled !== false ? 'toggle active monitor midi-monitor' : 'toggle monitor midi-monitor'}
+                    aria-label={`${track.name} MIDI monitor`}
+                    title="MIDI monitor switch — on by default for MIDI-capable tracks."
+                    onClick={() => props.onPatchTrack(track.id, { midi_monitor_enabled: track.midi_monitor_enabled === false })}
+                  ><Headphones size={11} aria-hidden="true" /></button>
+                )}
+                {(track.type === 'audio' || track.type === 'accompaniment') && props.onAudioInputChange && (
+                  <div className="mixer-input-inline audio-input" title="Audio input device & channel">
+                    <DawSelect
+                      compact
+                      ariaLabel={`${track.name} audio input`}
+                      value={props.audioInputForTrack?.(track.id) || ''}
+                      onChange={value => props.onAudioInputChange!(track.id, value)}
+                      options={[
+                        { value: '', label: 'Sys' },
+                        ...(props.audioInputDevices || []).map((device, index) => ({ value: device.deviceId, label: device.label || `Mic ${index + 1}` })),
+                        ...(props.audioInputForTrack?.(track.id) && !(props.audioInputDevices || []).some(device => device.deviceId === props.audioInputForTrack?.(track.id))
+                          ? [{ value: props.audioInputForTrack(track.id), label: 'N/A' }]
+                          : []),
+                      ]}
+                    />
+                    <input
+                      className="mixer-audio-channel"
+                      aria-label={`${track.name} audio input channel`}
+                      title="Input channel: empty/0 = Auto; 1-64"
+                      type="number"
+                      min="0"
+                      max="64"
+                      step="1"
+                      placeholder="Auto"
+                      value={props.audioInputChannelForTrack?.(track.id) || ''}
+                      onChange={event => props.onAudioInputChannelChange?.(track.id, event.target.value === '' ? 0 : Number(event.target.value))}
+                    />
+                  </div>
+                )}
+                {(track.type === 'vocal' || track.type === 'midi' || track.type === 'ai_instrument') && (
+                  <div className="mixer-input-inline midi-input" title="MIDI input source">
+                    <DawSelect
+                      compact
+                      ariaLabel={`${track.name} MIDI input device`}
+                      value={track.midi_input_device_id || ''}
+                      onChange={val => {
+                        const deviceId = val || null
+                        const device = (props.midiInputDevices || []).find(item => item.id === deviceId)
+                        props.onPatchTrack(track.id, { midi_input_device_id: deviceId, midi_input_device_name: deviceId ? (device?.name || track.midi_input_device_name || 'MIDI input') : null })
+                      }}
+                      options={[
+                        { value: '', label: 'All ins' },
+                        ...(props.midiInputDevices || []).map(device => ({ value: device.id, label: device.name })),
+                        ...(track.midi_input_device_id && !(props.midiInputDevices || []).some(device => device.id === track.midi_input_device_id)
+                          ? [{ value: track.midi_input_device_id, label: `Unavailable: ${track.midi_input_device_name || 'MIDI input'}` }]
+                          : []),
+                      ]}
+                    />
+                    <DawSelect
+                      compact
+                      selectClassName="mixer-midi-channel"
+                      ariaLabel={`${track.name} MIDI input channel`}
+                      value={track.midi_input_channel === null || track.midi_input_channel === undefined ? '' : String(track.midi_input_channel)}
+                      onChange={val => props.onPatchTrack(track.id, { midi_input_channel: val === '' ? null : Number(val) })}
+                      options={[
+                        { value: '', label: 'Ch' },
+                        ...Array.from({ length: 16 }, (_, index) => ({ value: String(index), label: `Ch ${index + 1}` })),
+                      ]}
+                    />
+                    {track.type === 'vocal' && (
+                      <DawSelect
+                        compact
+                        selectClassName="mixer-midi-mode"
+                        ariaLabel={`${track.name} MIDI input mode`}
+                        value={track.midi_input_mode || 'monophonic'}
+                        onChange={val => props.onPatchTrack(track.id, { midi_input_mode: val as 'monophonic' | 'polyphonic' })}
+                        options={[
+                          { value: 'monophonic', label: 'M' },
+                          { value: 'polyphonic', label: 'P' },
+                        ]}
+                      />
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-            <div className="mixer-buttons" onClick={event => event.stopPropagation()}>
-              <button type="button" className={track.mute ? 'toggle active' : 'toggle'} title="Mute" onClick={() => props.onPatchTrack(track.id, { mute: !track.mute })}>M</button>
-              <button type="button" className={track.solo ? 'toggle active solo' : 'toggle solo'} title="Solo — Ctrl/⌘ click for additive multi-solo" onClick={event => props.onSoloTrack(track.id, event.ctrlKey || event.metaKey)}>S</button>
-              <button type="button" className={fxTarget?.kind === 'track' && fxTarget.trackId === track.id ? 'toggle active' : 'toggle'} title="Track insert effects" onClick={() => setFxTarget(fxTarget?.kind === 'track' && fxTarget.trackId === track.id ? null : { kind: 'track', trackId: track.id })}>FX{(track.effects || []).length ? ` ${(track.effects || []).length}` : ''}</button>
-              {(track.type === 'audio' || track.type === 'accompaniment') && props.onInputMonitorToggle && (
-                <button
-                  type="button"
-                  className={props.inputMonitorActive?.(track.id) ? 'toggle active monitor' : 'toggle monitor'}
-                  title="Input monitoring — off by default; enable only with headphones to avoid feedback"
-                  onClick={() => props.onInputMonitorToggle!(track.id)}
-                >In</button>
-              )}
-              {(track.type === 'vocal' || track.type === 'midi' || track.type === 'ai_instrument') && (
-                <button
-                  type="button"
-                  className={track.midi_monitor_enabled !== false ? 'toggle active monitor midi-monitor' : 'toggle monitor midi-monitor'}
-                  aria-label={`${track.name} MIDI monitor`}
-                  title="MIDI monitor switch — on by default for MIDI-capable tracks. OpenACE uses a transparent simple synthesized audition tone because ACE does not document exact source monitoring timbres."
-                  onClick={() => props.onPatchTrack(track.id, { midi_monitor_enabled: track.midi_monitor_enabled === false })}
-                ><Headphones size={12} aria-hidden="true" /></button>
-              )}
+              {props.inputMonitorError?.(track.id) && <div className="mixer-monitor-error">{props.inputMonitorError(track.id)}</div>}
             </div>
-            {props.inputMonitorError?.(track.id) && <div className="mixer-monitor-error">{props.inputMonitorError(track.id)}</div>}
-            {props.getTrackLevel && <LevelMeter getLevel={() => props.getTrackLevel!(track.id)} />}
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
+      {props.getLoudness && props.onResetLoudness && (
+        <div className="mixer-loudness-footer">
+          <LoudnessMeter getReading={props.getLoudness} onReset={props.onResetLoudness} />
+        </div>
+      )}
       {fxTarget && (fxTarget.kind === 'master' || fxTrack) && (
         <EffectsEditor
           title={fxTarget.kind === 'master' ? 'Master' : fxTrack!.name}
           effects={fxEffects}
           onChange={changeFxEffects}
           onClose={() => setFxTarget(null)}
+          roomSection={embeddedRoomNode}
           getCompressorMeter={props.getCompressorMeter}
           getLimiterMeter={props.getLimiterMeter}
           getEqSpectrum={props.getEqSpectrum}
