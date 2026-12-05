@@ -41,29 +41,32 @@ def test_lane_aligned_track_headers_and_preserved_controls(tmp_path):
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
             page.wait_for_timeout(500)
+            for label in ["+ MIDI", "+ BGM", "+ Vocal", "+ MIDI", "+ BGM"]:
+                page.locator('button[aria-label="Add track"]').click()
+                page.locator('.rail-menu-item', has_text=label).click()
+                page.wait_for_timeout(90)
+
             page.locator(".voice-library-toggle").click()
             page.wait_for_selector(".voice-library-popover", timeout=3000)
-            for label in ["+ MIDI", "+ BGM", "+ Vocal", "+ MIDI", "+ BGM"]:
-                page.get_by_text(label, exact=True).click()
-                page.wait_for_timeout(90)
 
             alignment = page.evaluate(
                 """() => {
                   const cards = [...document.querySelectorAll('.track-card')].map(x => x.getBoundingClientRect())
-                  const rowZero = document.querySelector('.arrangement-view').getBoundingClientRect().top + 24 + 17
+                  const rowZero = document.querySelector('.arrangement-view').getBoundingClientRect().top + 24 + 31
                   return {
                     heights: cards.map(x => x.height),
-                    deltas: cards.slice(0, 6).map((x, i) => (x.top + x.height / 2) - (rowZero + i * 34)),
+                    deltas: cards.slice(0, 6).map((x, i) => (x.top + x.height / 2) - (rowZero + i * 62)),
                     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
                   }
                 }"""
             )
             assert len(alignment["heights"]) == 6
-            assert all(height == 34 for height in alignment["heights"])
+            assert all(height == 62 for height in alignment["heights"])
             assert max(abs(delta) for delta in alignment["deltas"]) <= 1
             assert alignment["overflow"] == 0
             geometry = page.evaluate(
                 """() => ({
+                  popoverLeft: document.querySelector('.voice-library-popover').getBoundingClientRect().left,
                   popoverTop: document.querySelector('.voice-library-popover').getBoundingClientRect().top,
                   scrollTop: document.querySelector('.tracks-scroll').getBoundingClientRect().top,
                   scrollHeight: document.querySelector('.tracks-scroll').getBoundingClientRect().height,
@@ -71,14 +74,16 @@ def test_lane_aligned_track_headers_and_preserved_controls(tmp_path):
                   arrangementTop: document.querySelector('.arrangement-view').getBoundingClientRect().top,
                 })"""
             )
-            assert geometry["popoverTop"] > geometry["scrollTop"]
+            assert geometry["popoverLeft"] >= 68
+            assert geometry["popoverTop"] >= 40
             assert geometry["scrollHeight"] >= 120
             assert abs(geometry["firstCardTop"] - (geometry["arrangementTop"] + 24)) <= 1.5
+            page.locator('button[aria-label="Close voice library"]').click()
 
             # The newest audio/BGM lane is selected after creation, which intentionally
             # collapses the score editor and expands the arrangement. Return to the
             # vocal lane before checking the scroll-synced compact arrangement state.
-            page.locator('.track-card').first.click()
+            page.locator('.track-card').first.locator('.track-name').click()
             page.wait_for_timeout(220)
             page.evaluate("document.querySelector('.arrangement-view').scrollTop = 35")
             page.wait_for_timeout(160)
@@ -87,7 +92,7 @@ def test_lane_aligned_track_headers_and_preserved_controls(tmp_path):
                   arrangement: document.querySelector('.arrangement-view').scrollTop,
                   transform: document.querySelector('.tracks-lane-inner').style.transform,
                   cards: [...document.querySelectorAll('.track-card')].slice(0, 3).map(x => x.getBoundingClientRect().top + x.getBoundingClientRect().height / 2),
-                  rowZero: document.querySelector('.arrangement-view').getBoundingClientRect().top + 24 + 17,
+                  rowZero: document.querySelector('.arrangement-view').getBoundingClientRect().top + 24 + 31,
                 })"""
             )
             assert sync["arrangement"] > 0
@@ -105,7 +110,9 @@ def test_lane_aligned_track_headers_and_preserved_controls(tmp_path):
                 summary = httpx.get(f"{base}/api/projects").json()[0]
                 return httpx.get(f"{base}/api/projects/{summary['id']}").json()
 
-            page.locator('.track-card').first.locator('.track-mute').click()
+            first = page.locator('.track-card').first
+            first.hover()
+            first.locator('.track-mute').click()
             page.wait_for_timeout(900)
             project = current_project()
             assert project["tracks"][0]["mute"] is True

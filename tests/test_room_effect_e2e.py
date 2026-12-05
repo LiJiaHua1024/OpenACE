@@ -70,9 +70,10 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
             page.locator(".room-toggle").click()
             page.wait_for_selector(".room-effect-panel")
             assert page.locator(".room-voice-marker").count() == 2
-            assert "8 m × 8 m" in page.get_by_label("Room size").inner_text()
-            assert "16 m × 16 m" in page.get_by_label("Room size").inner_text()
-            assert "30 m × 30 m" in page.get_by_label("Room size").inner_text()
+            assert "StudioRoom" in page.get_by_label("Room size").inner_text()
+            assert "ChoirHall" in page.get_by_label("Room size").inner_text()
+            assert "Church" in page.get_by_label("Room size").inner_text()
+            assert "8m×8m" in page.locator(".room-dim-badge").inner_text()
             marker = page.locator(f'.room-voice-marker[data-track-id="{track_id}"]')
             assert marker.get_attribute("data-room-x") == "0"
             assert marker.get_attribute("data-room-distance") == "0"

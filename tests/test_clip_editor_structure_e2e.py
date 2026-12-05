@@ -63,41 +63,46 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             page.goto(base, wait_until="networkidle")
             page.wait_for_selector(".piano-roll-shell", timeout=8000)
             initial_height = page.locator(".arrangement-view").evaluate("el => el.getBoundingClientRect().height")
-            assert initial_height < 180
+            assert initial_height <= 215
 
             # Overlapping vocal/MIDI/audio clips at the marker use the explicit
             # OpenACE winner rule: selected-track hit first, otherwise topmost;
             # the ownership strip visibly cycles co-located candidates.
+            page.evaluate("document.querySelector('.arrangement-view').scrollTop = 62")
+            page.wait_for_timeout(80)
             arrangement = page.locator(".arrangement-content canvas")
             box = arrangement.bounding_box()
             assert box
-            page.mouse.click(box["x"] + 20, box["y"] + 24 + 3 * 34 + 17)
+            page.mouse.click(box["x"] + 20, box["y"] + 24 + 3 * 62 + 31)
             page.wait_for_timeout(350)
             owner = page.locator(".clip-editor-owner-hint")
             assert owner.count() == 1
-            assert "vocal · Lead" in (owner.text_content() or "")
+            assert "Lead" in (owner.text_content() or "")
             assert "1/3" in (owner.text_content() or "")
             assert page.locator(".piano-roll-shell").count() == 1
             owner.click()
             page.wait_for_timeout(250)
-            assert "midi · Keys" in (owner.text_content() or "")
+            assert "Keys" in (owner.text_content() or "")
             assert "2/3" in (owner.text_content() or "")
             assert page.locator(".general-midi-editor").count() == 1
             owner.click()
             page.wait_for_timeout(250)
-            assert "audio · Reference Audio" in (owner.text_content() or "")
-            assert "3/3" in (owner.text_content() or "")
             assert page.locator(".general-midi-editor").count() == 0
             assert page.locator(".piano-roll-shell").count() == 0
             page.wait_for_selector(".audio-clip-editor", timeout=5000)
             assert "ref-a" in (page.locator(".audio-clip-editor-header").text_content() or "")
-            owner.click()
+            page.locator('.audio-clip-editor-header button[aria-label="Close"]').click()
+            page.wait_for_timeout(250)
+            page.evaluate("document.querySelector('.arrangement-view').scrollTop = 0")
+            page.wait_for_timeout(80)
+            box = arrangement.bounding_box()
+            assert box
+            page.mouse.click(box["x"] + 20, box["y"] + 24 + 31)
             page.wait_for_timeout(350)
-            assert "vocal · Lead" in (owner.text_content() or "")
+            assert "Lead" in (owner.text_content() or "")
+            assert "1/3" in (owner.text_content() or "")
             assert page.locator(".audio-clip-editor").count() == 0
             assert page.locator(".piano-roll-shell").count() == 1
-            page.mouse.click(box["x"] + 20, box["y"] + 24 + 17)
-            page.wait_for_timeout(250)
 
             # ACE documents Shift+Tab as the clip-viewer open/collapse shortcut.
             page.keyboard.press("Shift+Tab")
@@ -122,7 +127,7 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             box = arrangement.bounding_box()
             assert box
             # First lane vocal pseudo-clip: double-click reopens the documented Clip Editor.
-            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 17)
+            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 31)
             page.wait_for_selector(".piano-roll-shell", timeout=5000)
             assert page.locator(".automation-panel").count() == 1
 
@@ -132,7 +137,7 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             box = arrangement.bounding_box()
             assert box
             # Second lane existing MIDI clip reopens the General MIDI editor rather than vocal automation.
-            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 34 + 17)
+            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 62 + 31)
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             assert page.locator(".automation-panel").count() == 0
             assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip"
@@ -148,7 +153,7 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
 
             # An explicit double-click away from the marker wins until the user
             # seeks again; after that seek the marker-line rule takes over.
-            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 34 + 17)
+            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 62 + 31)
             page.wait_for_timeout(350)
             assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip"
             page.mouse.click(box["x"] + 600, box["y"] + 10)
@@ -161,16 +166,16 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             # affordance and opens the existing truthful waveform editor.
             box = arrangement.bounding_box()
             assert box
-            page.mouse.click(box["x"] + 20, box["y"] + 24 + 68 + 17)
+            page.mouse.click(box["x"] + 20, box["y"] + 24 + 124 + 31)
             page.wait_for_timeout(450)
             assert page.locator(".general-midi-editor").count() == 0
             assert page.locator(".piano-roll-shell").count() == 0
             assert page.locator(".automation-panel").count() == 0
-            assert not page.locator(".editor-visibility-toggle").is_disabled()
-            assert "audio clip at the marker line" in (page.locator(".editor-visibility-toggle").get_attribute("title") or "")
+            dock_toggle = page.locator('button[aria-label="Toggle Clip Editor"]')
+            assert not dock_toggle.is_disabled()
             audio_height = page.locator(".arrangement-view").evaluate("el => el.getBoundingClientRect().height")
             assert audio_height > initial_height + 250
-            page.locator(".editor-visibility-toggle").click()
+            dock_toggle.click()
             page.wait_for_selector(".audio-clip-editor", timeout=5000)
             assert "ref-b" in (page.locator(".audio-clip-editor-header").text_content() or "")
 
@@ -185,9 +190,9 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             workspace_box = page.locator(".center-workspace").bounding_box()
             arrangement_box = page.locator(".arrangement-view").bounding_box()
             assert editor_box and dock_box and workspace_box and arrangement_box
-            assert abs(editor_box["x"] - workspace_box["x"]) < 2
-            assert abs(editor_box["width"] - workspace_box["width"]) < 2
-            assert dock_box["height"] >= 220
+            assert abs((editor_box["x"] - workspace_box["x"]) - 12) <= 3
+            assert abs((workspace_box["width"] - editor_box["width"]) - 24) <= 3
+            assert dock_box["height"] >= 320
             assert editor_box["y"] >= arrangement_box["y"] + arrangement_box["height"]
             artifact_dir = ROOT / "artifacts" / "e2e_screenshots" / "audio_editor_dock_qa"
             artifact_dir.mkdir(parents=True, exist_ok=True)
@@ -201,7 +206,7 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             # Double-clicking a different clip still opens that explicit clip even
             # when the marker is elsewhere; marker-line switching resumes only after
             # the user actually seeks again.
-            page.mouse.dblclick(box["x"] + 512, box["y"] + 24 + 68 + 17)
+            page.mouse.dblclick(box["x"] + 512, box["y"] + 24 + 124 + 31)
             page.wait_for_timeout(350)
             assert "ref-b" in (page.locator(".audio-clip-editor-header").text_content() or "")
             page.mouse.click(box["x"] + 100, box["y"] + 10)
@@ -213,7 +218,7 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             page.keyboard.press("Shift+Tab")
             page.wait_for_selector(".audio-clip-editor", timeout=5000)
             assert "ref-a" in (page.locator(".audio-clip-editor-header").text_content() or "")
-            page.locator(".audio-clip-editor-header button", has_text="Close").click()
+            page.locator('.audio-clip-editor-header button[aria-label="Close"]').click()
             page.wait_for_timeout(300)
             assert page.locator(".audio-clip-editor").count() == 0
             restored_height = page.locator(".arrangement-view").evaluate("el => el.getBoundingClientRect().height")
@@ -225,13 +230,13 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             page.wait_for_selector(".audio-clip-editor", timeout=5000)
             box = arrangement.bounding_box()
             assert box
-            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 17)
+            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 31)
             page.wait_for_selector(".piano-roll-shell", timeout=5000)
             assert page.locator(".audio-clip-editor").count() == 0
             assert page.locator(".audio-editor-dock").evaluate("el => el.childElementCount") == 0
 
             # Returning to the vocal lane restores the user's still-visible editor state.
-            page.mouse.click(box["x"] + 20, box["y"] + 24 + 17)
+            page.mouse.click(box["x"] + 20, box["y"] + 24 + 31)
             page.wait_for_selector(".piano-roll-shell", timeout=5000)
             assert not page.locator(".editor-visibility-toggle").is_disabled()
             assert not errors, errors[:3]

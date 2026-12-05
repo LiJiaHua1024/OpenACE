@@ -62,20 +62,29 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
                     page.locator(".mixer-toggle").click()
                     page.wait_for_selector(".mixer-panel")
 
+            def close_fx_drawer_if_open():
+                if page.locator(".mixer-fx-drawer").count():
+                    page.get_by_label("Close FX panel").click()
+                    page.wait_for_selector(".mixer-fx-drawer", state="detached")
+
             def open_track_fx():
                 open_mixer()
-                strip = page.locator(".mixer-strip:not(.mixer-chord-strip)").first
-                button = strip.locator("button", has_text="FX").first
-                if page.locator(".mixer-fx-drawer").count() == 0 or "Master" in (page.locator(".mixer-fx-head").inner_text() if page.locator(".mixer-fx-head").count() else ""):
-                    button.click()
-                page.wait_for_selector(".mixer-fx-drawer")
+                head_text = page.locator(".mixer-fx-head").inner_text() if page.locator(".mixer-fx-head").count() else ""
+                if page.locator(".mixer-fx-drawer").count() and "Master" in head_text:
+                    close_fx_drawer_if_open()
+                if page.locator(".mixer-fx-drawer").count() == 0:
+                    strip = page.locator(".mixer-strip:not(.mixer-chord-strip)").first
+                    strip.locator("button", has_text="FX").first.click()
+                    page.wait_for_selector(".mixer-fx-drawer")
 
             def open_master_fx():
                 open_mixer()
-                if page.locator(".mixer-fx-drawer").count() and "Master" not in page.locator(".mixer-fx-head").inner_text():
-                    page.locator(".mixer-strip:not(.mixer-chord-strip)").first.locator("button", has_text="FX").first.click()
-                page.locator(".mixer-master-strip").locator("button", has_text="FX").click()
-                page.wait_for_selector(".mixer-fx-drawer")
+                head_text = page.locator(".mixer-fx-head").inner_text() if page.locator(".mixer-fx-head").count() else ""
+                if page.locator(".mixer-fx-drawer").count() and "Master" not in head_text:
+                    close_fx_drawer_if_open()
+                if page.locator(".mixer-fx-drawer").count() == 0:
+                    page.locator(".mixer-master-strip").locator("button", has_text="FX").click()
+                    page.wait_for_selector(".mixer-fx-drawer")
 
             def open_library():
                 page.get_by_label("Open FX library").click()

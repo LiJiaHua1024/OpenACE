@@ -57,6 +57,10 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
             page.wait_for_timeout(700)
             page.locator("[data-track-id]").nth(1).click()
             page.wait_for_timeout(400)
+            if page.locator(".studio-drawer").count() == 0:
+                page.locator(".studio-drawer-toggle").click()
+                page.wait_for_selector(".studio-drawer")
+            page.wait_for_timeout(200)
             metrics = page.evaluate("""(() => ({
               text: document.body.innerText,
               renderButtons: Array.from(document.querySelectorAll('.render-button')).map(el => ({text: el.textContent, disabled: el.disabled})),
@@ -89,6 +93,10 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
             page.wait_for_timeout(650)
             page.locator("[data-track-id]").nth(1).click()
             page.wait_for_timeout(450)
+            if page.locator(".studio-drawer").count() == 0:
+                page.locator(".studio-drawer-toggle").click()
+                page.wait_for_selector(".studio-drawer")
+            page.wait_for_timeout(200)
             assert page.locator(".instrument-unison-panel input[type=checkbox]").first.is_checked()
             assert page.get_by_label("Instrument unison layer 2").input_value() == "cello"
             assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0

@@ -53,7 +53,23 @@ def test_ace_visual_alignment_layout_and_context_panel(tmp_path):
                 page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
                 page.goto(base, wait_until="networkidle")
                 page.wait_for_timeout(650)
+                assert page.locator(".studio-drawer").count() == 0
+                landing = page.evaluate("""(() => {
+                  const transport = document.querySelector('.transport-bar')
+                  const lanes = Array.from(document.querySelectorAll('.tempo-lane,.signature-lane,.chord-lane')).map(el => Math.round(el.getBoundingClientRect().height))
+                  return {
+                    topOverflow: transport ? transport.scrollWidth - transport.clientWidth : 999,
+                    horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                    laneHeights: lanes,
+                  }
+                })()""")
+                assert landing["topOverflow"] == 0
+                assert landing["horizontalOverflow"] == 0
+                assert landing["laneHeights"] == [43, 42, 46]
+
                 page.locator("[data-track-id]").nth(1).click()
+                page.locator(".studio-drawer-toggle").click()
+                page.wait_for_selector(".right-panel.studio-drawer")
                 page.wait_for_timeout(350)
                 metrics = page.evaluate("""(() => {
                   const transport = document.querySelector('.transport-bar')
@@ -79,7 +95,7 @@ def test_ace_visual_alignment_layout_and_context_panel(tmp_path):
                 ARTIFACTS.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(ARTIFACTS / f"{label}_midi_context.png"), full_page=True)
 
-                page.locator("[data-track-id]").first.click()
+                page.locator("[data-track-id]").first.locator(".track-name").click()
                 page.wait_for_timeout(350)
                 vocal = page.evaluate("""(() => ({
                   panelClass: document.querySelector('.right-panel')?.className || '',
