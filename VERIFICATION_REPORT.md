@@ -3423,3 +3423,28 @@ Validation: focused backend/API/CLI/MCP and vocal automation regression tests pa
 Truth boundary: this remains local user-defined sample infrastructure, not ACE community Creative Library parity. One range can capture only one score lane; multi-track arrangements, audio/video samples, community catalog browsing, cloud collection/download state, author/download metrics, proprietary previews/curation, and exact ACE insertion micro-interactions remain absent/unclaimed.
 
 Final exact full `OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/pytest -o addopts='' -q` completed after implementation, documentation, QC fixes, and boundary regression-test correction with explicit exit 0: `710 passed, 2 skipped, 18 warnings in 1216.79s (0:20:16)`. Unrelated artifact mutations were restored before commit.
+
+## Visual Alignment Overhaul (2026-12-05, branch `feat/visual-alignment`)
+
+Implemented a 4-phase clean-room commercial dark-DAW visual overhaul on branch `feat/visual-alignment` (branched from `main` `01bb7f3`) without modifying backend `openace/` logic, `tests/`, or installing `.[gpu]`/`torch`:
+
+- **Commits & Scope**:
+  - `254da65` — Phase 1: Cool Graphite (`--oa-*`) + Electric Cobalt (`#3b82f6`) design tokens (`tokens.css`, `primitives.css`, `transport.css`), reusable `frontend/src/components/daw/` primitives (`DawSelect`, `DawCheckbox`, `DawSlider`, `DawKnob`, `SegmentedControl`, `FloatingDock`, `DawModal`, `ContextMenu`, `DawIcons`), and minimalist `42px` `TransportBar`.
+  - `65b7a44` — Phase 2: compact `34px` `TrackList`, left-expanding `MixerPanel` with dual-channel LED `LevelMeter` and `LoudnessMeter`, and unified global lanes (`TempoLane`, `SignatureLane`, `ChordLane`, `VideoLane`, `tracks-mixer-lanes.css`).
+  - `c3713dd` — Phase 3: floating rounded track-accented `Clip Editor` shell, 3-capsule toolbar dock, Cool Graphite canvas grid/note polish across `ArrangementView`, `PianoRoll`, `GeneralMidiEditor`, `AutomationLane`, `ScaleKeyControls`, and `editors.css`.
+  - `94c8cbc` — Phase 4 + performance isolation: de-cluttered `RenderPanel` with sticky `.inspector-nav`, two-column Audio Clip Editor rotary knob sidebar (`Gain`, `Pitch`, `Formant`), unified `VideoMonitor`/modals (`inspector-modals.css`), removal of software-composited `backdrop-filter` rules, and `memo`/`useMemo` isolation of `RenderPanel`/`TrackList`/`AutomationLane` from 60Hz `playheadTicks` updates.
+- **IP & Workspace Hygiene**: Zero files or proprietary ACE assets/fonts/logos copied from external reference directories (`git diff main..HEAD` verified clean); `artifacts/` mutations from E2E runs restored.
+- **Zero-Native-Control Audit**: `rg -n "<select|type=[\"'](range|checkbox)[\"']" frontend/src/ --glob '!**/components/daw/**' --glob '*.tsx'` confirmed zero raw native `<select>`, `<input type="range">`, or `<input type="checkbox">` controls anywhere outside `frontend/src/components/daw/` hidden-opacity accessibility/Playwright bridges (`DawSelect.tsx`, `DawSlider.tsx`, `DawCheckbox.tsx`).
+- **Build Verification (observed after final code commit `94c8cbc`)**:
+  - `npx --prefix frontend tsc --noEmit -p frontend` -> exit `0`.
+  - `npm --prefix frontend run build` -> exit `0` (`✓ built in 640ms`, 2,256 modules transformed).
+- **Production-Browser Visual Verification (observed after final code commit `94c8cbc`)**:
+  - All 8 screenshots captured and directly inspected across `1440×900` and `1100×800` (`overview_1440x900`, `overview_1100x800`, `mixer_1440x900`, `pianoroll_1440x900`, `audio_editor_1440x900`, `midi_editor_1440x900`, `render_panel_1440x900`, `modals_1440x900`): `console_errors: 0`, `page_errors: 0`, `overflowX: false`, `overflowY: false` in every shot.
+- **Automated Test Evidence & Honest Host Boundaries**:
+  - Post-`94c8cbc` verified passing: `tests/test_performance_e2e.py` (`1 passed in 33.42s`, sustaining `>= 55 FPS` playback and scrolling at `1400×900@2x` with 3,000 notes) and `tests/test_arrangement_e2e.py` + `tests/test_clip_editor_structure_e2e.py` + `tests/test_visual_alignment_e2e.py` (`6 passed in 88.16s`).
+  - Targeted Playwright E2E regression runs verified across Phases 1–4 rollout covered Transport, TrackList/Mixer/FX/Room/Global Lanes, Piano Roll/MIDI/Scale/Automation, and RenderPanel/AI Tools/Export/VideoMonitor suites.
+  - **Full 152-file `pytest` suite was NOT completed to exit `0` on this host** and was explicitly halted per user instruction to protect shared mechanical-HDD (`rotational=1`) host stability after backend `tests/test_interop.py` ffmpeg video encoding triggered HDD swap contention. Pre-existing non-UI host/environment constraints observed without modifying upstream tests or host services:
+    1. `test_signature_lane_e2e.py` & `test_vibrato_marquee_e2e.py` hardcode `OPENACE_PORT=8801`, which is occupied by a pre-existing host `php` daemon;
+    2. `test_recording_latency_estimate_e2e.py` asserts `"611.6ms"` whereas host Chromium v1255 reports `"610.0ms"` (`baseLatency=0.010s`);
+    3. `test_auto_punch_recording_e2e.py` & `test_audio_input_channel_e2e.py` hit 5s `httpx.ReadTimeout` in synchronous `import_audio_clip` under CPython 3.14 cold import after UI steps pass;
+    4. Partial throttled backend unit run (`[1..23]/74` files before halt) passed 19/23 files (`test_acoustic_invariants.py` 11 failed, `test_ai_instruments.py` 5 failed, and `test_audio_file_drag_import.py` 1 failed in this CPU-only `.venv` without excluded optional dependencies/models; `test_interop.py` timed out after 240s on HDD ffmpeg encoding). Full 152-file acceptance should be run on a dedicated SSD CI/GPU runner.
