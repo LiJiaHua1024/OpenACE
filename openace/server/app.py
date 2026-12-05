@@ -39,7 +39,7 @@ from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.core.mixed_file_imports import place_imported_mixed_file_batch
 from openace.core.musicxml_imports import place_imported_musicxml_project
 from openace.core.score_batch_imports import place_imported_score_file_batch
-from openace.core.audio_file_imports import copy_audio_imports_to_uploads, place_imported_audio_file_batch, probe_audio_file, validate_audio_import_filename
+from openace.core.audio_file_imports import copy_audio_imports_to_uploads, decoded_audio_cache, delete_audio_source_and_orphaned_decode_cache, place_imported_audio_file_batch, probe_audio_file, validate_audio_import_filename
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
@@ -2596,6 +2596,16 @@ def delete_voice(voice_id: str, unassign: bool = False):
     return {"ok": True, **result}
 
 
+@app.get("/api/uploads/{media_name}/decoded-audio")
+def decoded_uploaded_audio(media_name: str):
+    path = media_path_for(media_name)
+    try:
+        decoded = decoded_audio_cache(path, UPLOADS.parent / "decoded_audio")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return FileResponse(str(decoded), filename=f"{path.stem}.wav", media_type="audio/wav")
+
+
 @app.post("/api/upload")
 async def upload_file(file: UploadFile = File(...)):
     safe = Path(file.filename or "upload.bin").name
@@ -2607,7 +2617,7 @@ async def upload_file(file: UploadFile = File(...)):
     return {"path": str(destination), "name": safe, "size": destination.stat().st_size}
 
 
-AUDIO_MEDIA_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif"}
+AUDIO_MEDIA_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
 
 
 def media_path_for(media_name: str) -> Path:
@@ -2789,7 +2799,7 @@ def delete_media_file(media_name: str):
     users = media_file_in_use(path)
     if users:
         raise HTTPException(409, f"media file is used by arrangement clips in {len(users)} project(s); remove those clips before deleting it")
-    path.unlink()
+    delete_audio_source_and_orphaned_decode_cache(path, UPLOADS, UPLOADS.parent / "decoded_audio")
     metadata = load_media_metadata()
     if metadata.pop(path.name, None) is not None:
         save_media_metadata(metadata)
@@ -2968,9 +2978,9 @@ async def import_mixed_arrangement_files_endpoint(
             names = [upload.filename or "input.mid" for upload in files]
             suffixes = [Path(name).suffix.lower() for name in names]
             score_suffixes = {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}
-            audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif"}
+            audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
             if any(suffix not in score_suffixes | audio_suffixes for suffix in suffixes):
-                raise ValueError("mixed arrangement import supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata and .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif files")
+                raise ValueError("mixed arrangement import supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata and .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif/.ape files")
             if not any(suffix in score_suffixes for suffix in suffixes) or not any(suffix in audio_suffixes for suffix in suffixes):
                 raise ValueError("mixed arrangement import requires at least one supported score file and one supported audio file")
             parsed_items: list[tuple[str, Any, str] | None] = []

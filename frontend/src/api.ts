@@ -268,7 +268,11 @@ export function renderFileUrl(path?: string | null): string | null {
   const normalized = path.replace(/\\/g, '/')
   for (const marker of ['/renders/', '/uploads/']) {
     const index = normalized.indexOf(marker)
-    if (index >= 0) return marker + normalized.slice(index + marker.length)
+    if (index >= 0) {
+      const name = normalized.slice(index + marker.length)
+      if (marker === '/uploads/' && name.toLowerCase().endsWith('.ape')) return `/api/uploads/${encodeURIComponent(name)}/decoded-audio`
+      return marker + name
+    }
   }
   return null
 }

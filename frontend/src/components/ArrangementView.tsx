@@ -4234,7 +4234,7 @@ export default function ArrangementView(props: Props) {
   }
 
   function externalAudioFiles(event: React.DragEvent): File[] {
-    return Array.from(event.dataTransfer.files || []).filter(file => /\.(wav|flac|ogg|mp3|m4a|aac|aiff|aif)$/i.test(file.name))
+    return Array.from(event.dataTransfer.files || []).filter(file => /\.(wav|flac|ogg|mp3|m4a|aac|aiff|aif|ape)$/i.test(file.name))
   }
 
   function externalFileDragMayIncludeMidi(event: React.DragEvent): boolean {
@@ -4251,7 +4251,7 @@ export default function ArrangementView(props: Props) {
     const scoreFiles = externalScoreFiles(event)
     const audioFiles = externalAudioFiles(event)
     if (!scoreFiles.length && !audioFiles.length) {
-      setClipToolError('External arrangement drag supports .mid/.midi/.musicxml/.xml/.mxl/.ufdata score files and .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif audio files; .ape remains unsupported')
+      setClipToolError('External arrangement drag supports .mid/.midi/.musicxml/.xml/.mxl/.ufdata score files and .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif/.ape audio files')
       return true
     }
     const mixedFiles = Boolean(scoreFiles.length && audioFiles.length)

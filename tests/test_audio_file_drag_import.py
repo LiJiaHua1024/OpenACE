@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 import openace.mcp_server as mcp_module
 import openace.server.app as app_module
+from openace.core.audio import read_audio
 from openace.core.audio_file_imports import place_imported_audio_file_batch, probe_audio_file
 from openace.core.models import Project, TempoPoint, Track, TrackType
 from openace.core.project_store import ProjectStore
@@ -143,6 +144,99 @@ def test_ffprobe_fallback_imports_valid_m4a(tmp_path):
     result = place_imported_audio_file_batch(project, [(source, source.name)], start_ticks=0)
     assert result["file_results"][0]["probe"] == "ffmpeg-decode"
     assert project.tracks[0].clips[0].duration_ticks > 0
+
+
+def test_ape_import_uses_exact_ffmpeg_decode_and_backend_audio_fallback(tmp_path):
+    source = Path(__file__).resolve().parent / "fixtures" / "openace-sine.ape"
+    info = probe_audio_file(source)
+    assert info["probe"] == "ffmpeg-decode"
+    assert info["sample_rate"] == 44100
+    assert info["channels"] == 1
+    assert info["frames"] == 16317
+    assert info["duration_seconds"] == pytest.approx(0.37)
+
+    data, sample_rate = read_audio(source)
+    assert sample_rate == 44100
+    assert data.shape == (16317, 1)
+    assert float(np.max(np.abs(data))) == pytest.approx(0.2, abs=0.002)
+
+    project = Project(title="Monkey audio", ppq=480)
+    result = place_imported_audio_file_batch(project, [(source, source.name)], start_ticks=960)
+    assert result["file_results"][0]["name"] == "openace-sine.ape"
+    assert result["file_results"][0]["probe"] == "ffmpeg-decode"
+    assert project.tracks[0].clips[0].duration_ticks == 355
+
+    from openace.exporters.master import export_master_wav
+    master = export_master_wav(project, tmp_path / "ape-master.wav", sample_rate=24000)
+    master_data, master_rate = read_audio(master)
+    assert master_rate == 24000
+    assert float(np.sqrt(np.mean(np.square(master_data)))) > 0.01
+
+
+def test_ape_api_import_and_browser_decode_endpoint(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "UPLOADS", tmp_path / "uploads")
+    (tmp_path / "uploads").mkdir()
+    store = ProjectStore(tmp_path / "ape-api-projects")
+    monkeypatch.setattr(app_module, "store", store)
+    project = Project(title="APE API", ppq=480)
+    store.save(project)
+    client = TestClient(app_module.app)
+    source = Path(__file__).resolve().parent / "fixtures" / "openace-sine.ape"
+
+    with source.open("rb") as handle:
+        response = client.post(
+            f"/api/projects/{project.id}/import-audio-files",
+            files=[("files", ("openace-sine.ape", handle, "audio/ape"))],
+            data={"start_ticks": "480"},
+        )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["file_results"][0]["probe"] == "ffmpeg-decode"
+    media_name = Path(payload["clips"][0]["path"]).name
+    assert media_name.endswith("openace-sine.ape")
+
+    decoded = client.get(f"/api/uploads/{media_name}/decoded-audio")
+    assert decoded.status_code == 200, decoded.text
+    assert decoded.headers["content-type"].startswith("audio/wav")
+    assert decoded.content[:4] == b"RIFF"
+    cached = list((tmp_path / "decoded_audio").glob("*.wav"))
+    assert len(cached) == 1
+    data, sample_rate = read_audio(cached[0])
+    assert sample_rate == 44100
+    assert data.shape[0] == 16317
+
+    listing = client.get("/api/media")
+    assert listing.status_code == 200
+    imported = next(item for item in listing.json() if item["name"] == "openace-sine.ape")
+    assert imported["duration_seconds"] == pytest.approx(0.37)
+
+
+def test_ape_decode_cache_is_pruned_with_source_and_shared_only_for_duplicates(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "UPLOADS", tmp_path / "uploads")
+    (tmp_path / "uploads").mkdir()
+    client = TestClient(app_module.app)
+    source = Path(__file__).resolve().parent / "fixtures" / "openace-sine.ape"
+
+    names = []
+    for filename in ["one.ape", "two.ape"]:
+        with source.open("rb") as handle:
+            upload = client.post("/api/upload", files={"file": (filename, handle, "audio/ape")})
+        assert upload.status_code == 200, upload.text
+        names.append(Path(upload.json()["path"]).name)
+
+    decoded = client.get(f"/api/uploads/{names[0]}/decoded-audio")
+    assert decoded.status_code == 200, decoded.text
+    cache_files = list((tmp_path / "decoded_audio").glob("*.wav"))
+    assert len(cache_files) == 1
+
+    first_delete = client.delete(f"/api/media/{names[0]}")
+    assert first_delete.status_code == 200, first_delete.text
+    assert cache_files[0].exists(), "identical duplicate source still needs the shared decode cache"
+
+    second_delete = client.delete(f"/api/media/{names[1]}")
+    assert second_delete.status_code == 200, second_delete.text
+    assert not cache_files[0].exists(), "decode cache must not survive deletion of the last identical source"
+    assert not (tmp_path / "uploads" / "decoded_audio").exists(), "decode cache must live outside the static uploads tree"
 
 
 def test_import_audio_files_cli_and_mcp(tmp_path, monkeypatch):

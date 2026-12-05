@@ -1,9 +1,13 @@
 """Measured arrangement placement for externally imported audio files."""
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
+import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -13,7 +17,7 @@ from openace.core.audio_editing import auto_analyze_long_clip_tempo
 from openace.core.editing import validate_project
 from openace.core.models import AudioClip, Project, Track, TrackType, new_id
 
-AUDIO_DRAG_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif"}
+AUDIO_DRAG_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
 
 
 def validate_audio_import_filename(filename: str) -> str:
@@ -21,7 +25,7 @@ def validate_audio_import_filename(filename: str) -> str:
     safe = Path(filename or "audio.wav").name
     suffix = Path(safe).suffix.lower()
     if suffix not in AUDIO_DRAG_EXTENSIONS:
-        raise ValueError("audio file drag import supports .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif files; .ape remains unsupported")
+        raise ValueError("audio file drag import supports .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif/.ape files")
     return safe
 
 
@@ -107,6 +111,66 @@ def probe_audio_file(path: Path, decode_exact: bool = True) -> dict[str, Any]:
         }
     except Exception as exc:
         raise ValueError(f"invalid audio clip: {exc}") from exc
+
+
+def decoded_audio_cache(path: Path, cache_root: Path) -> Path:
+    """Return an atomic PCM WAV cache for browser playback of ffmpeg-only audio files."""
+    if path.suffix.lower() != ".ape":
+        raise ValueError("decoded audio cache is currently bounded to Monkey's Audio .ape files")
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    cache_root.mkdir(parents=True, exist_ok=True)
+    output = cache_root / f"{digest.hexdigest()}.wav"
+    lock_path = cache_root / "lifecycle.lock"
+    with lock_path.open("a+b") as lock_handle:
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        if output.exists() and output.stat().st_size > 44:
+            return output
+        fd, temporary_name = tempfile.mkstemp(prefix="decode-", suffix=".wav", dir=cache_root)
+        os.close(fd)
+        temporary = Path(temporary_name)
+        try:
+            completed = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-nostdin", "-v", "error", "-i", str(path), "-vn", "-map", "0:a:0",
+                    "-acodec", "pcm_s24le", str(temporary),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            if completed.returncode != 0 or not temporary.exists() or temporary.stat().st_size <= 44:
+                raise ValueError((completed.stderr or "ffmpeg could not decode audio").strip())
+            os.replace(temporary, output)
+            return output
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
+
+
+def delete_audio_source_and_orphaned_decode_cache(path: Path, media_root: Path, cache_root: Path) -> None:
+    """Delete source media and cache under the same lifecycle lock used by decoding."""
+    if path.suffix.lower() != ".ape":
+        path.unlink()
+        return
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    cache_root.mkdir(parents=True, exist_ok=True)
+    lock_path = cache_root / "lifecycle.lock"
+    with lock_path.open("a+b") as lock_handle:
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        duplicate_remains = False
+        for candidate in media_root.iterdir() if media_root.exists() else []:
+            if candidate == path or not candidate.is_file() or candidate.suffix.lower() != ".ape":
+                continue
+            if hashlib.sha256(candidate.read_bytes()).hexdigest() == digest:
+                duplicate_remains = True
+                break
+        path.unlink()
+        if not duplicate_remains:
+            (cache_root / f"{digest}.wav").unlink(missing_ok=True)
 
 
 def copy_audio_imports_to_uploads(items: Iterable[tuple[Path, str]], uploads: Path) -> list[tuple[Path, str]]:

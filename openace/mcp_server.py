@@ -199,14 +199,14 @@ def import_arrangement_files_into_project(project_id: str, paths: List[str], sta
     """Atomically import a mixed score+audio batch onto empty arrangement canvas in order.
 
     Paths must include at least one supported score file (.mid/.midi/.musicxml/.xml/.mxl/.ufdata)
-    and one supported audio file (.wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif). This explicit
+    and one supported audio file (.wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif/.ape). This explicit
     OpenACE interpretation places each file independently in original order with file tick zero
     at start_ticks. Exact occupied-lane multi-file reuse/insertion remains undocumented and is
     therefore not claimed.
     """
     project = store.get(project_id)
     score_suffixes = {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}
-    audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif"}
+    audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
     local_paths = [Path(raw) for raw in paths]
     suffixes = [path.suffix.lower() for path in local_paths]
     if len(local_paths) < 2 or any(not path.exists() for path in local_paths):

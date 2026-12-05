@@ -956,7 +956,7 @@ def cmd_import_arrangement_files(args) -> None:
     store, _ = services()
     project = store.get(args.project)
     score_suffixes = {".mid", ".midi", ".musicxml", ".xml", ".mxl", ".ufdata"}
-    audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif"}
+    audio_suffixes = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
     paths = [Path(raw) for raw in args.paths]
     for path in paths:
         if not path.exists():

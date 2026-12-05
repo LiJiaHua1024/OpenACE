@@ -7,11 +7,11 @@ import time
 from typing import Any, Optional
 
 from .audio_editing import auto_analyze_long_clip_tempo
-from .audio_file_imports import probe_audio_file
+from .audio_file_imports import delete_audio_source_and_orphaned_decode_cache, probe_audio_file
 from .models import AudioClip, Project, Track, TrackType, new_id
 from .project_store import ProjectStore
 
-AUDIO_MEDIA_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif"}
+AUDIO_MEDIA_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
 
 
 def resolve_media(root: Path, media_name: str) -> Path:
@@ -288,7 +288,7 @@ def delete_media_file(store: ProjectStore, root: Path, media_name: str) -> dict[
     if users:
         raise ValueError(f"media file is used by arrangement clips in {len(users)} project(s); remove those clips before deleting it")
     entry = media_entry(path)
-    path.unlink()
+    delete_audio_source_and_orphaned_decode_cache(path, root, root.parent / "decoded_audio")
     metadata = load_media_metadata(root)
     if metadata.pop(path.name, None) is not None:
         save_media_metadata(root, metadata)
