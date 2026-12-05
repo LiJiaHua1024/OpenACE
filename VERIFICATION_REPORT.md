@@ -3448,3 +3448,38 @@ Implemented a 4-phase clean-room commercial dark-DAW visual overhaul on branch `
     2. `test_recording_latency_estimate_e2e.py` asserts `"611.6ms"` whereas host Chromium v1255 reports `"610.0ms"` (`baseLatency=0.010s`);
     3. `test_auto_punch_recording_e2e.py` & `test_audio_input_channel_e2e.py` hit 5s `httpx.ReadTimeout` in synchronous `import_audio_clip` under CPython 3.14 cold import after UI steps pass;
     4. Partial throttled backend unit run (`[1..23]/74` files before halt) passed 19/23 files (`test_acoustic_invariants.py` 11 failed, `test_ai_instruments.py` 5 failed, and `test_audio_file_drag_import.py` 1 failed in this CPU-only `.venv` without excluded optional dependencies/models; `test_interop.py` timed out after 240s on HDD ffmpeg encoding). Full 152-file acceptance should be run on a dedicated SSD CI/GPU runner.
+
+## Visual Alignment V2 Rebuild (2026-12-05, branch `feat/visual-alignment`)
+
+Completed a deep 4-phase V2 clean-room visual rebuild + 60FPS compositor/canvas optimization + lockstep E2E alignment on branch `feat/visual-alignment` (with zero backend `openace/` modifications and zero `.[gpu]`/`torch` installs):
+
+- **V2 Commits & Scope**:
+  - `3dd24de` — V2 Phase A: Velvet Carbon (`#121316`) + Subtle Cobalt (`#5274ff`) palette (`tokens.css` / `v2-studio.css`), borderless `40px` `TransportBar`, retractable tabbed `Studio Drawer` (`RenderPanel`), bottom floating capsule `StudioDock`, and fullscreen 2-column canvas.
+  - `da2bda5` — V2 Phase B: neutral carbon `DawKnob`, `68px` minimalist `TrackList` avatar rail (`62px` row height) + Voice Library popover, `1:1` scroll-synced `272px` horizontal `MixerPanel` with integrated stereo LED faders + headroom (`Chord`/`Master`) + bottom `LoudnessMeter`, ACE 2.0-style left-docked `FX Panel` (`Basic Effects` + perspective trapezoid `Room Effect`), vivid `62px` arrangement clips, and neutral carbon Global Lanes + `#ec72c6` `ChordLane`.
+  - `3006a9a` — V2 Phase C: floating rounded `.v2-clip-editor-window`, borderless single-row icon toolbars (`PianoRoll` & `GeneralMidiEditor`), protruding piano keys, vivid solid notes with dark lyrics and floating `[phoneme]` tags, area-filled track-tinted expression curves (`AutomationLane`), left-gutter `Global` rotary `DawKnob`, centered bottom pill switcher, and `TrackList`/`MixerPanel` top alignment precision.
+  - `c646565` — V2 Phase D: dual-channel stereo `leftPeaks`/`rightPeaks` waveform bars inside floating `372px` `Audio Warp Editor`, 4 stacked `#1a1c21` sidebar cards (`Gain`/`Pitch`/`Formant` knobs + inline borderless inputs + micro `Apply`, `Normalize -3dB`/`Reverse`, `WARP [Off|ON]` + full-width `Crisp/Mixed/Smooth` + `Sync to Project`/`Reset`, `AI Tools` `Vocal to MIDI` + `Extract Stem`), white circular-head `.warp-marker` pins, `Tempo · Speed · Guide` header popover, and neutral carbon polish across `Studio Drawer` and modals.
+  - `7fcdc39` — 60FPS compositor/canvas pass: CSS `transform: translateX(...)` playhead overlays on `PianoRoll`/`TempoLane`/`SignatureLane`/`ChordLane`, lifted `ResizeObserver` allocation, missing `useEffect` dependency arrays fixed in `TrackList`/`MixerPanel`, `rAF`-coalesced horizontal scroll ticks, `WeakMap`-cached `vocalNoteGroups` + strided/culled preview bars, batched gridline/divider strokes, and `contain: layout paint`.
+  - `0ef00db` — Responsive narrow-viewport (`<=1220px`) wrapping for `.v2-clip-editor-window` toolbars preventing `1100×760` horizontal clipping.
+  - `d357777` — Lockstep updates across 7 frontend E2E tests (`test_fx_library_e2e.py`, `test_room_effect_e2e.py`, `test_piano_roll_e2e.py`, `test_ai_instrument_e2e.py`, `test_visual_alignment_e2e.py`, `test_track_header_alignment_e2e.py`, `test_clip_editor_structure_e2e.py`).
+  - `b1fdf93` — Removal of residual/overridden `backdrop-filter` CSS declarations from `styles.css` and `tracks-mixer-lanes.css`.
+- **Final Throttled Build Verification (after final code edit `b1fdf93`)**:
+  - `npx tsc --noEmit && npm run build` under `taskset -c 6,7 nice -n 19 ionice -c 3` -> exit `0` (`✓ 2258 modules transformed`, `✓ built in 787ms`).
+- **Post-Edit 10-View Visual & DOM Verification (after `b1fdf93`)**:
+  - Throttled Chromium v1255 capture across 10 views (`01_canvas_1440x900`, `02_canvas_1100x800`, `03_mixer_1440x900`, `03b_fx_room_1440x900`, `04_clip_editor_1440x900`, `04b_midi_editor_1440x900`, `05_audio_editor_1440x900`, `06_studio_drawer_voice_1440x900`, `07_studio_drawer_ai_1440x900`, `08_studio_drawer_export_1440x900` saved outside repo under `/home/lijiahua/ace-studio-visual-ref/v2_screenshots/final/`): `console_errors: 0`, `page_errors: 0`, `overflowX: false`, `overflowY: false`, `rawNativeControlsOutsideDaw: 0`, `warp_marker_count: 3`.
+- **Throttled Single-File E2E Gates Verified Passing**:
+  - `tests/test_performance_e2e.py` (re-verified AFTER final code edit `b1fdf93`, `1400×900@2x`, 3,000 notes): **PASSED** (`playback`: `239` frames, **`59.26 FPS`**, `p95_ms = 16.80 ms`; `scroll`: `239` frames, **`59.75 FPS`**, `p95_ms = 16.70 ms`).
+  - Verified on V2 single-file runs (`1 passed`, exit `0` each under `taskset -c 6,7 nice -n 19 ionice -c 3` + `/dev/shm` cleanup):
+    1. `tests/test_chord_track_e2e.py` (`7fcdc39`)
+    2. `tests/test_fx_library_e2e.py` (lockstep V2 `.v2-fx-panel`)
+    3. `tests/test_room_effect_e2e.py` (lockstep V2 `StudioRoom`/`ChoirHall`/`Church` + `.room-dim-badge`)
+    4. `tests/test_piano_roll_e2e.py` (verified after `0ef00db` narrow-toolbar wrap fix)
+    5. `tests/test_ai_instrument_e2e.py` (lockstep V2 `.studio-drawer` open flow)
+    6. `tests/test_visual_alignment_e2e.py` (V2 fullscreen landing + open `Studio Drawer` at `1400×900` & `1120×800`)
+    7. `tests/test_track_header_alignment_e2e.py` (V2 `62px` row sync, rail `+` menu, Voice Library & hover quick actions)
+    8. `tests/test_clip_editor_structure_e2e.py` (V2 floating `Clip Editor` + `372px` floating `Audio Editor` dock)
+- **Clean-Room & Host Safety Audit**:
+  - `git diff --name-only main..HEAD -- openace/`: empty (zero backend modifications).
+  - `rg -n "backdrop-filter" frontend/src/`: zero matches.
+  - Raw `<select>` / `type="range"` / `type="checkbox"` outside `frontend/src/components/daw/`: zero matches.
+  - Zero reference files/images/fonts/icons copied from `/home/lijiahua/ace-studio-visual-ref/`; zero added `"ACE Studio"` or `"ACE Bridge"` brand impersonation strings.
+  - Full 152-file `pytest` and `tests/test_interop.py` remain intentionally skipped on this shared spinning-HDD (`rotational=1`) host (preserving pre-existing host caveat constraints listed above for `8801` php port, Chromium v1255 latency estimate `610.0ms`, and CPython 3.14 cold import timeout).
