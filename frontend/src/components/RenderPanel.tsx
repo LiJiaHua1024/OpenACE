@@ -111,6 +111,14 @@ export default function RenderPanel(props: Props) {
   const [speechSpeed, setSpeechSpeed] = useState('1')
   const [speechPitch, setSpeechPitch] = useState('0')
   const [speechLoudness, setSpeechLoudness] = useState('1')
+  const [samples, setSamples] = useState<any[]>([])
+  const [sampleSearch, setSampleSearch] = useState('')
+  const [sampleSource, setSampleSource] = useState('')
+  const [sampleName, setSampleName] = useState('')
+  const [sampleDescription, setSampleDescription] = useState('')
+  const [sampleTags, setSampleTags] = useState('')
+  const [sampleTargetTrackId, setSampleTargetTrackId] = useState('')
+  const [sampleMessage, setSampleMessage] = useState('')
   const repaintStart = props.repaintRange.start
   const repaintEnd = props.repaintRange.end
   const [busy, setBusy] = useState<string | null>(null)
@@ -174,6 +182,7 @@ export default function RenderPanel(props: Props) {
       api.listInstrumentUnisonPresets().then(setInstrumentUnisonPresets).catch(() => {})
       api.listMedia().then(setMediaFiles).catch(() => {})
       api.listSmartMediaCollections().then(setSmartMediaCollections).catch(() => {})
+      api.listSamples().then(setSamples).catch(() => {})
     }
     refresh()
     const events = new EventSource('/api/events')
@@ -589,6 +598,83 @@ export default function RenderPanel(props: Props) {
 
 
   const mediaFolders = Array.from(new Set(mediaFiles.flatMap(item => item.folders || []))).sort((a, b) => a.localeCompare(b))
+  const sampleSourceOptions = (() => {
+    const track = props.track
+    if (!track) return [] as { id: string; kind: 'midi' | 'vocal'; label: string }[]
+    if (track.type === 'vocal') return (track.vocal_clips || []).map(clip => ({ id: `vocal:${clip.id}`, kind: 'vocal' as const, label: `${clip.name || 'Vocal Clip'} · vocal` }))
+    if (track.type === 'midi' || track.type === 'ai_instrument') return (track.midi_clips || []).map(clip => ({ id: `midi:${clip.id}`, kind: 'midi' as const, label: `${clip.name || 'MIDI Clip'} · ${track.type === 'midi' ? 'General MIDI' : 'AI instrument'}` }))
+    return [] as { id: string; kind: 'midi' | 'vocal'; label: string }[]
+  })()
+  const activeSampleSource = sampleSourceOptions.find(item => item.id === sampleSource) || sampleSourceOptions[0] || null
+  const sampleTargetOptions = props.project.tracks.filter(track => track.type === 'vocal' || track.type === 'midi' || track.type === 'ai_instrument')
+  const activeSampleTarget = sampleTargetOptions.find(track => track.id === sampleTargetTrackId) || (props.track && sampleTargetOptions.some(track => track.id === props.track.id) ? props.track : sampleTargetOptions[0]) || null
+  const visibleSamples = samples.filter(item => {
+    const query = sampleSearch.trim().toLowerCase()
+    return !query || String(item.name || '').toLowerCase().includes(query) || String(item.description || '').toLowerCase().includes(query) || (item.tags || []).some((tag: string) => tag.toLowerCase().includes(query))
+  })
+
+  async function saveSelectedSample() {
+    if (!props.track || !activeSampleSource) {
+      setSampleMessage('Select a vocal or MIDI/AI-instrument track containing a durable clip')
+      return
+    }
+    const name = sampleName.trim() || activeSampleSource.label.replace(/ · .*/, '')
+    try {
+      await api.saveProject(props.project)
+      const common = { name, description: sampleDescription, tags: sampleTags.split(',').map(tag => tag.trim()).filter(Boolean) }
+      const clipId = activeSampleSource.id.slice(activeSampleSource.id.indexOf(':') + 1)
+      const saved = activeSampleSource.kind === 'vocal'
+        ? await api.saveVocalSample(props.project.id, { ...common, track_id: props.track.id, clip_id: clipId })
+        : await api.saveMidiSample(props.project.id, { ...common, clip_id: clipId })
+      setSamples(await api.listSamples())
+      setSampleName(''); setSampleDescription(''); setSampleTags('')
+      setSampleMessage(`Saved local sample “${saved.name}”`)
+    } catch (sampleError: any) {
+      setSampleMessage(sampleError?.message || String(sampleError))
+    }
+  }
+
+  async function insertSampleAtPlayhead(sample: any) {
+    if (!activeSampleTarget) {
+      setSampleMessage('No compatible vocal or MIDI/AI-instrument target track exists')
+      return
+    }
+    const compatible = sample.kind === 'vocal' ? activeSampleTarget.type === 'vocal' : activeSampleTarget.type === 'midi' || activeSampleTarget.type === 'ai_instrument'
+    if (!compatible) {
+      setSampleMessage(sample.kind === 'vocal' ? 'Choose a vocal target track for this vocal sample' : 'Choose a MIDI or AI-instrument target track for this MIDI sample')
+      return
+    }
+    props.beginTransaction?.()
+    try {
+      await api.saveProject(props.project)
+      const result = await api.insertSample(props.project.id, sample.id, { target_track_id: activeSampleTarget.id, start_ticks: Math.max(0, Math.round(props.playheadTicks)) })
+      // The server may publish this mutation over SSE before the POST continuation
+      // resumes. Adopt the exact server project transiently, then close the
+      // transaction so the undo snapshot is the pre-insertion project rather than
+      // the already-inserted SSE state.
+      props.updateProject(project => {
+        for (const key of Object.keys(project)) delete (project as any)[key]
+        Object.assign(project, result.project)
+      }, true)
+      setSampleMessage(`Inserted “${sample.name}” at the playhead`)
+    } catch (sampleError: any) {
+      setSampleMessage(sampleError?.message || String(sampleError))
+    } finally {
+      props.endTransaction?.()
+    }
+  }
+
+  async function deleteSample(sample: any) {
+    if (!window.confirm(`Delete local sample “${sample.name}”? Inserted project clips are not affected.`)) return
+    try {
+      await api.deleteSample(sample.id)
+      setSamples(await api.listSamples())
+      setSampleMessage('Local sample deleted')
+    } catch (sampleError: any) {
+      setSampleMessage(sampleError?.message || String(sampleError))
+    }
+  }
+
   const usedMediaPaths = new Set(props.project.tracks.flatMap(track => (track.clips || []).map(clip => clip.path)))
   const mediaInUse = (item: MediaFile) => usedMediaPaths.has(item.path)
   const mediaRuleMatches = (item: MediaFile, rule: SmartMediaRule): boolean => {
@@ -1523,6 +1609,38 @@ export default function RenderPanel(props: Props) {
           }
           void run('svc', () => api.svc(props.project.id, sourceAudio, props.track!.reference_voice_path!, vocal2bgmClip?.id, { pitchShift: svcTransposeMode === 'manual' ? Math.max(-24, Math.min(24, Math.round(Number(svcPitchShift) || 0))) : 0, autoShift: svcTransposeMode === 'auto' }))
         }}>SVC voice conversion</button>
+      </section>
+
+      <section className="side-section sample-library-section">
+        <div className="panel-title">Sample clips</div>
+        <div className="hint">Local editable MIDI/vocal sample library. No ACE community catalog, cloud download, or fake audio preview is claimed.</div>
+        <label className="field-label">Source clip on selected track
+          <select className="sample-source-select" value={activeSampleSource?.id || ''} onChange={event => setSampleSource(event.target.value)} disabled={!sampleSourceOptions.length}>
+            {sampleSourceOptions.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+            {!sampleSourceOptions.length && <option value="">No vocal/MIDI clip on selected track</option>}
+          </select>
+        </label>
+        <input className="sample-name-input" placeholder="Sample name" value={sampleName} onChange={event => setSampleName(event.target.value)} />
+        <input className="sample-description-input" placeholder="Description (optional)" value={sampleDescription} onChange={event => setSampleDescription(event.target.value)} />
+        <input className="sample-tags-input" placeholder="tags, comma-separated" value={sampleTags} onChange={event => setSampleTags(event.target.value)} />
+        <button className="wide-action secondary sample-save-button" disabled={!activeSampleSource} onClick={() => void saveSelectedSample()}>Save selected clip as sample</button>
+        <div className="sample-browser-row">
+          <input className="sample-search-input" placeholder="Search local samples" value={sampleSearch} onChange={event => setSampleSearch(event.target.value)} />
+          <select className="sample-target-select" value={activeSampleTarget?.id || ''} onChange={event => setSampleTargetTrackId(event.target.value)} title="Insertion target track">
+            {sampleTargetOptions.map(track => <option key={track.id} value={track.id}>{track.name} · {track.type}</option>)}
+          </select>
+        </div>
+        {sampleMessage && <div className="hint sample-message">{sampleMessage}</div>}
+        <div className="sample-list">
+          {visibleSamples.map(sample => (
+            <div className="sample-row" key={sample.id}>
+              <div className="sample-summary"><strong>{sample.name}</strong><span>{sample.kind} · {sample.note_count ?? 0} notes · {Math.round((sample.duration_ticks || 0) / props.project.ppq * 100) / 100} beats{(sample.tags || []).length ? ' · ' + sample.tags.map((tag: string) => `#${tag}`).join(' ') : ''}</span>{sample.description && <span>{sample.description}</span>}</div>
+              <button className="sample-insert-button" onClick={() => void insertSampleAtPlayhead(sample)}>Insert</button>
+              <button className="danger sample-delete-button" onClick={() => void deleteSample(sample)}>Delete</button>
+            </div>
+          ))}
+          {!visibleSamples.length && <div className="empty-state">No local sample clips</div>}
+        </div>
       </section>
 
       <section className="side-section media-bin-section">

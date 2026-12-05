@@ -27,6 +27,7 @@ from openace.core.audio_editing import process_audio_clip, reset_clip_warp_marke
 from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, paste_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, resize_vocal_clip, set_vocal_clip_disabled, split_vocal_clip_at, copy_vocal_clip, paste_vocal_clip, duplicate_vocal_clip, delete_vocal_clip, split_vocal_note_range
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.templates import LocalTemplateLibrary
+from openace.core.sample_library import LocalSampleLibrary
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -65,6 +66,10 @@ def services() -> tuple[ProjectStore, RenderService]:
 
 def template_library() -> LocalTemplateLibrary:
     return LocalTemplateLibrary(DATA / "templates", DATA / "template_instances")
+
+
+def sample_library() -> LocalSampleLibrary:
+    return LocalSampleLibrary(DATA / "samples")
 
 
 def notify_web(project) -> None:
@@ -150,6 +155,34 @@ def cmd_create_project(args) -> None:
     project = store.create(args.title)
     notify_web(project)
     emit(project.model_dump(mode="json"))
+
+
+def cmd_save_midi_sample(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    emit(sample_library().save_midi_sample(project, args.clip, args.name, args.description or "", args.tags.split(",") if args.tags else []))
+
+
+def cmd_save_vocal_sample(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    emit(sample_library().save_vocal_sample(project, args.track, args.clip, args.name, args.description or "", args.tags.split(",") if args.tags else []))
+
+
+def cmd_list_samples(args) -> None:
+    emit(sample_library().list_samples(args.query or ""))
+
+
+def cmd_insert_sample(args) -> None:
+    store, _ = services()
+    project = store.get(args.project)
+    result = sample_library().insert_sample(project, args.sample, args.track, args.start_ticks)
+    save_and_notify(store, project)
+    emit({key: (value.model_dump(mode="json") if hasattr(value, "model_dump") else value) for key, value in result.items() if key != "project"})
+
+
+def cmd_delete_sample(args) -> None:
+    emit({"ok": sample_library().delete_sample(args.sample)})
 
 
 def cmd_save_template(args) -> None:
@@ -1674,6 +1707,38 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("create-project")
     p.add_argument("--title", default="Untitled OpenACE Project")
     p.set_defaults(func=cmd_create_project)
+
+    p = sub.add_parser("save-midi-sample")
+    p.add_argument("project")
+    p.add_argument("clip")
+    p.add_argument("--name", required=True)
+    p.add_argument("--description", default="")
+    p.add_argument("--tags", default="")
+    p.set_defaults(func=cmd_save_midi_sample)
+
+    p = sub.add_parser("save-vocal-sample")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
+    p.add_argument("--name", required=True)
+    p.add_argument("--description", default="")
+    p.add_argument("--tags", default="")
+    p.set_defaults(func=cmd_save_vocal_sample)
+
+    p = sub.add_parser("list-samples")
+    p.add_argument("--query", default="")
+    p.set_defaults(func=cmd_list_samples)
+
+    p = sub.add_parser("insert-sample")
+    p.add_argument("project")
+    p.add_argument("sample")
+    p.add_argument("track")
+    p.add_argument("--start-ticks", type=int, required=True)
+    p.set_defaults(func=cmd_insert_sample)
+
+    p = sub.add_parser("delete-sample")
+    p.add_argument("sample")
+    p.set_defaults(func=cmd_delete_sample)
 
     p = sub.add_parser("save-template")
     p.add_argument("project")

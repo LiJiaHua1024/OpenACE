@@ -2182,3 +2182,13 @@ button.track-voice-entry { border: 0; padding: 0; cursor: pointer; font: inherit
 .template-summary strong { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .template-summary span { font-size: 9px; color: #9298b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .template-library-row button { font-size: 10px; padding: 4px 6px; }
+
+.sample-library-section input, .sample-library-section select { width: 100%; box-sizing: border-box; background: #111522; border: 1px solid #30364d; color: #edf0ff; border-radius: 5px; padding: 5px 7px; font-size: 11px; margin-top: 4px; }
+.sample-browser-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(110px,.8fr); gap: 5px; }
+.sample-message { overflow-wrap: anywhere; color: #a8d8ff; }
+.sample-list { display: grid; gap: 4px; max-height: 190px; overflow-y: auto; margin-top: 5px; }
+.sample-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 4px; align-items: center; padding: 4px; border-radius: 5px; background: rgba(255,255,255,.035); }
+.sample-summary { min-width: 0; display: grid; gap: 1px; }
+.sample-summary strong { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sample-summary span { font-size: 9px; color: #9298b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sample-row button { font-size: 10px; padding: 4px 6px; }

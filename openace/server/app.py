@@ -29,6 +29,7 @@ from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_aud
 from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_arrangement_time_range, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, resize_vocal_clip, split_vocal_clip_at, set_vocal_clip_disabled, copy_vocal_clip, paste_vocal_clip, duplicate_vocal_clip, delete_vocal_clip, split_vocal_note_range
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.templates import LocalTemplateLibrary
+from openace.core.sample_library import LocalSampleLibrary
 from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
 from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_controller_curve, replace_midi_clip_notes, split_midi_clip, update_midi_clip
@@ -74,7 +75,8 @@ INSTRUMENTS = DATA / "instruments"
 EXPORTS = DATA / "exports"
 TEMPLATES = DATA / "templates"
 TEMPLATE_INSTANCES = DATA / "template_instances"
-for directory in (PROJECTS, RENDERS, UPLOADS, VOICES, INSTRUMENTS, EXPORTS, TEMPLATES, TEMPLATE_INSTANCES):
+SAMPLES = DATA / "samples"
+for directory in (PROJECTS, RENDERS, UPLOADS, VOICES, INSTRUMENTS, EXPORTS, TEMPLATES, TEMPLATE_INSTANCES, SAMPLES):
     directory.mkdir(parents=True, exist_ok=True)
 
 store = ProjectStore(PROJECTS)
@@ -82,6 +84,7 @@ render_service = RenderService(store, RENDERS)
 voice_library = VoiceLibrary(VOICES)
 instrument_library = InstrumentLibrary(INSTRUMENTS)
 template_library = LocalTemplateLibrary(TEMPLATES, TEMPLATE_INSTANCES)
+sample_library = LocalSampleLibrary(SAMPLES)
 
 app = FastAPI(title="OpenACE", version="0.1.0")
 app.add_middleware(
@@ -120,6 +123,32 @@ class TemplateInstantiateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: Optional[str] = None
+
+
+class MidiSampleSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    clip_id: str
+    name: str
+    description: str = ""
+    tags: List[str] = Field(default_factory=list)
+
+
+class VocalSampleSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    track_id: str
+    clip_id: str
+    name: str
+    description: str = ""
+    tags: List[str] = Field(default_factory=list)
+
+
+class SampleInsertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_track_id: str
+    start_ticks: int = Field(ge=0)
 
 
 class ProjectOrganizationRequest(BaseModel):
@@ -905,6 +934,60 @@ def delete_project_template(template_id: str):
         raise HTTPException(422, str(exc)) from exc
     if not deleted:
         raise HTTPException(404, "template not found")
+    return {"ok": True}
+
+
+@app.get("/api/samples")
+def list_sample_clips(query: str = ""):
+    return sample_library.list_samples(query)
+
+
+@app.post("/api/projects/{project_id}/samples/midi")
+def save_midi_sample(project_id: str, request: MidiSampleSaveRequest):
+    try:
+        project = store.get(project_id)
+        return sample_library.save_midi_sample(project, request.clip_id, request.name, request.description, request.tags)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/samples/vocal")
+def save_vocal_sample(project_id: str, request: VocalSampleSaveRequest):
+    try:
+        project = store.get(project_id)
+        return sample_library.save_vocal_sample(project, request.track_id, request.clip_id, request.name, request.description, request.tags)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/projects/{project_id}/samples/{sample_id}/insert")
+def insert_sample_clip(project_id: str, sample_id: str, request: SampleInsertRequest):
+    try:
+        project = store.get(project_id)
+        result = sample_library.insert_sample(project, sample_id, request.target_track_id, request.start_ticks)
+        store.save(project)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    publish_project(project)
+    payload = {key: (value.model_dump(mode="json") if hasattr(value, "model_dump") else value) for key, value in result.items() if key != "project"}
+    payload["project"] = project.model_dump(mode="json")
+    return payload
+
+
+@app.delete("/api/samples/{sample_id}")
+def delete_sample_clip(sample_id: str):
+    try:
+        deleted = sample_library.delete_sample(sample_id)
+    except KeyError as exc:
+        raise HTTPException(404, "sample not found") from exc
+    if not deleted:
+        raise HTTPException(404, "sample not found")
     return {"ok": True}
 
 

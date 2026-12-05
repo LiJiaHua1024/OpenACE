@@ -25,6 +25,7 @@ from openace.core.audio_editing import process_audio_clip, reset_clip_warp_marke
 from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, paste_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, resize_vocal_clip, set_vocal_clip_disabled, split_vocal_clip_at, copy_vocal_clip, paste_vocal_clip, duplicate_vocal_clip, delete_vocal_clip, split_vocal_note_range
 from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
 from openace.core.templates import LocalTemplateLibrary
+from openace.core.sample_library import LocalSampleLibrary
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -53,6 +54,7 @@ DATA = Path(os.environ.get("OPENACE_DATA_DIR", ROOT / "data"))
 store = ProjectStore(DATA / "projects")
 render_service = RenderService(store, DATA / "renders")
 template_library = LocalTemplateLibrary(DATA / "templates", DATA / "template_instances")
+sample_library = LocalSampleLibrary(DATA / "samples")
 
 
 def notify_web(project) -> None:
@@ -132,6 +134,37 @@ def list_projects() -> str:
 
 def get_project(project_id: str) -> str:
     return dumps(store.get(project_id).model_dump(mode="json"))
+
+
+def save_midi_sample(project_id: str, clip_id: str, name: str, description: str = "", tags: str = "") -> str:
+    """Save a General MIDI/AI-instrument clip as a local editable sample; not ACE community sample parity."""
+    project = store.get(project_id)
+    return json.dumps(sample_library.save_midi_sample(project, clip_id, name, description, [item.strip() for item in tags.split(",") if item.strip()]), ensure_ascii=False)
+
+
+def save_vocal_sample(project_id: str, track_id: str, clip_id: str, name: str, description: str = "", tags: str = "") -> str:
+    """Save a durable vocal clip as a local editable sample preserving notes, lyrics/phonemes, clip Vocal Control, and breaths."""
+    project = store.get(project_id)
+    return json.dumps(sample_library.save_vocal_sample(project, track_id, clip_id, name, description, [item.strip() for item in tags.split(",") if item.strip()]), ensure_ascii=False)
+
+
+def list_sample_clips(query: str = "") -> str:
+    """List/search local editable sample clips. No community catalog or cloud download behavior is implied."""
+    return json.dumps(sample_library.list_samples(query), ensure_ascii=False)
+
+
+def insert_sample_clip(project_id: str, sample_id: str, target_track_id: str, start_ticks: int) -> str:
+    """Insert a local editable MIDI/vocal sample clip into a compatible target track at an arrangement tick."""
+    project = store.get(project_id)
+    result = sample_library.insert_sample(project, sample_id, target_track_id, start_ticks)
+    store.save(project)
+    notify_web(project)
+    return json.dumps({key: (value.model_dump(mode="json") if hasattr(value, "model_dump") else value) for key, value in result.items() if key != "project"}, ensure_ascii=False)
+
+
+def delete_sample_clip(sample_id: str) -> str:
+    """Delete a local sample clip without affecting clips already inserted into projects."""
+    return json.dumps({"ok": sample_library.delete_sample(sample_id)})
 
 
 def save_project_template(project_id: str, name: str, description: str = "", tags: str = "") -> str:
@@ -1662,6 +1695,11 @@ def build_mcp_server():
     mcp.tool()(create_project)
     mcp.tool()(list_projects)
     mcp.tool()(get_project)
+    mcp.tool()(save_midi_sample)
+    mcp.tool()(save_vocal_sample)
+    mcp.tool()(list_sample_clips)
+    mcp.tool()(insert_sample_clip)
+    mcp.tool()(delete_sample_clip)
     mcp.tool()(save_project_template)
     mcp.tool()(list_project_templates)
     mcp.tool()(instantiate_project_template)
