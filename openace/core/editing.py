@@ -40,7 +40,7 @@ def validate_project(project: Project) -> None:
 
 _TRACK_PATCH_FIELDS = {
     "name", "color", "language", "mute", "solo", "volume", "pan",
-    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend",
+    "midi_channel", "midi_program", "midi_input_device_id", "midi_input_device_name", "midi_input_channel", "midi_input_mode", "midi_monitor_enabled", "room_x", "room_distance", "openutau_singer", "openutau_phonemizer", "instrument_name", "instrument_backend", "voice_id", "reference_voice_path",
 }
 _SUPPORTED_LANGUAGES = {
     "zh", "zh-cn", "mandarin", "cmn",
@@ -111,6 +111,10 @@ def update_track(project: Project, track_id: str, patch: Dict[str, Any]) -> Trac
                     raise ValueError("instrument_backend currently supports only midi-ddsp")
                 if track.type != TrackType.AI_INSTRUMENT:
                     raise ValueError("instrument_backend applies only to AI instrument tracks")
+            elif key == "voice_id":
+                value = str(value).strip()
+            elif key == "reference_voice_path" and value is not None:
+                value = str(value).strip() or None
             setattr(track, key, value)
         validate_project(project)
     except Exception:

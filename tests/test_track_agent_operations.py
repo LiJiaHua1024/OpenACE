@@ -37,6 +37,10 @@ def test_update_duplicate_reorder_delete_track_semantics(tmp_path):
     assert cleared.midi_input_device_id is None
     assert cleared.midi_input_channel is None
 
+    voiced = editing.update_track(project, track.id, {"voice_id": "voice-a", "reference_voice_path": "/tmp/reference.wav"})
+    assert voiced.voice_id == "voice-a"
+    assert voiced.reference_voice_path == "/tmp/reference.wav"
+
     second = editing.duplicate_track(project, track.id, "Harmony")
     assert second.id != track.id
     assert project.tracks.index(second) == 1
