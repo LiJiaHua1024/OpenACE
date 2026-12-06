@@ -3609,12 +3609,9 @@ export default function App() {
             voicePlacement={voicePlacement}
             onVoicePlacementChange={setVoicePlacement}
           />
-          {contextualClipEditorVisible ? (
-            <div
-              className="v2-clip-editor-window"
-              style={{ '--oa-clip-track-color': clipEditorTrack?.color || 'var(--oa-accent)' } as CSSProperties}
-            >
-              <div className="clip-editor-control-strip v2-clip-titlebar">
+          {contextualClipEditorVisible ? (() => {
+            const clipHeaderPrefix = (
+              <>
                 <span className="v2-clip-accent-pill" aria-hidden="true" />
                 {clipEditorWinner ? (
                   <button
@@ -3633,73 +3630,86 @@ export default function App() {
                 ) : (
                   <span className="v2-clip-title-static">{clipEditorTrack?.name || 'Clip Editor'}</span>
                 )}
-                <button
-                  type="button"
-                  className="editor-visibility-toggle v2-clip-close-btn"
-                  title={scoreEditorKind ? 'Hide Clip Editor (Shift+Tab); double-click a vocal or MIDI clip to reopen' : 'Close Clip Editor'}
-                  aria-label="Close Clip Editor"
-                  onClick={() => {
-                    if (scoreEditorKind) setClipEditorVisibility(false)
-                    else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
-                  }}
-                >
-                  <X size={14} strokeWidth={1.9} aria-hidden="true" />
-                </button>
-              </div>
-              {(clipEditorTrack?.type === 'midi' || clipEditorTrack?.type === 'ai_instrument') ? (
-                <GeneralMidiEditor
-                  project={project}
-                  track={clipEditorTrack}
-                  clip={activeMidiClip}
-                  playheadTicks={playheadTicks}
-                  timeline={timeline}
-                  onSeek={seekTransport}
-                  onTimelineChange={handleUserTimelineChange}
-                  beginTransaction={beginTransaction}
-                  endTransaction={endTransaction}
-                  updateProject={updateProject}
-                  onCreateClip={(trackId, ticks) => {
-                    const id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
-                    updateProject(next => {
-                      const track = next.tracks.find(item => item.id === trackId)
-                      if (!track || (track.type !== 'midi' && track.type !== 'ai_instrument')) return
-                      track.midi_clips = [...(track.midi_clips || []), { id, name: 'MIDI Clip', start_ticks: Math.max(0, Math.floor(ticks)), duration_ticks: barTicks(next, ticks), notes: [], disabled: false }].sort((a, b) => a.start_ticks - b.start_ticks)
-                    }, false)
-                    setSelectedMidiClipId(id)
-                    setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks)
-                  }}
-                />
-              ) : clipEditorTrack && (
-                <>
-                  <PianoRoll
+              </>
+            )
+            const clipHeaderSuffix = (
+              <button
+                type="button"
+                className="editor-visibility-toggle v2-clip-close-btn"
+                title={scoreEditorKind ? 'Hide Clip Editor (Shift+Tab); double-click a vocal or MIDI clip to reopen' : 'Close Clip Editor'}
+                aria-label="Close Clip Editor"
+                onClick={() => {
+                  if (scoreEditorKind) setClipEditorVisibility(false)
+                  else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+                }}
+              >
+                <X size={14} strokeWidth={1.9} aria-hidden="true" />
+              </button>
+            )
+            return (
+              <div
+                className="v2-clip-editor-window"
+                style={{ '--oa-clip-track-color': clipEditorTrack?.color || 'var(--oa-accent)' } as CSSProperties}
+              >
+                {(clipEditorTrack?.type === 'midi' || clipEditorTrack?.type === 'ai_instrument') ? (
+                  <GeneralMidiEditor
                     project={project}
                     track={clipEditorTrack}
-                    clipId={activeVocalClip?.id}
+                    clip={activeMidiClip}
                     playheadTicks={playheadTicks}
+                    timeline={timeline}
                     onSeek={seekTransport}
+                    onTimelineChange={handleUserTimelineChange}
                     beginTransaction={beginTransaction}
                     endTransaction={endTransaction}
                     updateProject={updateProject}
-                    timeline={timeline}
-                    loopRange={loopRange}
-                    loopEnabled={loopEnabled}
-                    onTimelineChange={handleUserTimelineChange}
+                    headerPrefix={clipHeaderPrefix}
+                    headerSuffix={clipHeaderSuffix}
+                    onCreateClip={(trackId, ticks) => {
+                      const id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
+                      updateProject(next => {
+                        const track = next.tracks.find(item => item.id === trackId)
+                        if (!track || (track.type !== 'midi' && track.type !== 'ai_instrument')) return
+                        track.midi_clips = [...(track.midi_clips || []), { id, name: 'MIDI Clip', start_ticks: Math.max(0, Math.floor(ticks)), duration_ticks: barTicks(next, ticks), notes: [], disabled: false }].sort((a, b) => a.start_ticks - b.start_ticks)
+                      }, false)
+                      setSelectedMidiClipId(id)
+                      setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks)
+                    }}
                   />
-                  <AutomationLane
-                    project={project}
-                    track={clipEditorTrack}
-                    clipId={activeVocalClip?.id}
-                    playheadTicks={coarsePlayheadTicks}
-                    beginTransaction={beginTransaction}
-                    endTransaction={endTransaction}
-                    updateProject={updateProject}
-                    timeline={timeline}
-                    onTimelineChange={handleUserTimelineChange}
-                  />
-                </>
-              )}
-            </div>
-          ) : (
+                ) : clipEditorTrack && (
+                  <>
+                    <PianoRoll
+                      project={project}
+                      track={clipEditorTrack}
+                      clipId={activeVocalClip?.id}
+                      playheadTicks={playheadTicks}
+                      onSeek={seekTransport}
+                      beginTransaction={beginTransaction}
+                      endTransaction={endTransaction}
+                      updateProject={updateProject}
+                      timeline={timeline}
+                      loopRange={loopRange}
+                      loopEnabled={loopEnabled}
+                      onTimelineChange={handleUserTimelineChange}
+                      headerPrefix={clipHeaderPrefix}
+                      headerSuffix={clipHeaderSuffix}
+                    />
+                    <AutomationLane
+                      project={project}
+                      track={clipEditorTrack}
+                      clipId={activeVocalClip?.id}
+                      playheadTicks={coarsePlayheadTicks}
+                      beginTransaction={beginTransaction}
+                      endTransaction={endTransaction}
+                      updateProject={updateProject}
+                      timeline={timeline}
+                      onTimelineChange={handleUserTimelineChange}
+                    />
+                  </>
+                )}
+              </div>
+            )
+          })() : (
             <div
               className="clip-editor-control-strip"
               style={{ '--oa-clip-track-color': clipEditorTrack?.color || 'var(--oa-accent)' } as CSSProperties}

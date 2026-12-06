@@ -30,16 +30,20 @@ function shadeColor(color: string, amount: number) {
   return `rgb(${mix(r)}, ${mix(g)}, ${mix(b)})`
 }
 
-function stereoPeakSamplePath(samples: { xPct: number; peakL: number; peakR: number }[], channel: 'L' | 'R', centerY: number, maxAmp: number, scale = 1): string {
+function stereoEnvelopePolygonPath(samples: { xPct: number; peakL: number; peakR: number }[], channel: 'L' | 'R', centerY: number, maxAmp: number, scale = 1): string {
   if (!samples.length) return ''
-  const parts: string[] = []
-  for (const sample of samples) {
+  const upper: string[] = []
+  const lower: string[] = []
+  for (let index = 0; index < samples.length; index++) {
+    const sample = samples[index]
     const x = (Math.max(0, Math.min(100, sample.xPct)) * 10).toFixed(1)
     const peak = channel === 'L' ? sample.peakL : sample.peakR
-    const amp = Math.max(0.8, Math.min(1, peak) * maxAmp * scale)
-    parts.push(`M${x},${(centerY - amp).toFixed(1)} V${(centerY + amp).toFixed(1)}`)
+    const amp = Math.max(0.7, Math.min(1, peak) * maxAmp * scale)
+    upper.push(`${index === 0 ? 'M' : 'L'}${x},${(centerY - amp).toFixed(1)}`)
+    lower.push(`L${x},${(centerY + amp).toFixed(1)}`)
   }
-  return parts.join(' ')
+  lower.reverse()
+  return `${upper.join(' ')} ${lower.join(' ')} Z`
 }
 
 function clipTextColor(color: string) {
@@ -886,16 +890,22 @@ export default function ArrangementView(props: Props) {
         ctx.stroke()
       }
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, arrangementScrollTop, width, RULER_HEIGHT)
-      ctx.fillStyle = '#111214'; ctx.fillRect(0, 0, LABEL_WIDTH, height)
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, height); ctx.stroke()
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, height); ctx.stroke()
 
       props.project.tracks.forEach((track, index) => {
         const y = RULER_HEIGHT + index * ROW_HEIGHT
-        const typeTag = track.type === 'vocal' ? 'Vocal' : track.type === 'midi' ? 'MIDI' : track.type === 'ai_instrument' ? 'AI' : 'Audio'
-        ctx.fillStyle = '#545966'
-        ctx.font = '500 9px Inter, system-ui, sans-serif'
-        ctx.textAlign = 'right'
-        ctx.fillText(typeTag, LABEL_WIDTH - 8, y + ROW_HEIGHT / 2 + 3)
+        const hasFx = (track.effects || []).length > 0
+        ctx.fillStyle = track.solo ? 'rgba(245, 158, 11, 0.20)' : '#191b20'
+        ctx.beginPath(); ctx.roundRect(21, y + 13, 22, 15, 4); ctx.fill()
+        ctx.fillStyle = track.solo ? '#fde68a' : '#5f6573'
+        ctx.font = '700 8.5px Inter, system-ui, sans-serif'
+        ctx.textAlign = 'center'
+        ctx.fillText('S', 32, y + 23.5)
+
+        ctx.fillStyle = hasFx ? 'rgba(82, 116, 255, 0.24)' : '#191b20'
+        ctx.beginPath(); ctx.roundRect(21, y + 33, 22, 15, 4); ctx.fill()
+        ctx.fillStyle = hasFx ? '#eef1f6' : '#5f6573'
+        ctx.fillText('FX', 32, y + 43.5)
         ctx.textAlign = 'left'
 
         const clipTop = y + 3
@@ -4753,10 +4763,27 @@ export default function ArrangementView(props: Props) {
           ? secondsBetweenTicks(props.project, clip.start_ticks, props.playheadTicks)
           : -secondsBetweenTicks(props.project, props.playheadTicks, clip.start_ticks)
         const audioPlayheadX = xForEditorTime(sourceOffsetSeconds + playheadDeltaSec)
-        const leftOuterPath = stereoPeakSamplePath(waveformSamples, 'L', 50, 44, 1)
-        const leftCorePath = stereoPeakSamplePath(waveformSamples, 'L', 50, 44, 0.45)
-        const rightOuterPath = stereoPeakSamplePath(waveformSamples, 'R', 150, 44, 1)
-        const rightCorePath = stereoPeakSamplePath(waveformSamples, 'R', 150, 44, 0.45)
+        const leftOuterPath = stereoEnvelopePolygonPath(waveformSamples, 'L', 50, 44, 1)
+        const leftCorePath = stereoEnvelopePolygonPath(waveformSamples, 'L', 50, 44, 0.40)
+        const rightOuterPath = stereoEnvelopePolygonPath(waveformSamples, 'R', 150, 44, 1)
+        const rightCorePath = stereoEnvelopePolygonPath(waveformSamples, 'R', 150, 44, 0.40)
+        const beatSec = 60 / Math.max(20, props.project.bpm || 120)
+        const beatsPerBar = Math.max(1, props.project.time_signature?.numerator || 4)
+        const rawBeatCount = editorBounds.span / beatSec
+        const beatStep = rawBeatCount > 36 ? 4 : rawBeatCount > 18 ? 2 : 1
+        const startBeatIndex = Math.max(0, Math.floor(editorBounds.start / beatSec))
+        const endBeatIndex = Math.ceil((editorBounds.start + editorBounds.span) / beatSec)
+        const audioRulerTicks: { label: string; xPct: number; isBar: boolean }[] = []
+        for (let b = startBeatIndex; b <= endBeatIndex; b++) {
+          const isBar = b % beatsPerBar === 0
+          if (!isBar && b % beatStep !== 0) continue
+          const timeSec = b * beatSec
+          const xPct = xForEditorTime(timeSec)
+          if (xPct < 0 || xPct > 100) continue
+          const barNum = Math.floor(b / beatsPerBar) + 1
+          const beatInBar = (b % beatsPerBar) + 1
+          audioRulerTicks.push({ label: isBar ? String(barNum) : `${barNum}.${beatInBar}`, xPct, isBar })
+        }
         return (
           <div
             ref={clipEditorRef}
@@ -4817,107 +4844,116 @@ export default function ArrangementView(props: Props) {
               <div className="audio-clip-sidebar audio-clip-editor-controls">
                 <div className="v2-audio-card v2-audio-knobs-card">
                   <div className="audio-knob-row">
-                    <div className="audio-knob-cell">
+                    <div className="audio-knob-cell v2-knob-horiz">
                       <DawKnob
-                        size={28}
+                        size={26}
                         min={-24}
                         max={12}
                         step={0.5}
                         defaultValue={0}
                         bipolar
                         value={clip.gain_db || 0}
-                        label="Gain"
+                        label=""
                         ariaLabel="Clip gain dB"
                         onChange={value => updateClipGain(target, value)}
                       />
-                      <div className="audio-knob-input-row v2-audio-inline-val">
-                        <input
-                          key={`panel-gain-${clip.id}:${clip.gain_db || 0}`}
-                          type="number"
-                          min="-24"
-                          max="12"
-                          step="0.5"
-                          defaultValue={clip.gain_db || 0}
-                          onChange={event => {
-                            const raw = event.target.value
-                            if (raw !== '' && raw !== '-') updateClipGain(target, Number(raw))
-                          }}
-                        />
-                        <span className="audio-knob-unit">dB</span>
+                      <div className="v2-knob-meta">
+                        <div className="audio-knob-input-row v2-audio-inline-val">
+                          <input
+                            key={`panel-gain-${clip.id}:${clip.gain_db || 0}`}
+                            type="number"
+                            min="-24"
+                            max="12"
+                            step="0.5"
+                            defaultValue={clip.gain_db || 0}
+                            onChange={event => {
+                              const raw = event.target.value
+                              if (raw !== '' && raw !== '-') updateClipGain(target, Number(raw))
+                            }}
+                          />
+                          <span className="audio-knob-unit">dB</span>
+                        </div>
+                        <span className="v2-knob-sublabel">Gain</span>
                       </div>
                     </div>
-                    <div className="audio-knob-cell">
+                    <div className="audio-knob-cell v2-knob-horiz">
                       <DawKnob
-                        size={28}
+                        size={26}
                         min={-24}
                         max={24}
                         step={0.5}
                         defaultValue={0}
                         bipolar
                         value={pitchShiftDraft}
-                        label="Pitch"
+                        label=""
                         ariaLabel="Pitch shift semitones"
                         onChange={value => {
                           setPitchShiftDraft(value)
                           if (pitchShiftInputRef.current) pitchShiftInputRef.current.value = String(value)
                         }}
                       />
-                      <div className="audio-knob-input-row v2-audio-inline-val">
-                        <input
-                          key={`panel-pitch-${clip.id}`}
-                          ref={pitchShiftInputRef}
-                          type="number"
-                          min="-24"
-                          max="24"
-                          step="0.5"
-                          defaultValue="2"
-                          onChange={event => {
-                            const v = Number(event.target.value)
-                            if (Number.isFinite(v)) setPitchShiftDraft(Math.max(-24, Math.min(24, v)))
-                          }}
-                          onKeyDown={event => {
-                            if (event.key === 'Enter' && !busy) pitchShiftFromInput(target)
-                          }}
-                        />
-                        <span className="audio-knob-unit">st</span>
-                        <button type="button" className="v2-audio-micro-apply" disabled={busy} onClick={() => pitchShiftFromInput(target)}>{clipProcessing === 'pitch_shift' ? '…' : 'Apply'}</button>
+                      <div className="v2-knob-meta">
+                        <div className="audio-knob-input-row v2-audio-inline-val">
+                          <input
+                            key={`panel-pitch-${clip.id}`}
+                            ref={pitchShiftInputRef}
+                            type="number"
+                            min="-24"
+                            max="24"
+                            step="0.5"
+                            defaultValue="0"
+                            onChange={event => {
+                              const v = Number(event.target.value)
+                              if (Number.isFinite(v)) setPitchShiftDraft(Math.max(-24, Math.min(24, v)))
+                            }}
+                            onKeyDown={event => {
+                              if (event.key === 'Enter' && !busy) pitchShiftFromInput(target)
+                            }}
+                          />
+                          <span className="audio-knob-unit">st</span>
+                          <button type="button" className="v2-audio-micro-apply" disabled={busy} onClick={() => pitchShiftFromInput(target)}>{clipProcessing === 'pitch_shift' ? '…' : 'Apply'}</button>
+                        </div>
+                        <span className="v2-knob-sublabel">Pitch</span>
                       </div>
                     </div>
-                    <div className="audio-knob-cell">
+                    <div className="audio-knob-cell v2-knob-horiz">
                       <DawKnob
-                        size={28}
+                        size={26}
                         min={-12}
                         max={12}
                         step={0.5}
                         defaultValue={0}
                         bipolar
                         value={formantShiftDraft}
-                        label="Formant"
+                        label=""
                         ariaLabel="Formant shift semitones"
                         onChange={value => {
                           setFormantShiftDraft(value)
                           if (formantShiftInputRef.current) formantShiftInputRef.current.value = String(value)
                         }}
                       />
-                      <div className="audio-knob-input-row v2-audio-inline-val">
-                        <input
-                          key={`panel-formant-${clip.id}`}
-                          ref={formantShiftInputRef}
-                          type="number"
-                          min="-12"
-                          max="12"
-                          step="0.5"
-                          defaultValue="3"
-                          onChange={event => {
-                            const v = Number(event.target.value)
-                            if (Number.isFinite(v)) setFormantShiftDraft(Math.max(-12, Math.min(12, v)))
-                          }}
-                          onKeyDown={event => {
-                            if (event.key === 'Enter' && !busy) formantShiftFromInput(target)
-                          }}
-                        />
-                        <span className="audio-knob-unit">st</span>
-                        <button type="button" className="v2-audio-micro-apply" disabled={busy} onClick={() => formantShiftFromInput(target)}>{clipProcessing === 'formant_shift' ? '…' : 'Apply'}</button>
+                      <div className="v2-knob-meta">
+                        <div className="audio-knob-input-row v2-audio-inline-val">
+                          <input
+                            key={`panel-formant-${clip.id}`}
+                            ref={formantShiftInputRef}
+                            type="number"
+                            min="-12"
+                            max="12"
+                            step="0.5"
+                            defaultValue="0"
+                            onChange={event => {
+                              const v = Number(event.target.value)
+                              if (Number.isFinite(v)) setFormantShiftDraft(Math.max(-12, Math.min(12, v)))
+                            }}
+                            onKeyDown={event => {
+                              if (event.key === 'Enter' && !busy) formantShiftFromInput(target)
+                            }}
+                          />
+                          <span className="audio-knob-unit">st</span>
+                          <button type="button" className="v2-audio-micro-apply" disabled={busy} onClick={() => formantShiftFromInput(target)}>{clipProcessing === 'formant_shift' ? '…' : 'Apply'}</button>
+                        </div>
+                        <span className="v2-knob-sublabel">Formant</span>
                       </div>
                     </div>
                   </div>
@@ -4990,22 +5026,35 @@ export default function ArrangementView(props: Props) {
               </div>
 
               <div className="audio-clip-main v2-audio-main">
-                <div className="audio-clip-ruler" title="Drag horizontally to pan, vertically to zoom, or Ctrl/⌘+wheel to zoom" onPointerDown={event => beginClipEditorRulerDrag(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}><span>{editorBounds.start.toFixed(2)}s</span><span>{(editorBounds.start + editorBounds.span).toFixed(2)}s · {editorBounds.zoom.toFixed(1)}×</span>{trimStartX >= -1 && trimStartX <= 101 ? <i className="clip-trim-flag clip-trim-start" title="Drag to trim or re-extend clip start" style={{ left: `${Math.max(0, Math.min(100, trimStartX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'start', editorTotalSeconds)} /> : null}{trimEndX >= -1 && trimEndX <= 101 ? <i className="clip-trim-flag clip-trim-end" title="Drag to trim or re-extend clip end" style={{ left: `${Math.max(0, Math.min(100, trimEndX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'end', editorTotalSeconds)} /> : null}</div>
+                <div className="audio-clip-ruler" title="Drag horizontally to pan, vertically to zoom, or Ctrl/⌘+wheel to zoom" onPointerDown={event => beginClipEditorRulerDrag(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
+                  {audioRulerTicks.map(tick => (
+                    <span key={tick.label} className={`v2-audio-ruler-tick ${tick.isBar ? 'bar' : ''}`} style={{ left: `${tick.xPct}%` }}>{tick.label}</span>
+                  ))}
+                  {trimStartX >= -1 && trimStartX <= 101 ? <i className="clip-trim-flag clip-trim-start" title="Drag to trim or re-extend clip start" style={{ left: `${Math.max(0, Math.min(100, trimStartX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'start', editorTotalSeconds)} /> : null}
+                  {trimEndX >= -1 && trimEndX <= 101 ? <i className="clip-trim-flag clip-trim-end" title="Drag to trim or re-extend clip end" style={{ left: `${Math.max(0, Math.min(100, trimEndX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'end', editorTotalSeconds)} /> : null}
+                </div>
                 <div className="audio-clip-waveform v2-audio-waveform" title="Full source waveform with the audible trim range; double-click to add a warp marker; middle-drag to pan" onDoubleClick={event => addWarpMarkerAt(event, target, clip, visibleSeconds, editorTotalSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, editorTotalSeconds)} onPointerDown={event => beginClipEditorMiddlePan(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
                   {trimStartX > 0 ? <div className="clip-editor-outside-trim clip-editor-outside-left" style={{ width: `${Math.min(100, trimStartX)}%` }} /> : null}
                   {trimEndX < 100 ? <div className="clip-editor-outside-trim clip-editor-outside-right" style={{ left: `${Math.max(0, trimEndX)}%` }} /> : null}
                   {waveform ? (
                     <svg className="v2-audio-wave-svg" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true">
-                      {[125, 250, 375, 500, 625, 750, 875].map(gx => (
-                        <line key={gx} x1={gx} y1={0} x2={gx} y2={200} stroke={gx % 250 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.035)'} strokeWidth="1" />
+                      {audioRulerTicks.map(tick => (
+                        <line
+                          key={`grid-${tick.label}`}
+                          x1={(tick.xPct * 10).toFixed(1)}
+                          y1={0}
+                          x2={(tick.xPct * 10).toFixed(1)}
+                          y2={200}
+                          stroke={tick.isBar ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.03)'}
+                          strokeWidth="1"
+                        />
                       ))}
-                      <line x1={0} y1={100} x2={1000} y2={100} stroke="rgba(255,255,255,0.07)" strokeWidth="1" />
-                      <line x1={0} y1={50} x2={1000} y2={50} stroke="rgba(255,255,255,0.04)" strokeWidth="1" />
-                      <line x1={0} y1={150} x2={1000} y2={150} stroke="rgba(255,255,255,0.04)" strokeWidth="1" />
-                      {leftOuterPath && <path d={leftOuterPath} fill="none" stroke={clipAccent} strokeWidth={2.1} strokeOpacity={0.88} strokeLinecap="round" />}
-                      {leftCorePath && <path d={leftCorePath} fill="none" stroke="#ffffff" strokeWidth={1.2} strokeOpacity={0.22} strokeLinecap="round" />}
-                      {rightOuterPath && <path d={rightOuterPath} fill="none" stroke={clipAccent} strokeWidth={2.1} strokeOpacity={0.88} strokeLinecap="round" />}
-                      {rightCorePath && <path d={rightCorePath} fill="none" stroke="#ffffff" strokeWidth={1.2} strokeOpacity={0.22} strokeLinecap="round" />}
+                      <line x1={0} y1={50} x2={1000} y2={50} stroke={clipAccent} strokeOpacity={0.34} strokeWidth="0.9" />
+                      <line x1={0} y1={150} x2={1000} y2={150} stroke={clipAccent} strokeOpacity={0.34} strokeWidth="0.9" />
+                      {leftOuterPath && <path d={leftOuterPath} fill={clipAccent} fillOpacity={0.86} stroke={clipAccent} strokeWidth={0.4} strokeOpacity={0.95} />}
+                      {leftCorePath && <path d={leftCorePath} fill="#ffffff" fillOpacity={0.14} stroke="none" />}
+                      {rightOuterPath && <path d={rightOuterPath} fill={clipAccent} fillOpacity={0.86} stroke={clipAccent} strokeWidth={0.4} strokeOpacity={0.95} />}
+                      {rightCorePath && <path d={rightCorePath} fill="#ffffff" fillOpacity={0.14} stroke="none" />}
                     </svg>
                   ) : (
                     <span className="v2-audio-loading">Loading waveform…</span>
@@ -5040,7 +5089,6 @@ export default function ArrangementView(props: Props) {
                 </div>
                 <div className="v2-audio-bottom-pills">
                   <button type="button" className="v2-audio-analyze-btn" disabled={busy} onClick={() => { void processClip(target, 'analyze_tempo') }}>{clipProcessing === 'analyze_tempo' ? 'Analyzing…' : 'Analyze Tempo'}</button>
-                  <button type="button" className={`v2-audio-speed-pill ${audioToolsOpen ? 'active' : ''}`} onClick={() => setAudioToolsOpen(open => !open)}>BPM / Speed</button>
                 </div>
               </div>
             </div>

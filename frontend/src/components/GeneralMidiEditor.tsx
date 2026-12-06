@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Eraser, MoreHorizontal, MousePointer2, Pencil } from 'lucide-react'
 import type { MidiClip, MidiControlPoint, MidiNote, Project, TimelineState, Track } from '../types'
 import { cloneMidiControllerCurves, gridStepTicks, midiControllerValueAt, sliceMidiControllerCurves, snapTicksToStep } from '../types'
 import { ticksForBar, barForTick, beatUnitTicks, signatureAtTick } from '../tempo'
@@ -29,6 +30,8 @@ interface Props {
   endTransaction(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   onCreateClip(trackId: string, ticks: number): void
+  headerPrefix?: ReactNode
+  headerSuffix?: ReactNode
 }
 
 type Tool = 'select' | 'pencil' | 'erase'
@@ -260,6 +263,19 @@ export default function GeneralMidiEditor(props: Props) {
   const [noteMarquee, setNoteMarquee] = useState<NoteMarqueeState | null>(null)
   const [selectedControlIds, setSelectedControlIds] = useState<string[]>([])
   const [, setControlClipboardVersion] = useState(0)
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
+  const actionsWrapRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!actionsMenuOpen) return
+    const close = (event: PointerEvent) => {
+      if (actionsWrapRef.current && !actionsWrapRef.current.contains(event.target as Node)) setActionsMenuOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setActionsMenuOpen(false) }
+    window.addEventListener('pointerdown', close)
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', onKey) }
+  }, [actionsMenuOpen])
 
   useEffect(() => {
     const stored = readStoredGmClipboard()
@@ -1685,8 +1701,26 @@ export default function GeneralMidiEditor(props: Props) {
   return (
     <div className="general-midi-editor" onPointerEnter={() => { editorHoverRef.current = true }} onPointerLeave={() => { editorHoverRef.current = false }}>
       <div className="piano-toolbar general-midi-toolbar">
+        {props.headerPrefix && (
+          <div className="v2-toolbar-prefix">
+            {props.headerPrefix}
+            <span className="v2-toolbar-sep" aria-hidden="true" />
+          </div>
+        )}
         <span className="midi-editor-title">{props.track.type === 'ai_instrument' ? 'AI instrument' : 'General MIDI'} {clip ? `— ${clip.name}` : ''}</span>
-        {(['select', 'pencil', 'erase'] as Tool[]).map(item => <button key={item} className={tool === item ? 'active' : ''} title={item === 'select' ? 'Note Mover (V)' : item === 'pencil' ? 'Note Brush (B)' : 'Erase (E)'} onClick={() => setTool(item)}>{item === 'select' ? 'Mover' : item === 'pencil' ? 'Brush' : 'Erase'}</button>)}
+        <div className="tool-group">
+          {(['select', 'pencil', 'erase'] as Tool[]).map(item => (
+            <button
+              key={item}
+              className={tool === item ? 'active' : ''}
+              title={item === 'select' ? 'Note Mover (V)' : item === 'pencil' ? 'Note Brush (B)' : 'Erase (E)'}
+              aria-label={item === 'select' ? 'Mover' : item === 'pencil' ? 'Brush' : 'Erase'}
+              onClick={() => setTool(item)}
+            >
+              {item === 'select' ? <MousePointer2 size={12} aria-hidden="true" /> : item === 'pencil' ? <Pencil size={12} aria-hidden="true" /> : <Eraser size={12} aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
         <DawSelect
           compact
           ariaLabel="MIDI controller lane"
@@ -1711,21 +1745,6 @@ export default function GeneralMidiEditor(props: Props) {
           const value = Math.max(0, Math.min(127, Math.round(Number(event.target.value) || 0)))
           if (value !== 1) updateActiveLaneKey(`cc${value}`)
         }} />}
-        {clip && <button title="Add another simultaneous controller lane (maximum three)" disabled={controlLanes.length >= 3} onClick={() => {
-          const preferred = ['pitch_bend', 'cc1', 'cc7', 'cc64'].find(key => !controlLanes.some(lane => lane.key === key)) || `cc${controlLanes.length + 1}`
-          const id = `lane_${crypto.randomUUID().slice(0, 8)}`
-          setControlLanes(lanes => [...lanes, { id, key: preferred }])
-          setActiveControlLaneId(id)
-        }}>Add lane</button>}
-        {clip && <button title="Remove the active controller lane" disabled={controlLanes.length <= 1} onClick={() => {
-          const remaining = controlLanes.filter((_, index) => index !== activeLaneIndex)
-          setControlLanes(remaining)
-          setSelectedControlIds([])
-          setActiveControlLaneId((remaining[Math.max(0, activeLaneIndex - 1)] || remaining[0])?.id || '')
-        }}>Remove lane</button>}
-        {clip && laneKey !== 'velocity' && <button title="Copy selected controller anchors (Ctrl/⌘+C)" disabled={!selectedControlIds.length} onClick={() => copySelectedControlPoints()}>Copy anchors</button>}
-        {clip && laneKey !== 'velocity' && <button title={controllerPasteProblem() || 'Paste copied anchors at the playhead, replacing existing anchors in the pasted span (Ctrl/⌘+V)'} onClick={() => void pasteGmControllersFromControls()}>Paste anchors</button>}
-        {clip && laneKey !== 'velocity' && <button title="Delete selected controller anchors" disabled={!selectedControlIds.length} onClick={() => deleteSelectedControlPoints()}>Delete anchors</button>}
         {clip && props.track.type === 'ai_instrument' && (
           <DawSelect
             compact
@@ -1750,17 +1769,57 @@ export default function GeneralMidiEditor(props: Props) {
           />
         )}
         {!clip && <button className="primary" onClick={() => props.onCreateClip(props.track.id, props.playheadTicks)}>Create clip at playhead</button>}
-        {clip && <input aria-label="MIDI clip name" value={clip.name} onChange={event => mutateClip(mutable => { mutable.name = event.target.value }, false)} />}
-        {clip && <button onClick={() => mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false)}>{clip.disabled ? 'Enable' : 'Disable'}</button>}
-        {clip && <button title="Copy selected notes (Ctrl/⌘+C)" disabled={!selectedNoteIds.length} onClick={() => copySelectedNotes()}>Copy notes</button>}
-        {clip && <button title={notePasteProblem() || 'Paste copied notes at the playhead (Ctrl/⌘+V)'} onClick={() => void pasteGmNotesFromControls()}>Paste notes</button>}
-        {clip && <button title={duplicateNotesProblem() || 'Duplicate selected notes immediately after their range (Ctrl/⌘+D)'} disabled={Boolean(duplicateNotesProblem())} onClick={() => duplicateSelectedNotes()}>Duplicate notes</button>}
-        {clip && <button title="Delete selected notes" disabled={!selectedNoteIds.length} onClick={() => deleteSelectedNotes()}>Delete notes</button>}
-        {clip && <button title="Split clip at playhead" onClick={splitClipAtPlayhead}>Split</button>}
-        {clip && <button title="Duplicate clip immediately after its end" onClick={duplicateClip}>Duplicate</button>}
-        {clip && <button title="Delete this clip" onClick={() => props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false)}>Delete clip</button>}
+        {clip && <input aria-label="MIDI clip name" className="v2-gm-clip-name" value={clip.name} onChange={event => mutateClip(mutable => { mutable.name = event.target.value }, false)} />}
         {clipboardError && <span className="midi-clipboard-error" role="alert">{clipboardError}</span>}
         <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? 'Overlaps render as independent monophonic voice lanes · ' : ''}MIDI-DDSP open render · continuous glissando/scoop + per-note vibrato/brightness/volume/attack via custom driver · stepped arp-fall input transform · no Growl/Split-tones/ACE parity` : 'OpenACE piano approximation · clip-local polyphonic MIDI · no vocal lyrics/phonemes'}</span>
+        <div className="v2-toolbar-right">
+          {clip && (
+            <div ref={actionsWrapRef} className="v2-editor-actions-wrap">
+              <button
+                type="button"
+                className={`v2-actions-trigger ${actionsMenuOpen ? 'active' : ''}`}
+                aria-label="MIDI clip actions"
+                aria-expanded={actionsMenuOpen}
+                title="Clip, note & controller lane operations"
+                onClick={() => setActionsMenuOpen(open => !open)}
+              >
+                <MoreHorizontal size={13} aria-hidden="true" />
+              </button>
+              {actionsMenuOpen && (
+                <div className="v2-editor-actions-popover" role="menu" onClick={event => event.stopPropagation()}>
+                  <div className="v2-actions-grid">
+                    <button onClick={() => { mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false); setActionsMenuOpen(false) }}>{clip.disabled ? 'Enable' : 'Disable'}</button>
+                    <button title="Copy selected notes (Ctrl/⌘+C)" disabled={!selectedNoteIds.length} onClick={() => { copySelectedNotes(); setActionsMenuOpen(false) }}>Copy notes</button>
+                    <button title={notePasteProblem() || 'Paste copied notes at the playhead (Ctrl/⌘+V)'} onClick={() => { void pasteGmNotesFromControls(); setActionsMenuOpen(false) }}>Paste notes</button>
+                    <button title={duplicateNotesProblem() || 'Duplicate selected notes immediately after their range (Ctrl/⌘+D)'} disabled={Boolean(duplicateNotesProblem())} onClick={() => { duplicateSelectedNotes(); setActionsMenuOpen(false) }}>Dup notes</button>
+                    <button title="Delete selected notes" disabled={!selectedNoteIds.length} onClick={() => { deleteSelectedNotes(); setActionsMenuOpen(false) }}>Delete notes</button>
+                    <button title="Add another simultaneous controller lane (maximum three)" disabled={controlLanes.length >= 3} onClick={() => {
+                      const preferred = ['pitch_bend', 'cc1', 'cc7', 'cc64'].find(key => !controlLanes.some(lane => lane.key === key)) || `cc${controlLanes.length + 1}`
+                      const id = `lane_${crypto.randomUUID().slice(0, 8)}`
+                      setControlLanes(lanes => [...lanes, { id, key: preferred }])
+                      setActiveControlLaneId(id)
+                      setActionsMenuOpen(false)
+                    }}>Add lane</button>
+                    <button title="Remove the active controller lane" disabled={controlLanes.length <= 1} onClick={() => {
+                      const remaining = controlLanes.filter((_, index) => index !== activeLaneIndex)
+                      setControlLanes(remaining)
+                      setSelectedControlIds([])
+                      setActiveControlLaneId((remaining[Math.max(0, activeLaneIndex - 1)] || remaining[0])?.id || '')
+                      setActionsMenuOpen(false)
+                    }}>Remove lane</button>
+                    {laneKey !== 'velocity' && <button title="Copy selected controller anchors (Ctrl/⌘+C)" disabled={!selectedControlIds.length} onClick={() => { copySelectedControlPoints(); setActionsMenuOpen(false) }}>Copy anchors</button>}
+                    {laneKey !== 'velocity' && <button title={controllerPasteProblem() || 'Paste copied anchors at the playhead (Ctrl/⌘+V)'} onClick={() => { void pasteGmControllersFromControls(); setActionsMenuOpen(false) }}>Paste anchors</button>}
+                    {laneKey !== 'velocity' && <button title="Delete selected controller anchors" disabled={!selectedControlIds.length} onClick={() => { deleteSelectedControlPoints(); setActionsMenuOpen(false) }}>Del anchors</button>}
+                    <button title="Split clip at playhead" onClick={() => { splitClipAtPlayhead(); setActionsMenuOpen(false) }}>Split clip</button>
+                    <button title="Duplicate clip immediately after its end" onClick={() => { duplicateClip(); setActionsMenuOpen(false) }}>Dup clip</button>
+                    <button className="danger" title="Delete this clip" onClick={() => { props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false); setActionsMenuOpen(false) }}>Delete clip</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {props.headerSuffix}
+        </div>
       </div>
       <div className="general-midi-canvas-wrap">
         <AuditionKeyToggle enabled={auditionEnabled} onToggle={toggleAudition} />

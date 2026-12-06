@@ -1435,6 +1435,7 @@ function RoomEffectPanel(props: {
 export default function MixerPanel(props: Props) {
   const [fxTarget, setFxTarget] = useState<{ kind: 'master' } | { kind: 'track'; trackId: string } | null>(null)
   const [roomOpen, setRoomOpen] = useState(false)
+  const [loudnessOpen, setLoudnessOpen] = useState(false)
   const mixerHeadRef = useRef<HTMLDivElement | null>(null)
   const mixerHeadroomRef = useRef<HTMLDivElement | null>(null)
   const mixerScrollRef = useRef<HTMLDivElement | null>(null)
@@ -1513,10 +1514,15 @@ export default function MixerPanel(props: Props) {
     <aside className="mixer-panel v2-mixer-panel" aria-label="Mixer">
       <div ref={mixerHeadRef} className="panel-title-row v2-mixer-head">
         <div className="panel-title">Mixer</div>
-        {hasVocalTrack && (
-          <button className={roomOpen ? 'toggle active room-toggle' : 'toggle room-toggle'} title="Room Effect — shared vocal positioning" onClick={() => setRoomOpen(open => !open)}>Room</button>
-        )}
-        <span className="mixer-shortcut-hint">M</span>
+        <div className="v2-mixer-head-actions">
+          {hasVocalTrack && (
+            <button className={roomOpen ? 'toggle active room-toggle' : 'toggle room-toggle'} title="Room Effect — shared vocal positioning" onClick={() => setRoomOpen(open => !open)}>Room</button>
+          )}
+          {props.getLoudness && props.onResetLoudness && (
+            <button type="button" className={loudnessOpen ? 'toggle active loudness-toggle' : 'toggle loudness-toggle'} title="Show/hide Master LUFS loudness monitor" onClick={() => setLoudnessOpen(open => !open)}>LUFS</button>
+          )}
+          <span className="mixer-shortcut-hint">M</span>
+        </div>
       </div>
       <div ref={mixerHeadroomRef} className="mixer-headroom" style={{ marginTop: mixerHeadSpacer || undefined }}>
         {props.project.chord_track && (
@@ -1732,7 +1738,7 @@ export default function MixerPanel(props: Props) {
           ))}
         </div>
       </div>
-      {props.getLoudness && props.onResetLoudness && (
+      {loudnessOpen && props.getLoudness && props.onResetLoudness && (
         <div className="mixer-loudness-footer">
           <LoudnessMeter getReading={props.getLoudness} onReset={props.onResetLoudness} />
         </div>

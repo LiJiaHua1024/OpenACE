@@ -7,12 +7,22 @@
 
 .workspace-grid {
   position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
   grid-template-columns: 68px minmax(0, 1fr);
   background: var(--oa-bg-canvas);
 }
 
 .workspace-grid.mixer-open {
   grid-template-columns: 68px 272px minmax(0, 1fr);
+}
+
+@media (min-width: 1101px) {
+  .workspace-grid:has(.v2-fx-panel),
+  .workspace-grid:has(.standalone-room-drawer) {
+    padding-left: 296px;
+  }
 }
 
 .track-list,
@@ -654,9 +664,9 @@
 }
 
 .rail-square-btn.active {
-  background: #3b5bdb;
-  border-color: #5274ff;
-  color: #ffffff;
+  background: rgba(82, 116, 255, 0.16);
+  border-color: rgba(82, 116, 255, 0.30);
+  color: #8ea5ff;
 }
 
 .track-list.v2-track-rail .tracks-lane-inner {
@@ -883,10 +893,39 @@
   gap: 5px;
 }
 
-.mixer-panel.v2-mixer-panel .v2-mixer-head .toggle.room-toggle {
+.mixer-panel.v2-mixer-panel .v2-mixer-head .panel-title {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: #7c8392;
+}
+
+.v2-mixer-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mixer-panel.v2-mixer-panel .v2-mixer-head .toggle.room-toggle,
+.mixer-panel.v2-mixer-panel .v2-mixer-head .toggle.loudness-toggle {
   height: 17px;
   padding: 0 6px;
   font-size: 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #8c929e;
+}
+
+.mixer-panel.v2-mixer-panel .v2-mixer-head .toggle.room-toggle:hover,
+.mixer-panel.v2-mixer-panel .v2-mixer-head .toggle.loudness-toggle:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #eef1f6;
+}
+
+.mixer-panel.v2-mixer-panel .v2-mixer-head .toggle.active {
+  background: rgba(82, 116, 255, 0.22);
+  color: #ffffff;
 }
 
 .mixer-panel.v2-mixer-panel .mixer-shortcut-hint {
@@ -1018,16 +1057,16 @@
 
 .mixer-meter-fader .mixer-vol-bar .oa-slider-fill {
   height: 100%;
-  background: rgba(82, 116, 255, 0.16);
+  background: linear-gradient(90deg, rgba(168, 232, 184, 0.22) 0%, rgba(74, 222, 128, 0.34) 100%);
 }
 
 .mixer-meter-fader .mixer-vol-bar .oa-slider-thumb {
-  width: 5px;
+  width: 4px;
   height: 11px;
-  border-radius: 1.5px;
-  background: #9aa1ae;
+  border-radius: 1px;
+  background: #c5cbd6;
   border: 0;
-  box-shadow: 0 0 2px rgba(0, 0, 0, 0.8);
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.85);
 }
 
 .mixer-meter-fader:hover .mixer-vol-bar .oa-slider-thumb {
@@ -1234,7 +1273,8 @@
   left: 0;
   top: 40px;
   bottom: 0;
-  width: 292px;
+  width: 296px;
+  box-sizing: border-box;
   max-height: none;
   margin: 0;
   padding: 10px 12px 18px;
@@ -1243,7 +1283,7 @@
   border: 0;
   border-right: 1px solid rgba(255, 255, 255, 0.10);
   border-radius: 0;
-  box-shadow: 14px 0 38px rgba(0, 0, 0, 0.72);
+  box-shadow: 24px 0 56px rgba(0, 0, 0, 0.72);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1292,9 +1332,16 @@
   position: fixed;
   left: 0;
   top: 40px;
-  width: 292px;
+  bottom: 0;
+  width: 296px;
+  box-sizing: border-box;
+  border: 0;
+  border-right: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 0;
+  padding: 12px;
+  background: #131417;
   z-index: 67;
-  box-shadow: 14px 0 38px rgba(0, 0, 0, 0.72);
+  box-shadow: 24px 0 56px rgba(0, 0, 0, 0.72);
 }
 
 .fx-basic-card-head {
@@ -1674,9 +1721,10 @@
   flex: none;
 }
 
-.v2-clip-titlebar .v2-clip-title-btn {
+.v2-clip-editor-window .v2-clip-title-btn {
   flex: 0 1 auto;
-  max-width: calc(100% - 60px);
+  max-width: 190px;
+  min-width: 0;
   height: 24px;
   padding: 0 6px;
   border: 0;
@@ -1685,15 +1733,15 @@
   color: #eef1f6;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   overflow: hidden;
 }
 
-.v2-clip-titlebar .v2-clip-title-btn:not(:disabled):hover {
+.v2-clip-editor-window .v2-clip-title-btn:not(:disabled):hover {
   background: rgba(255, 255, 255, 0.06);
 }
 
-.v2-clip-titlebar .v2-clip-title-btn strong {
+.v2-clip-editor-window .v2-clip-title-btn strong {
   font-size: 11.5px;
   font-weight: 600;
   color: #eef1f6;
@@ -1703,27 +1751,29 @@
 }
 
 .v2-clip-meta-sub {
-  font-size: 10.5px;
+  font-size: 10px;
   color: #7c8392;
   white-space: nowrap;
 }
 
 .v2-clip-cycle-pill {
-  padding: 1px 6px;
+  padding: 1px 5px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
-  font-size: 9.5px;
+  font-size: 9px;
   color: #cbd2df;
+  flex: none;
 }
 
 .v2-clip-title-static {
   font-size: 11.5px;
   font-weight: 600;
   color: #eef1f6;
+  white-space: nowrap;
 }
 
-.v2-clip-titlebar .v2-clip-close-btn {
-  margin-left: auto;
+.v2-clip-editor-window .v2-clip-close-btn {
+  margin-left: 2px;
   flex: 0 0 auto;
   width: 24px;
   min-width: 24px;
@@ -1738,7 +1788,7 @@
   padding: 0;
 }
 
-.v2-clip-titlebar .v2-clip-close-btn:hover:not(:disabled) {
+.v2-clip-editor-window .v2-clip-close-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
 }
@@ -1762,78 +1812,247 @@
   min-height: 0;
 }
 
-.v2-clip-editor-window .piano-roll-shell .editor-toolbar {
-  height: 32px;
-  min-height: 32px;
-  max-height: 32px;
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar,
+.v2-clip-editor-window .general-midi-toolbar {
+  position: relative;
+  z-index: 12;
+  height: 38px;
+  min-height: 38px;
+  max-height: 38px;
   padding: 0 10px;
-  gap: 8px;
+  gap: 6px;
+  display: flex;
+  align-items: center;
   flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  background: #15161a;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  overflow: visible;
+  background: #17181c;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.v2-toolbar-prefix {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 220px;
+  flex: 0 1 auto;
+}
+
+.v2-toolbar-sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.09);
+  margin: 0 2px;
+  flex: none;
+}
+
+.v2-toolbar-select-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.v2-sr-label {
+  font-size: 9px;
+  color: #6c7280;
+  font-weight: 500;
+}
+
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .oa-select-face,
+.v2-clip-editor-window .general-midi-toolbar .oa-select-face {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+  height: 22px;
+  font-size: 10px;
+  color: #cfd5e1;
 }
 
 .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group,
-.v2-clip-editor-window .piano-roll-shell .editor-toolbar .editor-toolbar-controls {
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .editor-toolbar-controls,
+.v2-clip-editor-window .general-midi-toolbar .tool-group {
   background: transparent;
   border: 0;
   box-shadow: none;
   padding: 0;
+  display: inline-flex;
+  align-items: center;
   flex-wrap: nowrap;
   flex: none;
   gap: 2px;
 }
 
-.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group:first-child .tool {
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group .tool,
+.v2-clip-editor-window .general-midi-toolbar .tool-group button {
   width: 24px;
   min-width: 24px;
   height: 24px;
   padding: 0;
   border: 0;
   border-radius: 6px;
+  background: transparent;
   color: #9ba1ae;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group:first-child .tool span {
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group .tool span {
   display: none;
 }
 
-.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group:first-child .tool.active {
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group .tool.active,
+.v2-clip-editor-window .general-midi-toolbar .tool-group button.active {
   background: #5274ff;
   color: #ffffff;
   box-shadow: none;
 }
 
-.v2-clip-editor-window .piano-roll-shell .editor-toolbar .edit-actions .tool {
-  height: 22px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 5px;
-  color: #9ba1ae;
-  font-size: 10px;
+.v2-toolbar-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
 }
 
-.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: transparent;
+.v2-ghost-text-btn {
+  height: 22px !important;
+  padding: 0 7px !important;
+  border: 0 !important;
+  border-radius: 5px !important;
+  background: transparent !important;
+  color: #9ba1ae !important;
+  font-size: 10px !important;
+  font-weight: 500 !important;
+}
+
+.v2-ghost-text-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #ffffff !important;
+}
+
+.v2-editor-actions-wrap {
+  position: relative;
+  flex: none;
+}
+
+.v2-actions-trigger {
+  width: 24px !important;
+  min-width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  color: #9ba1ae !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.v2-actions-trigger:hover,
+.v2-actions-trigger.active {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #ffffff !important;
+}
+
+.v2-editor-actions-popover {
+  position: absolute;
+  top: 30px;
+  right: 0;
+  z-index: 80;
+  width: 236px;
+  padding: 8px;
+  border-radius: 9px;
+  background: #181a1f;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.78);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v2-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.v2-actions-grid button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: #202229;
+  color: #d6dae2;
+  font-size: 10.5px;
+  font-weight: 500;
+  text-align: left;
+  justify-content: flex-start;
+}
+
+.v2-actions-grid button:hover:not(:disabled) {
+  background: #2a2d36;
+  border-color: rgba(255, 255, 255, 0.15);
   color: #ffffff;
 }
 
-.v2-clip-editor-window .general-midi-toolbar {
-  height: 32px;
-  min-height: 32px;
-  max-height: 32px;
-  padding: 0 10px;
-  gap: 4px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  background: #15161a;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+.v2-actions-grid button:disabled {
+  opacity: 0.38;
+}
+
+.v2-actions-grid button.danger {
+  color: #fca5a5;
+}
+
+.v2-actions-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.v2-actions-sliders label {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: #8c929e;
+}
+
+.v2-actions-sliders .oa-slider {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.v2-gm-clip-name {
+  width: 120px;
+  max-width: 150px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.03);
+  color: #e4e8f0;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.v2-gm-clip-name:focus {
+  outline: none;
+  background: #0f1014;
+  border-color: rgba(82, 116, 255, 0.5);
+}
+
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool:hover:not(:disabled),
+.v2-clip-editor-window .general-midi-toolbar button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: transparent;
+  color: #ffffff;
 }
 
 .v2-clip-editor-window .general-midi-toolbar .midi-editor-truth,
@@ -1850,11 +2069,6 @@
   color: #9ba1ae;
   font-size: 10.5px;
   font-weight: 500;
-}
-
-.v2-clip-editor-window .general-midi-toolbar button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
 }
 
 .v2-clip-editor-window .general-midi-toolbar button.active {
@@ -2053,12 +2267,15 @@
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
   .v2-clip-editor-window .general-midi-toolbar {
     height: auto;
-    min-height: 30px;
-    max-height: 72px;
+    min-height: 34px;
+    max-height: 76px;
     flex-wrap: wrap;
-    overflow-x: hidden;
-    padding: 3px 8px;
+    overflow: visible;
+    padding: 4px 8px;
     gap: 3px 6px;
+  }
+  .v2-toolbar-prefix {
+    max-width: 165px;
   }
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group,
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar .editor-toolbar-controls {
@@ -2338,33 +2555,52 @@
 }
 
 .v2-audio-knobs-card .audio-knob-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
 }
 
-.v2-audio-knobs-card .audio-knob-cell {
-  gap: 2px;
+.v2-audio-knobs-card .audio-knob-cell.v2-knob-horiz {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 1px;
 }
 
-.v2-audio-knobs-card .oa-knob-label {
-  font-size: 9.5px;
-  color: #8c929e;
+.v2-knob-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+}
+
+.v2-knob-sublabel {
+  font-size: 9px;
+  color: #7c8392;
+  line-height: 1;
 }
 
 .v2-audio-inline-val {
-  gap: 2px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
 }
 
 .v2-audio-inline-val input[type="number"] {
-  width: 28px !important;
-  height: 17px !important;
+  width: 24px !important;
+  height: 15px !important;
   padding: 0 1px !important;
   border: 1px solid transparent !important;
-  border-radius: 4px !important;
+  border-radius: 3px !important;
   background: transparent !important;
   color: #e4e8f0 !important;
   font-size: 9.5px !important;
   font-family: var(--oa-font-mono);
-  text-align: center;
+  text-align: left;
   appearance: textfield;
 }
 
@@ -2382,24 +2618,30 @@
 }
 
 .v2-audio-inline-val .audio-knob-unit {
-  font-size: 9px;
+  font-size: 8.5px;
   color: #7c8392;
 }
 
 .v2-audio-inline-val button.v2-audio-micro-apply {
-  height: 16px;
-  padding: 0 4px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: none;
+  position: absolute;
+  left: 0;
+  top: 16px;
+  z-index: 6;
+  height: 15px;
+  padding: 0 5px;
+  border: 1px solid rgba(82, 116, 255, 0.45);
   border-radius: 4px;
-  background: transparent;
-  color: #8c929e;
+  background: #1b2236;
+  color: #dfe6ff;
   font-size: 8.5px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.65);
 }
 
-.v2-audio-inline-val button.v2-audio-micro-apply:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+.v2-knob-horiz:hover button.v2-audio-micro-apply,
+.v2-knob-horiz:focus-within button.v2-audio-micro-apply {
+  display: inline-flex;
+  align-items: center;
 }
 
 .v2-audio-card button:not(.v2-audio-micro-apply):not(.oa-segmented-item):not(.oa-select-face) {
@@ -2496,10 +2738,11 @@
 }
 
 .v2-audio-main .audio-clip-ruler {
+  position: relative;
   height: 22px;
   min-height: 22px;
   margin: 0;
-  padding: 0 8px;
+  padding: 0;
   border: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 0;
@@ -2507,6 +2750,26 @@
   color: #8c929e;
   font-size: 9.5px;
   font-family: var(--oa-font-mono);
+  overflow: hidden;
+}
+
+.v2-audio-ruler-tick {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  padding-left: 4px;
+  border-left: 1px solid rgba(255, 255, 255, 0.10);
+  line-height: 12px;
+  font-size: 9px;
+  color: #6c7280;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.v2-audio-ruler-tick.bar {
+  border-left-color: rgba(255, 255, 255, 0.22);
+  color: #c5cbd6;
+  font-weight: 600;
 }
 
 .v2-audio-main .audio-clip-waveform.v2-audio-waveform {
@@ -2546,15 +2809,15 @@
 }
 
 .v2-audio-waveform .warp-marker::after {
-  width: 9px;
-  height: 9px;
-  left: 0.5px;
-  top: 3px;
-  border-radius: 50%;
+  width: 7px;
+  height: 11px;
+  left: 1.5px;
+  top: 2px;
+  border-radius: 2px 2px 4px 4px;
   transform: none;
   background: #ffffff;
-  border: 1.5px solid #141518;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  border: 1px solid #141518;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
 }
 
 .v2-audio-waveform .warp-marker-end {
@@ -2562,7 +2825,7 @@
 }
 
 .v2-audio-waveform .warp-marker-end::after {
-  left: 6.5px;
+  left: 7.5px;
 }
 
 .v2-audio-waveform .warp-marker.selected::after {

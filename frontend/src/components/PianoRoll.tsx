@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Eraser, Lock, MousePointer2, Paintbrush, Pencil, Scissors, SlidersVertical, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Eraser, Lock, MoreHorizontal, MousePointer2, Paintbrush, Pencil, Scissors, SlidersVertical, X } from 'lucide-react'
 import { api } from '../api'
 import type { Note, Project, TimelineState, Track } from '../types'
 import { effectiveGridDivision, snapTicksToStep, type GridSnapMode } from '../types'
@@ -88,6 +88,8 @@ interface Props {
   loopRange?: { start: number; end: number } | null
   loopEnabled?: boolean
   onTimelineChange(timeline: TimelineState): void
+  headerPrefix?: ReactNode
+  headerSuffix?: ReactNode
 }
 
 function snap(ticks: number, step: number) {
@@ -357,6 +359,19 @@ export default function PianoRoll(props: Props) {
   const [vibratoEditor, setVibratoEditor] = useState<{ noteId: string; x: number; y: number } | null>(null)
   const [phonemeEditor, setPhonemeEditor] = useState<{ noteId: string; x: number; y: number; value: string; error?: string } | null>(null)
   const [batchLyricEditor, setBatchLyricEditor] = useState<{ value: string; skipTenuto: boolean; fillRest: boolean } | null>(null)
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
+  const actionsWrapRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!actionsMenuOpen) return
+    const close = (event: PointerEvent) => {
+      if (actionsWrapRef.current && !actionsWrapRef.current.contains(event.target as Node)) setActionsMenuOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setActionsMenuOpen(false) }
+    window.addEventListener('pointerdown', close)
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', onKey) }
+  }, [actionsMenuOpen])
   const dragRef = useRef<DragState | null>(null)
   const pitchDragRef = useRef<{ noteId: string; pointIndex: number; startX: number; startY: number; originals: { noteId: string; pointIndex: number; offset_ms: number; cents: number }[] } | null>(null)
   const anchorSessionRef = useRef<{ noteId: string } | null>(null)
@@ -2824,45 +2839,14 @@ export default function PianoRoll(props: Props) {
   return (
     <div className="piano-roll-shell" onPointerEnter={() => { pianoHoverRef.current = true }} onPointerLeave={() => { pianoHoverRef.current = false }}>
       <div className="editor-toolbar">
-        <div className="tool-group">
-          <button className={tool === 'select' ? 'tool active' : 'tool'} onClick={() => setTool('select')} title="Note Mover (V); select/move"><MousePointer2 size={11} aria-hidden="true" /></button>
-          <button className={tool === 'pencil' ? 'tool active' : 'tool'} onClick={() => setTool('pencil')} title="Note Brush (B); drag to draw, hold Ctrl/⌘ for off-grid editing"><Pencil size={11} aria-hidden="true" /></button>
-          <button className={tool === 'slicer' ? 'tool active' : 'tool'} onClick={() => setTool('slicer')} title="Note Slicer (X); click inside a note to split at the grid, hold Ctrl/⌘ to split off-grid"><Scissors size={11} aria-hidden="true" /><span>Slice</span></button>
-          <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')} title="Eraser (E)"><Eraser size={11} aria-hidden="true" /></button>
-          <button className={tool === 'pitchBrush' ? 'tool active' : 'tool'} onClick={() => setTool('pitchBrush')} title="Freehand user-pitch brush (1); left-drag draws voiced pitch, Alt draws dashed voiceless pitch, voiceless consonants default dashed, Shift+Alt forces voiced, right-drag erases"><Paintbrush size={11} aria-hidden="true" /><span>Pitch</span></button>
-          <button className={tool === 'fixedBrush' ? 'tool active' : 'tool'} onClick={() => setTool('fixedBrush')} title="Fixed brush (2); lock fresh rendered pitch when available, otherwise the deterministic target pitch, as user pitch"><Lock size={11} aria-hidden="true" /><span>Fixed</span></button>
-          <button className={tool === 'pitchEraser' ? 'tool active' : 'tool'} onClick={() => setTool('pitchEraser')} title="Pitch eraser (3); drag to erase user-pitch automation and per-note anchors while preserving outside automation"><Eraser size={11} aria-hidden="true" /><span>Pitch</span></button>
-          <button className={tool === 'modulation' ? 'tool active' : 'tool'} onClick={() => setTool('modulation')} title="Pitch modulation (5); drag vertically on a note: down flattens deterministic vibrato, up amplifies it"><SlidersVertical size={11} aria-hidden="true" /><span>Mod</span></button>
-          <button className={tool === 'pitch' ? 'tool active' : 'tool'} onClick={() => setTool('pitch')} title="Per-note pitch anchors (P); double-click starts a curve, clicks append, right-click/Escape ends, marquee selects, Alt+click deletes"><PitchCurveIcon size={11} aria-hidden="true" /><span>Anchor</span></button>
-        </div>
-        <div className="tool-group edit-actions">
-          <button className="tool" onClick={copySelection} disabled={!selectedNoteIds.length} title="Copy (Ctrl+C)">Copy</button>
-          <button className="tool" onClick={() => pasteClipboard()} title="Paste at playhead (Ctrl+V); validates system clipboard first and loudly reports an empty/invalid clipboard">Paste</button>
-          <button className="tool" onClick={duplicateSelection} disabled={!selectedNoteIds.length} title="Duplicate (Ctrl+D)">Dup</button>
-          <button className="tool" onClick={quantizeSelection} title="Quantize selection/all (Q or Ctrl/⌘+U)">Quant</button>
-          <button className="tool" onClick={splitSelectedAtPlayhead} disabled={!selectedNoteContainsPlayhead()} title="Split selected note at playhead (Ctrl/⌘+Shift+E)">Split</button>
-          <button className="tool" onClick={() => void mergeSelectedNotes()} disabled={selectedNoteIds.length < 2} title="Merge exactly contiguous selected notes (Ctrl+J)">Merge</button>
-          <button className={tool === 'vibrato' ? 'tool active' : 'tool'} onClick={() => setTool('vibrato')} title="Vibrato tool (4); drag right-to-left on a note to reshape vibrato, drag blank space to marquee-select vibratos, Delete removes selected vibratos"><VibratoIcon size={11} aria-hidden="true" /><span>Vib</span></button>
-          <button className="tool" onClick={() => openVibratoEditor()} disabled={selectedNoteIds.length !== 1} title="Edit vibrato numerically for selected note">Vibrato…</button>
-          <button className="tool" onClick={openLyricsPanel} disabled={!editorNotes.length} title="Open the ACE-style lyrics panel (Ctrl/⌘+E)">Lyrics…</button>
-        </div>
-        <div className="editor-toolbar-controls">
-          <label>Lang
-            <DawSelect
-              compact
-              disabled={!selectedNoteIds.length}
-              value={selectedNoteIds.length === 1 ? (editorNotes.find(note => note.id === selectedNoteIds[0])?.language || '') : ''}
-              onChange={value => setSelectedNoteLanguage(value)}
-              title="ACE-style per-note lyric language; blank inherits the track language"
-              options={[
-                { value: '', label: 'Track language' },
-                { value: 'zh', label: 'Mandarin' },
-                { value: 'en', label: 'English' },
-                { value: 'yue', label: 'Cantonese' },
-              ]}
-            />
-          </label>
-          <label>Grid
+        {props.headerPrefix && (
+          <div className="v2-toolbar-prefix">
+            {props.headerPrefix}
+            <span className="v2-toolbar-sep" aria-hidden="true" />
+          </div>
+        )}
+        <div className="editor-toolbar-controls v2-toolbar-selects">
+          <label className="v2-toolbar-select-label"><span className="v2-sr-label">Grid</span>
             <DawSelect
               compact
               value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(gridDivision) : (props.timeline.gridMode ?? 'fixed')}
@@ -2886,11 +2870,70 @@ export default function PianoRoll(props: Props) {
               ]}
             />
           </label>
-          <label>Zoom<DawSlider min={32} max={360} step={1} value={props.timeline.pxPerBeat} showValue={false} onChange={value => props.onTimelineChange({ ...props.timeline, pxPerBeat: value })} /></label>
-          <label>Row<DawSlider min={8} max={28} step={1} value={view.rowHeight} showValue={false} onChange={value => setView(v => ({ ...v, rowHeight: value }))} /></label>
-          <div className="selection-count">{selectedNoteIds.length ? `${selectedNoteIds.length} selected` : ''}</div>
-          <div className="pitch-readout">{pitchReadout || ''}</div>
-          <div className="editor-hint" title="V/B/X/E/P · arrows move · Shift+←/→ resize · Ctrl/Cmd bypasses snap · Ctrl+C/V/D/J · Ctrl+E lyrics · Ctrl+Shift+E split">?</div>
+          <label className="v2-toolbar-select-label"><span className="v2-sr-label">Lang</span>
+            <DawSelect
+              compact
+              disabled={!selectedNoteIds.length}
+              value={selectedNoteIds.length === 1 ? (editorNotes.find(note => note.id === selectedNoteIds[0])?.language || '') : ''}
+              onChange={value => setSelectedNoteLanguage(value)}
+              title="ACE-style per-note lyric language; blank inherits the track language"
+              options={[
+                { value: '', label: 'Track Lang' },
+                { value: 'zh', label: 'Mandarin' },
+                { value: 'en', label: 'English' },
+                { value: 'yue', label: 'Cantonese' },
+              ]}
+            />
+          </label>
+        </div>
+        <span className="v2-toolbar-sep" aria-hidden="true" />
+        <div className="tool-group">
+          <button className={tool === 'select' ? 'tool active' : 'tool'} onClick={() => setTool('select')} title="Note Mover (V); select/move"><MousePointer2 size={12} aria-hidden="true" /></button>
+          <button className={tool === 'pencil' ? 'tool active' : 'tool'} onClick={() => setTool('pencil')} title="Note Brush (B); drag to draw, hold Ctrl/⌘ for off-grid editing"><Pencil size={12} aria-hidden="true" /></button>
+          <button className={tool === 'slicer' ? 'tool active' : 'tool'} onClick={() => setTool('slicer')} title="Note Slicer (X); click inside a note to split at the grid, hold Ctrl/⌘ to split off-grid"><Scissors size={12} aria-hidden="true" /><span>Slice</span></button>
+          <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')} title="Eraser (E)"><Eraser size={12} aria-hidden="true" /></button>
+          <span className="v2-toolbar-sep" aria-hidden="true" />
+          <button className={tool === 'pitchBrush' ? 'tool active' : 'tool'} onClick={() => setTool('pitchBrush')} title="Freehand user-pitch brush (1); left-drag draws voiced pitch, Alt draws dashed voiceless pitch, voiceless consonants default dashed, Shift+Alt forces voiced, right-drag erases"><Paintbrush size={12} aria-hidden="true" /><span>Pitch</span></button>
+          <button className={tool === 'fixedBrush' ? 'tool active' : 'tool'} onClick={() => setTool('fixedBrush')} title="Fixed brush (2); lock fresh rendered pitch when available, otherwise the deterministic target pitch, as user pitch"><Lock size={12} aria-hidden="true" /><span>Fixed</span></button>
+          <button className={tool === 'pitchEraser' ? 'tool active' : 'tool'} onClick={() => setTool('pitchEraser')} title="Pitch eraser (3); drag to erase user-pitch automation and per-note anchors while preserving outside automation"><Eraser size={12} aria-hidden="true" /><span>Pitch</span></button>
+          <button className={tool === 'vibrato' ? 'tool active' : 'tool'} onClick={() => setTool('vibrato')} title="Vibrato tool (4); drag right-to-left on a note to reshape vibrato, drag blank space to marquee-select vibratos, Delete removes selected vibratos"><VibratoIcon size={12} aria-hidden="true" /><span>Vib</span></button>
+          <button className={tool === 'modulation' ? 'tool active' : 'tool'} onClick={() => setTool('modulation')} title="Pitch modulation (5); drag vertically on a note: down flattens deterministic vibrato, up amplifies it"><SlidersVertical size={12} aria-hidden="true" /><span>Mod</span></button>
+          <button className={tool === 'pitch' ? 'tool active' : 'tool'} onClick={() => setTool('pitch')} title="Per-note pitch anchors (P); double-click starts a curve, clicks append, right-click/Escape ends, marquee selects, Alt+click deletes"><PitchCurveIcon size={12} aria-hidden="true" /><span>Anchor</span></button>
+        </div>
+        <div className="v2-toolbar-right">
+          {selectedNoteIds.length ? <div className="selection-count">{`${selectedNoteIds.length} selected`}</div> : <div className="selection-count" />}
+          {pitchReadout ? <div className="pitch-readout">{pitchReadout}</div> : null}
+          <button className="tool v2-ghost-text-btn" onClick={openLyricsPanel} disabled={!editorNotes.length} title="Open the ACE-style lyrics panel (Ctrl/⌘+E)">Lyrics…</button>
+          <div ref={actionsWrapRef} className="v2-editor-actions-wrap">
+            <button
+              type="button"
+              className={`tool v2-actions-trigger ${actionsMenuOpen ? 'active' : ''}`}
+              aria-label="Clip editor actions"
+              aria-expanded={actionsMenuOpen}
+              title="Edit actions & view zoom (Copy, Paste, Quantize, Split, Merge, Zoom, Row)"
+              onClick={() => setActionsMenuOpen(open => !open)}
+            >
+              <MoreHorizontal size={13} aria-hidden="true" />
+            </button>
+            {actionsMenuOpen && (
+              <div className="v2-editor-actions-popover" role="menu" onClick={event => event.stopPropagation()}>
+                <div className="v2-actions-grid">
+                  <button className="tool" onClick={() => { copySelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title="Copy (Ctrl+C)">Copy</button>
+                  <button className="tool" onClick={() => { pasteClipboard(); setActionsMenuOpen(false) }} title="Paste at playhead (Ctrl+V)">Paste</button>
+                  <button className="tool" onClick={() => { duplicateSelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title="Duplicate (Ctrl+D)">Duplicate</button>
+                  <button className="tool" onClick={() => { quantizeSelection(); setActionsMenuOpen(false) }} title="Quantize selection/all (Q or Ctrl/⌘+U)">Quantize</button>
+                  <button className="tool" onClick={() => { splitSelectedAtPlayhead(); setActionsMenuOpen(false) }} disabled={!selectedNoteContainsPlayhead()} title="Split selected note at playhead (Ctrl/⌘+Shift+E)">Split note</button>
+                  <button className="tool" onClick={() => { void mergeSelectedNotes(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length < 2} title="Merge exactly contiguous selected notes (Ctrl+J)">Merge notes</button>
+                  <button className="tool" onClick={() => { openVibratoEditor(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length !== 1} title="Edit vibrato numerically for selected note">Vibrato…</button>
+                </div>
+                <div className="v2-actions-sliders">
+                  <label><span>Zoom</span><DawSlider min={32} max={360} step={1} value={props.timeline.pxPerBeat} showValue={false} onChange={value => props.onTimelineChange({ ...props.timeline, pxPerBeat: value })} /></label>
+                  <label><span>Row</span><DawSlider min={8} max={28} step={1} value={view.rowHeight} showValue={false} onChange={value => setView(v => ({ ...v, rowHeight: value }))} /></label>
+                </div>
+              </div>
+            )}
+          </div>
+          {props.headerSuffix}
         </div>
       </div>
       <div className="piano-roll-wrap" ref={wrapRef} tabIndex={0}>
