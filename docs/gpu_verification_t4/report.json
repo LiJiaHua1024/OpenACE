@@ -1,0 +1,1817 @@
+{
+  "schema_version": 1,
+  "hardware": {
+    "gpu": "NVIDIA Tesla T4",
+    "driver": "580.196.07",
+    "vram_mib": 15360,
+    "torch_cuda": "12.8"
+  },
+  "software": {
+    "python": "3.12.16",
+    "torch": "2.10.0+cu128",
+    "torchaudio": "2.10.0+cu128",
+    "transformers": "4.57.6",
+    "numpy": "1.26.4",
+    "faster_whisper": "1.2.1",
+    "demucs": "4.1.0"
+  },
+  "fixture_disabled_for_real_gpu_acceptance": true,
+  "local_gpu_baseline": {
+    "ok": true,
+    "memory_time": {
+      "soulx_real_render": {
+        "max_used_gb": 3.48,
+        "seconds": 25.75
+      },
+      "soulx_svc_real_render": {
+        "max_used_gb": 3.74,
+        "seconds": 39.82
+      },
+      "acestep_real_render": {
+        "max_used_gb": 10.3,
+        "seconds": 33.14
+      },
+      "acestep_instrument_layer_real_render": {
+        "max_used_gb": 10.3,
+        "seconds": 32.39
+      },
+      "acestep_extract_real_render": {
+        "max_used_gb": 10.28,
+        "seconds": 32.91
+      },
+      "acestep_cover_real_render": {
+        "max_used_gb": 10.29,
+        "seconds": 31.84
+      },
+      "acestep_repaint_real_render": {
+        "max_used_gb": 10.27,
+        "seconds": 32.03
+      },
+      "acestep_text2music_real_render": {
+        "max_used_gb": 10.12,
+        "seconds": 34.05
+      },
+      "demucs_separation": {
+        "max_used_gb": 1.55,
+        "seconds": 6.05
+      }
+    }
+  },
+  "comprehensive": {
+    "svs_matrix": {
+      "ok": true,
+      "cases": {
+        "zh": {
+          "audio": {
+            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/zh.wav",
+            "duration_s": 4.25,
+            "finite": true,
+            "peak": 0.23901,
+            "integrated_lufs": -26.04,
+            "true_peak_dbtp": -12.43,
+            "clipped_ratio": 0.0,
+            "longest_internal_dead_silence_s": 0.0,
+            "failures": [],
+            "ok": true
+          },
+          "acoustic": {
+            "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
+            "frame_ms": 10.0,
+            "note_count": 8,
+            "onset": {
+              "measured_count": 8,
+              "unmeasured_count": 0,
+              "median_abs_error_ms": 40.0,
+              "max_abs_error_ms": 40.0,
+              "notes": [
+                {
+                  "note_id": "note_e9801fe27605",
+                  "expected_s": 0.0,
+                  "measured_s": 0.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_194cda9865a2",
+                  "expected_s": 0.5,
+                  "measured_s": 0.5,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_43338aec54ef",
+                  "expected_s": 1.0,
+                  "measured_s": 0.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_954ab974811d",
+                  "expected_s": 1.5,
+                  "measured_s": 1.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_bea818103fa5",
+                  "expected_s": 2.0,
+                  "measured_s": 1.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_f893a5084b5f",
+                  "expected_s": 2.5,
+                  "measured_s": 2.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_77165c66c3a7",
+                  "expected_s": 3.0,
+                  "measured_s": 2.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_98d8a75b3b38",
+                  "expected_s": 3.5,
+                  "measured_s": 3.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                }
+              ]
+            },
+            "pitch": {
+              "measured_frame_count": 400,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 0.0,
+              "p95_abs_error_cents": 20.0,
+              "notes": [
+                {
+                  "note_id": "note_e9801fe27605",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_194cda9865a2",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_43338aec54ef",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_954ab974811d",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_bea818103fa5",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 10.0,
+                  "median_abs_error_cents": 10.0
+                },
+                {
+                  "note_id": "note_f893a5084b5f",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_77165c66c3a7",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_98d8a75b3b38",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                }
+              ]
+            },
+            "coverage": 1.0
+          },
+          "expected_duration_s": 4.0,
+          "failures": [],
+          "ok": true,
+          "asr": {
+            "ok": true,
+            "score": 0.875,
+            "hits": 7,
+            "total": 8,
+            "transcript": "你好 世界 上 一 首 歌",
+            "detected_language": "zh"
+          }
+        },
+        "en": {
+          "audio": {
+            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/en.wav",
+            "duration_s": 4.25,
+            "finite": true,
+            "peak": 0.50928,
+            "integrated_lufs": -17.59,
+            "true_peak_dbtp": -5.86,
+            "clipped_ratio": 0.0,
+            "longest_internal_dead_silence_s": 0.0,
+            "failures": [],
+            "ok": true
+          },
+          "acoustic": {
+            "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
+            "frame_ms": 10.0,
+            "note_count": 8,
+            "onset": {
+              "measured_count": 8,
+              "unmeasured_count": 0,
+              "median_abs_error_ms": 20.0,
+              "max_abs_error_ms": 40.0,
+              "notes": [
+                {
+                  "note_id": "note_bad94247f959",
+                  "expected_s": 0.0,
+                  "measured_s": 0.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_afa0b6e01804",
+                  "expected_s": 0.5,
+                  "measured_s": 0.5,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_73726277b048",
+                  "expected_s": 1.0,
+                  "measured_s": 0.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_4f3578111e82",
+                  "expected_s": 1.5,
+                  "measured_s": 1.5,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_6e0d0e3217f2",
+                  "expected_s": 2.0,
+                  "measured_s": 2.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_72b7a135e638",
+                  "expected_s": 2.5,
+                  "measured_s": 2.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_bfce30281f10",
+                  "expected_s": 3.0,
+                  "measured_s": 2.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_615921fd7a31",
+                  "expected_s": 3.5,
+                  "measured_s": 3.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                }
+              ]
+            },
+            "pitch": {
+              "measured_frame_count": 400,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 0.0,
+              "p95_abs_error_cents": 50.0,
+              "notes": [
+                {
+                  "note_id": "note_bad94247f959",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_afa0b6e01804",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_73726277b048",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_4f3578111e82",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_6e0d0e3217f2",
+                  "frame_count": 31,
+                  "median_signed_error_cents": -0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_72b7a135e638",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_bfce30281f10",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_615921fd7a31",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                }
+              ]
+            },
+            "coverage": 1.0
+          },
+          "expected_duration_s": 4.0,
+          "failures": [],
+          "ok": true,
+          "asr": {
+            "ok": true,
+            "score": 0.625,
+            "hits": 5,
+            "total": 8,
+            "transcript": "how will sing a clear song day now?",
+            "detected_language": "en"
+          }
+        },
+        "yue": {
+          "audio": {
+            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/yue.wav",
+            "duration_s": 4.25,
+            "finite": true,
+            "peak": 0.2128,
+            "integrated_lufs": -25.17,
+            "true_peak_dbtp": -13.44,
+            "clipped_ratio": 0.0,
+            "longest_internal_dead_silence_s": 0.0,
+            "failures": [],
+            "ok": true
+          },
+          "acoustic": {
+            "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
+            "frame_ms": 10.0,
+            "note_count": 8,
+            "onset": {
+              "measured_count": 8,
+              "unmeasured_count": 0,
+              "median_abs_error_ms": 40.0,
+              "max_abs_error_ms": 40.0,
+              "notes": [
+                {
+                  "note_id": "note_fcccf0232151",
+                  "expected_s": 0.0,
+                  "measured_s": 0.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_5fb7acf219dc",
+                  "expected_s": 0.5,
+                  "measured_s": 0.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_c1d45589d98f",
+                  "expected_s": 1.0,
+                  "measured_s": 1.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_d8a847caec20",
+                  "expected_s": 1.5,
+                  "measured_s": 1.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_12cafd8f20e8",
+                  "expected_s": 2.0,
+                  "measured_s": 1.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_a5ad8cbf4317",
+                  "expected_s": 2.5,
+                  "measured_s": 2.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_b403cbf90ddb",
+                  "expected_s": 3.0,
+                  "measured_s": 2.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_868a24fbf534",
+                  "expected_s": 3.5,
+                  "measured_s": 3.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                }
+              ]
+            },
+            "pitch": {
+              "measured_frame_count": 400,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 0.0,
+              "p95_abs_error_cents": 20.5,
+              "notes": [
+                {
+                  "note_id": "note_fcccf0232151",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_5fb7acf219dc",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_c1d45589d98f",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_d8a847caec20",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_12cafd8f20e8",
+                  "frame_count": 31,
+                  "median_signed_error_cents": -0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_a5ad8cbf4317",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_b403cbf90ddb",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_868a24fbf534",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                }
+              ]
+            },
+            "coverage": 1.0
+          },
+          "expected_duration_s": 4.0,
+          "failures": [],
+          "ok": true
+        },
+        "mixed": {
+          "audio": {
+            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/mixed.wav",
+            "duration_s": 4.25,
+            "finite": true,
+            "peak": 0.56845,
+            "integrated_lufs": -17.38,
+            "true_peak_dbtp": -4.91,
+            "clipped_ratio": 0.0,
+            "longest_internal_dead_silence_s": 0.0,
+            "failures": [],
+            "ok": true
+          },
+          "acoustic": {
+            "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
+            "frame_ms": 10.0,
+            "note_count": 8,
+            "onset": {
+              "measured_count": 8,
+              "unmeasured_count": 0,
+              "median_abs_error_ms": 40.0,
+              "max_abs_error_ms": 40.0,
+              "notes": [
+                {
+                  "note_id": "note_b615815a5b55",
+                  "expected_s": 0.0,
+                  "measured_s": 0.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_ee345cf0f614",
+                  "expected_s": 0.5,
+                  "measured_s": 0.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_5d6962f73fb0",
+                  "expected_s": 1.0,
+                  "measured_s": 0.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_bbef87c33245",
+                  "expected_s": 1.5,
+                  "measured_s": 1.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_f494bdd3e922",
+                  "expected_s": 2.0,
+                  "measured_s": 1.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_0041741a494a",
+                  "expected_s": 2.5,
+                  "measured_s": 2.47,
+                  "error_ms": -30.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_e279acdd61a2",
+                  "expected_s": 3.0,
+                  "measured_s": 2.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_5e6eb8d94878",
+                  "expected_s": 3.5,
+                  "measured_s": 3.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                }
+              ]
+            },
+            "pitch": {
+              "measured_frame_count": 400,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 0.0,
+              "p95_abs_error_cents": 30.5,
+              "notes": [
+                {
+                  "note_id": "note_b615815a5b55",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_ee345cf0f614",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_5d6962f73fb0",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_bbef87c33245",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_f494bdd3e922",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 10.0,
+                  "median_abs_error_cents": 10.0
+                },
+                {
+                  "note_id": "note_0041741a494a",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_e279acdd61a2",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_5e6eb8d94878",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                }
+              ]
+            },
+            "coverage": 1.0
+          },
+          "expected_duration_s": 4.0,
+          "failures": [],
+          "ok": true
+        },
+        "mixed_yue": {
+          "audio": {
+            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/mixed_yue.wav",
+            "duration_s": 4.25,
+            "finite": true,
+            "peak": 0.22937,
+            "integrated_lufs": -26.29,
+            "true_peak_dbtp": -12.79,
+            "clipped_ratio": 0.0,
+            "longest_internal_dead_silence_s": 0.0,
+            "failures": [],
+            "ok": true
+          },
+          "acoustic": {
+            "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
+            "frame_ms": 10.0,
+            "note_count": 8,
+            "onset": {
+              "measured_count": 8,
+              "unmeasured_count": 0,
+              "median_abs_error_ms": 40.0,
+              "max_abs_error_ms": 40.0,
+              "notes": [
+                {
+                  "note_id": "note_a7f5c9994d10",
+                  "expected_s": 0.0,
+                  "measured_s": 0.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_5f28b38a63b5",
+                  "expected_s": 0.5,
+                  "measured_s": 0.5,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_2e271c330423",
+                  "expected_s": 1.0,
+                  "measured_s": 1.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_f6cc56cd18dd",
+                  "expected_s": 1.5,
+                  "measured_s": 1.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_5e89e488812f",
+                  "expected_s": 2.0,
+                  "measured_s": 1.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_b6c1c0e155f1",
+                  "expected_s": 2.5,
+                  "measured_s": 2.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_bb93b02238f4",
+                  "expected_s": 3.0,
+                  "measured_s": 2.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_81081b279ceb",
+                  "expected_s": 3.5,
+                  "measured_s": 3.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                }
+              ]
+            },
+            "pitch": {
+              "measured_frame_count": 400,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 0.0,
+              "p95_abs_error_cents": 30.0,
+              "notes": [
+                {
+                  "note_id": "note_a7f5c9994d10",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_5f28b38a63b5",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_2e271c330423",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_f6cc56cd18dd",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_5e89e488812f",
+                  "frame_count": 31,
+                  "median_signed_error_cents": -0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_b6c1c0e155f1",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_bb93b02238f4",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_81081b279ceb",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                }
+              ]
+            },
+            "coverage": 1.0
+          },
+          "expected_duration_s": 4.0,
+          "failures": [],
+          "ok": true
+        },
+        "melisma": {
+          "audio": {
+            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/melisma.wav",
+            "duration_s": 4.25,
+            "finite": true,
+            "peak": 0.20062,
+            "integrated_lufs": -26.2,
+            "true_peak_dbtp": -13.95,
+            "clipped_ratio": 0.0,
+            "longest_internal_dead_silence_s": 0.2,
+            "failures": [],
+            "ok": true
+          },
+          "acoustic": {
+            "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
+            "frame_ms": 10.0,
+            "note_count": 8,
+            "onset": {
+              "measured_count": 8,
+              "unmeasured_count": 0,
+              "median_abs_error_ms": 40.0,
+              "max_abs_error_ms": 40.0,
+              "notes": [
+                {
+                  "note_id": "note_a0de7a74f5e9",
+                  "expected_s": 0.0,
+                  "measured_s": 0.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_0a22addbf189",
+                  "expected_s": 0.5,
+                  "measured_s": 0.5,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_ff10e58169ba",
+                  "expected_s": 1.0,
+                  "measured_s": 1.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_7cc3075d3acd",
+                  "expected_s": 1.5,
+                  "measured_s": 1.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_a0050d821a4e",
+                  "expected_s": 2.0,
+                  "measured_s": 1.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_fdbc5d280a40",
+                  "expected_s": 2.5,
+                  "measured_s": 2.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_6c6a58d06602",
+                  "expected_s": 3.0,
+                  "measured_s": 2.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_f177c927b97c",
+                  "expected_s": 3.5,
+                  "measured_s": 3.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                }
+              ]
+            },
+            "pitch": {
+              "measured_frame_count": 400,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 0.0,
+              "p95_abs_error_cents": 30.5,
+              "notes": [
+                {
+                  "note_id": "note_a0de7a74f5e9",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_0a22addbf189",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_ff10e58169ba",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 10.0,
+                  "median_abs_error_cents": 10.0
+                },
+                {
+                  "note_id": "note_7cc3075d3acd",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_a0050d821a4e",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 10.0,
+                  "median_abs_error_cents": 10.0
+                },
+                {
+                  "note_id": "note_fdbc5d280a40",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_6c6a58d06602",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 10.0,
+                  "median_abs_error_cents": 10.0
+                },
+                {
+                  "note_id": "note_f177c927b97c",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                }
+              ]
+            },
+            "coverage": 1.0
+          },
+          "expected_duration_s": 4.0,
+          "failures": [],
+          "ok": true
+        },
+        "pitch_envelope": {
+          "audio": {
+            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/pitch_envelope.wav",
+            "duration_s": 4.25,
+            "finite": true,
+            "peak": 0.25327,
+            "integrated_lufs": -25.16,
+            "true_peak_dbtp": -11.93,
+            "clipped_ratio": 0.0,
+            "longest_internal_dead_silence_s": 0.05,
+            "failures": [],
+            "ok": true
+          },
+          "acoustic": {
+            "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
+            "frame_ms": 10.0,
+            "note_count": 8,
+            "onset": {
+              "measured_count": 8,
+              "unmeasured_count": 0,
+              "median_abs_error_ms": 40.0,
+              "max_abs_error_ms": 40.0,
+              "notes": [
+                {
+                  "note_id": "note_19b728f01abb",
+                  "expected_s": 0.0,
+                  "measured_s": 0.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_051ad116191d",
+                  "expected_s": 0.5,
+                  "measured_s": 0.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_6437b8c1749d",
+                  "expected_s": 1.0,
+                  "measured_s": 0.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_bfd88e4d858c",
+                  "expected_s": 1.5,
+                  "measured_s": 1.5,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_0c690b137476",
+                  "expected_s": 2.0,
+                  "measured_s": 1.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_d187b20d5321",
+                  "expected_s": 2.5,
+                  "measured_s": 2.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_7fbdcb10a65f",
+                  "expected_s": 3.0,
+                  "measured_s": 2.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_22e56ab262ed",
+                  "expected_s": 3.5,
+                  "measured_s": 3.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                }
+              ]
+            },
+            "pitch": {
+              "measured_frame_count": 400,
+              "median_signed_error_cents": -1.4,
+              "median_abs_error_cents": 8.0,
+              "p95_abs_error_cents": 26.7,
+              "notes": [
+                {
+                  "note_id": "note_19b728f01abb",
+                  "frame_count": 31,
+                  "median_signed_error_cents": -6.0,
+                  "median_abs_error_cents": 7.4
+                },
+                {
+                  "note_id": "note_051ad116191d",
+                  "frame_count": 31,
+                  "median_signed_error_cents": -5.0,
+                  "median_abs_error_cents": 6.6
+                },
+                {
+                  "note_id": "note_6437b8c1749d",
+                  "frame_count": 31,
+                  "median_signed_error_cents": -3.0,
+                  "median_abs_error_cents": 7.4
+                },
+                {
+                  "note_id": "note_bfd88e4d858c",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 2.5,
+                  "median_abs_error_cents": 8.0
+                },
+                {
+                  "note_id": "note_0c690b137476",
+                  "frame_count": 31,
+                  "median_signed_error_cents": -9.6,
+                  "median_abs_error_cents": 10.1
+                },
+                {
+                  "note_id": "note_d187b20d5321",
+                  "frame_count": 31,
+                  "median_signed_error_cents": -0.4,
+                  "median_abs_error_cents": 10.0
+                },
+                {
+                  "note_id": "note_7fbdcb10a65f",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.4,
+                  "median_abs_error_cents": 10.4
+                },
+                {
+                  "note_id": "note_22e56ab262ed",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 2.1,
+                  "median_abs_error_cents": 9.6
+                }
+              ]
+            },
+            "coverage": 1.0
+          },
+          "expected_duration_s": 4.0,
+          "failures": [],
+          "ok": true
+        },
+        "unison2": {
+          "audio": {
+            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svs/unison2.wav",
+            "duration_s": 4.25,
+            "finite": true,
+            "peak": 0.22638,
+            "integrated_lufs": -25.95,
+            "true_peak_dbtp": -12.9,
+            "clipped_ratio": 0.0,
+            "longest_internal_dead_silence_s": 0.0,
+            "failures": [],
+            "ok": true
+          },
+          "acoustic": {
+            "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
+            "frame_ms": 10.0,
+            "note_count": 8,
+            "onset": {
+              "measured_count": 8,
+              "unmeasured_count": 0,
+              "median_abs_error_ms": 40.0,
+              "max_abs_error_ms": 40.0,
+              "notes": [
+                {
+                  "note_id": "note_1c1106cfe0d3",
+                  "expected_s": 0.0,
+                  "measured_s": 0.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_91e0fa59fbad",
+                  "expected_s": 0.5,
+                  "measured_s": 0.5,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_155f22be3074",
+                  "expected_s": 1.0,
+                  "measured_s": 1.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_1458d9b38d09",
+                  "expected_s": 1.5,
+                  "measured_s": 1.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_7160e3e500e2",
+                  "expected_s": 2.0,
+                  "measured_s": 1.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_e5b96540ba56",
+                  "expected_s": 2.5,
+                  "measured_s": 2.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_164f05358faa",
+                  "expected_s": 3.0,
+                  "measured_s": 2.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_01971dee4d8e",
+                  "expected_s": 3.5,
+                  "measured_s": 3.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                }
+              ]
+            },
+            "pitch": {
+              "measured_frame_count": 400,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 0.0,
+              "p95_abs_error_cents": 20.0,
+              "notes": [
+                {
+                  "note_id": "note_1c1106cfe0d3",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_91e0fa59fbad",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_155f22be3074",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_1458d9b38d09",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_7160e3e500e2",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 10.0,
+                  "median_abs_error_cents": 10.0
+                },
+                {
+                  "note_id": "note_e5b96540ba56",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_164f05358faa",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_01971dee4d8e",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                }
+              ]
+            },
+            "coverage": 1.0
+          },
+          "expected_duration_s": 4.0,
+          "failures": [],
+          "ok": true
+        },
+        "clip_local_gap": {
+          "audio": {
+            "path": "artifacts/gpu_comprehensive/svs/clip_local_gap.wav",
+            "duration_s": 7.25,
+            "finite": true,
+            "peak": 0.25266,
+            "integrated_lufs": -25.99,
+            "true_peak_dbtp": -11.95,
+            "clipped_ratio": 0.0,
+            "longest_internal_dead_silence_s": 0.05,
+            "failures": [],
+            "ok": true
+          },
+          "acoustic": {
+            "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
+            "frame_ms": 10.0,
+            "note_count": 8,
+            "onset": {
+              "measured_count": 8,
+              "unmeasured_count": 0,
+              "median_abs_error_ms": 20.0,
+              "max_abs_error_ms": 40.0,
+              "notes": [
+                {
+                  "note_id": "note_abffc77b6f19",
+                  "expected_s": 0.0,
+                  "measured_s": 0.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_92f309cbf035",
+                  "expected_s": 0.5,
+                  "measured_s": 0.5,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_7014ef7d74ac",
+                  "expected_s": 1.0,
+                  "measured_s": 1.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_911b24c7ba8a",
+                  "expected_s": 1.5,
+                  "measured_s": 1.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_e4875fde3834",
+                  "expected_s": 5.0,
+                  "measured_s": 5.0,
+                  "error_ms": 0.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_bd1e764a4620",
+                  "expected_s": 5.5,
+                  "measured_s": 5.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_918a90c827e4",
+                  "expected_s": 6.0,
+                  "measured_s": 5.96,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                },
+                {
+                  "note_id": "note_6c285e4aac55",
+                  "expected_s": 6.5,
+                  "measured_s": 6.46,
+                  "error_ms": -40.0,
+                  "status": "measured",
+                  "reason": ""
+                }
+              ]
+            },
+            "pitch": {
+              "measured_frame_count": 400,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 0.0,
+              "p95_abs_error_cents": 20.0,
+              "notes": [
+                {
+                  "note_id": "note_abffc77b6f19",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_92f309cbf035",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_7014ef7d74ac",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_911b24c7ba8a",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_e4875fde3834",
+                  "frame_count": 31,
+                  "median_signed_error_cents": -0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_bd1e764a4620",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                },
+                {
+                  "note_id": "note_918a90c827e4",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 10.0,
+                  "median_abs_error_cents": 10.0
+                },
+                {
+                  "note_id": "note_6c285e4aac55",
+                  "frame_count": 31,
+                  "median_signed_error_cents": 0.0,
+                  "median_abs_error_cents": 0.0
+                }
+              ]
+            },
+            "coverage": 1.0
+          },
+          "expected_duration_s": 7.0,
+          "failures": [],
+          "ok": true
+        }
+      },
+      "seconds": 275.24
+    },
+    "svc_matrix": {
+      "ok": true,
+      "rows": {
+        "preserve": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svc/preserve.wav",
+          "duration_s": 4.25,
+          "finite": true,
+          "peak": 0.57272,
+          "integrated_lufs": -17.94,
+          "true_peak_dbtp": -4.84,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.1,
+          "failures": [],
+          "ok": true
+        },
+        "auto_shift": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svc/auto_shift.wav",
+          "duration_s": 4.25,
+          "finite": true,
+          "peak": 0.44958,
+          "integrated_lufs": -17.89,
+          "true_peak_dbtp": -6.94,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.15,
+          "failures": [],
+          "ok": true
+        },
+        "plus3": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/svc/plus3.wav",
+          "duration_s": 4.25,
+          "finite": true,
+          "peak": 0.65146,
+          "integrated_lufs": -17.64,
+          "true_peak_dbtp": -3.72,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.1,
+          "failures": [],
+          "ok": true
+        }
+      },
+      "input_preserve_correlation": -0.0225,
+      "plus3_shift_cents": 295.0,
+      "failures": [],
+      "seconds": 87.62
+    },
+    "ace_matrix": {
+      "ok": true,
+      "rows": {
+        "vocal2bgm": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/vocal2bgm.wav",
+          "duration_s": 4.0,
+          "finite": true,
+          "peak": 0.89127,
+          "integrated_lufs": -11.69,
+          "true_peak_dbtp": -1.0,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.0,
+          "failures": [],
+          "ok": true
+        },
+        "instrument_layer": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/instrument_layer.wav",
+          "duration_s": 4.0,
+          "finite": true,
+          "peak": 0.89127,
+          "integrated_lufs": -23.45,
+          "true_peak_dbtp": -1.0,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.3,
+          "failures": [],
+          "ok": true
+        },
+        "extract_stem": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/extract_vocals.wav",
+          "duration_s": 4.0,
+          "finite": true,
+          "peak": 0.89127,
+          "integrated_lufs": -13.95,
+          "true_peak_dbtp": -1.0,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.0,
+          "failures": [],
+          "ok": true
+        },
+        "cover": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/cover.wav",
+          "duration_s": 4.0,
+          "finite": true,
+          "peak": 0.89127,
+          "integrated_lufs": -12.33,
+          "true_peak_dbtp": -1.0,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.0,
+          "failures": [],
+          "ok": true
+        },
+        "repaint": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/repaint.wav",
+          "duration_s": 4.0,
+          "finite": true,
+          "peak": 0.89127,
+          "integrated_lufs": -13.97,
+          "true_peak_dbtp": -1.0,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.0,
+          "failures": [],
+          "ok": true
+        },
+        "text2music": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/text2music.wav",
+          "duration_s": 4.0,
+          "finite": true,
+          "peak": 0.89127,
+          "integrated_lufs": -25.98,
+          "true_peak_dbtp": -1.0,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.0,
+          "failures": [],
+          "ok": true
+        }
+      },
+      "repaint_outside_correlation": 1.0,
+      "repaint_inside_correlation": 0.089,
+      "failures": [],
+      "seconds": 219.07
+    },
+    "piper_real": {
+      "ok": true,
+      "audio": {
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/speech/piper.wav",
+        "duration_s": 1.962,
+        "finite": true,
+        "peak": 0.89125,
+        "integrated_lufs": -15.78,
+        "true_peak_dbtp": -1.0,
+        "clipped_ratio": 0.0,
+        "longest_internal_dead_silence_s": 0.25,
+        "failures": [],
+        "ok": true
+      },
+      "seconds": 2.62
+    },
+    "demucs_real": {
+      "ok": true,
+      "source": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/demucs/separation_input.wav",
+      "rows": {
+        "vocals": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/demucs/separated_vocal.wav",
+          "duration_s": 4.0,
+          "finite": true,
+          "peak": 0.23389,
+          "integrated_lufs": -23.48,
+          "true_peak_dbtp": -12.62,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.0,
+          "failures": [],
+          "ok": true
+        },
+        "accompaniment": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/demucs/separated_accompaniment.wav",
+          "duration_s": 4.0,
+          "finite": true,
+          "peak": 0.2348,
+          "integrated_lufs": -21.64,
+          "true_peak_dbtp": -12.59,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.05,
+          "failures": [],
+          "ok": true
+        }
+      },
+      "failures": [],
+      "seconds": 7.44
+    },
+    "http_server_chain": {
+      "ok": true,
+      "jobs": [
+        {
+          "mode": "svs_score",
+          "status": "completed",
+          "engine": "SoulX-Singer",
+          "fixture": false,
+          "vocal_render_mode": null
+        },
+        {
+          "mode": "vocal2bgm",
+          "status": "completed",
+          "error": null
+        },
+        {
+          "mode": "text2music",
+          "status": "completed",
+          "error": null
+        },
+        {
+          "mode": "instrument_layer_time_selection",
+          "status": "completed",
+          "error": null
+        },
+        {
+          "mode": "music_enhance",
+          "status": "completed",
+          "error": null
+        }
+      ],
+      "parallel_status_observations": [
+        "completed/completed",
+        "completed/running",
+        "running/queued"
+      ],
+      "wav_export": {
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_export.wav",
+        "duration_s": 7.25,
+        "finite": true,
+        "peak": 0.86258,
+        "integrated_lufs": -13.99,
+        "true_peak_dbtp": -1.28,
+        "clipped_ratio": 0.0,
+        "longest_internal_dead_silence_s": 0.0,
+        "failures": [],
+        "ok": true
+      },
+      "mp4_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_export.mp4",
+      "diagnostics": {
+        "render_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_a920bf5dea1d/job_7a6ab692397c/vocal.wav",
+        "vocal_render_mode": "clip_local",
+        "render_fingerprint_present": true,
+        "diagnostic_exists": true,
+        "metrics_exists": true
+      },
+      "time_selected_layer": {
+        "audio": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_a920bf5dea1d/job_0d4b53256013/accompaniment.wav",
+          "duration_s": 2.0,
+          "finite": true,
+          "peak": 0.89127,
+          "integrated_lufs": -11.86,
+          "true_peak_dbtp": -1.0,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.0,
+          "failures": [],
+          "ok": true
+        },
+        "clip": {
+          "job_id": "job_0d4b53256013",
+          "source_clip_id": "clip_bbe7341c52c5",
+          "expected_start_ticks": 960,
+          "expected_duration_ticks": 1920,
+          "actual": {
+            "id": "clip_f1582ecf0694",
+            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_a920bf5dea1d/job_0d4b53256013/accompaniment.wav",
+            "start_ticks": 960,
+            "duration_ticks": 1920,
+            "offset_ticks": 0,
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "gain_db": 0.0,
+            "disabled": false,
+            "label": "Drums layer",
+            "color": null,
+            "transcribed_lyrics": [],
+            "analyzed_bpm": null,
+            "beat_times": [
+              0.533333,
+              1.034667,
+              1.536
+            ],
+            "downbeat_times": [
+              1.034667
+            ],
+            "processing_history": [],
+            "warp_active": false,
+            "warp_mode": "crisp",
+            "warp_slide_seconds": 0.0,
+            "warp_slide_ticks": null,
+            "warp_markers": [],
+            "warp_source": null,
+            "created_by_job_id": "job_0d4b53256013",
+            "updated_by_job_id": null,
+            "clipped_ratio": 0.0,
+            "peak": 0.89127,
+            "longest_internal_dead_silence_s": 0.0,
+            "true_peak_dbtp": -1.0,
+            "duration_s": 2.0,
+            "ok": true,
+            "finite": true,
+            "failures": [],
+            "integrated_lufs": -11.86
+          }
+        }
+      },
+      "music_enhancer": {
+        "audio": {
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_a920bf5dea1d/job_ab14a785a2cb/accompaniment.wav",
+          "duration_s": 3.0,
+          "finite": true,
+          "peak": 0.89127,
+          "integrated_lufs": -15.54,
+          "true_peak_dbtp": -1.0,
+          "clipped_ratio": 0.0,
+          "longest_internal_dead_silence_s": 0.0,
+          "failures": [],
+          "ok": true
+        },
+        "clip": {
+          "job_id": "job_ab14a785a2cb",
+          "expected_start_ticks": 0,
+          "expected_duration_ticks": 2880,
+          "actual": {
+            "id": "clip_af20990e7c23",
+            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_a920bf5dea1d/job_ab14a785a2cb/accompaniment.wav",
+            "start_ticks": 0,
+            "duration_ticks": 2880,
+            "offset_ticks": 0,
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "gain_db": 0.0,
+            "disabled": false,
+            "label": "Enhanced selection",
+            "color": null,
+            "transcribed_lyrics": [],
+            "analyzed_bpm": null,
+            "beat_times": [
+              0.682667,
+              1.077333,
+              1.514667,
+              1.994667
+            ],
+            "downbeat_times": [
+              1.514667
+            ],
+            "processing_history": [],
+            "warp_active": false,
+            "warp_mode": "crisp",
+            "warp_slide_seconds": 0.0,
+            "warp_slide_ticks": null,
+            "warp_markers": [],
+            "warp_source": null,
+            "created_by_job_id": "job_ab14a785a2cb",
+            "updated_by_job_id": null,
+            "clipped_ratio": 0.0,
+            "peak": 0.89127,
+            "longest_internal_dead_silence_s": 0.0,
+            "true_peak_dbtp": -1.0,
+            "duration_s": 3.0,
+            "ok": true,
+            "finite": true,
+            "failures": [],
+            "integrated_lufs": -15.54
+          }
+        }
+      },
+      "failures": [],
+      "seconds": 365.34
+    }
+  },
+  "http_external_vram_samples": {
+    "peak_gb": 9.88,
+    "source": "nvidia-smi every 5s during HTTP server-chain run"
+  },
+  "fixture_regression": {
+    "exit_code": 0,
+    "tests": "69 passed",
+    "files": [
+      "tests/test_gpu_acceptance_contract.py",
+      "tests/test_soulx_cli_contract.py",
+      "tests/test_acoustic_invariants.py",
+      "tests/test_vram_lock.py"
+    ]
+  },
+  "limitations": [
+    "Short 4-second machine-verified clips only; long-form musical quality still requires human production validation.",
+    "Optional legacy MIDI-DDSP remains blocked by legacy crepe/setuptools/packaging incompatibility after two install attempts.",
+    "NeMo Parakeet full ASR-extra dependency chain conflicts with the OpenACE NumPy 1.x stack; real English preprocessing uses the tested faster-whisper timestamp fallback instead."
+  ]
+}

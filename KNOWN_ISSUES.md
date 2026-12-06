@@ -17,8 +17,9 @@
 
 - Recording latency Auto-estimate is intentionally bounded to browser-reported selected-input latency plus output/base latency. It is not an acoustic loopback measurement, cannot capture undocumented OS/driver or ACE proprietary calibration internals, and may be unavailable on browsers that do not expose media-track latency; those cases fail loudly without overwriting manual compensation.
 
-- Real GPU inference has not been run in this CPU-only cloud sandbox. `scripts/verify_local_gpu.py` is the required acceptance gate on a 12GB NVIDIA machine.
-- Real SoulX-Singer/ACE-Step output quality, exact preprocess artifacts, and ACE-Step repaint/complete semantics still need physical GPU logs and listening validation.
+- Real NVIDIA T4 inference has now been exercised through `scripts/verify_local_gpu.py` and `scripts/verify_gpu_comprehensive.py`; detailed machine-ear metrics and a compact listening package live in `docs/gpu_verification_t4/`. Musical taste, long-form stability beyond the short acceptance clips, and certified loudness/true-peak metering still require human/production validation.
+- Optional legacy MIDI-DDSP remains **BLOCKED/LIMITATION** in this repository environment after the allowed two install attempts: `crepe` first fails because its legacy sdist expects removed `pkg_resources`, and the attempted setuptools pin then fails with `canonicalize_version() got an unexpected keyword argument 'strip_trailing_zero'` because the pinned legacy dependency matrix uses `packaging==20.9`. No third install loop was attempted; SoulX/ACE-Step/Piper/Demucs GPU acceptance is independent of that optional engine.
+- SoulX English reference preprocessing can use NVIDIA NeMo Parakeet when a compatible full NeMo ASR extra stack exists, but the base `nemo_toolkit` requirement alone is not import-complete. OpenACE therefore ships a downstream patch that falls back to local faster-whisper word timestamps; this is real ASR evidence, not a fixture, while exact Parakeet alignment parity remains environment-dependent.
 
 ## Current product gaps after the independent browser QA fix round
 
