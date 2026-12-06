@@ -3483,3 +3483,25 @@ Completed a deep 4-phase V2 clean-room visual rebuild + 60FPS compositor/canvas 
   - Raw `<select>` / `type="range"` / `type="checkbox"` outside `frontend/src/components/daw/`: zero matches.
   - Zero reference files/images/fonts/icons copied from `/home/lijiahua/ace-studio-visual-ref/`; zero added `"ACE Studio"` or `"ACE Bridge"` brand impersonation strings.
   - Full 152-file `pytest` and `tests/test_interop.py` remain intentionally skipped on this shared spinning-HDD (`rotational=1`) host (preserving pre-existing host caveat constraints listed above for `8801` php port, Chromium v1255 latency estimate `610.0ms`, and CPython 3.14 cold import timeout).
+
+### V2.5 Pixel-Precision Visual Polish (2026-12-06, commit `7c41dbb`)
+
+Completed 5 targeted visual refinements on top of V2 (preserving 100% of backend APIs, zero `openace/` diffs, zero `backdrop-filter`, and zero raw native controls outside `components/daw/`):
+
+- **Scope (`7c41dbb`)**:
+  1. **Unified Single-Row `38px` Clip Editor Top Bar** (`App.tsx`, `PianoRoll.tsx`, `GeneralMidiEditor.tsx`, `v2-studio.css`): integrated track accent pill + owner-cycle title + `Grid`/`Lang` selects + pure icon tool group + right-aligned `Lyrics…`, `···` actions popover (`Copy`, `Paste`, `Dup`, `Quant`, `Split`, `Merge`, `Vibrato…`, `Zoom`, `Row` sliders), and `×` close button into one `38px` bar (wrapping cleanly below `1220px`).
+  2. **Push-Aside `296px` FX / Room Panel** (`v2-studio.css`): `.workspace-grid:has(.v2-fx-panel), .workspace-grid:has(.standalone-room-drawer)` shifts desktop workspace right (`padding-left: 296px`, `box-sizing: border-box`) and expands `.standalone-room-drawer` full-height so zero half-clipped mixer strips peek out.
+  3. **Filled Stereo Audio Warp Waveform & Bar Ruler** (`ArrangementView.tsx`, `v2-studio.css`): replaced vertical peak lines with continuous solid filled `L/R` stereo polygon envelopes + inner core highlight, added musical bar/beat ruler ticks + vertical beat gridlines, converted top `Gain`/`Pitch`/`Formant` knobs to compact horizontal layout with hover/focus-revealed `Apply` pill (`0` default shift), and refined Warp markers to white shield-pill heads.
+  4. **Clean Arrangement Gutter Micro-Badges** (`ArrangementView.tsx`, `v2-studio.css`): replaced `Vocal`/`MIDI`/`Audio` text labels in `64px` arrangement gutter with subtle `S`/`FX` rounded micro-badges and softened `.rail-square-btn.active` into dark-indigo accenting.
+  5. **Quiet Dark Mixer Bottom & Sage-Tinted Faders** (`MixerPanel.tsx`, `v2-studio.css`): tucked `.mixer-loudness-footer` behind a header `LUFS` toggle (default off) leaving an uncluttered dark lower canvas at rest, quieted header typography, and styled stereo volume faders with sage-emerald gradients.
+- **V2.5 Throttled Build & 11-View Screenshot Capture**:
+  - `npx tsc --noEmit && npm run build` under `taskset -c 6,7 nice -n 19 ionice -c 3` -> exit `0` (`✓ 2258 modules transformed`, `✓ built in 644ms`).
+  - All 11 views captured into `/home/lijiahua/ace-studio-visual-ref/v2_screenshots/v2_5/` (`01_canvas_1440x900`, `01b_canvas_clean_1440x900`, `02_canvas_1100x800`, `03_mixer_1440x900`, `03b_fx_room_1440x900`, `04_clip_editor_1440x900`, `04b_midi_editor_1440x900`, `05_audio_editor_1440x900`, `06_studio_drawer_voice_1440x900`, `07_studio_drawer_ai_1440x900`, `08_studio_drawer_export_1440x900`): `console_errors: 0`, `page_errors: 0`, `overflowX: false`, `overflowY: false`, `rawNativeControlsOutsideDaw: 0`.
+- **V2.5 Single-File E2E Regression Suite (7/7 Passed After `7c41dbb`)**:
+  1. `tests/test_performance_e2e.py`: **PASSED** (`playback`: `239` frames, **`59.26 FPS`**, `p95_ms = 16.80 ms`; `scroll`: `239` frames, **`59.50 FPS`**, `p95_ms = 16.80 ms` at `1400×900@2x`).
+  2. `tests/test_piano_roll_e2e.py`: **PASSED**
+  3. `tests/test_clip_editor_structure_e2e.py`: **PASSED**
+  4. `tests/test_fx_library_e2e.py`: **PASSED**
+  5. `tests/test_room_effect_e2e.py`: **PASSED**
+  6. `tests/test_ai_instrument_e2e.py`: **PASSED**
+  7. `tests/test_visual_alignment_e2e.py`: **PASSED**
