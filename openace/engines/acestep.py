@@ -8,9 +8,12 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+import numpy as np
+import soundfile as sf
+
 from .base import EngineUnavailable
-from .processes import CancellationToken, run_cancellable
 from .downloader import external_dir
+from .processes import CancellationToken, run_cancellable
 from .vram import VRAMManager
 
 
@@ -64,6 +67,40 @@ def normalize_extract_track_name(track_name: Optional[str]) -> str:
 
 def acestep_repo_path() -> Path:
     return Path(os.environ.get("OPENACE_ACESTEP_REPO", external_dir() / "ACE-Step-1.5")).resolve()
+
+
+def _target_duration_seconds(config: Dict[str, Any]) -> float | None:
+    """Return the production duration implied by an ACE task config."""
+    duration = config.get("duration")
+    if duration is not None:
+        try:
+            value = float(duration)
+            return value if value > 0 else None
+        except (TypeError, ValueError):
+            pass
+    src_audio = config.get("src_audio")
+    if src_audio:
+        try:
+            info = sf.info(str(src_audio))
+            return float(info.frames) / float(info.samplerate)
+        except Exception:
+            return None
+    return None
+
+
+def fit_audio_duration(path: Path, target_seconds: float | None) -> None:
+    """Trim or zero-pad generated audio to the requested production duration."""
+    if target_seconds is None or target_seconds <= 0:
+        return
+    audio, sample_rate = sf.read(str(path), always_2d=True)
+    target_frames = int(round(target_seconds * sample_rate))
+    if target_frames <= 0 or audio.shape[0] == target_frames:
+        return
+    if audio.shape[0] > target_frames:
+        audio = audio[:target_frames]
+    else:
+        audio = np.pad(audio, ((0, target_frames - audio.shape[0]), (0, 0)), mode="constant")
+    sf.write(str(path), audio, sample_rate, subtype="PCM_24")
 
 
 def uses_pre_ampere_cuda(device: str) -> bool:
@@ -166,6 +203,7 @@ class ACEStepEngine:
             if not candidates:
                 raise EngineUnavailable("ACE-Step completed without a wav output; CLI output tail:\n" + proc.stdout[-6000:])
             shutil.copyfile(candidates[0], output_path)
+            fit_audio_duration(output_path, _target_duration_seconds(merged))
         return output_path
 
     def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation: Optional[CancellationToken] = None, progress=None, track_classes: Optional[list[str] | tuple[str, ...] | str] = None) -> Path:
