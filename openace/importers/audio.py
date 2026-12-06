@@ -7,6 +7,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from openace.core.audio import read_audio, resample_linear
 from openace.core.models import Note, PitchPoint, Project, Track
 from openace.core.pitch import correct_octave_errors, hz_to_midi, sanitize_f0
 
@@ -97,6 +98,25 @@ def audio_to_midi_notes(audio_path: Path, project: Optional[Project] = None, fra
     return notes
 
 
+def preload_ctranslate2_cuda_libraries() -> None:
+    """Expose pip-installed NVIDIA runtime libraries to ctranslate2's dynamic loader."""
+    try:
+        import ctypes
+        import ctranslate2
+
+        root = Path(ctranslate2.__file__).resolve().parents[1] / "nvidia"
+        for relative in (
+            "cuda_runtime/lib/libcudart.so.12",
+            "cublas/lib/libcublasLt.so.12",
+            "cublas/lib/libcublas.so.12",
+        ):
+            library = root / relative
+            if library.exists():
+                ctypes.CDLL(str(library), mode=ctypes.RTLD_GLOBAL)
+    except Exception:
+        pass
+
+
 @lru_cache(maxsize=4)
 def _whisper_model(model_name: str, device: str, compute_type: str):
     """Load and cache the local faster-whisper model."""
@@ -104,7 +124,19 @@ def _whisper_model(model_name: str, device: str, compute_type: str):
         from faster_whisper import WhisperModel  # type: ignore
     except ImportError as exc:
         raise RuntimeError("lyric transcription requires optional dependency faster-whisper") from exc
+    preload_ctranslate2_cuda_libraries()
     return WhisperModel(model_name, device=device, compute_type=compute_type)
+
+
+def whisper_audio_input(audio_path: Path) -> np.ndarray:
+    """Decode speech audio to mono 16kHz float32 without faster-whisper's PyAV path."""
+    audio, sample_rate = read_audio(audio_path)
+    mono = np.asarray(audio, dtype=np.float32)
+    if mono.ndim > 1:
+        mono = mono.mean(axis=1)
+    if sample_rate != 16000:
+        mono = resample_linear(mono, sample_rate, 16000)
+    return np.ascontiguousarray(mono, dtype=np.float32)
 
 
 def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> Tuple[List[Dict[str, float | str]], str]:
@@ -118,7 +150,7 @@ def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> Tuple[Li
     compute_type = os.environ.get("OPENACE_WHISPER_COMPUTE_TYPE", "default")
     model = _whisper_model(model_name, device, compute_type)
     segments, info = model.transcribe(
-        str(audio_path),
+        whisper_audio_input(audio_path),
         language=None if language == "auto" else language,
         word_timestamps=True,
     )

@@ -688,7 +688,9 @@ def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp
     from types import SimpleNamespace
     import openace.importers.audio as audio_importer
     audio_path = tmp_path / "tone.wav"
-    audio_path.write_bytes(b"not decoded by mocked model")
+    import soundfile as sf
+
+    sf.write(str(audio_path), np.zeros((8000, 1), dtype=np.float32), 8000)
 
     low_segment = SimpleNamespace(
         no_speech_prob=0.75,

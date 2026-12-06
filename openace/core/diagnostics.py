@@ -117,6 +117,13 @@ def write_diagnostic(
     import matplotlib.pyplot as plt
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    if actual_onsets_s is None and actual_f0_hz is not None:
+        measured_rows = measure_note_onsets_from_f0(project, notes, actual_f0_hz[0], actual_f0_hz[1], pitch_automation=pitch_automation)
+        by_note = {row["note_id"]: row for row in measured_rows}
+        actual_onsets_s = [
+            by_note[note.id]["measured_s"] if note.id in by_note and by_note[note.id]["measured_s"] is not None else float("nan")
+            for note in notes
+        ]
     times, target_f0 = pitch_curve_for_notes(project, notes, pitch_automation=pitch_automation)
     fig, axes = plt.subplots(3, 1, figsize=(14, 10), constrained_layout=True)
     fig.patch.set_facecolor("#111217")
