@@ -36,6 +36,7 @@ from openace.core.diagnostics import (
     write_diagnostic,
 )
 from openace.core.models import EnvelopePoint, Note, Project, Track, Vibrato
+from openace.core.platform_utils import is_windows, utf8_subprocess_env
 from openace.core.unison import add_unison_voice, configure_unison
 from openace.engines.acestep import ACEStepEngine
 from openace.engines.separation import DemucsStemSeparator
@@ -412,19 +413,38 @@ def run_demucs() -> dict:
 
 
 def run_midi_ddsp() -> dict:
+    if is_windows() and shutil.which("bash") is None:
+        return {"ok": False, "blocked": "optional legacy MIDI-DDSP setup script requires Linux/WSL bash"}
     setup = ROOT / "scripts" / "setup_midi_ddsp.sh"
     attempts = []
     for attempt in (1, 2):
         if not setup.exists():
             attempts.append({"attempt": attempt, "ok": False, "error": "setup script missing"})
             break
-        completed = subprocess.run(["bash", str(setup)], cwd=ROOT, capture_output=True, text=True, timeout=900, check=False)
+        completed = subprocess.run(
+            ["bash", str(setup)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=900,
+            check=False,
+        )
         attempts.append({"attempt": attempt, "returncode": completed.returncode, "tail": (completed.stdout + completed.stderr)[-1200:]})
         if completed.returncode == 0:
             break
-    executable = ROOT / "engines/midi-ddsp-venv/bin/midi_ddsp_synthesize"
+    executable = ROOT / ("engines/midi-ddsp-venv/Scripts/midi_ddsp_synthesize.exe" if is_windows() else "engines/midi-ddsp-venv/bin/midi_ddsp_synthesize")
     if executable.exists():
-        probe = subprocess.run([str(executable), "--help"], capture_output=True, text=True, timeout=30, check=False)
+        probe = subprocess.run(
+            [str(executable), "--help"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
         return {"ok": probe.returncode == 0, "attempts": attempts, "probe_tail": (probe.stdout + probe.stderr)[-800:]}
     return {"ok": False, "blocked": "MIDI-DDSP executable unavailable after at most two install attempts", "attempts": attempts}
 
@@ -483,7 +503,7 @@ def run_http_chain() -> dict:
     base = f"http://127.0.0.1:{port}"
     data_dir = OUT / "http_data"
     shutil.rmtree(data_dir, ignore_errors=True)
-    env = os.environ.copy()
+    env = utf8_subprocess_env()
     env.pop("OPENACE_CI_SYNTH_FIXTURE", None)
     env["OPENACE_DATA_DIR"] = str(data_dir)
     env["OPENACE_PORT"] = str(port)
@@ -576,7 +596,18 @@ def run_http_chain() -> dict:
         wav_path = http_download(f"{base}/api/projects/{project_id}/export/wav", OUT / "http_export.wav")
         mp4_path = http_download(f"{base}/api/projects/{project_id}/export/mp4", OUT / "http_export.mp4")
         wav_metrics = audio_metrics(wav_path) if wav_path.exists() else {"ok": False, "failures": ["missing exported wav"]}
-        video_probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(mp4_path)], capture_output=True, text=True, check=False) if mp4_path.exists() else None
+        video_probe = (
+            subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(mp4_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            if mp4_path.exists()
+            else None
+        )
         project_state = http_json("GET", f"{base}/api/projects/{project_id}", timeout=10)
         vocal_track = next(item for item in project_state["tracks"] if item["id"] == track_id)
         diagnostics = {
@@ -616,8 +647,15 @@ def run_http_chain() -> dict:
             process.kill()
             process.wait(timeout=5)
         log.close()
-        shutdown_probe = subprocess.run(["bash", "-c", f"curl -s --max-time 2 {base}/api/health >/dev/null"], check=False)
-        if shutdown_probe.returncode == 0:
+        still_up = False
+        try:
+            with urllib.request.urlopen(f"{base}/api/health", timeout=2):
+                still_up = True
+        except urllib.error.HTTPError:
+            still_up = True
+        except Exception:
+            still_up = False
+        if still_up:
             raise RuntimeError("HTTP server did not shut down cleanly")
 
 

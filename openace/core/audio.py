@@ -9,6 +9,8 @@ from typing import Iterable, Optional, Tuple
 import numpy as np
 import soundfile as sf
 
+from openace.core.platform_utils import ffmpeg_filter_path, ffmpeg_install_hint
+
 
 TARGET_LUFS = -14.0
 TRUE_PEAK_CEILING_DBTP = -1.0
@@ -70,6 +72,8 @@ def _read_audio_with_ffmpeg(path: Path) -> Tuple[np.ndarray, int]:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=15,
         check=False,
     )
@@ -159,7 +163,7 @@ def export_video_with_lyrics(audio_path: Path, lyrics_path: Path, output_path: P
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
     width, height = resolution.split("x")
-    textfile = str(lyrics_path).replace(":", "\\:")
+    textfile = ffmpeg_filter_path(lyrics_path)
     filter_expr = (
         f"drawtext=textfile='{textfile}':fontcolor=white:fontsize=48:"
         f"x=(w-text_w)/2:y=h*0.82:box=1:boxcolor=black@0.35:boxborderw=18"
@@ -172,4 +176,4 @@ def export_video_with_lyrics(audio_path: Path, lyrics_path: Path, output_path: P
     try:
         subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
-        raise RuntimeError("ffmpeg MP4 export failed; install ffmpeg with libx264") from exc
+        raise RuntimeError(f"ffmpeg MP4 export failed; {ffmpeg_install_hint('libx264')}") from exc

@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
+import re
 import shutil
 import tempfile
+import threading
 import time
+import webbrowser
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Union
 
 import uvicorn
@@ -43,6 +47,7 @@ from openace.core.musicxml_imports import place_imported_musicxml_project
 from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.audio_file_imports import copy_audio_imports_to_uploads, decoded_audio_cache, delete_audio_source_and_orphaned_decode_cache, place_imported_audio_file_batch, probe_audio_file, validate_audio_import_filename
 from openace.core.diagnostics import extract_f0, write_f0_json
+from openace.core.platform_utils import atomic_write_text, configure_utf8_stdio, sanitize_filename_component
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -1070,7 +1075,9 @@ def _video_error(exc: Exception):
 
 
 def _uploaded_video_temp(file: UploadFile) -> Path:
-    suffix = Path(file.filename or "video.mp4").suffix.lower() or ".mp4"
+    safe_name = sanitize_filename_component(file.filename or "video.mp4", fallback="video.mp4")
+    raw_suffix = Path(safe_name).suffix.lower()
+    suffix = raw_suffix if re.fullmatch(r"\.[a-z0-9]{1,8}", raw_suffix) else ".mp4"
     UPLOADS.mkdir(parents=True, exist_ok=True)
     temporary = UPLOADS / f"{new_id('uploadtmp')}{suffix}"
     with temporary.open("wb") as handle:
@@ -2832,7 +2839,7 @@ def decoded_uploaded_audio(media_name: str):
 
 @app.post("/api/upload")
 async def upload_file(file: UploadFile = File(...)):
-    safe = Path(file.filename or "upload.bin").name
+    safe = sanitize_filename_component(file.filename or "upload.bin", fallback="upload.bin", preserve_spaces=True)
     destination = UPLOADS / f"{new_id('upload')}_{safe}"
     with destination.open("wb") as handle:
         shutil.copyfileobj(file.file, handle)
@@ -2869,10 +2876,7 @@ def load_media_metadata() -> Dict[str, Any]:
 
 
 def save_media_metadata(metadata: Dict[str, Any]) -> None:
-    path = media_metadata_path()
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(path)
+    atomic_write_text(media_metadata_path(), json.dumps(metadata, ensure_ascii=False, indent=2))
 
 
 def clean_media_labels(values: Optional[List[str]], field: str) -> List[str]:
@@ -3307,8 +3311,7 @@ async def import_audio_files_endpoint(
 @app.post("/api/projects/{project_id}/clips/import")
 async def import_audio_clip(project_id: str, file: UploadFile = File(...), start_ticks: int = Form(0), track_id: Optional[str] = Form(None)):
     project = get_project(project_id)
-    suffix = Path(file.filename or "clip.wav").suffix or ".wav"
-    safe = Path(file.filename or "clip.wav").name
+    safe = sanitize_filename_component(file.filename or "clip.wav", fallback="clip.wav", preserve_spaces=True)
     if track_id:
         try:
             track = project.track(track_id)
@@ -3381,17 +3384,27 @@ async def import_ustx_file(file: UploadFile = File(...)):
             package_dir = UPLOADS / "ustx_packages" / Path(tempfile.mkdtemp(prefix="pkg_")).name
             package_dir.mkdir(parents=True, exist_ok=False)
             try:
+                package_root = package_dir.resolve()
                 with zipfile.ZipFile(tmp_path) as archive:
                     for member in archive.infolist():
-                        name = Path(member.filename)
-                        if name.is_absolute() or ".." in name.parts:
+                        raw_name = member.filename.replace("\\", "/")
+                        posix_name = PurePosixPath(raw_name)
+                        if (
+                            not raw_name
+                            or raw_name.startswith("/")
+                            or posix_name.is_absolute()
+                            or ".." in posix_name.parts
+                            or (posix_name.parts and ":" in posix_name.parts[0])
+                        ):
                             raise RuntimeError(f"unsafe USTX package path: {member.filename}")
                         mode = (member.external_attr >> 16) & 0o170000
                         if mode == 0o120000:
                             raise RuntimeError(f"unsafe USTX package symlink: {member.filename}")
                         if member.is_dir():
                             continue
-                        target = package_dir / name
+                        target = (package_dir / Path(*posix_name.parts)).resolve()
+                        if not target.is_relative_to(package_root):
+                            raise RuntimeError(f"unsafe USTX package path: {member.filename}")
                         target.parent.mkdir(parents=True, exist_ok=True)
                         with archive.open(member) as src, target.open("wb") as dst:
                             shutil.copyfileobj(src, dst)
@@ -3469,7 +3482,8 @@ def export_project(
     track_ids: str | None = None,
 ):
     project = get_project(project_id)
-    safe_title = "".join(ch if ch.isalnum() or ch in " _-" else "_" for ch in project.title).strip() or "openace"
+    raw_title = "".join(ch if ch.isalnum() or ch in " _-" else "_" for ch in project.title).strip() or "openace"
+    safe_title = sanitize_filename_component(raw_title, fallback="openace", preserve_spaces=True)
     mapping = {
         "mid": (export_midi, EXPORTS / f"{safe_title}.mid"),
         "lrc": (export_lrc, EXPORTS / f"{safe_title}.lrc"),
@@ -3550,8 +3564,19 @@ def mount_frontend() -> None:
 mount_frontend()
 
 
-def run() -> None:
-    uvicorn.run("openace.server.app:app", host="127.0.0.1", port=int(os.environ.get("OPENACE_PORT", "8787")), reload=False)
+def run(argv: Optional[List[str]] = None) -> None:
+    configure_utf8_stdio()
+    parser = argparse.ArgumentParser(prog="openace-server")
+    parser.add_argument("--host", default=os.environ.get("OPENACE_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("OPENACE_PORT", "8787")))
+    parser.add_argument("--open-browser", action="store_true")
+    args, _ = parser.parse_known_args(argv)
+    if args.open_browser:
+        browser_host = "127.0.0.1" if args.host in {"0.0.0.0", "::"} else args.host
+        timer = threading.Timer(1.2, webbrowser.open, args=[f"http://{browser_host}:{args.port}"])
+        timer.daemon = True
+        timer.start()
+    uvicorn.run("openace.server.app:app", host=args.host, port=args.port, reload=False)
 
 
 if __name__ == "__main__":

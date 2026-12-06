@@ -14,6 +14,11 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from openace.core.models import Project, new_id
+from openace.core.platform_utils import (
+    atomic_replace,
+    is_absolute_filesystem_path,
+    sanitize_filename_component,
+)
 from openace.core.project_store import ProjectStore, normalize_project_tags
 
 TEMPLATE_SCHEMA_VERSION = 1
@@ -27,8 +32,7 @@ def _clean_text(value: str, label: str, maximum: int) -> str:
 
 
 def _safe_filename(value: str) -> str:
-    cleaned = "".join(ch if ch.isalnum() or ch in {".", "-", "_"} else "_" for ch in value)
-    return cleaned[-96:] or "asset.bin"
+    return sanitize_filename_component(value, fallback="asset.bin", max_length=96)
 
 
 def _sha256(path: Path) -> str:
@@ -164,7 +168,7 @@ class LocalTemplateLibrary:
             payload = project.model_dump(mode="json")
             source_paths: List[str] = []
             for raw in _walk_strings(payload):
-                if not raw.startswith("/"):
+                if not is_absolute_filesystem_path(raw):
                     continue
                 path = Path(raw)
                 try:
@@ -192,7 +196,7 @@ class LocalTemplateLibrary:
                 asset_path = final / "assets" / entry["asset"]
                 mapping[entry["source_path"]] = str(asset_path)
             for raw in _walk_strings(payload):
-                if raw.startswith("/"):
+                if is_absolute_filesystem_path(raw):
                     try:
                         resolved = str(Path(raw).resolve())
                     except OSError:
@@ -220,7 +224,7 @@ class LocalTemplateLibrary:
                 "local_only": True,
             }
             (temporary / "template.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-            temporary.rename(final)
+            atomic_replace(temporary, final)
             return dict(metadata)
         except Exception:
             shutil.rmtree(temporary, ignore_errors=True)
@@ -232,7 +236,7 @@ class LocalTemplateLibrary:
         directory = self._template_dir(template_id)
         for item in assets:
             asset_name = str(item.get("asset", ""))
-            if not asset_name or Path(asset_name).name != asset_name:
+            if not asset_name or "/" in asset_name or "\\" in asset_name or Path(asset_name).name != asset_name:
                 raise ValueError("template metadata contains an unsafe asset path")
             asset = directory / "assets" / asset_name
             if not asset.is_file():
@@ -269,6 +273,7 @@ class LocalTemplateLibrary:
                 if _sha256(destination) != item["sha256"]:
                     raise ValueError(f"instantiated template asset failed integrity validation: {item['asset']}")
                 mapping[str(source)] = str(destination)
+                mapping[str(source.resolve())] = str(destination)
             payload = _rewrite_strings(payload, mapping)
             project = Project.model_validate(payload)
             project.id = project.id

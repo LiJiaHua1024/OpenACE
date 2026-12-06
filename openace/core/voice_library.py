@@ -12,6 +12,7 @@ import soundfile as sf
 from pydantic import BaseModel
 
 from openace.core.models import new_id
+from openace.core.platform_utils import atomic_write_text, sanitize_filename_component
 
 UNISON_PRESET_LANGUAGES = {"zh", "en", "mixed", "mixed-yue", "yue"}
 
@@ -234,9 +235,7 @@ class VoiceLibrary:
 
     def _save(self, voices: List[VoiceProfile]) -> None:
         payload = json.dumps([voice.model_dump(mode="json") for voice in voices], ensure_ascii=False, indent=2)
-        temporary = self.metadata_path.with_suffix(".tmp")
-        temporary.write_text(payload, encoding="utf-8")
-        temporary.replace(self.metadata_path)
+        atomic_write_text(self.metadata_path, payload)
 
     def list(self) -> List[VoiceProfile]:
         customs = sorted(
@@ -269,12 +268,12 @@ class VoiceLibrary:
         return self.is_premade_voice(voice) and resolved in premade_voice_paths()
 
     def create(self, filename: str, stream: BinaryIO) -> VoiceProfile:
-        original = Path(filename or "reference.wav").name
+        original = sanitize_filename_component(filename or "reference.wav", fallback="reference.wav", preserve_spaces=True)
         suffix = Path(original).suffix.lower() or ".wav"
         if suffix not in AUDIO_SUFFIXES:
             raise ValueError(f"unsupported reference voice format: {suffix}")
         voice_id = new_id("voice")
-        safe_stem = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in Path(original).stem).strip("_") or "reference"
+        safe_stem = sanitize_filename_component(Path(original).stem, fallback="reference")
         destination = self.root / f"{voice_id}_{safe_stem}{suffix}"
         with destination.open("wb") as handle:
             while True:
@@ -334,7 +333,7 @@ class VoiceLibrary:
             raise ValueError("trim range contains no audio")
         trimmed = data[start_frame:end_frame]
         new_voice_id = new_id("voice")
-        safe_stem = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in source_voice.name).strip("_") or "reference"
+        safe_stem = sanitize_filename_component(source_voice.name, fallback="reference")
         destination = self.root / f"{new_voice_id}_{safe_stem}_trim.wav"
         sf.write(str(destination), trimmed, sample_rate, format="WAV", subtype="PCM_16")
         duration = len(trimmed) / float(sample_rate)
@@ -429,9 +428,7 @@ class VoiceLibrary:
         return {"likes": likes[:128], "recent": recent[:24]}
 
     def _save_library_state(self, state: Dict) -> None:
-        temporary = self.library_state_path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-        temporary.replace(self.library_state_path)
+        atomic_write_text(self.library_state_path, json.dumps(state, ensure_ascii=False, indent=2))
 
     def set_voice_like(self, voice_id: str, liked: bool) -> Dict:
         """Persist whether an existing custom or premade voice is liked."""
@@ -480,9 +477,7 @@ class VoiceLibrary:
 
     def _save_unison_presets(self, presets: List[UnisonPreset]) -> None:
         payload = json.dumps([preset.model_dump(mode="json") for preset in presets], ensure_ascii=False, indent=2)
-        temporary = self.unison_presets_path.with_suffix(".tmp")
-        temporary.write_text(payload, encoding="utf-8")
-        temporary.replace(self.unison_presets_path)
+        atomic_write_text(self.unison_presets_path, payload)
 
     def list_unison_presets(self) -> List[UnisonPreset]:
         return sorted(self._load_unison_presets(), key=lambda preset: preset.updated_at, reverse=True)

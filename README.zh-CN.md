@@ -84,7 +84,9 @@ OpenACE 将以下 4 条核心规则作为硬性质量门禁与自动化回归测
 
 ### 1. 纯 CPU 本地运行（UI 体验 / 编曲调校 / 工程互转）
 
-**前置依赖：** Python `>= 3.10`、Node.js `>= 18`（仅初次编译前端需要），以及系统 `PATH` 中可用的 `ffmpeg`（用于响度母带标准化与 MP4 视频导出）。
+**前置依赖：** Python `>= 3.10`、Node.js `>= 18`（仅初次编译前端需要），以及系统 `PATH` 中可用的 **完整版 `ffmpeg`**（用于响度母带、Audio Warp 变速变调与 MP4 视频导出，Windows 需含 `librubberband` 与 `libass`）。
+
+#### Linux / macOS
 
 ```bash
 git clone https://github.com/LiJiaHua1024/OpenACE.git
@@ -105,9 +107,25 @@ cd frontend && npm install && npm run build && cd ..
 OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/openace-server
 ```
 
+#### Windows 10 / 11
+
+```powershell
+# 推荐先安装完整版 FFmpeg（自带 librubberband + libass），安装后重开终端使其生效
+winget install Gyan.FFmpeg
+
+git clone https://github.com/LiJiaHua1024/OpenACE.git
+cd OpenACE
+
+# PowerShell 一键启动（自动开启 UTF-8 控制台、检查 FFmpeg 滤镜、编译前端并弹出浏览器）
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -OpenBrowser
+# 或双击 / 在 CMD 运行 start.bat（纯 CPU 调试渲染可先执行 set OPENACE_CI_SYNTH_FIXTURE=1）
+```
+
 启动后浏览器访问 **<http://127.0.0.1:8787>**。
 
 ### 2. 完整神经网络 GPU 部署（需约 12 GB 显存 NVIDIA 显卡）
+
+**Linux：**
 
 ```bash
 python3 -m venv .venv
@@ -120,7 +138,16 @@ python3 -m venv .venv
 .venv/bin/openace-server
 ```
 
-参考干声预处理结果与 SVC F0 提取会基于内容哈希原子缓存在 `external/.cache/soulx`（可通过 `OPENACE_SOULX_CACHE` 环境变量自定义路径），同一音色二次渲染无需重复分析。
+**Windows 10 / 11（NVIDIA 显卡 + CUDA 12 驱动）：**
+
+```powershell
+# 自动优先安装 CUDA 版 PyTorch（避免 pip 拉到纯 CPU 轮子）、跳过不兼容的 Linux flash-attn、
+# 以 CRLF 兼容模式打入上游补丁、下载公开权重并启动服务：
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -WithGpu -OpenBrowser
+# 如需 HuggingFace 国内镜像，追加：-HfEndpoint https://hf-mirror.com
+```
+
+参考干声预处理结果与 SVC F0 提取会基于内容哈希原子缓存在 `external/.cache/soulx`（可通过 `OPENACE_SOULX_CACHE` 环境变量自定义路径），同一音色二次渲染无需重复分析。真实 NVIDIA T4 显卡全流程验收音频、X-ray 诊断图与报告已归档在 `docs/gpu_verification_t4/`。
 
 ---
 
@@ -173,7 +200,7 @@ openace-mcp --transport streamable-http --host 127.0.0.1 --port 8788
 
 - **[PARITY_MATRIX.md](PARITY_MATRIX.md)** — 逐项能力对照与真实现状矩阵（含 P0~P3 各功能实际边界）
 - **[KNOWN_ISSUES.md](KNOWN_ISSUES.md)** — 已知限制、未实现项、显式 OpenACE 工程解释与合规边界
-- **[VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)** — 完整测试报告（含 V2.5 `59.26 FPS` 播放 / `59.50 FPS` 滚动、浏览器 E2E 通过项，以及**尚未在真实 12GB NVIDIA GPU 物理机完成实际听感验收**的坦诚说明）
+- **[VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)** — 完整测试报告（含 2026-12-06 真实 NVIDIA Tesla T4 显卡 SVS/SVC/ACE-Step/Piper/Demucs 全链验收 [docs/gpu_verification_t4/](docs/gpu_verification_t4/)、V2.5 `59.26 FPS` / `59.50 FPS` 流畅度实测及浏览器 E2E 通过项）
 - **[docs/TECHNICAL_NOTES.md](docs/TECHNICAL_NOTES.md)** — 各模块历史技术架构与工程细节长文档
 - **[HANDOFF.md](HANDOFF.md)** — 后续开发者与 Agent 接力规范
 

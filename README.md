@@ -84,7 +84,9 @@ OpenACE treats the following invariants as hard correctness gates:
 
 ### 1. Local Workstation (CPU / UI & DAW Workflow)
 
-**Prerequisites:** Python `>= 3.10`, Node.js `>= 18` (only needed to build the frontend), and `ffmpeg` in `PATH` (for WAV loudness normalization & MP4 export).
+**Prerequisites:** Python `>= 3.10`, Node.js `>= 18` (only needed to build the frontend), and `ffmpeg` in `PATH` (for WAV loudness normalization, Audio Warp, & karaoke MP4 export — on Windows, use a full build with `librubberband` and `libass`).
+
+#### Linux / macOS
 
 ```bash
 git clone https://github.com/LiJiaHua1024/OpenACE.git
@@ -105,9 +107,25 @@ cd frontend && npm install && npm run build && cd ..
 OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/openace-server
 ```
 
+#### Windows 10 / 11
+
+```powershell
+# Recommended: install full FFmpeg (includes librubberband + libass) and restart terminal
+winget install Gyan.FFmpeg
+
+git clone https://github.com/LiJiaHua1024/OpenACE.git
+cd OpenACE
+
+# PowerShell launcher (UTF-8 console, checks FFmpeg filters, builds UI, opens browser)
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -OpenBrowser
+# Or double-click / run start.bat from Command Prompt (set OPENACE_CI_SYNTH_FIXTURE=1 for CPU mock vocals)
+```
+
 Open **<http://127.0.0.1:8787>**.
 
 ### 2. Full Neural GPU Installation (~12 GB NVIDIA GPU)
+
+**Linux:**
 
 ```bash
 python3 -m venv .venv
@@ -120,7 +138,16 @@ python3 -m venv .venv
 .venv/bin/openace-server
 ```
 
-Persistent SoulX reference preprocessing and SVC F0 caches are stored atomically in `external/.cache/soulx` (override with `OPENACE_SOULX_CACHE`).
+**Windows 10 / 11 (NVIDIA GPU + CUDA 12 driver):**
+
+```powershell
+# Automatically installs CUDA PyTorch wheels first, skips incompatible Linux flash-attn builds,
+# applies Windows CRLF-safe upstream patches, fetches weights, and starts the server:
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -WithGpu -OpenBrowser
+# Optional HF mirror: add -HfEndpoint https://hf-mirror.com
+```
+
+Persistent SoulX reference preprocessing and SVC F0 caches are stored atomically in `external/.cache/soulx` (override with `OPENACE_SOULX_CACHE`). Real NVIDIA T4 GPU verification artifacts (`docs/gpu_verification_t4/`) are tracked in the repository.
 
 ---
 
@@ -173,7 +200,7 @@ External edits performed through `openace-tool` or `openace-mcp` publish loopbac
 
 - **[PARITY_MATRIX.md](PARITY_MATRIX.md)** — Capability-by-capability adversarial audit against ACE Studio workflows
 - **[KNOWN_ISSUES.md](KNOWN_ISSUES.md)** — Explicit unsupported features, approximations, and clean-room boundaries
-- **[VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)** — Current test evidence (`59.26 FPS` / `59.50 FPS` UI proof, browser E2E results, and physical-GPU validation caveat: neural output quality still awaits acceptance on a physical 12 GB NVIDIA GPU host)
+- **[VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)** — Full verification report (2026-12-06 physical NVIDIA Tesla T4 SVS/SVC/ACE-Step/Piper/Demucs acceptance in [docs/gpu_verification_t4/](docs/gpu_verification_t4/), V2.5 `59.26 FPS` / `59.50 FPS` UI proof, and browser E2E results)
 - **[docs/TECHNICAL_NOTES.md](docs/TECHNICAL_NOTES.md)** — Detailed engineering architecture & per-feature implementation notes
 - **[HANDOFF.md](HANDOFF.md)** — Contributor and autonomous-agent continuation charter
 

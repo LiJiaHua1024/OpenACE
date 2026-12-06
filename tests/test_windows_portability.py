@@ -1,0 +1,420 @@
+import ast
+import importlib
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _python_sources():
+    for base in (ROOT / "openace", ROOT / "scripts"):
+        yield from sorted(base.rglob("*.py"))
+
+
+def _docstring_nodes(tree: ast.AST) -> set[int]:
+    ids: set[int] = set()
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if (
+            isinstance(body, list)
+            and body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            ids.add(id(body[0].value))
+    return ids
+
+
+def test_no_top_level_posix_only_imports():
+    posix_modules = {"fcntl", "termios", "tty", "pty", "pwd", "grp", "resource", "posix", "syslog", "curses"}
+    offenders: list[tuple[str, int, str]] = []
+    for path in _python_sources():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for stmt in tree.body:
+            if isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    if alias.name.split(".")[0] in posix_modules:
+                        offenders.append((str(path.relative_to(ROOT)), stmt.lineno, alias.name))
+            elif isinstance(stmt, ast.ImportFrom) and stmt.module:
+                if stmt.module.split(".")[0] in posix_modules:
+                    offenders.append((str(path.relative_to(ROOT)), stmt.lineno, stmt.module))
+    assert not offenders, f"Found top-level POSIX-only imports: {offenders}"
+
+
+def test_all_subprocess_text_calls_specify_utf8_encoding():
+    offenders: list[tuple[str, int, str]] = []
+    target_names = {"run", "Popen", "check_output", "check_call", "run_cancellable"}
+    for path in _python_sources():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
+            if name not in target_names:
+                continue
+            kw = {item.arg: item.value for item in node.keywords if item.arg}
+            text_mode = any(
+                key in kw and isinstance(kw[key], ast.Constant) and kw[key].value is True
+                for key in ("text", "universal_newlines")
+            )
+            if not text_mode:
+                continue
+            encoding = kw.get("encoding")
+            if not isinstance(encoding, ast.Constant) or str(encoding.value).lower() != "utf-8":
+                offenders.append((str(path.relative_to(ROOT)), node.lineno, name))
+    assert not offenders, f"Subprocess text=True calls missing encoding='utf-8': {offenders}"
+
+
+def test_all_read_write_text_calls_specify_utf8_encoding():
+    offenders: list[tuple[str, int, str]] = []
+    for path in _python_sources():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr not in {"read_text", "write_text"}:
+                continue
+            kw = {item.arg: item.value for item in node.keywords if item.arg}
+            encoding = kw.get("encoding")
+            if not isinstance(encoding, ast.Constant) or str(encoding.value).lower() != "utf-8":
+                offenders.append((str(path.relative_to(ROOT)), node.lineno, node.func.attr))
+    assert not offenders, f"Path read_text/write_text calls missing encoding='utf-8': {offenders}"
+
+
+def test_no_hardcoded_tmp_or_bash_curl_in_python_sources():
+    offenders: list[tuple[str, int, str]] = []
+    for path in _python_sources():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        doc_ids = _docstring_nodes(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in doc_ids:
+                if "/tmp" in node.value or "curl " in node.value:
+                    offenders.append((str(path.relative_to(ROOT)), node.lineno, node.value))
+    assert not offenders, f"Found hardcoded /tmp or bash curl literal: {offenders}"
+
+
+def test_audio_file_imports_works_without_fcntl_and_uses_msvcrt(tmp_path: Path, monkeypatch):
+    import openace.core.audio_file_imports as afi
+
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    reloaded = importlib.reload(afi)
+    assert reloaded.validate_audio_import_filename(r"C:\Users\Alice\song.wav") == "song.wav"
+
+    calls: list[tuple[int, int]] = []
+    attempts = {"count": 0}
+
+    def fake_locking(fd, mode, nbytes):
+        calls.append((mode, nbytes))
+        if mode == 6 and attempts["count"] == 0:
+            attempts["count"] += 1
+            raise OSError("transient Windows byte-range contention")
+
+    fake_msvcrt = SimpleNamespace(LK_NBLCK=6, LK_UNLCK=0, locking=fake_locking)
+    monkeypatch.setitem(sys.modules, "msvcrt", fake_msvcrt)
+    monkeypatch.setattr("openace.core.platform_utils.is_windows", lambda: True)
+    monkeypatch.setattr("openace.core.platform_utils.time.sleep", lambda _s: None)
+
+    from openace.core.platform_utils import exclusive_file_lock
+
+    lock_file = tmp_path / "cache" / "lifecycle.lock"
+    with exclusive_file_lock(lock_file):
+        assert lock_file.exists()
+
+    assert calls == [(6, 1), (6, 1), (0, 1)]
+
+    # Restore clean module state after monkeypatches revert cleanly
+    monkeypatch.undo()
+    importlib.reload(afi)
+
+
+def test_atomic_replace_retries_transient_permission_error(tmp_path: Path, monkeypatch):
+    from openace.core.platform_utils import atomic_replace
+
+    src = tmp_path / "src.tmp"
+    dst = tmp_path / "dst.json"
+    src.write_text("hello", encoding="utf-8")
+
+    real_replace = os.replace
+    attempts = {"count": 0}
+
+    def flaky_replace(a, b):
+        if attempts["count"] < 2:
+            attempts["count"] += 1
+            raise PermissionError(32, "WinError 32 sharing violation")
+        return real_replace(a, b)
+
+    monkeypatch.setattr("openace.core.platform_utils.os.replace", flaky_replace)
+    monkeypatch.setattr("openace.core.platform_utils.time.sleep", lambda _s: None)
+
+    atomic_replace(src, dst)
+    assert attempts["count"] == 2
+    assert dst.read_text(encoding="utf-8") == "hello"
+    assert not src.exists()
+
+
+def test_sanitize_filename_component_handles_windows_hazards():
+    from openace.core.platform_utils import sanitize_filename_component
+
+    assert sanitize_filename_component(r"C:\Users\张三\你好世界.wav", preserve_spaces=True) == "你好世界.wav"
+    assert sanitize_filename_component("CON.wav", preserve_spaces=True) == "_CON.wav"
+    assert sanitize_filename_component("nul", preserve_spaces=True) == "_nul"
+    assert sanitize_filename_component("COM1.mp3") == "_COM1.mp3"
+    assert sanitize_filename_component("LPT9.txt") == "_LPT9.txt"
+    assert sanitize_filename_component('bad:name<with>?*"chars|.wav', preserve_spaces=True) == "bad_name_with____chars_.wav"
+    assert sanitize_filename_component("trailing...  ", fallback="openace") == "trailing"
+    assert sanitize_filename_component("...", fallback="openace") == "openace"
+    assert sanitize_filename_component("my song.mp4", preserve_spaces=False) == "my_song.mp4"
+    assert sanitize_filename_component("my song.mp4", preserve_spaces=True) == "my song.mp4"
+
+
+def test_templates_detects_and_rewrites_windows_absolute_paths():
+    from openace.core.platform_utils import is_absolute_filesystem_path
+    from openace.core.templates import _safe_filename
+
+    assert is_absolute_filesystem_path(r"C:\Users\Alice\vocal.wav")
+    assert is_absolute_filesystem_path("D:/Audio/bgm.wav")
+    assert is_absolute_filesystem_path(r"\\server\share\stem.wav")
+    assert is_absolute_filesystem_path("/home/alice/vocal.wav")
+
+    assert not is_absolute_filesystem_path("")
+    assert not is_absolute_filesystem_path("C:relative.wav")
+    assert not is_absolute_filesystem_path("relative/vocal.wav")
+    assert not is_absolute_filesystem_path("https://example.com/audio.wav")
+    assert not is_absolute_filesystem_path("C:\\bad\npath.wav")
+
+    assert _safe_filename(r"C:\bad:path\CON.wav") == "_CON.wav"
+
+
+def test_ffmpeg_filter_path_escapes_windows_drive_and_apostrophe():
+    from openace.core.platform_utils import ffmpeg_filter_path
+
+    assert ffmpeg_filter_path(r"C:\Users\O'Connor\song.ass") == r"C\:/Users/O'\''Connor/song.ass"
+    assert ffmpeg_filter_path("/tmp/demo/lyrics.ass") == "/tmp/demo/lyrics.ass"
+
+
+def test_default_karaoke_font_family_switches_per_os(monkeypatch):
+    from openace.core import platform_utils
+
+    monkeypatch.setattr(platform_utils, "is_windows", lambda: True)
+    assert platform_utils.default_karaoke_font_family() == "Microsoft YaHei"
+
+    monkeypatch.setattr(platform_utils, "is_windows", lambda: False)
+    monkeypatch.setattr(platform_utils.sys, "platform", "linux")
+    assert platform_utils.default_karaoke_font_family() == "Noto Sans CJK SC"
+
+
+def test_terminate_process_tree_uses_taskkill_on_windows(monkeypatch):
+    from openace.engines import processes
+
+    monkeypatch.setattr(processes, "is_windows", lambda: True)
+    fake_proc = Mock()
+    fake_proc.pid = 4321
+    fake_proc.poll.side_effect = [None, 0]
+
+    with patch.object(processes.subprocess, "run") as run_mock:
+        processes.terminate_process_tree(fake_proc)
+
+    run_mock.assert_called_once()
+    assert run_mock.call_args.args[0] == ["taskkill", "/PID", "4321", "/T", "/F"]
+    fake_proc.terminate.assert_not_called()
+
+    # Fallback when taskkill is unavailable
+    fallback_proc = Mock()
+    fallback_proc.pid = 9876
+    fallback_proc.poll.side_effect = [None, None]
+    with patch.object(processes.subprocess, "run", side_effect=FileNotFoundError):
+        processes.terminate_process_tree(fallback_proc)
+    fallback_proc.terminate.assert_called_once()
+
+
+def test_preload_ctranslate2_cuda_libraries_windows_dll_dirs(tmp_path: Path, monkeypatch):
+    import openace.importers.audio as audio_importer
+
+    site_pkg = tmp_path / "site-packages"
+    ct_pkg = site_pkg / "ctranslate2"
+    ct_pkg.mkdir(parents=True)
+    ct_init = ct_pkg / "__init__.py"
+    ct_init.write_text("", encoding="utf-8")
+
+    expected_dirs = [
+        site_pkg / "nvidia" / "cuda_runtime" / "bin",
+        site_pkg / "nvidia" / "cublas" / "bin",
+        site_pkg / "nvidia" / "cudnn" / "bin",
+        site_pkg / "torch" / "lib",
+    ]
+    for directory in expected_dirs:
+        directory.mkdir(parents=True)
+
+    registered: list[str] = []
+    monkeypatch.setattr(audio_importer, "is_windows", lambda: True)
+    monkeypatch.setattr(audio_importer.os, "add_dll_directory", lambda path: registered.append(path) or f"handle:{path}", raising=False)
+    monkeypatch.setattr(audio_importer, "_WINDOWS_DLL_DIR_HANDLES", [])
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setitem(sys.modules, "ctranslate2", SimpleNamespace(__file__=str(ct_init)))
+
+    audio_importer.preload_ctranslate2_cuda_libraries()
+
+    assert set(registered) == {str(directory) for directory in expected_dirs}
+    assert len(audio_importer._WINDOWS_DLL_DIR_HANDLES) == len(expected_dirs)
+    for directory in expected_dirs:
+        assert str(directory) in os.environ["PATH"]
+
+
+def test_midi_ddsp_resolves_windows_scripts_exe(tmp_path: Path, monkeypatch):
+    import openace.engines.midi_ddsp as midi_ddsp_mod
+
+    scripts_dir = tmp_path / "engines" / "midi-ddsp-venv" / "Scripts"
+    scripts_dir.mkdir(parents=True)
+    exe_path = scripts_dir / "midi_ddsp_synthesize.exe"
+    py_path = scripts_dir / "python.exe"
+    exe_path.write_text("", encoding="utf-8")
+    py_path.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(midi_ddsp_mod, "is_windows", lambda: True)
+    monkeypatch.setattr(midi_ddsp_mod, "_repo_root", lambda: tmp_path)
+    monkeypatch.delenv("OPENACE_MIDI_DDSP_EXECUTABLE", raising=False)
+
+    engine = midi_ddsp_mod.MidiDDSPEngine()
+    assert engine.executable == str(exe_path)
+    assert Path(str(engine.executable)).stem.lower() == "midi_ddsp_synthesize"
+    assert Path(str(engine.executable)).with_name("python.exe").exists()
+
+
+def test_bootstrap_skips_flash_attn_on_windows_even_ampere_plus(tmp_path: Path, monkeypatch):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("bootstrap_models_win", ROOT / "scripts" / "bootstrap_models.py")
+    assert spec is not None and spec.loader is not None
+    bootstrap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bootstrap)
+
+    req = tmp_path / "requirements.txt"
+    req.write_text("torch\nflash-attn>=2.5\nnumpy\n", encoding="utf-8")
+
+    monkeypatch.setattr(bootstrap, "is_windows", lambda: True)
+    monkeypatch.setattr(bootstrap.tempfile, "gettempdir", lambda: str(tmp_path))
+    with patch.object(bootstrap, "_cuda_compute_capability", return_value=(8, 9)):
+        filtered = bootstrap._requirements_for_local_hardware(req)
+
+    assert filtered != req
+    assert "flash-attn" not in filtered.read_text(encoding="utf-8")
+    assert "numpy" in filtered.read_text(encoding="utf-8")
+
+
+def test_bootstrap_apply_git_patch_falls_back_to_ignore_whitespace_for_crlf(tmp_path: Path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("bootstrap_models_patch", ROOT / "scripts" / "bootstrap_models.py")
+    assert spec is not None and spec.loader is not None
+    bootstrap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bootstrap)
+
+    calls: list[list[str]] = []
+
+    def fake_sub_run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[:3] == ["git", "apply", "--check"] and "--ignore-space-change" not in cmd:
+            return SimpleNamespace(returncode=1, stderr="trailing whitespace mismatch", stdout="")
+        return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+    applied: list[list[str]] = []
+    with patch.object(bootstrap.subprocess, "run", side_effect=fake_sub_run), patch.object(
+        bootstrap, "run", side_effect=lambda cmd, **kwargs: applied.append(cmd)
+    ):
+        bootstrap.apply_git_patch(tmp_path, tmp_path / "demo.patch")
+
+    assert any("--ignore-space-change" in cmd for cmd in applied)
+
+
+def test_bootstrap_windows_cuda_torch_detection(monkeypatch):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("bootstrap_models_torch", ROOT / "scripts" / "bootstrap_models.py")
+    assert spec is not None and spec.loader is not None
+    bootstrap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bootstrap)
+
+    monkeypatch.setattr(bootstrap, "is_windows", lambda: True)
+    monkeypatch.setattr(bootstrap, "find_nvidia_smi", lambda: r"C:\Windows\System32\nvidia-smi.exe")
+
+    # (a) CPU-only torch already installed -> uninstall CPU wheels before installing CUDA wheels
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False)))
+    installed: list[list[str]] = []
+    with patch.object(bootstrap, "run", side_effect=lambda cmd, **kwargs: installed.append(cmd)):
+        assert bootstrap._ensure_windows_cuda_torch("https://download.pytorch.org/whl/cu128") is True
+    assert installed == [
+        [sys.executable, "-m", "pip", "uninstall", "-y", "torch", "torchaudio"],
+        [sys.executable, "-m", "pip", "install", "torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cu128"],
+    ]
+
+    # (b) torch not installed -> install CUDA wheels directly
+    monkeypatch.setitem(sys.modules, "torch", None)
+    installed.clear()
+    with patch.object(bootstrap, "run", side_effect=lambda cmd, **kwargs: installed.append(cmd)):
+        assert bootstrap._ensure_windows_cuda_torch("https://download.pytorch.org/whl/cu128") is True
+    assert installed == [
+        [sys.executable, "-m", "pip", "install", "torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cu128"]
+    ]
+
+    # (c) CUDA already active -> do not reinstall
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True)))
+    installed.clear()
+    with patch.object(bootstrap, "run", side_effect=lambda cmd, **kwargs: installed.append(cmd)):
+        assert bootstrap._ensure_windows_cuda_torch("https://download.pytorch.org/whl/cu128") is False
+    assert installed == []
+
+
+def test_find_nvidia_smi_windows_fallback_paths(tmp_path: Path, monkeypatch):
+    from openace.core import platform_utils
+
+    sys32 = tmp_path / "Windows" / "System32"
+    sys32.mkdir(parents=True)
+    exe = sys32 / "nvidia-smi.exe"
+    exe.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(platform_utils, "is_windows", lambda: True)
+    monkeypatch.setattr(platform_utils.shutil, "which", lambda _name: None)
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "Windows"))
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
+
+    assert platform_utils.find_nvidia_smi() == str(exe)
+
+
+def test_start_bat_and_start_ps1_contracts():
+    bat_bytes = (ROOT / "start.bat").read_bytes()
+    assert b"\r\n" in bat_bytes
+    bat = bat_bytes.decode("utf-8")
+    for token in (
+        "chcp 65001",
+        "PYTHONUTF8=1",
+        "PYTHONIOENCODING=utf-8",
+        "py -3",
+        "call npm install",
+        "call npm run build",
+        "if errorlevel 1",
+        "Gyan.FFmpeg",
+        "-m openace.server.app",
+    ):
+        assert token in bat, f"Missing expected token in start.bat: {token}"
+
+    ps1 = (ROOT / "start.ps1").read_text(encoding="utf-8")
+    for token in (
+        "UTF8Encoding",
+        "PYTHONUTF8",
+        "PYTHONIOENCODING",
+        "$LASTEXITCODE",
+        "rubberband",
+        "subtitles",
+        "Gyan.FFmpeg",
+        "bootstrap_models.py",
+        "openace.server.app",
+    ):
+        assert token in ps1, f"Missing expected token in start.ps1: {token}"
+    assert "`winget" not in ps1
+    assert "`subtitles`" not in ps1
+    assert ps1.index("bootstrap_models.py") < ps1.index(".[gpu]")

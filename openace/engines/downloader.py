@@ -28,13 +28,15 @@ def clone_or_update(url: str, destination: Path) -> Path:
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if status.stdout.strip():
             print(f"Keeping local downstream patches in {destination}; skipping git pull")
         else:
             subprocess.run(["git", "-C", str(destination), "pull", "--ff-only"], check=True)
     elif not destination.exists() or not any(destination.iterdir()):
-        subprocess.run(["git", "clone", "--depth", "1", url, str(destination)], check=True)
+        subprocess.run(["git", "clone", "-c", "core.autocrlf=false", "--depth", "1", url, str(destination)], check=True)
     return destination
 
 

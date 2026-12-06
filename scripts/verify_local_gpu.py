@@ -22,10 +22,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from openace.core.platform_utils import utf8_subprocess_env  # noqa: E402
+
 
 def run(cmd, cwd=None, env=None):
     print("+", " ".join(map(str, cmd)))
-    subprocess.run([str(x) for x in cmd], cwd=cwd, env=env, check=True)
+    subprocess.run([str(x) for x in cmd], cwd=cwd, env=utf8_subprocess_env(env), check=True)
 
 
 
@@ -214,7 +216,7 @@ def main() -> int:
     bgm_out = artifacts / "acestep_real.wav"
     repaint_out = artifacts / "acestep_repaint_real.wav"
     text2music_out = artifacts / "acestep_text2music_real.wav"
-    env = os.environ.copy()
+    env = utf8_subprocess_env()
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
 
     demo = ROOT / "external/SoulX-Singer/example/audio/zh_prompt.mp3"

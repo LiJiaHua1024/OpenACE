@@ -52,15 +52,9 @@ def write_f0_json(output_path: Path, times, f0_hz, frame_ms: float = 10.0) -> Pa
         "times": [round(float(value), 6) for value in times_array],
         "f0_hz": [round(float(value), 4) if np.isfinite(value) and value > 0 else None for value in f0_array],
     }
-    import os
-    import uuid
+    from openace.core.platform_utils import atomic_write_text
 
-    temporary = output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        temporary.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-        os.replace(temporary, output_path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    atomic_write_text(output_path, json.dumps(payload, separators=(",", ":")))
     return output_path
 
 def beat_offsets_ms(project: Project, notes: Sequence[Note], actual_onsets_s: Optional[Sequence[float]] = None) -> np.ndarray:

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from openace.core.instruments import validate_instrument_name
 from openace.core.models import new_id
+from openace.core.platform_utils import atomic_write_text
 
 MAX_LAYERS = 8
 
@@ -80,9 +81,10 @@ class InstrumentLibrary:
             return []
 
     def _save(self, presets: List[InstrumentUnisonPreset]) -> None:
-        temporary = self.presets_path.with_suffix(".tmp")
-        temporary.write_text(json.dumps([preset.model_dump(mode="json") for preset in presets], ensure_ascii=False, indent=2), encoding="utf-8")
-        temporary.replace(self.presets_path)
+        atomic_write_text(
+            self.presets_path,
+            json.dumps([preset.model_dump(mode="json") for preset in presets], ensure_ascii=False, indent=2),
+        )
 
     def list_presets(self) -> List[InstrumentUnisonPreset]:
         return sorted(self._load(), key=lambda preset: preset.updated_at, reverse=True)

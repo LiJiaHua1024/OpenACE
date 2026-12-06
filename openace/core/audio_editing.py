@@ -11,6 +11,7 @@ import soundfile as sf
 
 from openace.core.audio import read_audio
 from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, WarpMarker, new_id
+from openace.core.platform_utils import ffmpeg_install_hint
 
 AUDIO_CLIP_OPERATIONS = {"analyze_tempo", "normalize", "reverse", "pitch_shift", "formant_shift", "time_stretch", "align_tempo"}
 
@@ -80,6 +81,9 @@ def _rubberband(segment: np.ndarray, sample_rate: int, *, tempo: float = 1.0, pi
             detail = ""
             if isinstance(exc, subprocess.CalledProcessError):
                 detail = exc.stderr.decode("utf-8", "replace")[-500:]
+            if isinstance(exc, FileNotFoundError) or "No such filter" in detail or "rubberband" in detail:
+                hint = ffmpeg_install_hint("librubberband")
+                detail = f"{detail}; {hint}" if detail else hint
             raise ValueError("ffmpeg Rubber Band audio processing failed" + (f": {detail}" if detail else "")) from exc
         processed, sr = read_audio(output)
     if sr != sample_rate:

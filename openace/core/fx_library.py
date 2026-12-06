@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from .models import EffectInstance, Project, new_id
+from .platform_utils import atomic_write_text
 
 EFFECT_TYPES = ("eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter")
 BUILTIN_EFFECTS = [
@@ -134,10 +135,7 @@ def state_path(root: Path) -> Path:
 
 
 def _atomic_json(path: Path, value: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(path)
+    atomic_write_text(path, json.dumps(value, ensure_ascii=False, indent=2))
 
 
 def load_state(root: Path) -> dict[str, Any]:

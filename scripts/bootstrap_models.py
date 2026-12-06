@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,12 +12,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from openace.core.platform_utils import (  # noqa: E402
+    ffmpeg_install_hint,
+    find_nvidia_smi,
+    is_windows,
+    utf8_subprocess_env,
+)
 from openace.engines.downloader import download_hf, ensure_engine_sources, sync_acestep_model_code  # noqa: E402
 
 
 def run(cmd, cwd=None, env=None):
     print("+", " ".join(map(str, cmd)))
-    subprocess.run([str(x) for x in cmd], cwd=cwd, env=env, check=True)
+    subprocess.run([str(x) for x in cmd], cwd=cwd, env=utf8_subprocess_env(env), check=True)
 
 
 def _cuda_compute_capability() -> tuple[int, int] | None:
@@ -31,9 +38,9 @@ def _cuda_compute_capability() -> tuple[int, int] | None:
 
 
 def _requirements_for_local_hardware(requirements: Path) -> Path:
-    """Drop optional FlashAttention on GPUs where ACE-Step explicitly uses SDPA/eager."""
+    """Drop optional FlashAttention on Windows or pre-Ampere GPUs where ACE-Step uses SDPA/eager."""
     capability = _cuda_compute_capability()
-    if capability is not None and capability[0] >= 8:
+    if not is_windows() and capability is not None and capability[0] >= 8:
         return requirements
     lines = requirements.read_text(encoding="utf-8").splitlines()
     filtered = [line for line in lines if not line.strip().startswith("flash-attn")]
@@ -41,7 +48,10 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
         return requirements
     target = Path(tempfile.gettempdir()) / f"{requirements.stem}.no-flash-attn.txt"
     target.write_text("\n".join(filtered) + "\n", encoding="utf-8")
-    print(f"Skipping optional flash-attn on CUDA capability {capability or 'unavailable'}; ACE-Step uses SDPA/eager there")
+    if is_windows():
+        print("Skipping optional flash-attn on Windows; ACE-Step uses SDPA/eager there")
+    else:
+        print(f"Skipping optional flash-attn on CUDA capability {capability or 'unavailable'}; ACE-Step uses SDPA/eager there")
     return target
 
 
@@ -52,19 +62,59 @@ def pip_install(requirements: Path, mirror: str = "") -> None:
     run(cmd)
 
 
+def _ensure_windows_cuda_torch(torch_index_url: str) -> bool:
+    """Install CUDA-enabled PyTorch wheels on Windows NVIDIA machines, replacing CPU-only wheels."""
+    if not is_windows() or find_nvidia_smi() is None:
+        return False
+    cpu_torch_installed = False
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return False
+        cpu_torch_installed = True
+    except Exception:
+        pass
+    if cpu_torch_installed:
+        print("Detected CPU-only PyTorch on a Windows NVIDIA machine; replacing with CUDA wheels...")
+        run([sys.executable, "-m", "pip", "uninstall", "-y", "torch", "torchaudio"])
+    print(f"Installing Windows CUDA PyTorch wheels from {torch_index_url}...")
+    run([sys.executable, "-m", "pip", "install", "torch", "torchaudio", "--index-url", torch_index_url])
+    return True
+
+
+def _git_apply_check(repo: Path, patch: Path, *, reverse: bool = False, ignore_whitespace: bool = False) -> subprocess.CompletedProcess:
+    cmd = ["git", "apply", "--check"]
+    if reverse:
+        cmd.append("--reverse")
+    if ignore_whitespace:
+        cmd.extend(["--ignore-space-change", "--ignore-whitespace"])
+    cmd.append(str(patch))
+    return subprocess.run(
+        cmd,
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+
+
 def apply_git_patch(repo: Path, patch: Path) -> None:
     """Apply a downstream compatibility patch once to a cloned upstream source tree."""
-    forward = subprocess.run(
-        ["git", "apply", "--check", str(patch)], cwd=repo, capture_output=True, text=True, check=False
-    )
+    forward = _git_apply_check(repo, patch)
     if forward.returncode == 0:
         run(["git", "apply", str(patch)], cwd=repo)
         print(f"Applied compatibility patch: {patch.name}")
         return
-    reverse = subprocess.run(
-        ["git", "apply", "--reverse", "--check", str(patch)], cwd=repo, capture_output=True, text=True, check=False
-    )
-    if reverse.returncode == 0:
+    forward_ws = _git_apply_check(repo, patch, ignore_whitespace=True)
+    if forward_ws.returncode == 0:
+        run(["git", "apply", "--ignore-space-change", "--ignore-whitespace", str(patch)], cwd=repo)
+        print(f"Applied compatibility patch: {patch.name}")
+        return
+    reverse = _git_apply_check(repo, patch, reverse=True)
+    if reverse.returncode == 0 or _git_apply_check(repo, patch, reverse=True, ignore_whitespace=True).returncode == 0:
         print(f"Compatibility patch already applied: {patch.name}")
         return
     raise RuntimeError(
@@ -91,6 +141,12 @@ def main() -> int:
     parser.add_argument("--install-deps", action="store_true", help="install upstream Python requirements")
     parser.add_argument("--hf-endpoint", default=os.environ.get("HF_ENDPOINT", ""), help="Hugging Face endpoint/mirror")
     parser.add_argument("--pypi-mirror", default=os.environ.get("PIP_INDEX_URL", ""))
+    parser.add_argument(
+        "--torch-index-url",
+        default=os.environ.get("OPENACE_TORCH_INDEX_URL", "https://download.pytorch.org/whl/cu128"),
+        help="PyTorch CUDA wheel index used on Windows NVIDIA GPUs when torch CUDA is absent",
+    )
+    parser.add_argument("--skip-cuda-torch", action="store_true", help="skip automatic Windows CUDA PyTorch wheel installation")
     args = parser.parse_args()
 
     if args.hf_endpoint:
@@ -104,6 +160,8 @@ def main() -> int:
     apply_git_patch(acestep, ROOT / "scripts/patches/acestep_cuda_dtype_override.patch")
 
     if args.install_deps:
+        if not args.skip_cuda_torch:
+            _ensure_windows_cuda_torch(args.torch_index_url)
         install_cmd = [sys.executable, "-m", "pip", "install", "-e", ".[gpu]"]
         if args.pypi_mirror:
             install_cmd += ["-i", args.pypi_mirror]
@@ -128,6 +186,8 @@ def main() -> int:
     synced = sync_acestep_model_code(acestep)
     if synced:
         print("Synchronized ACE-Step checkpoint model code:", ", ".join(synced))
+    if not shutil.which("ffmpeg"):
+        print(f"Warning: ffmpeg not found in PATH ({ffmpeg_install_hint('librubberband & libass')})")
     print("Real engine sources and public weights are installed.")
     return 0
 

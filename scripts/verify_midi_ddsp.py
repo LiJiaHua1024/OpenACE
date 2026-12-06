@@ -10,8 +10,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VENV = Path(os.environ.get("OPENACE_MIDI_DDSP_VENV", ROOT / "engines/midi-ddsp-venv"))
-PYTHON = VENV / "bin/python"
-SYNTHESIZE = VENV / "bin/midi_ddsp_synthesize"
+PYTHON = (
+    VENV / "Scripts/python.exe"
+    if os.name == "nt" and (VENV / "Scripts/python.exe").exists()
+    else VENV / "bin/python"
+)
+SYNTHESIZE = (
+    VENV / "Scripts/midi_ddsp_synthesize.exe"
+    if os.name == "nt" and (VENV / "Scripts/midi_ddsp_synthesize.exe").exists()
+    else VENV / "bin/midi_ddsp_synthesize"
+)
 
 if not PYTHON.exists() or not SYNTHESIZE.exists():
     raise SystemExit(f"MIDI-DDSP venv not found at {VENV}; run scripts/setup_midi_ddsp.sh or set OPENACE_MIDI_DDSP_VENV")
@@ -35,9 +43,9 @@ print(midi)
 
 with tempfile.TemporaryDirectory(prefix="openace-midi-ddsp-verify-") as temporary:
     work = Path(temporary)
-    midi = subprocess.check_output([str(PYTHON), "-c", probe, str(work)], text=True).strip().splitlines()[-1]
+    midi = subprocess.check_output([str(PYTHON), "-c", probe, str(work)], text=True, encoding="utf-8", errors="replace").strip().splitlines()[-1]
     output = work / "out"
-    completed = subprocess.run([str(SYNTHESIZE), "--midi_path", midi, "--output_dir", str(output)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    completed = subprocess.run([str(SYNTHESIZE), "--midi_path", midi, "--output_dir", str(output)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     if completed.returncode != 0:
         details = (completed.stderr or completed.stdout or "")[-1600:]
         raise SystemExit(f"MIDI-DDSP synthesis failed ({completed.returncode}): {details}")
@@ -49,7 +57,7 @@ path = sys.argv[1]
 audio, sr = sf.read(path)
 print(sr, len(audio), float(np.max(np.abs(audio))), float(np.sqrt(np.mean(audio * audio))))
 '''
-    result = subprocess.check_output([str(PYTHON), "-c", measure, str(output / "probe" / "mix.wav")], text=True).strip().split()
+    result = subprocess.check_output([str(PYTHON), "-c", measure, str(output / "probe" / "mix.wav")], text=True, encoding="utf-8", errors="replace").strip().split()
     sr, frames, peak, rms = int(result[0]), int(result[1]), float(result[2]), float(result[3])
     if sr != 16000 or frames < 16000 or peak < 0.005 or rms < 0.001:
         raise SystemExit(f"MIDI-DDSP verification produced invalid audio: sr={sr} frames={frames} peak={peak} rms={rms}")

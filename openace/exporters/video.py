@@ -54,7 +54,7 @@ def _resolve(path_value: str) -> Path:
 
 def probe_video_export_source(path: Path) -> dict:
     cmd = ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)]
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         raise RuntimeError(f"ffprobe failed for export video source: {(result.stderr or result.stdout)[-500:]}")
     payload = json.loads(result.stdout or "{}")
@@ -262,7 +262,7 @@ def export_project_video(
         if settings.file_type in {"mp4", "mov"}:
             cmd.extend(["-movflags", "+faststart"])
         cmd.append(str(output_path))
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
         if result.returncode != 0:
             raise RuntimeError(f"ffmpeg Export Video failed:\n{(result.stderr or result.stdout)[-1600:]}")
     if not output_path.exists() or output_path.stat().st_size < 100:

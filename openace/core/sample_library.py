@@ -16,6 +16,7 @@ from openace.core.midi_clips import clone_midi_clip_for_insert, find_midi_clip, 
 from openace.core.editing import validate_project
 from openace.core.models import MidiClip, Project, TrackType, new_id
 from openace.core.partial_clips import copy_vocal_clip, midi_clip_piece, paste_vocal_clip, split_vocal_clip_at
+from openace.core.platform_utils import atomic_replace
 from openace.core.project_store import normalize_project_tags
 
 SAMPLE_SCHEMA_VERSION = 1
@@ -179,7 +180,7 @@ class LocalSampleLibrary:
             if len(raw.encode("utf-8")) > MAX_SAMPLE_PAYLOAD_BYTES:
                 raise ValueError("sample clip payload exceeds the 1 MiB local-library bound")
             (temporary / "sample.json").write_text(raw, encoding="utf-8")
-            temporary.rename(directory)
+            atomic_replace(temporary, directory)
             return {key: value for key, value in payload.items() if key != "payload"}
         except Exception:
             shutil.rmtree(temporary, ignore_errors=True)

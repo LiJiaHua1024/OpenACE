@@ -1,7 +1,6 @@
 """Measured arrangement placement for externally imported audio files."""
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -16,13 +15,14 @@ import soundfile as sf
 from openace.core.audio_editing import auto_analyze_long_clip_tempo
 from openace.core.editing import validate_project
 from openace.core.models import AudioClip, Project, Track, TrackType, new_id
+from openace.core.platform_utils import atomic_replace, exclusive_file_lock, sanitize_filename_component
 
 AUDIO_DRAG_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
 
 
 def validate_audio_import_filename(filename: str) -> str:
     """Return a safe display filename after checking the bounded drag-import format set."""
-    safe = Path(filename or "audio.wav").name
+    safe = sanitize_filename_component(filename or "audio.wav", fallback="audio.wav", preserve_spaces=True)
     suffix = Path(safe).suffix.lower()
     if suffix not in AUDIO_DRAG_EXTENSIONS:
         raise ValueError("audio file drag import supports .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif/.ape files")
@@ -57,6 +57,8 @@ def probe_audio_file(path: Path, decode_exact: bool = True) -> dict[str, Any]:
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=15,
             check=False,
         )
@@ -124,8 +126,7 @@ def decoded_audio_cache(path: Path, cache_root: Path) -> Path:
     cache_root.mkdir(parents=True, exist_ok=True)
     output = cache_root / f"{digest.hexdigest()}.wav"
     lock_path = cache_root / "lifecycle.lock"
-    with lock_path.open("a+b") as lock_handle:
-        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+    with exclusive_file_lock(lock_path):
         if output.exists() and output.stat().st_size > 44:
             return output
         fd, temporary_name = tempfile.mkstemp(prefix="decode-", suffix=".wav", dir=cache_root)
@@ -139,12 +140,14 @@ def decoded_audio_cache(path: Path, cache_root: Path) -> Path:
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=120,
                 check=False,
             )
             if completed.returncode != 0 or not temporary.exists() or temporary.stat().st_size <= 44:
                 raise ValueError((completed.stderr or "ffmpeg could not decode audio").strip())
-            os.replace(temporary, output)
+            atomic_replace(temporary, output)
             return output
         except Exception:
             temporary.unlink(missing_ok=True)
@@ -159,8 +162,7 @@ def delete_audio_source_and_orphaned_decode_cache(path: Path, media_root: Path, 
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     cache_root.mkdir(parents=True, exist_ok=True)
     lock_path = cache_root / "lifecycle.lock"
-    with lock_path.open("a+b") as lock_handle:
-        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+    with exclusive_file_lock(lock_path):
         duplicate_remains = False
         for candidate in media_root.iterdir() if media_root.exists() else []:
             if candidate == path or not candidate.is_file() or candidate.suffix.lower() != ".ape":

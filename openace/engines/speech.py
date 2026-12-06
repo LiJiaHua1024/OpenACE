@@ -10,8 +10,9 @@ import numpy as np
 import soundfile as sf
 
 from openace.core.audio import read_audio, true_peak_db
+from openace.core.platform_utils import utf8_subprocess_env
 from openace.core.speech import SpeechSegment, parse_speech_script
-from openace.engines.processes import CancellationToken, JobCancelled
+from openace.engines.processes import CancellationToken, JobCancelled, popen_kwargs, terminate_process_tree
 
 
 def apply_true_peak_ceiling(path: Path, ceiling_dbtp: float = -1.0) -> None:
@@ -42,20 +43,23 @@ class PiperSpeechEngine:
 
     def _download_voice(self, voice_id: str, cancellation: Optional[CancellationToken] = None) -> None:
         command = [sys.executable, "-m", "piper_tts.download_voices", voice_id, "--download-dir", str(self.voices_root)]
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        process = subprocess.Popen(
+            command,
+            env=utf8_subprocess_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            **popen_kwargs(),
+        )
         deadline = time.time() + 300
         while process.poll() is None:
             if cancellation is not None and cancellation.cancelled:
-                process.terminate()
-                try:
-                    process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=3)
+                terminate_process_tree(process)
                 raise JobCancelled("render job cancelled")
             if time.time() > deadline:
-                process.kill()
-                process.wait(timeout=3)
+                terminate_process_tree(process)
                 raise RuntimeError(f"Piper voice '{voice_id}' download timed out")
             time.sleep(0.05)
         stdout, stderr = process.communicate()
@@ -132,7 +136,7 @@ class PiperSpeechEngine:
                 labels.append(f"[a{index}]")
             filters.append("".join(labels) + f"concat=n={len(temporary_files)}:v=0:a=1[out]")
             command.extend(["-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "pcm_s24le", str(output_path)])
-            completed = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+            completed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False)
             if completed.returncode != 0 or not output_path.exists() or output_path.stat().st_size <= 44:
                 raise RuntimeError((completed.stderr or "speech concatenation failed").strip())
             audio, sample_rate = read_audio(output_path)

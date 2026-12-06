@@ -18,6 +18,12 @@ from openace.core.expression import _seconds_to_ticks_array
 from openace.core.effects import apply_effect_chain, apply_room_effect
 from openace.core.chords import render_chord_track_audio
 from openace.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
+from openace.core.platform_utils import (
+    default_karaoke_font_family,
+    ffmpeg_filter_path,
+    ffmpeg_install_hint,
+    sanitize_filename_component,
+)
 from openace.core.vocal_rendering import independent_vocal_clip_render_sources, independent_vocal_mix_audio
 
 
@@ -63,9 +69,9 @@ def _ffmpeg_loudness_measurement(path: Path) -> dict[str, float]:
         "-af", f"loudnorm=I={LOUDNESS_TARGET_LUFS}:TP={LOUDNESS_TRUE_PEAK_TARGET_DBTP}:LRA={LOUDNESS_LRA_TARGET}:print_format=json", "-f", "null", "-",
     ]
     try:
-        result = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        result = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     except FileNotFoundError as exc:
-        raise RuntimeError("ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export") from exc
+        raise RuntimeError(f"ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export ({ffmpeg_install_hint()})") from exc
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(f"ffmpeg loudness measurement failed: {exc.stderr[-500:]}") from exc
     match = re.search(r'\{\s*"input_i"\s*:.*?\}', result.stderr, re.S)
@@ -115,9 +121,9 @@ def _run_two_pass_loudnorm(input_path: Path, output_path: Path, sample_rate: int
         "-af", loudnorm, "-ar", str(sample_rate), "-c:a", "pcm_s24le", str(output_path),
     ]
     try:
-        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     except FileNotFoundError as exc:
-        raise RuntimeError("ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export") from exc
+        raise RuntimeError(f"ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export ({ffmpeg_install_hint()})") from exc
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(f"ffmpeg loudness normalization failed: {exc.stderr[-700:]}") from exc
     output = _ffmpeg_loudness_measurement(output_path)
@@ -178,7 +184,7 @@ def _decode_embedded_video_audio(path: Path, sample_rate: int) -> np.ndarray:
             "-i", str(path), "-vn", "-ac", "2", "-ar", str(sample_rate),
             "-c:a", "pcm_s16le", str(wav),
         ]
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
         if result.returncode != 0 or not wav.exists():
             raise RuntimeError(f"ffmpeg embedded-video audio decode failed: {(result.stderr or result.stdout)[-500:]}")
         data, _ = read_audio(wav)
@@ -661,7 +667,7 @@ def export_compressed_master(project: Project, output_path: Path, fmt: str, samp
         wav = Path(temporary) / "master.wav"
         export_master_wav(project, wav, sample_rate=sample_rate, start_ticks=start_ticks, end_ticks=end_ticks)
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav), *codec_args[fmt], str(output_path)]
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
         if result.returncode != 0:
             raise RuntimeError(f"ffmpeg {fmt.upper()} encode failed:\n{(result.stderr or result.stdout)[-4000:]}")
     if not output_path.exists() or output_path.stat().st_size < 100:
@@ -684,7 +690,10 @@ def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 480
         if not len(mixed) or peak < 1e-8:
             manifest["skipped"].append({"track_id": track.id, "track_name": track.name, "reason": "no audible decoded audio"})
             continue
-        base = re.sub(r"[^A-Za-z0-9._-]+", "_", track.name).strip("._") or f"track_{index}"
+        base = sanitize_filename_component(
+            re.sub(r"[^A-Za-z0-9._-]+", "_", track.name).strip("._") or f"track_{index}",
+            fallback=f"track_{index}",
+        )
         name = f"{index:02d}_{base}.wav"
         while name in used_names:
             name = f"{index:02d}_{base}_{len(used_names)}.wav"
@@ -765,9 +774,10 @@ def _bounded_float(value: object, default: float, minimum: float, maximum: float
 
 
 def _font_family(value: object) -> str:
-    text = str(value or "Noto Sans CJK SC").strip()
+    fallback = default_karaoke_font_family()
+    text = str(value or fallback).strip()
     text = "".join(ch for ch in text if ch not in ",\r\n\t" and ord(ch) >= 32)
-    return (text or "Noto Sans CJK SC")[:80]
+    return (text or fallback)[:80]
 
 
 def karaoke_style_settings(project: Project) -> dict[str, object]:
@@ -842,6 +852,7 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
     lane_count = max(1, max((lane for lane, _track_id, _phrase in laned_phrases), default=0) + 1)
     style = karaoke_style_settings(project)
 
+    ui_font = default_karaoke_font_family()
     ass = output_path.with_suffix(".ass")
     lines = [
         "[Script Info]",
@@ -851,8 +862,8 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Title,Noto Sans CJK SC,{max(20, int(style['font_size'] * 0.46))},&H00E8EFFF,&H00E8EFFF,&HAA07101E,&H66000000,-1,0,0,0,100,100,1,0,1,2,0,7,72,72,44,1",
-        f"Style: Brand,Noto Sans CJK SC,{max(16, int(style['font_size'] * 0.34))},&H00908EC8,&H00908EC8,&HAA07101E,&H66000000,0,0,0,0,100,100,1.5,0,1,1.5,0,9,72,72,42,1",
+        f"Style: Title,{ui_font},{max(20, int(style['font_size'] * 0.46))},&H00E8EFFF,&H00E8EFFF,&HAA07101E,&H66000000,-1,0,0,0,100,100,1,0,1,2,0,7,72,72,44,1",
+        f"Style: Brand,{ui_font},{max(16, int(style['font_size'] * 0.34))},&H00908EC8,&H00908EC8,&HAA07101E,&H66000000,0,0,0,0,100,100,1.5,0,1,1.5,0,9,72,72,42,1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -882,7 +893,7 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
             f"Dialogue: 0,{_ass_timestamp(phrase_start)},{_ass_timestamp(phrase_end)},{lyric_style_names[lane]},,0,0,0,,{''.join(chunks)}"
         )
     ass.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    filter_path = str(ass).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    filter_path = ffmpeg_filter_path(ass)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     c0, c1, c2 = KARAOKE_THEMES[str(style["background_theme"])]
     gradient = (
@@ -975,9 +986,9 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
         str(output_path),
     ]
     try:
-        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
-        raise RuntimeError("ffmpeg MP4 export failed; install ffmpeg with libx264/libass") from exc
+        raise RuntimeError(f"ffmpeg MP4 export failed; {ffmpeg_install_hint('libx264/libass')}") from exc
     return output_path
 
 

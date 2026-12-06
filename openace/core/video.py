@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from openace.core.models import AudioClip, Project, Track, TrackType, VideoClip, new_id
+from openace.core.platform_utils import sanitize_filename_component
 
 VIDEO_SUFFIXES = {".mp4", ".webm", ".mov", ".m4v"}
 MAX_VIDEO_SECONDS = 45 * 60
@@ -24,7 +25,7 @@ def probe_video(path: Path) -> dict:
         "-show_format", "-show_streams", str(path),
     ]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError("video metadata probe failed") from exc
     if result.returncode != 0:
@@ -86,7 +87,7 @@ def copy_video_into_media(source: Path, media_root: Path, move: bool = False) ->
     if suffix not in VIDEO_SUFFIXES:
         raise ValueError(f"unsupported video format: {suffix or '<none>'}")
     media_root.mkdir(parents=True, exist_ok=True)
-    safe = "".join(ch if ch.isalnum() or ch in {"-", "_", "."} else "_" for ch in source.name).strip("_") or f"video{suffix}"
+    safe = sanitize_filename_component(source.name, fallback=f"video{suffix}")
     destination = media_root / f"{new_id('video')}_{safe}"
     if move:
         shutil.move(str(source), str(destination))
@@ -192,9 +193,10 @@ def detach_video_audio(project: Project, media_root: Path) -> AudioClip:
     source = Path(clip.path)
     if not source.exists():
         raise ValueError("video media file is missing")
-    output = media_root / f"{new_id('videoaudio')}_{Path(clip.label or source.stem).stem}.wav"
+    safe_stem = sanitize_filename_component(Path(clip.label or source.stem).stem, fallback="video_audio")
+    output = media_root / f"{new_id('videoaudio')}_{safe_stem}.wav"
     command = ["ffmpeg", "-y", "-v", "error", "-i", str(source), "-vn", "-acodec", "pcm_s16le", str(output)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     if result.returncode != 0 or not output.exists():
         raise ValueError("embedded video audio extraction failed")
     track = project.add_track(Track(name=f"{clip.label or 'Video'} audio", type=TrackType.AUDIO, color="#46a3ff"))

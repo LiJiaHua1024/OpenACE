@@ -9,6 +9,7 @@ from pathlib import Path
 
 import soundfile as sf
 
+from openace.core.platform_utils import utf8_subprocess_env
 from openace.engines.base import EngineUnavailable
 from openace.engines.processes import CancellationToken, run_cancellable
 from openace.engines.vram import VRAMManager, vram_manager
@@ -50,7 +51,16 @@ class DemucsStemSeparator:
         if progress: progress(0.16, "waiting for Demucs VRAM slot")
         with self.vram.acquire("demucs-htdemucs", estimated_gb=2.0):
             if progress: progress(0.22, "running Demucs htdemucs separation")
-            result = run_cancellable(command, cancellation, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            result = run_cancellable(
+                command,
+                cancellation,
+                env=utf8_subprocess_env(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
         if progress: progress(0.78, "collecting Demucs stems")
         if result.returncode != 0:
             raise RuntimeError("Demucs separation failed:\n" + result.stdout[-3000:])

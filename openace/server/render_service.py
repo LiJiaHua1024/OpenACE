@@ -23,6 +23,7 @@ from openace.core.expression import apply_air_envelope, apply_dynamic_envelope, 
 from openace.core.models import AudioClip, Project, RenderJob, RenderJobStatus, RenderMode, TimedLyric, Track, TrackType
 from openace.core.instrument_unison import validate_instrument_unison
 from openace.core.instruments import AI_INSTRUMENTS
+from openace.core.platform_utils import atomic_replace, atomic_write_text, ffmpeg_install_hint
 from openace.core.project_store import ProjectStore
 from openace.core.speech import parse_speech_script
 from openace.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
@@ -100,17 +101,22 @@ def postprocess_generated_sound(path: Path, pitch_semitones: float, loudness: fl
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=120,
         check=False,
     )
     if completed.returncode != 0 or not temporary.exists() or temporary.stat().st_size <= 44:
         temporary.unlink(missing_ok=True)
-        raise ValueError((completed.stderr or "generated-sound postprocessing failed").strip())
+        detail = (completed.stderr or "generated-sound postprocessing failed").strip()
+        if "No such filter" in detail or "rubberband" in detail:
+            detail = f"{detail}; {ffmpeg_install_hint('librubberband')}"
+        raise ValueError(detail)
     processed_info = sf.info(str(temporary))
     if int(processed_info.frames) != int(target_frames):
         temporary.unlink(missing_ok=True)
         raise ValueError("generated-sound postprocessing changed the output duration")
-    os.replace(temporary, path)
+    atomic_replace(temporary, path)
 
 
 def validate_sound_reference(path_value: str, snapshot_root: Path) -> tuple[str, float]:
@@ -144,7 +150,7 @@ def validate_sound_reference(path_value: str, snapshot_root: Path) -> tuple[str,
         raise ValueError("sound reference audio must be longer than zero and at most 30 seconds")
     temporary = snapshot_root / f"decode-{digest}-{time.time_ns()}.wav"
     sf.write(str(temporary), decoded, sample_rate, subtype="PCM_24")
-    os.replace(temporary, snapshot)
+    atomic_replace(temporary, snapshot)
     probe = probe_audio_file(snapshot, decode_exact=True)
     duration = float(probe["duration_seconds"])
     if duration <= 0 or duration > 30.0:
@@ -518,11 +524,8 @@ class RenderService:
         raise ValueError(f"unsupported render job mode for recovery: {job.mode}")
 
     def _persist_jobs(self) -> None:
-        self.jobs_path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps([job.model_dump(mode="json") for job in self.jobs.values()], ensure_ascii=False, indent=2)
-        temporary = self.jobs_path.with_suffix(".tmp")
-        temporary.write_text(payload, encoding="utf-8")
-        temporary.replace(self.jobs_path)
+        atomic_write_text(self.jobs_path, payload)
 
     def _publish_job(self, job: RenderJob) -> None:
         self._persist_jobs()
@@ -1130,7 +1133,7 @@ class RenderService:
         )
         temporary_cache = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
         await asyncio.to_thread(shutil.copyfile, temporary_render, temporary_cache)
-        await asyncio.to_thread(os.replace, temporary_cache, cache_path)
+        await asyncio.to_thread(atomic_replace, temporary_cache, cache_path)
         breath_applied_count = int(breath_result.applied)
         metadata = {
             "applied_lanes": applied_lanes,
@@ -1138,9 +1141,7 @@ class RenderService:
             "breath_skipped": len(breath_result.skipped),
             "breath_donor_available": bool(breath_result.donor_source),
         }
-        temporary_metadata = metadata_path.with_name(f".{metadata_path.name}.{os.getpid()}.tmp")
-        temporary_metadata.write_text(json.dumps(metadata, sort_keys=True), encoding="utf-8")
-        os.replace(temporary_metadata, metadata_path)
+        await asyncio.to_thread(atomic_write_text, metadata_path, json.dumps(metadata, sort_keys=True))
         return cache_path, False, applied_lanes, breath_applied_count, len(breath_result.skipped), bool(breath_result.donor_source)
 
     async def run_vocal_render(self, job_id: str) -> RenderJob:

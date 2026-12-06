@@ -7,6 +7,8 @@ import subprocess
 import threading
 from typing import Optional
 
+from openace.core.platform_utils import is_windows
+
 
 class JobCancelled(Exception):
     """Raised when a render job cancellation reaches its engine subprocess."""
@@ -43,8 +45,21 @@ class CancellationToken:
 def terminate_process_tree(process: subprocess.Popen) -> None:
     if process.poll() is not None:
         return
+    if is_windows():
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if process.poll() is not None:
+            return
     try:
-        if os.name == "nt":
+        if is_windows():
             process.terminate()
         else:
             os.killpg(process.pid, signal.SIGTERM)
@@ -57,7 +72,7 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
         process.wait(timeout=2.0)
     except subprocess.TimeoutExpired:
         try:
-            if os.name == "nt":
+            if is_windows():
                 process.kill()
             else:
                 os.killpg(process.pid, signal.SIGKILL)
@@ -69,7 +84,7 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
 
 
 def popen_kwargs() -> dict:
-    if os.name == "nt":
+    if is_windows():
         return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
     return {"start_new_session": True}
 

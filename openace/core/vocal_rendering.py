@@ -13,11 +13,10 @@ acoustic meaning.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
-import os
 import uuid
-from decimal import Decimal, ROUND_HALF_UP
+from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import numpy as np
@@ -25,8 +24,6 @@ import soundfile as sf
 
 from openace.core.audio import read_audio
 from openace.core.breath import apply_breath_events, load_reference_audio
-from openace.core.render_fingerprint import canonical_json, fnv1a64
-
 from openace.core.expression import envelope_value
 from openace.core.models import (
     CLIP_VOCAL_CONTROL_LANES,
@@ -38,7 +35,8 @@ from openace.core.models import (
     VocalClip,
     effective_note_language,
 )
-from openace.core.render_fingerprint import vocal_render_input_hash
+from openace.core.platform_utils import atomic_replace
+from openace.core.render_fingerprint import canonical_json, fnv1a64, vocal_render_input_hash
 
 
 class ClipLocalRenderUnsupported(ValueError):
@@ -541,11 +539,11 @@ def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path)
     temporary_checksum = None
     try:
         sf.write(str(temporary), mixed, sample_rate, subtype="PCM_24")
-        os.replace(temporary, output)
+        atomic_replace(temporary, output)
         checksum = _file_sha256(output)
         temporary_checksum = Path(str(checksum_output) + f".{uuid.uuid4().hex}.tmp")
         temporary_checksum.write_text(checksum, encoding="utf-8")
-        os.replace(temporary_checksum, checksum_output)
+        atomic_replace(temporary_checksum, checksum_output)
     finally:
         temporary.unlink(missing_ok=True)
         if temporary_checksum is not None:

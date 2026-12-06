@@ -18,6 +18,7 @@ import soundfile as sf
 from openace.core.audio import read_audio, write_wav
 from openace.core.instruments import AI_INSTRUMENTS, ai_instrument_note_lanes, ai_instrument_performance_segments, ai_instrument_expression_override_parts, validate_instrument_name
 from openace.core.models import Project, Track, TrackType
+from openace.core.platform_utils import is_windows, utf8_subprocess_env
 from openace.engines.base import EngineUnavailable
 from openace.engines.processes import CancellationToken, run_cancellable
 from openace.exporters.midi_lrc import export_midi
@@ -34,9 +35,14 @@ class MidiDDSPEngine:
         self.executable = executable or os.environ.get("OPENACE_MIDI_DDSP_EXECUTABLE") or self._default_executable()
 
     def _default_executable(self) -> str | None:
-        local = _repo_root() / "engines/midi-ddsp-venv/bin/midi_ddsp_synthesize"
-        if local.exists():
-            return str(local)
+        candidates = (
+            (_repo_root() / "engines/midi-ddsp-venv/Scripts/midi_ddsp_synthesize.exe", _repo_root() / "engines/midi-ddsp-venv/bin/midi_ddsp_synthesize")
+            if is_windows()
+            else (_repo_root() / "engines/midi-ddsp-venv/bin/midi_ddsp_synthesize",)
+        )
+        for local in candidates:
+            if local.exists():
+                return str(local)
         return shutil.which("midi_ddsp_synthesize")
 
     def availability_error(self) -> str | None:
@@ -94,9 +100,9 @@ class MidiDDSPEngine:
             render_dir = work / "rendered"
             driver_path = Path(__file__).with_name("midi_ddsp_render.py")
             executable_path = Path(str(self.executable))
-            sibling_python = executable_path.with_name("python")
+            sibling_python = executable_path.with_name("python.exe") if executable_path.with_name("python.exe").exists() else executable_path.with_name("python")
             use_expression_driver = (
-                executable_path.name == "midi_ddsp_synthesize"
+                executable_path.stem.lower() == "midi_ddsp_synthesize"
                 and sibling_python.exists()
                 and driver_path.exists()
             )
@@ -126,12 +132,12 @@ class MidiDDSPEngine:
                     "--midi_path", str(midi_path),
                     "--output_dir", str(render_dir),
                 ]
-            env = os.environ.copy()
+            env = utf8_subprocess_env()
             env.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
             if progress:
                 lane_suffix = f" across {len(lane_tracks)} monophonic voice lanes" if len(lane_tracks) > 1 else ""
                 progress(0.22, f"running MIDI-DDSP {instrument} synthesis{lane_suffix}")
-            result = run_cancellable(command, cancellation, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=work)
+            result = run_cancellable(command, cancellation, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env, cwd=work)
             if result.returncode != 0:
                 details = (result.stderr or result.stdout or "")[-1200:]
                 raise EngineUnavailable(f"MIDI-DDSP synthesis failed ({result.returncode}): {details}")

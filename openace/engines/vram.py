@@ -11,45 +11,24 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Dict, Iterator, Optional
 
+from openace.core.platform_utils import (
+    acquire_file_lock,
+    find_nvidia_smi,
+    release_file_lock,
+)
+
 
 def _acquire_file_lock(handle) -> None:
-    if os.fstat(handle.fileno()).st_size == 0:
-        handle.write(b"\0")
-        handle.flush()
-    if os.name == "nt":
-        import msvcrt
-
-        handle.seek(0)
-        while True:
-            try:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                return
-            except OSError:
-                time.sleep(0.2)
-    else:
-        import fcntl
-
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    acquire_file_lock(handle)
 
 
 def _release_file_lock(handle) -> None:
-    try:
-        if os.name == "nt":
-            import msvcrt
-
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    except OSError:
-        pass
+    release_file_lock(handle)
 
 
 def query_nvidia_gpu(index: int | str = 0) -> Optional[Dict[str, object]]:
     """Query GPU name/memory without initializing a CUDA context in this process."""
-    executable = shutil.which("nvidia-smi")
+    executable = shutil.which("nvidia-smi") or find_nvidia_smi()
     if not executable:
         return None
     try:
@@ -64,6 +43,8 @@ def query_nvidia_gpu(index: int | str = 0) -> Optional[Dict[str, object]]:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=3,
             check=False,
         )

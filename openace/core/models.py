@@ -1166,7 +1166,9 @@ class Project(BaseModel):
             handle.flush()
             os.fsync(handle.fileno())
         try:
-            os.replace(temporary_name, path)
+            from openace.core.platform_utils import atomic_replace
+
+            atomic_replace(Path(temporary_name), path)
         finally:
             if temporary_name and os.path.exists(temporary_name):
                 os.unlink(temporary_name)

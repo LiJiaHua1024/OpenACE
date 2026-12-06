@@ -12,6 +12,8 @@ from typing import Any, Dict, Optional
 import numpy as np
 import soundfile as sf
 
+from openace.core.platform_utils import utf8_subprocess_env
+
 from .base import EngineUnavailable
 from .downloader import external_dir
 from .processes import CancellationToken, run_cancellable
@@ -207,7 +209,7 @@ class ACEStepEngine:
                     merged[audio_key] = str(Path(str(merged[audio_key])).expanduser().resolve())
             config_path = tmpdir / "generation.toml"
             write_toml(config_path, merged)
-            env = os.environ.copy()
+            env = utf8_subprocess_env()
             env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
             env.setdefault("ACESTEP_CHECKPOINTS_DIR", str(self.repo / "checkpoints"))
             if uses_pre_ampere_cuda(self.device):
@@ -224,6 +226,8 @@ class ACEStepEngine:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                 )
             if proc.returncode != 0:
                 raise EngineUnavailable("ACE-Step generation failed:\n" + proc.stdout[-6000:])

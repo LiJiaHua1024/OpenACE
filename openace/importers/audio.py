@@ -10,6 +10,7 @@ import numpy as np
 from openace.core.audio import read_audio, resample_linear
 from openace.core.models import Note, PitchPoint, Project, Track
 from openace.core.pitch import correct_octave_errors, hz_to_midi, sanitize_f0
+from openace.core.platform_utils import is_windows
 
 
 
@@ -98,13 +99,38 @@ def audio_to_midi_notes(audio_path: Path, project: Optional[Project] = None, fra
     return notes
 
 
+_WINDOWS_DLL_DIR_HANDLES: List[object] = []
+
+
 def preload_ctranslate2_cuda_libraries() -> None:
     """Expose pip-installed NVIDIA runtime libraries to ctranslate2's dynamic loader."""
     try:
-        import ctypes
         import ctranslate2
 
-        root = Path(ctranslate2.__file__).resolve().parents[1] / "nvidia"
+        site_packages = Path(ctranslate2.__file__).resolve().parents[1]
+        if is_windows():
+            path_entries = [item for item in os.environ.get("PATH", "").split(os.pathsep) if item]
+            add_dll_directory = getattr(os, "add_dll_directory", None)
+            candidates = (
+                site_packages / "nvidia" / "cuda_runtime" / "bin",
+                site_packages / "nvidia" / "cublas" / "bin",
+                site_packages / "nvidia" / "cudnn" / "bin",
+                site_packages / "torch" / "lib",
+            )
+            for directory in candidates:
+                if not directory.is_dir():
+                    continue
+                if callable(add_dll_directory):
+                    _WINDOWS_DLL_DIR_HANDLES.append(add_dll_directory(str(directory)))
+                text_dir = str(directory)
+                if text_dir not in path_entries:
+                    path_entries.insert(0, text_dir)
+            os.environ["PATH"] = os.pathsep.join(path_entries)
+            return
+
+        import ctypes
+
+        root = site_packages / "nvidia"
         for relative in (
             "cuda_runtime/lib/libcudart.so.12",
             "cublas/lib/libcublasLt.so.12",

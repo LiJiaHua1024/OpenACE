@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
@@ -16,6 +17,7 @@ from pypinyin import Style, lazy_pinyin
 from openace.core.models import Note, Phoneme, Project, Track, effective_note_language
 from openace.core.phonemes import PhonemeError, cantonese_jyutping_syllables, ensure_note_phonemes, phonemes_for_text
 from openace.core.pitch import midi_to_hz, note_expression_cents, pitch_envelope_state
+from openace.core.platform_utils import atomic_replace, utf8_subprocess_env
 from openace.core.timing import validate_absolute_beat_anchor
 
 from .base import EngineUnavailable
@@ -23,7 +25,17 @@ from .processes import CancellationToken, run_cancellable
 
 
 def _run_checked(cmd, cancellation, cwd, env, label: str) -> None:
-    result = run_cancellable(cmd, cancellation, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    result = run_cancellable(
+        cmd,
+        cancellation,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if result.returncode != 0:
         output = (result.stdout or "")[-6000:]
         raise EngineUnavailable(f"{label} failed with exit code {result.returncode}:\n{output}")
@@ -55,6 +67,8 @@ def _repo_revision(repo: Path) -> str:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=3,
             check=False,
         )
@@ -95,9 +109,9 @@ def _cached_artifact(audio: Path, kind: str, language: str, repo: Path, device: 
 
 def _atomic_copy(source: Path, destination: Path) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_name(f"{destination.name}.{os.getpid()}.tmp")
+    temporary = destination.with_name(f"{destination.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     shutil.copyfile(source, temporary)
-    os.replace(temporary, destination)
+    atomic_replace(temporary, destination)
     return destination
 
 
@@ -611,7 +625,7 @@ class SoulXSingerEngine:
         if _cache_hit(cache_path, _valid_reference_metadata_cache):
             if progress: progress(0.22, "reference voice cache hit")
             return cache_path
-        env = os.environ.copy()
+        env = utf8_subprocess_env()
         env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
         if progress: progress(0.12, "preprocessing reference voice")
         _run_checked(cmd, cancellation, self.repo, env, "SoulX reference preprocessing")
@@ -641,7 +655,7 @@ class SoulXSingerEngine:
                 prompt_meta = self.preprocess_reference(reference, tmpdir / "prompt", _metadata_language_for_track(track), cancellation, progress)
                 if progress: progress(0.28, "preparing SoulX-Singer inference")
                 save_dir = tmpdir / "generated"
-                env = os.environ.copy()
+                env = utf8_subprocess_env()
                 env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
                 cmd = [
                     sys.executable,
@@ -700,7 +714,7 @@ class SoulXSingerEngine:
         cache_path = _cached_artifact(audio, "f0", "Mandarin", self.repo, self.device, ".npy")
         if _cache_hit(cache_path, _valid_f0_cache):
             return cache_path
-        env = os.environ.copy()
+        env = utf8_subprocess_env()
         env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
         _run_checked(cmd, cancellation, self.repo, env, "SoulX F0 preprocessing")
         f0 = work_dir / "vocal_f0.npy"
@@ -722,7 +736,7 @@ class SoulXSingerEngine:
                 target_f0 = self._extract_f0_with_preprocess(source_audio, tmpdir / "target", cancellation)
                 if progress: progress(0.40, "preparing SoulX-Singer-SVC inference")
                 save_dir = tmpdir / "generated"
-                env = os.environ.copy()
+                env = utf8_subprocess_env()
                 env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
                 cmd = [
                     sys.executable,

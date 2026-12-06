@@ -9,13 +9,17 @@ from typing import Any, Optional
 from .audio_editing import auto_analyze_long_clip_tempo
 from .audio_file_imports import delete_audio_source_and_orphaned_decode_cache, probe_audio_file
 from .models import AudioClip, Project, Track, TrackType, new_id
+from .platform_utils import atomic_write_text, sanitize_filename_component
 from .project_store import ProjectStore
 
 AUDIO_MEDIA_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
 
 
 def resolve_media(root: Path, media_name: str) -> Path:
-    path = (root / Path(media_name).name).resolve()
+    safe = sanitize_filename_component(media_name, fallback="", preserve_spaces=True)
+    if not safe:
+        raise KeyError("media file not found")
+    path = (root / safe).resolve()
     if path.parent != root.resolve() or not path.exists() or not path.is_file():
         raise KeyError("media file not found")
     return path
@@ -37,10 +41,7 @@ def load_media_metadata(root: Path) -> dict[str, Any]:
 
 
 def save_media_metadata(root: Path, metadata: dict[str, Any]) -> None:
-    path = media_metadata_path(root)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(path)
+    atomic_write_text(media_metadata_path(root), json.dumps(metadata, ensure_ascii=False, indent=2))
 
 
 SMART_TEXT_FIELDS = {"name", "file_name"}
@@ -68,10 +69,7 @@ def load_smart_collections(root: Path) -> list[dict[str, Any]]:
 
 
 def save_smart_collections(root: Path, collections: list[dict[str, Any]]) -> None:
-    path = smart_collections_path(root)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(collections, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(path)
+    atomic_write_text(smart_collections_path(root), json.dumps(collections, ensure_ascii=False, indent=2))
 
 
 def validate_smart_collection(payload: dict[str, Any], collection_id: Optional[str] = None) -> dict[str, Any]:

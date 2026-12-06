@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from openace.core import editing
+from openace.core.platform_utils import configure_utf8_stdio
 from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
@@ -1842,6 +1843,7 @@ def build_mcp_server():
 
 
 def main() -> None:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(prog="openace-mcp")
     parser.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
     parser.add_argument("--host", default="127.0.0.1")
