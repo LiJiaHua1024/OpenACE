@@ -1492,9 +1492,13 @@
           "duration_s": 4.0,
           "finite": true,
           "peak": 0.89127,
-          "integrated_lufs": -11.69,
+          "integrated_lufs": -8.04,
           "true_peak_dbtp": -1.0,
           "clipped_ratio": 0.0,
+          "max_abs_dc_offset": 0.001874,
+          "dc_energy_ratio": 1.4e-05,
+          "sub20hz_energy_ratio": 0.000596,
+          "ac_rms": 0.37372,
           "longest_internal_dead_silence_s": 0.0,
           "failures": [],
           "ok": true
@@ -1503,11 +1507,15 @@
           "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/instrument_layer.wav",
           "duration_s": 4.0,
           "finite": true,
-          "peak": 0.89127,
-          "integrated_lufs": -23.45,
-          "true_peak_dbtp": -1.0,
+          "peak": 0.83353,
+          "integrated_lufs": -19.77,
+          "true_peak_dbtp": -1.58,
           "clipped_ratio": 0.0,
-          "longest_internal_dead_silence_s": 0.3,
+          "max_abs_dc_offset": 0.00134,
+          "dc_energy_ratio": 0.000376,
+          "sub20hz_energy_ratio": 0.002947,
+          "ac_rms": 0.049201,
+          "longest_internal_dead_silence_s": 0.2,
           "failures": [],
           "ok": true
         },
@@ -1516,10 +1524,14 @@
           "duration_s": 4.0,
           "finite": true,
           "peak": 0.89127,
-          "integrated_lufs": -13.95,
+          "integrated_lufs": -19.66,
           "true_peak_dbtp": -1.0,
           "clipped_ratio": 0.0,
-          "longest_internal_dead_silence_s": 0.0,
+          "max_abs_dc_offset": 0.000507,
+          "dc_energy_ratio": 2.7e-05,
+          "sub20hz_energy_ratio": 0.025749,
+          "ac_rms": 0.078327,
+          "longest_internal_dead_silence_s": 1.2,
           "failures": [],
           "ok": true
         },
@@ -1528,9 +1540,13 @@
           "duration_s": 4.0,
           "finite": true,
           "peak": 0.89127,
-          "integrated_lufs": -12.33,
+          "integrated_lufs": -13.06,
           "true_peak_dbtp": -1.0,
           "clipped_ratio": 0.0,
+          "max_abs_dc_offset": 0.000982,
+          "dc_energy_ratio": 4.9e-05,
+          "sub20hz_energy_ratio": 0.000534,
+          "ac_rms": 0.100902,
           "longest_internal_dead_silence_s": 0.0,
           "failures": [],
           "ok": true
@@ -1540,30 +1556,38 @@
           "duration_s": 4.0,
           "finite": true,
           "peak": 0.89127,
-          "integrated_lufs": -13.97,
+          "integrated_lufs": -10.21,
           "true_peak_dbtp": -1.0,
           "clipped_ratio": 0.0,
-          "longest_internal_dead_silence_s": 0.0,
+          "max_abs_dc_offset": 0.001169,
+          "dc_energy_ratio": 1.5e-05,
+          "sub20hz_energy_ratio": 0.000811,
+          "ac_rms": 0.246767,
+          "longest_internal_dead_silence_s": 0.75,
           "failures": [],
           "ok": true
         },
         "text2music": {
           "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/ace/text2music.wav",
-          "duration_s": 4.0,
+          "duration_s": 8.0,
           "finite": true,
           "peak": 0.89127,
-          "integrated_lufs": -25.98,
+          "integrated_lufs": -16.93,
           "true_peak_dbtp": -1.0,
           "clipped_ratio": 0.0,
-          "longest_internal_dead_silence_s": 0.0,
+          "max_abs_dc_offset": 0.000826,
+          "dc_energy_ratio": 2.9e-05,
+          "sub20hz_energy_ratio": 0.000543,
+          "ac_rms": 0.121303,
+          "longest_internal_dead_silence_s": 0.1,
           "failures": [],
           "ok": true
         }
       },
       "repaint_outside_correlation": 1.0,
-      "repaint_inside_correlation": 0.089,
+      "repaint_inside_correlation": 0.0079,
       "failures": [],
-      "seconds": 219.07
+      "seconds": 234.6
     },
     "piper_real": {
       "ok": true,
@@ -1653,43 +1677,67 @@
         "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_export.wav",
         "duration_s": 7.25,
         "finite": true,
-        "peak": 0.86258,
-        "integrated_lufs": -13.99,
-        "true_peak_dbtp": -1.28,
+        "peak": 0.86144,
+        "integrated_lufs": -14.11,
+        "true_peak_dbtp": -1.3,
         "clipped_ratio": 0.0,
-        "longest_internal_dead_silence_s": 0.0,
+        "max_abs_dc_offset": 0.000665,
+        "dc_energy_ratio": 1e-05,
+        "sub20hz_energy_ratio": 0.004594,
+        "ac_rms": 0.18161,
+        "longest_internal_dead_silence_s": 0.35,
         "failures": [],
         "ok": true
       },
       "mp4_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_export.mp4",
       "diagnostics": {
-        "render_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_a920bf5dea1d/job_7a6ab692397c/vocal.wav",
+        "render_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_fba112bb4d2c/vocal.wav",
         "vocal_render_mode": "clip_local",
         "render_fingerprint_present": true,
         "diagnostic_exists": true,
         "metrics_exists": true
       },
+      "text2music": {
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_1924ddd3f146/accompaniment.wav",
+        "duration_s": 4.0,
+        "finite": true,
+        "peak": 0.89127,
+        "integrated_lufs": -17.84,
+        "true_peak_dbtp": -1.0,
+        "clipped_ratio": 0.0,
+        "max_abs_dc_offset": 0.000552,
+        "dc_energy_ratio": 7.5e-05,
+        "sub20hz_energy_ratio": 0.000278,
+        "ac_rms": 0.053886,
+        "longest_internal_dead_silence_s": 0.5,
+        "failures": [],
+        "ok": true
+      },
       "time_selected_layer": {
         "audio": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_a920bf5dea1d/job_0d4b53256013/accompaniment.wav",
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_132e63ccc4a9/accompaniment.wav",
           "duration_s": 2.0,
           "finite": true,
           "peak": 0.89127,
-          "integrated_lufs": -11.86,
+          "integrated_lufs": -14.06,
           "true_peak_dbtp": -1.0,
           "clipped_ratio": 0.0,
-          "longest_internal_dead_silence_s": 0.0,
+          "max_abs_dc_offset": 0.002876,
+          "dc_energy_ratio": 0.000222,
+          "sub20hz_energy_ratio": 0.000987,
+          "ac_rms": 0.171692,
+          "longest_internal_dead_silence_s": 0.05,
           "failures": [],
           "ok": true
         },
         "clip": {
-          "job_id": "job_0d4b53256013",
-          "source_clip_id": "clip_bbe7341c52c5",
+          "job_id": "job_132e63ccc4a9",
+          "source_clip_id": "clip_d8d695973c16",
           "expected_start_ticks": 960,
           "expected_duration_ticks": 1920,
           "actual": {
-            "id": "clip_f1582ecf0694",
-            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_a920bf5dea1d/job_0d4b53256013/accompaniment.wav",
+            "id": "clip_dc1fae3d634f",
+            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_132e63ccc4a9/accompaniment.wav",
             "start_ticks": 960,
             "duration_ticks": 1920,
             "offset_ticks": 0,
@@ -1702,12 +1750,12 @@
             "transcribed_lyrics": [],
             "analyzed_bpm": null,
             "beat_times": [
-              0.533333,
-              1.034667,
+              0.512,
+              1.002667,
               1.536
             ],
             "downbeat_times": [
-              1.034667
+              1.002667
             ],
             "processing_history": [],
             "warp_active": false,
@@ -1716,40 +1764,35 @@
             "warp_slide_ticks": null,
             "warp_markers": [],
             "warp_source": null,
-            "created_by_job_id": "job_0d4b53256013",
-            "updated_by_job_id": null,
-            "clipped_ratio": 0.0,
-            "peak": 0.89127,
-            "longest_internal_dead_silence_s": 0.0,
-            "true_peak_dbtp": -1.0,
-            "duration_s": 2.0,
-            "ok": true,
-            "finite": true,
-            "failures": [],
-            "integrated_lufs": -11.86
+            "created_by_job_id": "job_132e63ccc4a9",
+            "updated_by_job_id": null
           }
         }
       },
       "music_enhancer": {
         "audio": {
-          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_a920bf5dea1d/job_ab14a785a2cb/accompaniment.wav",
+          "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_dffb933c3ab6/accompaniment.wav",
           "duration_s": 3.0,
           "finite": true,
           "peak": 0.89127,
-          "integrated_lufs": -15.54,
+          "integrated_lufs": -14.45,
           "true_peak_dbtp": -1.0,
           "clipped_ratio": 0.0,
-          "longest_internal_dead_silence_s": 0.0,
+          "max_abs_dc_offset": 0.000233,
+          "dc_energy_ratio": 1e-06,
+          "sub20hz_energy_ratio": 0.000315,
+          "ac_rms": 0.1897,
+          "longest_internal_dead_silence_s": 0.05,
           "failures": [],
           "ok": true
         },
         "clip": {
-          "job_id": "job_ab14a785a2cb",
+          "job_id": "job_dffb933c3ab6",
           "expected_start_ticks": 0,
           "expected_duration_ticks": 2880,
           "actual": {
-            "id": "clip_af20990e7c23",
-            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_a920bf5dea1d/job_ab14a785a2cb/accompaniment.wav",
+            "id": "clip_48d51a4afa25",
+            "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_dffb933c3ab6/accompaniment.wav",
             "start_ticks": 0,
             "duration_ticks": 2880,
             "offset_ticks": 0,
@@ -1762,13 +1805,14 @@
             "transcribed_lyrics": [],
             "analyzed_bpm": null,
             "beat_times": [
-              0.682667,
-              1.077333,
-              1.514667,
-              1.994667
+              0.053333,
+              0.661333,
+              1.322667,
+              1.898667,
+              2.464
             ],
             "downbeat_times": [
-              1.514667
+              1.322667
             ],
             "processing_history": [],
             "warp_active": false,
@@ -1777,22 +1821,13 @@
             "warp_slide_ticks": null,
             "warp_markers": [],
             "warp_source": null,
-            "created_by_job_id": "job_ab14a785a2cb",
-            "updated_by_job_id": null,
-            "clipped_ratio": 0.0,
-            "peak": 0.89127,
-            "longest_internal_dead_silence_s": 0.0,
-            "true_peak_dbtp": -1.0,
-            "duration_s": 3.0,
-            "ok": true,
-            "finite": true,
-            "failures": [],
-            "integrated_lufs": -15.54
+            "created_by_job_id": "job_dffb933c3ab6",
+            "updated_by_job_id": null
           }
         }
       },
       "failures": [],
-      "seconds": 365.34
+      "seconds": 376.73
     }
   },
   "http_external_vram_samples": {
@@ -1801,17 +1836,149 @@
   },
   "fixture_regression": {
     "exit_code": 0,
-    "tests": "69 passed",
+    "tests": 87,
     "files": [
       "tests/test_gpu_acceptance_contract.py",
       "tests/test_soulx_cli_contract.py",
       "tests/test_acoustic_invariants.py",
-      "tests/test_vram_lock.py"
+      "tests/test_vram_lock.py",
+      "tests/test_acestep_duration_contract.py",
+      "tests/test_acestep_hardware_adapter.py",
+      "tests/test_bootstrap_hardware_requirements.py"
     ]
   },
   "limitations": [
     "Short 4-second machine-verified clips only; long-form musical quality still requires human production validation.",
     "Optional legacy MIDI-DDSP remains blocked by legacy crepe/setuptools/packaging incompatibility after two install attempts.",
     "NeMo Parakeet full ASR-extra dependency chain conflicts with the OpenACE NumPy 1.x stack; real English preprocessing uses the tested faster-whisper timestamp fallback instead."
-  ]
+  ],
+  "dc_remediation_2026_12_06": {
+    "manual_review_finding": "08_text2music_or_cover.mp3 was DC offset plus low-level noise despite passing the old peak/LUFS gates.",
+    "new_hard_gates": {
+      "max_abs_dc_offset": "<= 0.05",
+      "dc_energy_ratio": "<= 0.05",
+      "sub20hz_energy_ratio": "<= 0.15",
+      "ac_rms": ">= 0.01"
+    },
+    "text2music_root_cause": "OpenACE passed sub-10s durations directly to upstream text2music even though ACE-Step documents a 10-600s duration range; the too-short silence-conditioned turbo generation collapsed into DC-like output. The adapter now generates at least 10s upstream and fits the returned audio back to the requested user duration.",
+    "base_task_root_cause": "OpenACE also applied turbo-style inference defaults to base-only complete/lego/extract tasks. Base tasks now use the upstream-documented 32 steps and shift=1.0; turbo tasks remain 8 steps and shift=3.0.",
+    "instrument_layer_conclusion": "No DC-offset defect was found in instrument_layer; before/after DC metrics remain far below the hard gates.",
+    "ace_before_after": [
+      {
+        "task": "vocal2bgm",
+        "before": {
+          "integrated_lufs": -13.63,
+          "peak": 0.81808,
+          "max_abs_dc_offset": 0.001651,
+          "dc_energy_ratio": 9.9e-05,
+          "sub20hz_energy_ratio": 0.000387,
+          "ac_rms": 0.126435
+        },
+        "after": {
+          "integrated_lufs": -8.04,
+          "peak": 0.89127,
+          "max_abs_dc_offset": 0.001874,
+          "dc_energy_ratio": 1.4e-05,
+          "sub20hz_energy_ratio": 0.000596,
+          "ac_rms": 0.37372
+        }
+      },
+      {
+        "task": "instrument_layer",
+        "before": {
+          "integrated_lufs": -21.68,
+          "peak": 0.89127,
+          "max_abs_dc_offset": 0.001295,
+          "dc_energy_ratio": 0.000287,
+          "sub20hz_energy_ratio": 0.000727,
+          "ac_rms": 0.072768
+        },
+        "after": {
+          "integrated_lufs": -19.77,
+          "peak": 0.83353,
+          "max_abs_dc_offset": 0.00134,
+          "dc_energy_ratio": 0.000376,
+          "sub20hz_energy_ratio": 0.002947,
+          "ac_rms": 0.049201
+        }
+      },
+      {
+        "task": "extract_stem",
+        "before": {
+          "integrated_lufs": -12.12,
+          "peak": 0.89127,
+          "max_abs_dc_offset": 0.00035,
+          "dc_energy_ratio": 3e-06,
+          "sub20hz_energy_ratio": 7.1e-05,
+          "ac_rms": 0.159768
+        },
+        "after": {
+          "integrated_lufs": -19.66,
+          "peak": 0.89127,
+          "max_abs_dc_offset": 0.000507,
+          "dc_energy_ratio": 2.7e-05,
+          "sub20hz_energy_ratio": 0.025749,
+          "ac_rms": 0.078327
+        }
+      },
+      {
+        "task": "cover",
+        "before": {
+          "integrated_lufs": -16.28,
+          "peak": 0.89127,
+          "max_abs_dc_offset": 0.000675,
+          "dc_energy_ratio": 3.3e-05,
+          "sub20hz_energy_ratio": 0.000411,
+          "ac_rms": 0.097835
+        },
+        "after": {
+          "integrated_lufs": -13.06,
+          "peak": 0.89127,
+          "max_abs_dc_offset": 0.000982,
+          "dc_energy_ratio": 4.9e-05,
+          "sub20hz_energy_ratio": 0.000534,
+          "ac_rms": 0.100902
+        }
+      },
+      {
+        "task": "repaint",
+        "before": {
+          "integrated_lufs": -13.25,
+          "peak": 0.89127,
+          "max_abs_dc_offset": 0.000746,
+          "dc_energy_ratio": 1.8e-05,
+          "sub20hz_energy_ratio": 0.000201,
+          "ac_rms": 0.142465
+        },
+        "after": {
+          "integrated_lufs": -10.21,
+          "peak": 0.89127,
+          "max_abs_dc_offset": 0.001169,
+          "dc_energy_ratio": 1.5e-05,
+          "sub20hz_energy_ratio": 0.000811,
+          "ac_rms": 0.246767
+        }
+      },
+      {
+        "task": "text2music",
+        "before": {
+          "integrated_lufs": -25.59,
+          "peak": 0.89127,
+          "max_abs_dc_offset": 0.647935,
+          "dc_energy_ratio": 0.98537,
+          "sub20hz_energy_ratio": 0.99728,
+          "ac_rms": 0.057262
+        },
+        "after": {
+          "integrated_lufs": -16.93,
+          "peak": 0.89127,
+          "max_abs_dc_offset": 0.000826,
+          "dc_energy_ratio": 2.9e-05,
+          "sub20hz_energy_ratio": 0.000543,
+          "ac_rms": 0.121303
+        }
+      }
+    ],
+    "fixed_text2music_spectrogram": "spectrogram_text2music_fixed.png"
+  }
 }

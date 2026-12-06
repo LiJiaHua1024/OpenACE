@@ -107,6 +107,24 @@ def audio_metrics(path: Path, expected_duration: float | None = None, duration_t
     lufs = float(integrated_loudness_lufs(loudness_input, sr)) if samples.size else -120.0
     tp = float(true_peak_db(loudness_input, sr)) if samples.size else -120.0
     clipped = float(np.mean(np.abs(samples) >= 0.999)) if samples.size else 1.0
+    if samples.size:
+        channels = samples if samples.ndim > 1 else samples[:, None]
+        channel_means = np.mean(channels, axis=0)
+        max_abs_dc_offset = float(np.max(np.abs(channel_means)))
+        total_power = float(np.mean(np.square(channels)))
+        dc_energy_ratio = float(np.mean(np.square(channel_means)) / total_power) if total_power > 1e-12 else 1.0
+        centered = channels - channel_means[None, :]
+        ac_rms = float(np.sqrt(np.mean(np.square(centered))))
+        spectrum_power = np.abs(np.fft.rfft(channels, axis=0)) ** 2
+        frequencies = np.fft.rfftfreq(len(channels), d=1.0 / float(sr))
+        sub20_power = float(np.sum(spectrum_power[frequencies <= 20.0]))
+        total_fft_power = float(np.sum(spectrum_power))
+        sub20hz_energy_ratio = sub20_power / total_fft_power if total_fft_power > 1e-12 else 1.0
+    else:
+        max_abs_dc_offset = 1.0
+        dc_energy_ratio = 1.0
+        sub20hz_energy_ratio = 1.0
+        ac_rms = 0.0
     longest_dead = 0.0
     if samples.size:
         frame = max(1, int(sr * 0.05))
@@ -141,6 +159,10 @@ def audio_metrics(path: Path, expected_duration: float | None = None, duration_t
         "integrated_lufs": round(lufs, 2),
         "true_peak_dbtp": round(tp, 2),
         "clipped_ratio": clipped,
+        "max_abs_dc_offset": round(max_abs_dc_offset, 6),
+        "dc_energy_ratio": round(dc_energy_ratio, 6),
+        "sub20hz_energy_ratio": round(sub20hz_energy_ratio, 6),
+        "ac_rms": round(ac_rms, 6),
         "longest_internal_dead_silence_s": round(longest_dead, 3),
     }
     failures = []
@@ -154,6 +176,14 @@ def audio_metrics(path: Path, expected_duration: float | None = None, duration_t
         failures.append("true_peak>-0.3dBTP")
     if clipped >= 0.001:
         failures.append("clipped_ratio>=0.001")
+    if max_abs_dc_offset > 0.05:
+        failures.append("max_abs_dc_offset>0.05")
+    if dc_energy_ratio > 0.05:
+        failures.append("dc_energy_ratio>0.05")
+    if sub20hz_energy_ratio > 0.15:
+        failures.append("sub20hz_energy_ratio>0.15")
+    if ac_rms < 0.01:
+        failures.append("ac_rms<0.01")
     if longest_dead > 1.5:
         failures.append("internal dead silence>1.5s")
     if expected_duration is not None and abs(duration - expected_duration) > duration_tolerance:
@@ -339,8 +369,10 @@ def run_ace_matrix() -> dict:
     engine.repaint(bgm, repaint, 1.0, 3.0, "bright pop backing", lyrics="[verse]\nla la la", repaint_strength=0.65)
     rows["repaint"] = audio_metrics(repaint)
     text = out / "text2music.wav"
-    engine.text_to_music(text, "short bright pop song with clear rhythm", 4.0, BPM, lyrics="[verse]\nla la la la")
-    rows["text2music"] = audio_metrics(text, 4.0, 1.5)
+    # Eight seconds is long enough for human rhythm/melody review while still
+    # exercising the adapter's sub-10s safe-generation path.
+    engine.text_to_music(text, "short bright pop song with clear rhythm", 8.0, BPM, lyrics="[verse]\nla la la la")
+    rows["text2music"] = audio_metrics(text, 8.0, 1.5)
     outside = correlation(bgm, repaint, 0.0, 0.9)
     inside = correlation(bgm, repaint, 1.05, 2.9)
     failures = []
@@ -505,6 +537,14 @@ def run_http_chain() -> dict:
         if finished_bgm.get("status") != "completed":
             raise RuntimeError(f"server vocal2bgm failed: {finished_bgm.get('error')}")
         extra_failures = []
+        text_metrics = None
+        text_output = finished_text.get("output_path")
+        if text_output and Path(text_output).exists():
+            text_metrics = audio_metrics(Path(text_output), 4.0, 1.0)
+            if not text_metrics.get("ok"):
+                extra_failures.extend(f"http text2music {failure}" for failure in text_metrics.get("failures", []))
+        else:
+            extra_failures.append("http text2music output missing")
         layer_metrics = None
         enhancer_metrics = None
         layer_clip_evidence = {}
@@ -567,7 +607,7 @@ def run_http_chain() -> dict:
             failures.append("karaoke mp4 export missing/unreadable")
         if not diagnostics["diagnostic_exists"] or not diagnostics["metrics_exists"]:
             failures.append("server diagnostic or acoustic metrics missing")
-        return {"ok": not failures, "jobs": statuses, "parallel_status_observations": sorted(seen)[:20], "wav_export": wav_metrics, "mp4_path": str(mp4_path), "diagnostics": diagnostics, "time_selected_layer": {"audio": layer_metrics, "clip": layer_clip_evidence}, "music_enhancer": {"audio": enhancer_metrics, "clip": enhancer_clip_evidence}, "failures": failures}
+        return {"ok": not failures, "jobs": statuses, "parallel_status_observations": sorted(seen)[:20], "wav_export": wav_metrics, "mp4_path": str(mp4_path), "diagnostics": diagnostics, "text2music": text_metrics, "time_selected_layer": {"audio": layer_metrics, "clip": layer_clip_evidence}, "music_enhancer": {"audio": enhancer_metrics, "clip": enhancer_clip_evidence}, "failures": failures}
     finally:
         process.terminate()
         try:

@@ -102,7 +102,7 @@ index f9fee9c..be80afc 100644
          hidden_states = inputs_embeds
 +        position_embeddings = (
 +            self.diff_rotary_emb(hidden_states, position_ids)
-+            if _TRANSFORMERS_POSITION_EMBEDDINGS and hasattr(self, "rotary_emb")
++            if _TRANSFORMERS_POSITION_EMBEDDINGS and hasattr(self, "diff_rotary_emb")
 +            else None
 +        )
  

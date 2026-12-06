@@ -33,3 +33,63 @@ def test_write_toml_escapes_multiline_lyrics_and_quotes(tmp_path):
     assert parsed["caption"] == "pop\\bright"
     assert parsed["instrumental"] is False
     assert parsed["duration"] == 4.0
+
+
+def test_text_to_music_generates_at_upstream_minimum_then_fits_requested_duration(tmp_path):
+    from openace.engines.acestep import ACEStepEngine
+
+    engine = ACEStepEngine(repo_path=tmp_path)
+    output = tmp_path / "music.wav"
+    with patch.object(engine, "_run_generation", return_value=output) as generation:
+        assert engine.text_to_music(output, "bright pop", 4.0, 120.0, lyrics="[Instrumental]") == output
+
+    config = generation.call_args.args[0]
+    assert config["task_type"] == "text2music"
+    assert config["duration"] == 10.0
+    assert generation.call_args.kwargs["fit_duration"] == 4.0
+
+
+def test_text_to_music_preserves_already_safe_duration(tmp_path):
+    from openace.engines.acestep import ACEStepEngine
+
+    engine = ACEStepEngine(repo_path=tmp_path)
+    output = tmp_path / "music.wav"
+    with patch.object(engine, "_run_generation", return_value=output) as generation:
+        engine.text_to_music(output, "bright pop", 12.0, 120.0)
+
+    assert generation.call_args.args[0]["duration"] == 12.0
+    assert generation.call_args.kwargs["fit_duration"] == 12.0
+
+
+def test_safe_text2music_generation_duration_rejects_invalid_values():
+    import pytest
+
+    from openace.engines.acestep import safe_text2music_generation_duration
+
+    assert safe_text2music_generation_duration(4.0) == 10.0
+    assert safe_text2music_generation_duration(15.0) == 15.0
+    for invalid in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="positive"):
+            safe_text2music_generation_duration(invalid)
+
+
+def test_default_inference_steps_match_upstream_model_type():
+    from openace.engines.acestep import default_inference_steps_for_task
+
+    assert default_inference_steps_for_task("extract") == 32
+    assert default_inference_steps_for_task("lego") == 32
+    assert default_inference_steps_for_task("complete") == 32
+    assert default_inference_steps_for_task("text2music") == 8
+    assert default_inference_steps_for_task("cover") == 8
+    assert default_inference_steps_for_task("repaint") == 8
+
+
+def test_default_shift_matches_upstream_model_type():
+    from openace.engines.acestep import default_shift_for_task
+
+    assert default_shift_for_task("extract") == 1.0
+    assert default_shift_for_task("lego") == 1.0
+    assert default_shift_for_task("complete") == 1.0
+    assert default_shift_for_task("text2music") == 3.0
+    assert default_shift_for_task("cover") == 3.0
+    assert default_shift_for_task("repaint") == 3.0

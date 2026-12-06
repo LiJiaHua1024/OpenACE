@@ -23,7 +23,16 @@ def external_dir() -> Path:
 def clone_or_update(url: str, destination: Path) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     if (destination / ".git").exists():
-        subprocess.run(["git", "-C", str(destination), "pull", "--ff-only"], check=True)
+        status = subprocess.run(
+            ["git", "-C", str(destination), "status", "--porcelain"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        if status.stdout.strip():
+            print(f"Keeping local downstream patches in {destination}; skipping git pull")
+        else:
+            subprocess.run(["git", "-C", str(destination), "pull", "--ff-only"], check=True)
     elif not destination.exists() or not any(destination.iterdir()):
         subprocess.run(["git", "clone", "--depth", "1", url, str(destination)], check=True)
     return destination

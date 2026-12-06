@@ -5,6 +5,7 @@ import argparse
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +39,7 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
     filtered = [line for line in lines if not line.strip().startswith("flash-attn")]
     if len(filtered) == len(lines):
         return requirements
-    target = Path(os.environ.get("TMPDIR", "/tmp")) / f"{requirements.stem}.no-flash-attn.txt"
+    target = Path(tempfile.gettempdir()) / f"{requirements.stem}.no-flash-attn.txt"
     target.write_text("\n".join(filtered) + "\n", encoding="utf-8")
     print(f"Skipping optional flash-attn on CUDA capability {capability or 'unavailable'}; ACE-Step uses SDPA/eager there")
     return target

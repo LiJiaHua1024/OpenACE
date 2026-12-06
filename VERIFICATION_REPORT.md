@@ -2,7 +2,7 @@
 
 ## 2026-12-06 NVIDIA Tesla T4 real-GPU acceptance
 
-**Verdict: PASS.** Real local SoulX-Singer, ACE-Step 1.5, Piper, faster-whisper, and Demucs inference were exercised on a physical NVIDIA Tesla T4 (`sm_75`, 15,360 MiB, driver 580.196.07). Fixture synthesis was explicitly unset for every real acceptance run; no sine/noise placeholder output was used as evidence. Detailed audio and images are packaged in `docs/gpu_verification_t4/`.
+**Verdict: PASS.** Real local SoulX-Singer, ACE-Step 1.5, Piper, faster-whisper, and Demucs inference were exercised on a physical NVIDIA Tesla T4 (`sm_75`, 15,360 MiB, driver 580.196.07). Fixture synthesis was explicitly unset for every real acceptance run; no sine/noise placeholder output was used as evidence. A manual-review false negative in ACE `text2music` was subsequently root-caused, fixed on the real engine path, and revalidated with DC/sub-20Hz gates. Detailed audio and images are packaged in `docs/gpu_verification_t4/`.
 
 Runtime: Python 3.12.16, torch 2.10.0+cu128, torchaudio 2.10.0+cu128, CUDA 12.8, transformers 4.57.6, numpy 1.26.4, faster-whisper 1.2.1, demucs 4.1.0.
 
@@ -17,22 +17,42 @@ Runtime: Python 3.12.16, torch 2.10.0+cu128, torchaudio 2.10.0+cu128, CUDA 12.8,
 | ACE `text_to_music` | PASS | 10.12 GB | 34.05s | 3.0s requested duration honored, finite, -1.0 dBTP |
 | Demucs `separate` | PASS | 1.55 GB | 6.05s | real vocal/accompaniment stems |
 
+The baseline rows above are the initial smoke probe; ACE musical-quality and DC conclusions are superseded by the remediated comprehensive matrix below.
+
 ### Comprehensive machine-ear matrix
 
 | area | result | key objective evidence |
 |---|---:|---|
 | SVS zh/en/yue/mixed/mixed-yue/melisma/pitch-envelope/unison/clip-local | PASS 9/9 | zh/en/yue coverage 100%; onset 20–40ms; pitch median error 0c (pitch-envelope 8c); zh ASR 7/8, en ASR 5/8; clip-local gap duration 7.25s without false dead-silence failure |
 | SVC preserve/auto/+3 | PASS 3/3 | +3 measured shift 295.0c inside 240–360c; preserve/input correlation -0.0225 < 0.95 |
-| ACE vocal2bgm/instrument/extract/cover/repaint/text2music | PASS 6/6 | all 4.0s finite non-clipped; repaint outside correlation 1.000, inside correlation 0.089 |
+| ACE vocal2bgm/instrument/extract/cover/repaint/text2music | PASS 6/6 | finite non-clipped; all DC/sub-20Hz gates pass; repaint outside correlation 1.000, inside correlation 0.008; text2music is an 8s listenable fixed output |
 | Piper real TTS | PASS | 1.96s, peak 0.891, -15.78 LUFS, -1.0 dBTP |
 | Demucs real mixture separation | PASS | vocal peak 0.234/-23.48 LUFS; accompaniment peak 0.235/-21.64 LUFS |
-| HTTP server chain | PASS | project→clip-local SVS→vocal2bgm+parallel text2music→time-selected instrument layer/music enhancer→WAV/MP4 export; WAV -13.99 LUFS, -1.28 dBTP; parallel/serialized observations `['completed/completed', 'completed/running', 'running/queued']`; diagnostics `{'render_path': '/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_a920bf5dea1d/job_7a6ab692397c/vocal.wav', 'vocal_render_mode': 'clip_local', 'render_fingerprint_present': True, 'diagnostic_exists': True, 'metrics_exists': True}` |
+| HTTP server chain | PASS | project→clip-local SVS→vocal2bgm+parallel text2music→time-selected instrument layer/music enhancer→WAV/MP4 export; WAV -14.11 LUFS, -1.30 dBTP; HTTP text2music DC 0.000552/sub20Hz 0.000278; observations `['completed/completed', 'completed/running', 'running/queued']`; diagnostics `{'render_path': '/home/ubuntu/repos/OpenACE/artifacts/gpu_comprehensive/http_data/renders/project_769ab5cd283d/job_fba112bb4d2c/vocal.wav', 'vocal_render_mode': 'clip_local', 'render_fingerprint_present': True, 'diagnostic_exists': True, 'metrics_exists': True}` |
 
-Machine gates across the matrix: zero NaN/Inf, peak ≥0.02, integrated loudness above -40 LUFS, true peak at or below -0.3 dBTP, clipped ratio below 0.001, duration contracts honored, and no abnormal >1.5s internal active-region silence. The zh/en/yue/pitch-envelope X-ray PNGs were visually inspected and copied into the listening package.
+Machine gates across the matrix: zero NaN/Inf, peak ≥0.02, integrated loudness above -40 LUFS, true peak at or below -0.3 dBTP, clipped ratio below 0.001, duration contracts honored, no abnormal >1.5s internal active-region silence, `max_abs_dc_offset <= 0.05`, `dc_energy_ratio <= 0.05`, `sub20hz_energy_ratio <= 0.15`, and `ac_rms >= 0.01`. The zh/en/yue/pitch-envelope X-ray PNGs were visually inspected and copied into the listening package.
+
+
+### ACE text2music DC remediation
+
+Manual review of the original listening package caught a real false negative: `08_text2music_or_cover.mp3` was not music but DC offset plus low-level noise. The old gates missed it because upstream peak normalization hid the DC peak and K-weighted LUFS removes DC. The root cause was an OpenACE adapter contract violation: short user durations such as 4s were passed directly to upstream `text2music`, although ACE-Step documents a 10–600s generation-duration range; controlled T4 experiments showed the same settings collapse at 4s but produce normal harmonic/rhythmic audio at 10s. `ACEStepEngine.text_to_music` now generates at the upstream-safe minimum of 10s and then fits the real output back to the requested duration. A second adapter issue was also corrected: base-only `complete`/`lego`/`extract` tasks now use the documented base-model schedule (`inference_steps=32`, `shift=1.0`) instead of turbo-style defaults, while turbo tasks keep `8`/`3.0`.
+
+Columns are `LUFS / peak / max_abs_dc_offset / dc_energy_ratio / sub20hz_energy_ratio`:
+
+| ACE task | before | after |
+|---|---:|---:|
+| `vocal2bgm` | -13.63 / 0.81808 / 0.001651 / 0.000099 / 0.000387 | -8.04 / 0.89127 / 0.001874 / 0.000014 / 0.000596 |
+| `instrument_layer` | -21.68 / 0.89127 / 0.001295 / 0.000287 / 0.000727 | -19.77 / 0.83353 / 0.001340 / 0.000376 / 0.002947 |
+| `extract_stem` | -12.12 / 0.89127 / 0.000350 / 0.000003 / 0.000071 | -19.66 / 0.89127 / 0.000507 / 0.000027 / 0.025749 |
+| `cover` | -16.28 / 0.89127 / 0.000675 / 0.000033 / 0.000411 | -13.06 / 0.89127 / 0.000982 / 0.000049 / 0.000534 |
+| `repaint` | -13.25 / 0.89127 / 0.000746 / 0.000018 / 0.000201 | -10.21 / 0.89127 / 0.001169 / 0.000015 / 0.000811 |
+| `text2music` | -25.59 / 0.89127 / 0.647935 / 0.985370 / 0.997280 | -16.93 / 0.89127 / 0.000826 / 0.000029 / 0.000543 |
+
+`instrument_layer` was specifically rechecked and had no DC-offset defect before or after the remediation. The fixed 8s text2music MP3 and spectrogram are in `docs/gpu_verification_t4/`.
 
 ### Regression and limits
 
-- Required fixture regression command exited 0: `OPENACE_CI_SYNTH_FIXTURE=1 pytest tests/test_gpu_acceptance_contract.py tests/test_soulx_cli_contract.py tests/test_acoustic_invariants.py tests/test_vram_lock.py` — 69 tests passed.
+- Required fixture regression command exited 0: `OPENACE_CI_SYNTH_FIXTURE=1 pytest tests/test_gpu_acceptance_contract.py tests/test_soulx_cli_contract.py tests/test_acoustic_invariants.py tests/test_vram_lock.py tests/test_acestep_duration_contract.py tests/test_acestep_hardware_adapter.py tests/test_bootstrap_hardware_requirements.py` — 87 tests passed.
 - Optional legacy MIDI-DDSP is a documented limitation, not a silent pass: legacy `crepe`/setuptools/packaging incompatibility remained after the allowed two install attempts.
 - NeMo Parakeet full ASR-extra installation conflicts with the OpenACE NumPy 1.x dependency set. English reference preprocessing now uses a real local faster-whisper timestamp fallback; this is documented rather than represented as exact NeMo parity.
 - Short acceptance clips prove end-to-end numerical/acoustic correctness on T4, not long-form musical taste or certified production loudness.

@@ -24,6 +24,32 @@ ACESTEP_TRACK_NAMES = (
 )
 DEFAULT_COMPLETE_TRACK_CLASSES = ("drums", "bass", "keyboard", "guitar")
 ACESTEP_INSTRUMENT_TRACK_NAMES = tuple(name for name in ACESTEP_TRACK_NAMES if name not in {"vocals", "backing_vocals"})
+# ACE-Step 1.5 documents text2music durations as 10-600 seconds. Shorter
+# silence-conditioned inputs can collapse the turbo DiT/VAE chain into DC-like output.
+TEXT2MUSIC_MINIMUM_GENERATION_SECONDS = 10.0
+# ACE-Step documents 8-step generation for turbo models and 32-100 steps for
+# non-distilled base models. complete/lego/extract are forced onto the base model upstream.
+BASE_MODEL_TASK_TYPES = {"complete", "lego", "extract"}
+TURBO_INFERENCE_STEPS = 8
+BASE_MODEL_INFERENCE_STEPS = 32
+
+
+def default_inference_steps_for_task(task_type: str) -> int:
+    """Return the upstream-recommended diffusion step count for an ACE-Step task."""
+    return BASE_MODEL_INFERENCE_STEPS if task_type in BASE_MODEL_TASK_TYPES else TURBO_INFERENCE_STEPS
+
+
+def default_shift_for_task(task_type: str) -> float:
+    """Return the timestep shift matching the model upstream auto-selects for a task."""
+    return 1.0 if task_type in BASE_MODEL_TASK_TYPES else 3.0
+
+
+def safe_text2music_generation_duration(duration: float) -> float:
+    """Return the upstream-safe generation length for a requested musical duration."""
+    value = float(duration)
+    if not np.isfinite(value) or value <= 0:
+        raise ValueError("text-to-music duration must be positive")
+    return max(value, TEXT2MUSIC_MINIMUM_GENERATION_SECONDS)
 
 
 def normalize_complete_track_classes(track_classes: Optional[list[str] | tuple[str, ...] | str]) -> list[str]:
@@ -145,13 +171,14 @@ class ACEStepEngine:
                 f"ACE-Step 1.5 source is missing at {self.repo}; run scripts/bootstrap_models.py"
             )
 
-    def _run_generation(self, config: Dict[str, Any], output_path: Path, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+    def _run_generation(self, config: Dict[str, Any], output_path: Path, cancellation: Optional[CancellationToken] = None, progress=None, fit_duration: float | None = None) -> Path:
         self._require()
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="openace-acestep-") as tmp:
             tmpdir = Path(tmp)
             save_dir = tmpdir / "out"
             save_dir.mkdir()
+            task_type = str(config.get("task_type") or "text2music")
             merged = {
                 "project_root": str(self.repo),
                 "checkpoint_dir": str(self.repo / "checkpoints"),
@@ -162,7 +189,7 @@ class ACEStepEngine:
                 "save_dir": str(save_dir),
                 "audio_format": "wav",
                 "batch_size": 1,
-                "inference_steps": 8,
+                "inference_steps": default_inference_steps_for_task(task_type),
                 "seed": -1,
                 "use_random_seed": True,
                 "thinking": False,
@@ -172,6 +199,7 @@ class ACEStepEngine:
                 "use_constrained_decoding": False,
                 "enable_normalization": True,
                 "normalization_db": -1.0,
+                "shift": default_shift_for_task(task_type),
             }
             merged.update(config)
             for audio_key in ("src_audio", "reference_audio"):
@@ -204,7 +232,7 @@ class ACEStepEngine:
             if not candidates:
                 raise EngineUnavailable("ACE-Step completed without a wav output; CLI output tail:\n" + proc.stdout[-6000:])
             shutil.copyfile(candidates[0], output_path)
-            fit_audio_duration(output_path, _target_duration_seconds(merged))
+            fit_audio_duration(output_path, fit_duration if fit_duration is not None else _target_duration_seconds(merged))
         return output_path
 
     def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation: Optional[CancellationToken] = None, progress=None, track_classes: Optional[list[str] | tuple[str, ...] | str] = None) -> Path:
@@ -332,16 +360,21 @@ class ACEStepEngine:
         )
 
     def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]", cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+        requested_duration = float(duration)
+        generation_duration = safe_text2music_generation_duration(requested_duration)
         return self._run_generation(
             {
                 "task_type": "text2music",
                 "caption": caption,
                 "lyrics": lyrics,
                 "instrumental": lyrics.strip().lower() == "[instrumental]",
-                "duration": round(duration, 2),
+                # Generate at the documented upstream minimum, then fit below.
+                # Direct sub-10s text2music calls can collapse into DC/noise.
+                "duration": round(generation_duration, 2),
                 "bpm": round(bpm),
             },
             output_path,
             cancellation,
             progress,
+            fit_duration=requested_duration,
         )
