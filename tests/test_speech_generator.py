@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from openace.core.audio import read_audio
+from openace.core.audio import read_audio, true_peak_db
 from openace.core.models import RenderMode
 from openace.core.project_store import ProjectStore
 from openace.core.speech import CURATED_PIPER_VOICES, parse_speech_script
@@ -46,6 +46,25 @@ def test_speech_script_parser_and_validation():
     crowded = " @".join(f"{voice} text" for voice in sorted(CURATED_PIPER_VOICES)[:5])
     with pytest.raises(ValueError, match="at most 4 distinct"):
         parse_speech_script("@" + crowded, "en_US-lessac-medium")
+
+
+def test_piper_true_peak_ceiling_rewrites_only_hot_pcm(tmp_path):
+    import soundfile as sf
+
+    from openace.engines.speech import apply_true_peak_ceiling
+
+    hot = tmp_path / "hot.wav"
+    sf.write(str(hot), np.ones((4410, 1), dtype=np.float32), 44100, subtype="PCM_24")
+    apply_true_peak_ceiling(hot)
+    audio, sr = read_audio(hot)
+    assert sr == 44100
+    assert true_peak_db(audio, sr) <= -0.9
+
+    quiet = tmp_path / "quiet.wav"
+    sf.write(str(quiet), np.full((4410, 1), 0.2, dtype=np.float32), 44100, subtype="PCM_24")
+    before = quiet.read_bytes()
+    apply_true_peak_ceiling(quiet)
+    assert quiet.read_bytes() == before
 
 
 def test_speech_generator_fixture_integration_validation_and_recovery(tmp_path, monkeypatch):

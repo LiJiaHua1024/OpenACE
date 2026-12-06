@@ -9,9 +9,19 @@ from typing import Dict, List, Optional
 import numpy as np
 import soundfile as sf
 
-from openace.core.audio import read_audio
+from openace.core.audio import read_audio, true_peak_db
 from openace.core.speech import SpeechSegment, parse_speech_script
 from openace.engines.processes import CancellationToken, JobCancelled
+
+
+def apply_true_peak_ceiling(path: Path, ceiling_dbtp: float = -1.0) -> None:
+    """Apply broadband gain only when PCM speech exceeds the true-peak ceiling."""
+    audio, sample_rate = read_audio(path)
+    measured = true_peak_db(audio, sample_rate)
+    if measured <= ceiling_dbtp:
+        return
+    gain = 10.0 ** ((ceiling_dbtp - measured) / 20.0)
+    sf.write(str(path), audio * gain, sample_rate, subtype="PCM_24")
 
 
 class PiperSpeechEngine:
@@ -128,6 +138,7 @@ class PiperSpeechEngine:
             audio, sample_rate = read_audio(output_path)
             if sample_rate != 44100 or len(audio) == 0 or not np.max(np.abs(audio)) > 1e-4:
                 raise RuntimeError("Piper speech output is missing, silent, or not 44.1kHz PCM")
+            apply_true_peak_ceiling(output_path)
             return output_path
         finally:
             for temporary in temporary_files:
