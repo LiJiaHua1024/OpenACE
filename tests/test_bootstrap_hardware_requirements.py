@@ -28,3 +28,15 @@ def test_flash_attention_is_removed_on_turing(tmp_path: Path):
     assert filtered != requirements
     assert "flash-attn" not in filtered.read_text(encoding="utf-8")
     assert "numpy" in filtered.read_text(encoding="utf-8")
+
+
+def test_nltk_g2p_data_downloads_only_when_missing():
+    with patch("nltk.data.find", side_effect=LookupError("missing")), patch("nltk.download", return_value=True) as download:
+        bootstrap.ensure_nltk_g2p_data()
+    download.assert_called_once_with("averaged_perceptron_tagger_eng", quiet=True)
+
+
+def test_nltk_g2p_data_noop_when_present():
+    with patch("nltk.data.find", return_value="/tmp/tagger"), patch("nltk.download") as download:
+        bootstrap.ensure_nltk_g2p_data()
+    download.assert_not_called()

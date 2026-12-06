@@ -1,0 +1,80 @@
+diff --git a/preprocess/tools/lyric_transcription.py b/preprocess/tools/lyric_transcription.py
+index 7843564..552e4ca 100644
+--- a/preprocess/tools/lyric_transcription.py
++++ b/preprocess/tools/lyric_transcription.py
+@@ -129,23 +129,54 @@ class _ASRZhModel:
+         return words, word_durs
+ 
+ 
++class _FasterWhisperEnglishASR:
++    """Dependency-light English ASR fallback using local faster-whisper timestamps."""
++
++    def __init__(self):
++        from faster_whisper import WhisperModel  # type: ignore
++
++        self.model = WhisperModel(
++            os.environ.get("OPENACE_WHISPER_MODEL", "small"),
++            device=os.environ.get("OPENACE_WHISPER_DEVICE", "cpu"),
++            compute_type=os.environ.get("OPENACE_WHISPER_COMPUTE_TYPE", "int8"),
++        )
++
++    def process(self, wav_fn: str) -> Tuple[List[str], List[float]]:
++        audio, _ = librosa.load(wav_fn, sr=16000, mono=True)
++        segments, _info = self.model.transcribe(audio, language="en", word_timestamps=True)
++        raw_words: List[str] = []
++        raw_timestamps: List[List[float]] = []
++        for segment in list(segments):
++            for item in segment.words or []:
++                if item.start is None or item.end is None:
++                    continue
++                word = re.sub(r"[\?\.,:]", "", str(item.word)).strip()
++                if word:
++                    raw_words.append(word)
++                    raw_timestamps.append([float(item.start), float(item.end)])
++        words, durs = _build_words_with_gaps(raw_words, raw_timestamps, wav_fn)
++        f0_path = os.path.splitext(wav_fn)[0] + "_f0.npy"
++        if os.path.exists(f0_path):
++            words, durs = _word_dur_post_process(words, durs, np.load(f0_path))
++        return words, durs
++
++
+ class _ASREnModel:
+-    """English ASR wrapper for NeMo Parakeet-TDT."""
++    """English ASR wrapper for NeMo Parakeet-TDT with a local Whisper fallback."""
+ 
+     def __init__(self, model_path: str, device: str):
++        self.fallback = None
+         try:
+             import nemo.collections.asr as nemo_asr  # type: ignore
+-        except Exception as e:  # pragma: no cover
+-            raise ImportError(
+-                "NeMo (nemo_toolkit) is required for ASR English but is not available in this Python env. "
+-                "Install it in the active environment, then retry."
+-            ) from e
+-
+-        self.model = nemo_asr.models.ASRModel.restore_from(
+-            restore_path=model_path,
+-            map_location=device,
+-        )
+-        self.model.eval()
++
++            self.model = nemo_asr.models.ASRModel.restore_from(
++                restore_path=model_path,
++                map_location=device,
++            )
++            self.model.eval()
++        except Exception:
++            self.model = None
++            self.fallback = _FasterWhisperEnglishASR()
+ 
+     @staticmethod
+     def _clean_word(word: str) -> str:
+@@ -160,6 +191,8 @@ class _ASREnModel:
+         return word_ts if isinstance(word_ts, list) else []
+ 
+     def process(self, wav_fn: str) -> Tuple[List[str], List[float]]:
++        if self.fallback is not None:
++            return self.fallback.process(wav_fn)
+         outputs = self.model.transcribe(
+             [wav_fn],
+             timestamps=True,

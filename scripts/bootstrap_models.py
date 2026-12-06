@@ -71,6 +71,20 @@ def apply_git_patch(repo: Path, patch: Path) -> None:
     )
 
 
+def ensure_nltk_g2p_data() -> None:
+    """Install the small NLTK tagger payload required by SoulX English G2P."""
+    import nltk
+
+    resource = "taggers/averaged_perceptron_tagger_eng"
+    try:
+        nltk.data.find(resource)
+        print(f"NLTK resource present: {resource}")
+    except LookupError:
+        if not nltk.download("averaged_perceptron_tagger_eng", quiet=True):
+            raise RuntimeError(f"Unable to download NLTK resource: {resource}") from None
+        print(f"Downloaded NLTK resource: {resource}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Clone/download the real open-source OpenACE engines")
     parser.add_argument("--install-deps", action="store_true", help="install upstream Python requirements")
@@ -85,6 +99,7 @@ def main() -> int:
     print(f"SoulX-Singer source: {soulx}")
     print(f"ACE-Step source: {acestep}")
     apply_git_patch(soulx, ROOT / "scripts/patches/soulx_transformers_position_embeddings.patch")
+    apply_git_patch(soulx, ROOT / "scripts/patches/soulx_english_asr_fallback.patch")
     apply_git_patch(acestep, ROOT / "scripts/patches/acestep_cuda_dtype_override.patch")
 
     if args.install_deps:
@@ -94,6 +109,7 @@ def main() -> int:
         run(install_cmd, cwd=ROOT)
         pip_install(soulx / "requirements.txt", args.pypi_mirror)
         pip_install(acestep / "requirements.txt", args.pypi_mirror)
+        ensure_nltk_g2p_data()
 
     download_hf("Soul-AILab/SoulX-Singer", soulx / "pretrained_models/SoulX-Singer", endpoint=args.hf_endpoint or None)
     download_hf(
