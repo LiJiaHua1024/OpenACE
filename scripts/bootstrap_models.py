@@ -18,8 +18,34 @@ def run(cmd, cwd=None, env=None):
     subprocess.run([str(x) for x in cmd], cwd=cwd, env=env, check=True)
 
 
+def _cuda_compute_capability() -> tuple[int, int] | None:
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return tuple(torch.cuda.get_device_capability(0))
+    except Exception:
+        pass
+    return None
+
+
+def _requirements_for_local_hardware(requirements: Path) -> Path:
+    """Drop optional FlashAttention on GPUs where ACE-Step explicitly uses SDPA/eager."""
+    capability = _cuda_compute_capability()
+    if capability is not None and capability[0] >= 8:
+        return requirements
+    lines = requirements.read_text(encoding="utf-8").splitlines()
+    filtered = [line for line in lines if not line.strip().startswith("flash-attn")]
+    if len(filtered) == len(lines):
+        return requirements
+    target = Path(os.environ.get("TMPDIR", "/tmp")) / f"{requirements.stem}.no-flash-attn.txt"
+    target.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+    print(f"Skipping optional flash-attn on CUDA capability {capability or 'unavailable'}; ACE-Step uses SDPA/eager there")
+    return target
+
+
 def pip_install(requirements: Path, mirror: str = "") -> None:
-    cmd = [sys.executable, "-m", "pip", "install", "-r", str(requirements)]
+    cmd = [sys.executable, "-m", "pip", "install", "-r", str(_requirements_for_local_hardware(requirements))]
     if mirror:
         cmd += ["-i", mirror]
     run(cmd)
