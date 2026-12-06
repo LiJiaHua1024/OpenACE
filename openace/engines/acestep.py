@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -122,7 +123,7 @@ def _toml_value(value: Any) -> str:
         return str(value)
     if value is None:
         return '""'
-    return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"') + '"'
+    return json.dumps(str(value), ensure_ascii=False)
 
 
 def write_toml(path: Path, data: Dict[str, Any]) -> None:
