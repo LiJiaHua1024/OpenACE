@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { AudioWaveform, Heart, Info, Layers, Menu, Mic, MoreHorizontal, Music2, Plus, SlidersVertical, Sparkles, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '../api'
+import { useI18n } from '../i18n'
 import type { LoudnessReading, Project, Track, VoiceLibraryState, VoiceProfile } from '../types'
 import { vocalRenderIsStale } from '../renderFingerprint'
 import { DawCheckbox, DawSelect, DawSlider } from './daw'
@@ -63,6 +64,7 @@ function cloneTrackModel(track: Track, copiedName = false): Track {
 }
 
 function TrackList(props: Props) {
+  const { locale, t } = useI18n()
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [doublesTrackId, setDoublesTrackId] = useState<string | null>(null)
   const [doublesCount, setDoublesCount] = useState(2)
@@ -436,24 +438,24 @@ function TrackList(props: Props) {
         <div className="voice-library-card-title">
           <b>{voice.name}</b>
           <span className="voice-card-tools">
-            <button type="button" aria-label={`${liked ? 'Unlike' : 'Like'} ${voice.name}`} className={liked ? 'voice-like active' : 'voice-like'} title={liked ? 'Unlike voice' : 'Like voice'} onClick={event => toggleVoiceLike(event, voice)}>
+            <button type="button" aria-label={liked ? t('Unlike {name}', { name: voice.name }) : t('Like {name}', { name: voice.name })} className={liked ? 'voice-like active' : 'voice-like'} title={liked ? t('Unlike voice') : t('Like voice')} onClick={event => toggleVoiceLike(event, voice)}>
               <Heart size={11} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" />
             </button>
-            <button type="button" aria-label={`${infoOpen ? 'Hide' : 'Show'} info for ${voice.name}`} className={infoOpen ? 'voice-info-toggle active' : 'voice-info-toggle'} title="Voice info" onClick={event => toggleVoiceInfo(event, voice)}>
+            <button type="button" aria-label={infoOpen ? t('Hide info for {name}', { name: voice.name }) : t('Show info for {name}', { name: voice.name })} className={infoOpen ? 'voice-info-toggle active' : 'voice-info-toggle'} title={t('Voice info')} onClick={event => toggleVoiceInfo(event, voice)}>
               <Info size={11} aria-hidden="true" />
             </button>
           </span>
         </div>
-        <span>{voice.duration_seconds.toFixed(1)}s · {voice.channels}ch{voice.native_language ? ` · ${voice.native_language}` : ''}{voice.quality_warnings.length ? ` · ${voice.quality_warnings.length} warning${voice.quality_warnings.length === 1 ? '' : 's'}` : ''}</span>
-        {voice.license_label && <em>Apache-2.0 demo · info for full provenance</em>}
+        <span>{voice.duration_seconds.toFixed(1)}s · {t('{count}ch', { count: voice.channels })}{voice.native_language ? ` · ${voice.native_language}` : ''}{voice.quality_warnings.length ? ` · ${voice.quality_warnings.length === 1 ? t('{count} warning', { count: 1 }) : t('{count} warnings', { count: voice.quality_warnings.length })}` : ''}</span>
+        {voice.license_label && <em>{t('Apache-2.0 demo · info for full provenance')}</em>}
         {infoOpen && (
           <div className="voice-library-info">
-            <div>{voice.origin === 'premade-open-demo' ? 'Built-in open demo' : 'Custom zero-shot'} · {(voice.sample_rate / 1000).toFixed(1)}kHz · {(voice.size_bytes / 1024).toFixed(0)}KB</div>
-            <div>peak {voice.peak_level.toFixed(2)} · RMS {voice.rms_dbfs.toFixed(1)}dB · voiced {voice.voiced_seconds.toFixed(1)}s</div>
+            <div>{voice.origin === 'premade-open-demo' ? t('Built-in open demo') : t('Custom zero-shot')} · {(voice.sample_rate / 1000).toFixed(1)}kHz · {(voice.size_bytes / 1024).toFixed(0)}KB</div>
+            <div>{t('peak {peak} · RMS {rms}dB · voiced {voiced}s', { peak: voice.peak_level.toFixed(2), rms: voice.rms_dbfs.toFixed(1), voiced: voice.voiced_seconds.toFixed(1) })}</div>
             {voice.license_label && <div className="voice-info-license">{voice.license_label}</div>}
-            {(voice.tags || []).length > 0 && <div>tags {(voice.tags || []).join(', ')}</div>}
-            {voice.source_voice_id && <div>trimmed from {voice.source_voice_id} at {voice.trim_start_seconds?.toFixed(2)}–{voice.trim_end_seconds?.toFixed(2)}s</div>}
-            {voice.quality_warnings.length ? voice.quality_warnings.map((warning, index) => <div key={index} className="voice-info-warning">{warning}</div>) : <div>No measured quality warnings.</div>}
+            {(voice.tags || []).length > 0 && <div>{t('tags {tags}', { tags: (voice.tags || []).join(', ') })}</div>}
+            {voice.source_voice_id && <div>{t('trimmed from {id} at {start}–{end}s', { id: voice.source_voice_id, start: voice.trim_start_seconds?.toFixed(2) ?? '', end: voice.trim_end_seconds?.toFixed(2) ?? '' })}</div>}
+            {voice.quality_warnings.length ? voice.quality_warnings.map((warning, index) => <div key={index} className="voice-info-warning">{warning}</div>) : <div>{t('No measured quality warnings.')}</div>}
           </div>
         )}
       </div>
@@ -476,8 +478,8 @@ function TrackList(props: Props) {
         <button
           type="button"
           className={`v2-rail-icon-btn ${lanesMenuOpen ? 'active' : ''}`}
-          title="Global lanes & Voice Library"
-          aria-label="Track lanes menu"
+          title={t('Global lanes & Voice Library')}
+          aria-label={t('Track lanes menu')}
           onPointerDown={event => event.stopPropagation()}
           onClick={event => {
             event.stopPropagation()
@@ -491,8 +493,8 @@ function TrackList(props: Props) {
           <button
             type="button"
             className={`v2-rail-icon-btn voice-library-toggle ${voiceLibraryOpen ? 'active' : ''}`}
-            title="Open the local zero-shot Voice Library; drag voices onto vocal tracks or the canvas"
-            aria-label="Voices"
+            title={t('Open the local zero-shot Voice Library; drag voices onto vocal tracks or the canvas')}
+            aria-label={t('Voices')}
             onClick={() => setVoiceLibraryOpen(open => !open)}
           >
             <Mic size={12} strokeWidth={1.9} aria-hidden="true" />
@@ -501,8 +503,8 @@ function TrackList(props: Props) {
         <button
           type="button"
           className={`v2-rail-icon-btn ${addMenuOpen ? 'active' : ''}`}
-          title="Add track"
-          aria-label="Add track"
+          title={t('Add track')}
+          aria-label={t('Add track')}
           onPointerDown={event => event.stopPropagation()}
           onClick={event => {
             event.stopPropagation()
@@ -514,62 +516,62 @@ function TrackList(props: Props) {
         </button>
       </div>
       {lanesMenuOpen && (
-        <div className="rail-menu-popover" role="menu" aria-label="Track lanes options" onPointerDown={event => event.stopPropagation()}>
+        <div className="rail-menu-popover" role="menu" aria-label={t('Track lanes options')} onPointerDown={event => event.stopPropagation()}>
           <button
             type="button"
             className={`rail-menu-item ${props.globalTracksVisible === false ? '' : 'active'}`}
-            title="Show/hide Tempo and Signature tracks"
+            title={t('Show/hide Tempo and Signature tracks')}
             onClick={() => { props.onGlobalTracksToggle?.(); setLanesMenuOpen(false) }}
           >
-            <span>BPM/SIG</span>
-            <em>{props.globalTracksVisible === false ? 'Hidden' : 'Shown'}</em>
+            <span>{t('BPM/SIG')}</span>
+            <em>{props.globalTracksVisible === false ? t('Hidden') : t('Shown')}</em>
           </button>
           <button
             type="button"
             className={`rail-menu-item ${props.chordTrackVisible === false ? '' : 'active'}`}
-            title="Show/hide Chord Track"
+            title={t('Show/hide Chord Track')}
             onClick={() => { props.onChordTrackToggle?.(); setLanesMenuOpen(false) }}
           >
-            <span>Chord</span>
-            <em>{props.chordTrackVisible === false ? 'Hidden' : 'Shown'}</em>
+            <span>{t('Chord')}</span>
+            <em>{props.chordTrackVisible === false ? t('Hidden') : t('Shown')}</em>
           </button>
           <button
             type="button"
             className={`rail-menu-item ${props.videoTrackVisible === false ? '' : 'active'}`}
-            title="Show/hide Video Track"
+            title={t('Show/hide Video Track')}
             onClick={() => { props.onVideoTrackToggle?.(); setLanesMenuOpen(false) }}
           >
-            <span>Video</span>
-            <em>{props.videoTrackVisible === false ? 'Hidden' : 'Shown'}</em>
+            <span>{t('Video')}</span>
+            <em>{props.videoTrackVisible === false ? t('Hidden') : t('Shown')}</em>
           </button>
           <button
             type="button"
             className={`rail-menu-item ${voiceLibraryOpen ? 'active' : ''}`}
-            title="Open the local zero-shot Voice Library"
+            title={t('Open the local zero-shot Voice Library')}
             onClick={() => { setVoiceLibraryOpen(open => !open); setLanesMenuOpen(false) }}
           >
-            <span>Voices</span>
-            <em>{voiceLibraryOpen ? 'Open' : 'Library'}</em>
+            <span>{t('Voices')}</span>
+            <em>{voiceLibraryOpen ? t('Open') : (locale === 'zh-CN' ? '声库' : 'Library')}</em>
           </button>
         </div>
       )}
       {addMenuOpen && (
-        <div className="rail-menu-popover" role="menu" aria-label="Add track" onPointerDown={event => event.stopPropagation()}>
+        <div className="rail-menu-popover" role="menu" aria-label={t('Add track')} onPointerDown={event => event.stopPropagation()}>
           <button type="button" className="rail-menu-item" onClick={() => { props.onAddTrack('vocal'); setAddMenuOpen(false) }}>
             <Mic size={13} aria-hidden="true" />
-            <span>+ Vocal</span>
+            <span>{t('+ Vocal')}</span>
           </button>
           <button type="button" className="rail-menu-item" onClick={() => { props.onAddTrack('accompaniment'); setAddMenuOpen(false) }}>
             <AudioWaveform size={13} aria-hidden="true" />
-            <span>+ BGM</span>
+            <span>{t('+ BGM')}</span>
           </button>
-          <button type="button" className="rail-menu-item" title="Create a non-source General MIDI track" onClick={() => { props.onAddTrack('midi'); setAddMenuOpen(false) }}>
+          <button type="button" className="rail-menu-item" title={t('Create a non-source General MIDI track')} onClick={() => { props.onAddTrack('midi'); setAddMenuOpen(false) }}>
             <Music2 size={13} aria-hidden="true" />
-            <span>+ MIDI</span>
+            <span>{t('+ MIDI')}</span>
           </button>
-          <button type="button" className="rail-menu-item" title="Create an open MIDI-DDSP AI instrument track (not ACE proprietary parity)" onClick={() => { props.onAddTrack('ai_instrument'); setAddMenuOpen(false) }}>
+          <button type="button" className="rail-menu-item" title={t('Create an open MIDI-DDSP AI instrument track (not ACE proprietary parity)')} onClick={() => { props.onAddTrack('ai_instrument'); setAddMenuOpen(false) }}>
             <Sparkles size={13} aria-hidden="true" />
-            <span>+ AI</span>
+            <span>{t('+ AI')}</span>
           </button>
         </div>
       )}
@@ -579,8 +581,8 @@ function TrackList(props: Props) {
             <button
               type="button"
               className="rail-square-btn"
-              title="Open Mixer (M)"
-              aria-label="Open Mixer"
+              title={t('Open Mixer (M)')}
+              aria-label={t('Open Mixer')}
               onClick={() => props.onOpenMixer?.()}
             >
               <SlidersVertical size={12} aria-hidden="true" />
@@ -588,7 +590,7 @@ function TrackList(props: Props) {
             <button
               type="button"
               className={`rail-square-btn ${props.globalTracksVisible === false ? '' : 'active'}`}
-              title="Show/hide Tempo and Signature tracks"
+              title={t('Show/hide Tempo and Signature tracks')}
               onClick={props.onGlobalTracksToggle}
             >
               <span>BPM</span>
@@ -596,7 +598,7 @@ function TrackList(props: Props) {
             <button
               type="button"
               className={`rail-square-btn ${props.chordTrackVisible === false ? '' : 'active'}`}
-              title="Show/hide Chord Track"
+              title={t('Show/hide Chord Track')}
               onClick={props.onChordTrackToggle}
             >
               <Layers size={12} aria-hidden="true" />
@@ -604,7 +606,7 @@ function TrackList(props: Props) {
             <button
               type="button"
               className={`rail-square-btn voice-library-toggle ${voiceLibraryOpen ? 'active' : ''}`}
-              title="Open the local zero-shot Voice Library; drag voices onto vocal tracks or the canvas"
+              title={t('Open the local zero-shot Voice Library; drag voices onto vocal tracks or the canvas')}
               onClick={() => setVoiceLibraryOpen(open => !open)}
             >
               <Mic size={12} aria-hidden="true" />
@@ -622,7 +624,7 @@ function TrackList(props: Props) {
             onDragOver={event => { if (track.type === 'vocal' && event.dataTransfer.types.includes('application/x-openace-voice')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } }}
             onDrop={event => replaceTrackVoice(event, track)}
           >
-            <div className="track-corner-index" style={{ background: track.color }} title={`Track ${trackIndex + 1}`}>
+            <div className="track-corner-index" style={{ background: track.color }} title={t('Track {index}', { index: trackIndex + 1 })}>
               <span>{trackIndex + 1}</span>
             </div>
             <div className="track-avatar-wrap">
@@ -631,7 +633,7 @@ function TrackList(props: Props) {
                   type="button"
                   className="track-avatar-badge track-type-icon type-vocal track-voice-entry"
                   style={{ borderColor: track.color }}
-                  title="Open Voice Library for this vocal track"
+                  title={t('Open Voice Library for this vocal track')}
                   onClick={event => { event.stopPropagation(); setVoiceLibraryOpen(true) }}
                 >
                   <Mic size={13} strokeWidth={1.85} aria-hidden="true" />
@@ -640,7 +642,7 @@ function TrackList(props: Props) {
                 <span
                   className={`track-avatar-badge track-type-icon type-${track.type}`}
                   style={{ borderColor: track.color }}
-                  title={`${track.type} track`}
+                  title={t('{type} track', { type: t(track.type) })}
                 >
                   {track.type === 'midi' ? (
                     <Music2 size={13} strokeWidth={1.85} aria-hidden="true" />
@@ -652,16 +654,16 @@ function TrackList(props: Props) {
                 </span>
               )}
               {track.id === (selectionAnchorRef.current || props.selectedTrackId) && (
-                <span className="record-arm-dot" title="First selected track is armed for recording" />
+                <span className="record-arm-dot" title={t('First selected track is armed for recording')} />
               )}
               {vocalRenderIsStale(props.project, track) && (
-                <span className="stale-render-badge v2-stale-dot" title="Notes/expression/tempo/voice changed after this render" />
+                <span className="stale-render-badge v2-stale-dot" title={t('Notes/expression/tempo/voice changed after this render')} />
               )}
             </div>
             <input
               ref={element => { nameInputs.current[track.id] = element }}
               className="track-name"
-              aria-label={`Track ${trackIndex + 1} name`}
+              aria-label={t('Track {index} name', { index: trackIndex + 1 })}
               value={track.name}
               onMouseDown={e => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); applyTrackSelection(track.id, e.shiftKey) }}
               onClick={e => e.stopPropagation()}
@@ -671,7 +673,7 @@ function TrackList(props: Props) {
               <button
                 type="button"
                 className={track.mute ? 'track-mute active' : 'track-mute'}
-                title={track.mute ? 'Unmute track' : 'Mute track'}
+                title={track.mute ? t('Unmute track') : t('Mute track')}
                 onClick={event => { event.stopPropagation(); props.onPatchTrack(track.id, { mute: !track.mute }) }}
               >
                 {track.mute ? <VolumeX size={10} aria-hidden="true" /> : <Volume2 size={10} aria-hidden="true" />}
@@ -679,20 +681,20 @@ function TrackList(props: Props) {
               <button
                 type="button"
                 className={track.solo ? 'track-solo active' : 'track-solo'}
-                title="Solo — Ctrl/⌘ click for additive multi-solo"
+                title={t('Solo — Ctrl/⌘ click for additive multi-solo')}
                 onClick={event => { event.stopPropagation(); props.onSoloTrack ? props.onSoloTrack(track.id, event.ctrlKey || event.metaKey) : props.onPatchTrack(track.id, { solo: !track.solo }) }}
               >S</button>
               <button
                 type="button"
                 className="track-fx"
-                title="Open mixer for track effects and level control"
+                title={t('Open mixer for track effects and level control')}
                 onClick={event => { event.stopPropagation(); props.onOpenMixer?.() }}
               >FX</button>
               <button
                 type="button"
                 className="track-menu-button"
-                title="Track operations"
-                aria-label="Track operations"
+                title={t('Track operations')}
+                aria-label={t('Track operations')}
                 onClick={event => openMenu(event, track.id)}
               >
                 <MoreHorizontal size={11} aria-hidden="true" />
@@ -705,53 +707,53 @@ function TrackList(props: Props) {
       {voiceLibraryOpen && (
         <div className="voice-library-popover" onClick={event => event.stopPropagation()}>
           <div className="voice-library-head">
-            <strong>Voice Library</strong>
-            <span>local</span>
-            <button type="button" aria-label="Close voice library" onClick={() => { setVoiceLibraryOpen(false); props.onVoicePlacementChange?.(null) }}>
+            <strong>{t('Voice Library')}</strong>
+            <span>{t('local')}</span>
+            <button type="button" aria-label={t('Close voice library')} onClick={() => { setVoiceLibraryOpen(false); props.onVoicePlacementChange?.(null) }}>
               <X size={13} aria-hidden="true" />
             </button>
           </div>
           <div className="voice-library-controls">
-            <input aria-label="Search voices" placeholder="Search voices" value={voiceLibraryQuery} onChange={event => setVoiceLibraryQuery(event.target.value)} />
+            <input aria-label={t('Search voices')} placeholder={t('Search voices')} value={voiceLibraryQuery} onChange={event => setVoiceLibraryQuery(event.target.value)} />
             <DawSelect
               compact
-              ariaLabel="Voice language filter"
+              ariaLabel={t('Voice language filter')}
               value={voiceLanguageFilter}
               onChange={setVoiceLanguageFilter}
               options={[
-                { value: 'all', label: 'All languages' },
-                ...voiceLanguages.map(language => ({ value: language, label: language === 'unknown' ? 'Unknown language' : language })),
+                { value: 'all', label: t('All languages') },
+                ...voiceLanguages.map(language => ({ value: language, label: language === 'unknown' ? t('Unknown language') : t(language) })),
               ]}
             />
             <DawSelect
               compact
-              ariaLabel="Voice quality filter"
+              ariaLabel={t('Voice quality filter')}
               value={voiceQualityFilter}
               onChange={setVoiceQualityFilter}
               options={[
-                { value: 'all', label: 'All quality' },
-                { value: 'clean', label: 'No warnings' },
-                { value: 'warnings', label: 'Has warnings' },
+                { value: 'all', label: t('All quality') },
+                { value: 'clean', label: t('No warnings') },
+                { value: 'warnings', label: t('Has warnings') },
               ]}
             />
           </div>
-          <div className="voice-library-tabs" role="tablist" aria-label="Voice sources">
+          <div className="voice-library-tabs" role="tablist" aria-label={t('Voice sources')}>
             {([
-              ['all', 'All', `All voices (${voices.length})`],
-              ['premade', 'Demo', `Pre-made open demos (${premadeVoices.length})`],
-              ['custom', 'User', `Custom zero-shot (${customVoices.length})`],
-              ['likes', '♥', `Likes (${voiceLikes.size})`],
-              ['recent', 'Rec', 'Recent voice use'],
+              ['all', t('All'), t('All voices ({count})', { count: voices.length })],
+              ['premade', t('Demo'), t('Pre-made open demos ({count})', { count: premadeVoices.length })],
+              ['custom', t('User'), t('Custom zero-shot ({count})', { count: customVoices.length })],
+              ['likes', '♥', t('Likes ({count})', { count: voiceLikes.size })],
+              ['recent', t('Rec'), t('Recent voice use')],
             ] as const).map(([tab, label, fullLabel]) => (
               <button key={tab} data-voice-tab={tab} role="tab" aria-selected={voiceLibraryTab === tab} title={fullLabel} className={voiceLibraryTab === tab ? 'active' : ''} onClick={() => setVoiceLibraryTab(tab)}>{label}</button>
             ))}
           </div>
           {voiceLibraryError && <div className="error-text">{voiceLibraryError}</div>}
           {!voiceLibraryError && !visibleLibraryVoices.length && (
-            <div className="voice-library-empty">{normalizedVoiceQuery || voiceLanguageFilter !== 'all' || voiceQualityFilter !== 'all' ? 'No voices match the truthful local metadata filters.' : voiceLibraryTab === 'likes' ? 'No liked voices yet. Use the heart on a real voice card.' : voiceLibraryTab === 'recent' ? 'No recent voice use yet. Assign or place a voice in a project.' : voiceLibraryTab === 'premade' ? 'Bundled open demo references are missing; reinstall OpenACE resources.' : voiceLibraryTab === 'custom' ? 'No custom reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.' : 'No voices available.'}</div>
+            <div className="voice-library-empty">{normalizedVoiceQuery || voiceLanguageFilter !== 'all' || voiceQualityFilter !== 'all' ? t('No voices match the truthful local metadata filters.') : voiceLibraryTab === 'likes' ? t('No liked voices yet. Use the heart on a real voice card.') : voiceLibraryTab === 'recent' ? t('No recent voice use yet. Assign or place a voice in a project.') : voiceLibraryTab === 'premade' ? t('Bundled open demo references are missing; reinstall OpenACE resources.') : voiceLibraryTab === 'custom' ? t('No custom reference voices yet. Upload or trim one in the vocal inspector, then drag it onto the canvas.') : t('No voices available.')}</div>
           )}
           {visibleLibraryVoices.map(renderVoiceLibraryCard)}
-          <div className="voice-library-note">Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas/lane for the same result, or onto a vocal track header to replace its voice. Likes/Recent are local usage metadata recorded only after real assignment or placement. Bundled entries are Apache-2.0 SoulX demo references, not ACE Studio proprietary premade voices. Cloned/community/blended/cloud sources and unavailable ACE singer attributes are absent and not faked.</div>
+          <div className="voice-library-note">{t('Click a voice to arm placement, then click a vocal lane or empty canvas. Drag onto canvas/lane for the same result, or onto a vocal track header to replace its voice. Likes/Recent are local usage metadata recorded only after real assignment or placement. Bundled entries are Apache-2.0 SoulX demo references, not ACE Studio proprietary premade voices. Cloned/community/blended/cloud sources and unavailable ACE singer attributes are absent and not faked.')}</div>
         </div>
       )}
       {menu && menuTrack && (
@@ -761,30 +763,30 @@ function TrackList(props: Props) {
           onPointerDown={event => event.stopPropagation()}
           onContextMenu={event => event.preventDefault()}
         >
-          {menuSelection.length > 1 && <div className="track-selection-count">{menuSelection.length} tracks selected</div>}
-          <button onClick={() => focusTrackName(menuTrack.id)}>Rename track</button>
-          <button onClick={() => copyTracks(menuSelection)}>{menuSelection.length > 1 ? `Copy ${menuSelection.length} tracks` : 'Copy track'}</button>
-          <button onClick={() => cutTracks(menuSelection)}>{menuSelection.length > 1 ? `Cut ${menuSelection.length} tracks` : 'Cut track'}</button>
-          <button disabled={!trackClipboardRef.current.length} onClick={() => pasteTracksBelow(menuTrack.id)}>Paste tracks below</button>
-          <button onClick={() => duplicateTracks(menuSelection)}>{menuSelection.length > 1 ? `Duplicate ${menuSelection.length} tracks` : 'Duplicate track'}</button>
-          <button disabled={menuSelection.length !== 1 || menuTrack.type !== 'vocal' || !menuTrack.notes.length || !props.onCreateVocalDoubles} title={menuTrack.type !== 'vocal' ? 'Vocal doubles require a vocal track' : !menuTrack.notes.length ? 'Vocal doubles require notes' : 'Create editable humanized vocal-double tracks'} onClick={() => openDoublesPanel(menuTrack.id)}>Create vocal doubles</button>
-          <button disabled={menuSelection.length !== 1 || menuIndex <= 0} title={menuSelection.length !== 1 ? 'Move one track at a time' : undefined} onClick={() => moveTrack(menuTrack.id, -1)}>Move up</button>
-          <button disabled={menuSelection.length !== 1 || menuIndex < 0 || menuIndex >= props.project.tracks.length - 1} title={menuSelection.length !== 1 ? 'Move one track at a time' : undefined} onClick={() => moveTrack(menuTrack.id, 1)}>Move down</button>
+          {menuSelection.length > 1 && <div className="track-selection-count">{t('{count} tracks selected', { count: menuSelection.length })}</div>}
+          <button onClick={() => focusTrackName(menuTrack.id)}>{t('Rename track')}</button>
+          <button onClick={() => copyTracks(menuSelection)}>{menuSelection.length > 1 ? t('Copy {count} tracks', { count: menuSelection.length }) : t('Copy track')}</button>
+          <button onClick={() => cutTracks(menuSelection)}>{menuSelection.length > 1 ? t('Cut {count} tracks', { count: menuSelection.length }) : t('Cut track')}</button>
+          <button disabled={!trackClipboardRef.current.length} onClick={() => pasteTracksBelow(menuTrack.id)}>{t('Paste tracks below')}</button>
+          <button onClick={() => duplicateTracks(menuSelection)}>{menuSelection.length > 1 ? t('Duplicate {count} tracks', { count: menuSelection.length }) : t('Duplicate track')}</button>
+          <button disabled={menuSelection.length !== 1 || menuTrack.type !== 'vocal' || !menuTrack.notes.length || !props.onCreateVocalDoubles} title={menuTrack.type !== 'vocal' ? t('Vocal doubles require a vocal track') : !menuTrack.notes.length ? t('Vocal doubles require notes') : t('Create editable humanized vocal-double tracks')} onClick={() => openDoublesPanel(menuTrack.id)}>{t('Create vocal doubles')}</button>
+          <button disabled={menuSelection.length !== 1 || menuIndex <= 0} title={menuSelection.length !== 1 ? t('Move one track at a time') : undefined} onClick={() => moveTrack(menuTrack.id, -1)}>{t('Move up')}</button>
+          <button disabled={menuSelection.length !== 1 || menuIndex < 0 || menuIndex >= props.project.tracks.length - 1} title={menuSelection.length !== 1 ? t('Move one track at a time') : undefined} onClick={() => moveTrack(menuTrack.id, 1)}>{t('Move down')}</button>
           <div className="track-menu-mixing" onClick={event => event.stopPropagation()}>
             <label>
-              <span>Volume</span>
-              <DawSlider ariaLabel="Track volume" min={0} max={1} step={0.01} defaultValue={0.8} value={menuTrack.volume} onChange={val => props.onPatchTrack(menuTrack.id, { volume: val })} />
+              <span>{t('Volume')}</span>
+              <DawSlider ariaLabel={t('Track volume')} min={0} max={1} step={0.01} defaultValue={0.8} value={menuTrack.volume} onChange={val => props.onPatchTrack(menuTrack.id, { volume: val })} />
             </label>
             <label>
-              <span>Pan</span>
-              <DawSlider ariaLabel="Track pan" min={-1} max={1} step={0.01} defaultValue={0} bipolar value={menuTrack.pan} onChange={val => props.onPatchTrack(menuTrack.id, { pan: val })} />
+              <span>{t('Pan')}</span>
+              <DawSlider ariaLabel={t('Track pan')} min={-1} max={1} step={0.01} defaultValue={0} bipolar value={menuTrack.pan} onChange={val => props.onPatchTrack(menuTrack.id, { pan: val })} />
             </label>
           </div>
           {menuTrack.type === 'vocal' && (
             <div className="track-menu-host" onClick={event => event.stopPropagation()}>
-              <span>OpenUtau host</span>
-              <input aria-label="OpenUtau singer id" placeholder="singer id (optional)" value={menuTrack.openutau_singer || ''} onChange={event => props.onPatchTrack(menuTrack.id, { openutau_singer: event.target.value })} />
-              <input aria-label="OpenUtau phonemizer id" placeholder="phonemizer id (optional)" value={menuTrack.openutau_phonemizer || ''} onChange={event => props.onPatchTrack(menuTrack.id, { openutau_phonemizer: event.target.value })} />
+              <span>{t('OpenUtau host')}</span>
+              <input aria-label={t('OpenUtau singer id')} placeholder={t('singer id (optional)')} value={menuTrack.openutau_singer || ''} onChange={event => props.onPatchTrack(menuTrack.id, { openutau_singer: event.target.value })} />
+              <input aria-label={t('OpenUtau phonemizer id')} placeholder={t('phonemizer id (optional)')} value={menuTrack.openutau_phonemizer || ''} onChange={event => props.onPatchTrack(menuTrack.id, { openutau_phonemizer: event.target.value })} />
             </div>
           )}
           <div className="track-color-row">
@@ -793,41 +795,41 @@ function TrackList(props: Props) {
                 key={color}
                 className={`track-color-swatch ${menuTrack.color === color ? 'active' : ''}`}
                 style={{ background: color }}
-                title={`Color ${color}`}
+                title={t('Color {color}', { color })}
                 onClick={() => setTrackColor(menuSelection, color)}
               />
             ))}
           </div>
-          <button className="danger" onClick={() => deleteTracks(menuSelection)}>{menuSelection.length > 1 ? `Delete ${menuSelection.length} tracks` : 'Delete track'}</button>
+          <button className="danger" onClick={() => deleteTracks(menuSelection)}>{menuSelection.length > 1 ? t('Delete {count} tracks', { count: menuSelection.length }) : t('Delete track')}</button>
         </div>
       )}
       {doublesTrackId && (
         <div className="modal-backdrop" onClick={() => !doublesBusy && setDoublesTrackId(null)}>
           <div className="doubles-dialog" onClick={event => event.stopPropagation()}>
             <div className="doubles-head">
-              <h3>Create vocal doubles</h3>
-              <button type="button" className="popover-close" aria-label="Close vocal doubles" disabled={doublesBusy} onClick={() => setDoublesTrackId(null)}>
+              <h3>{t('Create vocal doubles')}</h3>
+              <button type="button" className="popover-close" aria-label={t('Close vocal doubles')} disabled={doublesBusy} onClick={() => setDoublesTrackId(null)}>
                 <X size={13} aria-hidden="true" />
               </button>
             </div>
-            <p className="hint">Creates editable humanized vocal tracks. ACE does not document exact count, panning, or random distributions; OpenACE uses deterministic ±50%/±75% pan placement as an explicit interpretation.</p>
+            <p className="hint">{t('Creates editable humanized vocal tracks. ACE does not document exact count, panning, or random distributions; OpenACE uses deterministic ±50%/±75% pan placement as an explicit interpretation.')}</p>
             <div className="doubles-field">
-              <span className="doubles-field-label">Double tracks</span>
-              <input aria-label="Double track count" type="number" min="1" max="4" value={doublesCount} onChange={event => setDoublesCount(Math.max(1, Math.min(4, Number(event.target.value) || 1)))} />
+              <span className="doubles-field-label">{t('Double tracks')}</span>
+              <input aria-label={t('Double track count')} type="number" min="1" max="4" value={doublesCount} onChange={event => setDoublesCount(Math.max(1, Math.min(4, Number(event.target.value) || 1)))} />
             </div>
             <div className="doubles-field">
-              <span className="doubles-field-label">Similarity {doublesSimilarity.toFixed(1)}%</span>
-              <DawSlider ariaLabel="Doubles similarity" min={50} max={100} step={0.5} defaultValue={87.5} value={doublesSimilarity} onChange={setDoublesSimilarity} />
+              <span className="doubles-field-label">{t('Similarity {value}%', { value: doublesSimilarity.toFixed(1) })}</span>
+              <DawSlider ariaLabel={t('Doubles similarity')} min={50} max={100} step={0.5} defaultValue={87.5} value={doublesSimilarity} onChange={setDoublesSimilarity} />
             </div>
             <div className="doubles-field">
-              <span className="doubles-field-label">Variation</span>
-              <DawCheckbox checked={doublesRandomPitch} onChange={setDoublesRandomPitch} label="Randomize user-drawn pitch" />
+              <span className="doubles-field-label">{t('Variation')}</span>
+              <DawCheckbox checked={doublesRandomPitch} onChange={setDoublesRandomPitch} label={t('Randomize user-drawn pitch')} />
             </div>
-            <p className="hint">Humanizes note position/duration and consonant durations while preserving first-vowel anchors. VoiceMix randomization is not exposed because OpenACE has no upstream voice-blending interface.</p>
+            <p className="hint">{t('Humanizes note position/duration and consonant durations while preserving first-vowel anchors. VoiceMix randomization is not exposed because OpenACE has no upstream voice-blending interface.')}</p>
             {doublesError && <div className="error-text">{doublesError}</div>}
             <div className="dialog-actions">
-              <button type="button" disabled={doublesBusy} onClick={() => setDoublesTrackId(null)}>Cancel</button>
-              <button type="button" className="primary" disabled={doublesBusy} onClick={() => void submitDoubles()}>{doublesBusy ? 'Creating…' : 'Create doubles'}</button>
+              <button type="button" disabled={doublesBusy} onClick={() => setDoublesTrackId(null)}>{t('Cancel')}</button>
+              <button type="button" className="primary" disabled={doublesBusy} onClick={() => void submitDoubles()}>{doublesBusy ? t('Creating…') : t('Create doubles')}</button>
             </div>
           </div>
         </div>

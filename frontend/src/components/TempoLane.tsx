@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useI18n } from '../i18n'
 import { barTicks as musicalBarTicks, bpmAt, curveBpmAt, isBeatStart, isMeasureStart, normalizedTempoMap } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import type { Project, TimelineState } from '../types'
@@ -115,6 +116,7 @@ function displayLimits(project: Project, points: LanePoint[]): { minimum: number
 }
 
 export default function TempoLane(props: Props) {
+  const { locale, t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const clipboardRef = useRef<{ deltaTicks: number; bpm: number; curve: CurveKind; curveMid?: number | null }[]>([])
@@ -241,7 +243,7 @@ export default function TempoLane(props: Props) {
 
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText('Tempo', 7, 12)
+      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Tempo'), 7, 12)
       ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.bpm.toFixed(0)} BPM`, 7, 22)
       ctx.restore()
     }
@@ -249,7 +251,7 @@ export default function TempoLane(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, scrollTicks, pxPerBeat, selectedTicks, ppq, grid, points, minimum, maximum, hoverHandleTick, brushActive])
+  }, [props.project, scrollTicks, pxPerBeat, selectedTicks, ppq, grid, points, minimum, maximum, hoverHandleTick, brushActive, locale, t])
 
   function pointer(event: React.PointerEvent | React.MouseEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -610,42 +612,42 @@ export default function TempoLane(props: Props) {
         return px >= LABEL_WIDTH ? <div className="global-lane-playhead" style={{ transform: `translateX(${px}px)` }} aria-hidden="true" /> : null
       })()}
       <div className="tempo-track-controls">
-        <button className={brushActive ? 'active' : ''} title="Tempo Brush — draw fine-grained tempo points" aria-label="Tempo Brush" onClick={() => setBrushActive(active => !active)}><PitchCurveIcon size={12} /></button>
-        <button title="Tempo display range" aria-label="Tempo display range" onClick={() => setRangeOpen(open => !open)}>{Math.round(minimum)}-{Math.round(maximum)}</button>
+        <button className={brushActive ? 'active' : ''} title={t('Tempo Brush — draw fine-grained tempo points')} aria-label={t('Tempo Brush')} onClick={() => setBrushActive(active => !active)}><PitchCurveIcon size={12} /></button>
+        <button title={t('Tempo display range')} aria-label={t('Tempo display range')} onClick={() => setRangeOpen(open => !open)}>{Math.round(minimum)}-{Math.round(maximum)}</button>
       </div>
       {rangeOpen && (
         <div className="tempo-range-popover">
-          <label>Min<input key={`min-${minimum}`} aria-label="Tempo display minimum" type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={minimum} onBlur={event => writeDisplayLimit('tempo_display_min', Number(event.target.value))} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
-          <label>Max<input key={`max-${maximum}`} aria-label="Tempo display maximum" type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={maximum} onBlur={event => writeDisplayLimit('tempo_display_max', Number(event.target.value))} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
-          <button onClick={resetDisplayLimits}>Auto</button>
+          <label>{t('Min')}<input key={`min-${minimum}`} aria-label={t('Tempo display minimum')} type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={minimum} onBlur={event => writeDisplayLimit('tempo_display_min', Number(event.target.value))} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
+          <label>{t('Max')}<input key={`max-${maximum}`} aria-label={t('Tempo display maximum')} type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={maximum} onBlur={event => writeDisplayLimit('tempo_display_max', Number(event.target.value))} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
+          <button onClick={resetDisplayLimits}>{t('Auto')}</button>
         </div>
       )}
       {menu && menuPoint && (
         <>
           <div className="tempo-menu-backdrop" onClick={() => setMenu(null)} />
           <div className="tempo-context-menu" style={{ left: menu.x, top: menu.y }} onClick={event => event.stopPropagation()}>
-            <label>BPM<input aria-label="Context tempo BPM" type="number" min={MIN_BPM} max={MAX_BPM} step="0.1" value={menuPoint.bpm} onChange={event => {
+            <label>BPM<input aria-label={t('Context tempo BPM')} type="number" min={MIN_BPM} max={MAX_BPM} step="0.1" value={menuPoint.bpm} onChange={event => {
               const value = clampBpm(Number(event.target.value) || menuPoint.bpm)
               props.updateProject(project => {
                 if (menuPoint.ticks === 0) project.bpm = value
                 else upsertPoint(project, menuPoint.ticks, menuPoint.ticks, value, menuPoint.curve, menuPoint.curve_mid_bpm ?? null)
               }, false)
             }} /></label>
-            {menuPoint.ticks > 0 && <button className="danger" onClick={deleteSelectedPoints}>Delete{positiveSelectedPoints.length > 1 ? ` ${positiveSelectedPoints.length}` : ''}</button>}
+            {menuPoint.ticks > 0 && <button className="danger" onClick={deleteSelectedPoints}>{positiveSelectedPoints.length > 1 ? t('Delete {count}', { count: positiveSelectedPoints.length }) : t('Delete')}</button>}
           </div>
         </>
       )}
       {selectedPoint && (
         <div className={`tempo-editor ${editorOnLeft ? 'left' : ''}`}>
-          <label>Tick<input type="number" min={selectedPoint.ticks === 0 ? 0 : minimumPointStep} step={minimumPointStep} value={selectedPoint.ticks} disabled={selectedPoint.ticks === 0} onChange={event => editSelected(Number(event.target.value) || selectedPoint.ticks, selectedPoint.bpm)} /></label>
+          <label>{t('Tick')}<input type="number" min={selectedPoint.ticks === 0 ? 0 : minimumPointStep} step={minimumPointStep} value={selectedPoint.ticks} disabled={selectedPoint.ticks === 0} onChange={event => editSelected(Number(event.target.value) || selectedPoint.ticks, selectedPoint.bpm)} /></label>
           <label>BPM<input type="number" min={MIN_BPM} max={MAX_BPM} step="0.1" value={selectedPoint.bpm} onChange={event => editSelected(selectedPoint.ticks, Number(event.target.value) || selectedPoint.bpm)} /></label>
           {selectedPoint.ticks > 0 && (
-            <label>Curve<DawSelect compact ariaLabel="Tempo point curve" value={selectedPoint.curve || 'step'} options={[{ value: 'step', label: 'step' }, { value: 'linear', label: 'linear' }]} onChange={val => editSelectedCurve(val as CurveKind)} /></label>
+            <label>{t('Curve')}<DawSelect compact ariaLabel={t('Tempo point curve')} value={selectedPoint.curve || 'step'} options={[{ value: 'step', label: t('step') }, { value: 'linear', label: t('linear') }]} onChange={val => editSelectedCurve(val as CurveKind)} /></label>
           )}
-          {positiveSelectedPoints.length > 1 && <div className="tempo-selection-count">{positiveSelectedPoints.length} selected</div>}
-          {positiveSelectedPoints.length > 0 && <button onClick={copySelectedPoints}>Copy{positiveSelectedPoints.length > 1 ? ` ${positiveSelectedPoints.length}` : ''}</button>}
-          {positiveSelectedPoints.length > 0 && <button disabled={!clipboardRef.current.length && clipboardVersion >= 0} onClick={pasteCopiedPoints}>Paste at playhead</button>}
-          {positiveSelectedPoints.length > 0 && <button onClick={deleteSelectedPoints}>Delete{positiveSelectedPoints.length > 1 ? ` ${positiveSelectedPoints.length}` : ''}</button>}
+          {positiveSelectedPoints.length > 1 && <div className="tempo-selection-count">{t('{count} selected', { count: positiveSelectedPoints.length })}</div>}
+          {positiveSelectedPoints.length > 0 && <button onClick={copySelectedPoints}>{positiveSelectedPoints.length > 1 ? t('Copy {count}', { count: positiveSelectedPoints.length }) : t('Copy')}</button>}
+          {positiveSelectedPoints.length > 0 && <button disabled={!clipboardRef.current.length && clipboardVersion >= 0} onClick={pasteCopiedPoints}>{t('Paste at playhead')}</button>}
+          {positiveSelectedPoints.length > 0 && <button onClick={deleteSelectedPoints}>{positiveSelectedPoints.length > 1 ? t('Delete {count}', { count: positiveSelectedPoints.length }) : t('Delete')}</button>}
         </div>
       )}
     </div>

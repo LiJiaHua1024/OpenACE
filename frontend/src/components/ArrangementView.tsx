@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { api, renderFileUrl } from '../api'
+import { tStatus, tr, useI18n } from '../i18n'
 import { DawKnob, DawSelect, SegmentedControl } from './daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt, midiCrossfadeIntervals } from '../crossfade'
 import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, TimelineState, Track, WarpMarker } from '../types'
@@ -330,7 +331,7 @@ async function readSystemArrangementClipboard(): Promise<{ snapshot: Arrangement
     try {
       parsed = JSON.parse(text)
     } catch {
-      return { snapshot: null, error: 'system clipboard contains malformed OpenACE arrangement data; paste was not changed' }
+      return { snapshot: null, error: tr('system clipboard contains malformed OpenACE arrangement data; paste was not changed') }
     }
     if (!isClipboardObject(parsed) || parsed.application !== 'openace' || parsed.kind !== ARRANGEMENT_SYSTEM_CLIPBOARD_KIND) return { snapshot: null, error: '' }
     const snapshot = {
@@ -341,7 +342,7 @@ async function readSystemArrangementClipboard(): Promise<{ snapshot: Arrangement
       vocalWhole: parsed.vocalWhole,
     }
     if (!validArrangementClipboardSnapshotData(snapshot)) {
-      return { snapshot: null, error: 'system clipboard contains invalid OpenACE arrangement data; paste was not changed' }
+      return { snapshot: null, error: tr('system clipboard contains invalid OpenACE arrangement data; paste was not changed') }
     }
     return {
       snapshot: {
@@ -473,6 +474,7 @@ interface WaveformData {
 }
 
 export default function ArrangementView(props: Props) {
+  const { locale, t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const arrangementRef = useRef<HTMLDivElement | null>(null)
   const clipEditorRef = useRef<HTMLDivElement | null>(null)
@@ -993,7 +995,7 @@ export default function ArrangementView(props: Props) {
               note => Math.min(note.duration_ticks, midiClip.duration_ticks - note.start_ticks) / midiClip.duration_ticks,
             )
           } else if (w > 64) {
-            ctx.fillStyle = 'rgba(220, 226, 238, 0.45)'; ctx.font = '500 8.5px Inter, system-ui, sans-serif'; ctx.fillText('double-click to edit', x + 6, bodyTop + bodyH - 8)
+            ctx.fillStyle = 'rgba(220, 226, 238, 0.45)'; ctx.font = '500 8.5px Inter, system-ui, sans-serif'; ctx.fillText(t('double-click to edit'), x + 6, bodyTop + bodyH - 8)
           }
           const midiFadeInWidth = Math.min(w / 2, ((midiClip.fade_in_ticks || 0) / ppq) * pxPerBeat)
           const midiFadeOutWidth = Math.min(w / 2, ((midiClip.fade_out_ticks || 0) / ppq) * pxPerBeat)
@@ -1039,7 +1041,7 @@ export default function ArrangementView(props: Props) {
           }
           if (midiClip.disabled) {
             ctx.fillStyle = 'rgba(8, 9, 12, 0.55)'; ctx.fillRect(x, bodyTop, w, bodyH)
-            ctx.fillStyle = '#aeb6c9'; ctx.font = '8.5px Inter, system-ui, sans-serif'; if (w > 46) ctx.fillText('Disabled', x + 6, clipTop + clipH - 7)
+            ctx.fillStyle = '#aeb6c9'; ctx.font = '8.5px Inter, system-ui, sans-serif'; if (w > 46) ctx.fillText(t('Disabled'), x + 6, clipTop + clipH - 7)
           }
           ctx.restore()
           ctx.strokeStyle = clipSelected ? '#ffffff' : (midiClip.disabled ? '#555863' : colorAlpha(clipColor, 0.76))
@@ -1064,7 +1066,7 @@ export default function ArrangementView(props: Props) {
             ctx.fillStyle = clip.disabled ? '#d0d5df' : clipTextColor(clipColor)
             ctx.font = '600 10.5px Inter, system-ui, sans-serif'
             const maxLabelWidth = clip.analyzed_bpm && w > 110 ? w - 62 : w - 12
-            const label = fittedCanvasText(ctx, clip.label || 'Audio', Math.max(0, maxLabelWidth))
+            const label = fittedCanvasText(ctx, clip.label || t('Audio'), Math.max(0, maxLabelWidth))
             if (label) ctx.fillText(label, x + 6, clipTop + 13)
           }
           if ((clip.processing_history || []).length && w > 120) {
@@ -1115,7 +1117,7 @@ export default function ArrangementView(props: Props) {
             }
             ctx.stroke()
           } else if (w > 74) {
-            ctx.fillStyle = 'rgba(220, 226, 238, 0.45)'; ctx.font = '8px Inter, system-ui, sans-serif'; ctx.fillText('analyzing waveform…', x + 6, bodyTop + bodyH - 8)
+            ctx.fillStyle = 'rgba(220, 226, 238, 0.45)'; ctx.font = '8px Inter, system-ui, sans-serif'; ctx.fillText(t('analyzing waveform…'), x + 6, bodyTop + bodyH - 8)
           }
           const transcribedLyrics = clip.transcribed_lyrics || []
           if (transcribedLyrics.length) {
@@ -1184,7 +1186,7 @@ export default function ArrangementView(props: Props) {
             ctx.fillRect(x, bodyTop, w, bodyH)
             ctx.fillStyle = '#aeb6c9'
             ctx.font = '8.5px Inter, system-ui, sans-serif'
-            if (w > 46) ctx.fillText('Disabled', x + 6, clipTop + clipH - 7)
+            if (w > 46) ctx.fillText(t('Disabled'), x + 6, clipTop + clipH - 7)
           }
           ctx.restore()
           ctx.strokeStyle = clipSelected ? '#ffffff' : (clip.disabled ? '#555863' : colorAlpha(clipColor, 0.76))
@@ -1261,7 +1263,7 @@ export default function ArrangementView(props: Props) {
           ctx.font = '9px Inter'
           if (previewIndex === 0 && ex - sx > 58) {
             const mixedPreview = vocalRangeDragPreview.trackIds.some(trackId => props.project.tracks.find(track => track.id === trackId)?.type !== 'vocal')
-            ctx.fillText(mixedPreview ? 'move arrangement range' : 'move vocal range', sx + 5, y + 21)
+            ctx.fillText(mixedPreview ? t('move arrangement range') : t('move vocal range'), sx + 5, y + 21)
           }
         }
       }
@@ -1311,7 +1313,7 @@ export default function ArrangementView(props: Props) {
           ctx.fillRect(sx - 2, rulerTop, 4, rulerBottom - rulerTop)
           ctx.fillRect(ex - 2, rulerTop, 4, rulerBottom - rulerTop)
           ctx.font = '600 9.5px Inter, system-ui, sans-serif'
-          if (ex - sx > 42) ctx.fillText(props.loopEnabled ? 'loop' : 'loop off', Math.max(LABEL_WIDTH + 5, sx + 6), arrangementScrollTop + 16)
+          if (ex - sx > 42) ctx.fillText(props.loopEnabled ? t('loop') : t('loop off'), Math.max(LABEL_WIDTH + 5, sx + 6), arrangementScrollTop + 16)
         }
       }
       if (props.repaintRange.end > props.repaintRange.start) {
@@ -1327,7 +1329,7 @@ export default function ArrangementView(props: Props) {
           ctx.strokeRect(sx, RULER_HEIGHT, ex - sx, height - RULER_HEIGHT)
           ctx.fillStyle = '#ffd27a'
           ctx.font = '10px Inter'
-          ctx.fillText('repaint region', Math.max(LABEL_WIDTH + 5, sx + 5), RULER_HEIGHT + 13)
+          ctx.fillText(t('repaint region'), Math.max(LABEL_WIDTH + 5, sx + 5), RULER_HEIGHT + 13)
         }
       }
 
@@ -1337,7 +1339,7 @@ export default function ArrangementView(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.selectedTrackId, props.selectedMidiClipId, props.selectedVocalClipId, props.repaintRange, props.loopRange, props.loopEnabled, waveforms, selectedClips, marquee, rangeSelection, vocalRangeDragPreview, arrangementScrollTop, scrollTicks, pxPerBeat, ppq, snapGrid])
+  }, [props.project, props.selectedTrackId, props.selectedMidiClipId, props.selectedVocalClipId, props.repaintRange, props.loopRange, props.loopEnabled, waveforms, selectedClips, marquee, rangeSelection, vocalRangeDragPreview, arrangementScrollTop, scrollTicks, pxPerBeat, ppq, snapGrid, locale, t])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -1779,7 +1781,7 @@ export default function ArrangementView(props: Props) {
     }
     if (props.voicePlacement && pos.y >= arrangementScrollTop + RULER_HEIGHT) {
       if (pos.x < LABEL_WIDTH) {
-        setClipToolError('Click inside the musical canvas to place the armed voice')
+        setClipToolError(t('Click inside the musical canvas to place the armed voice'))
         return
       }
       const rawTicks = tickForX(pos.x)
@@ -3112,26 +3114,26 @@ export default function ArrangementView(props: Props) {
     const midiClipboard = clipboard ? clipboard.midi : midiClipClipboardRef.current
     const vocalClipboard = clipboard ? clipboard.vocalRange : vocalRangeClipboardRef.current
     const wholeVocalClipboard = clipboard ? clipboard.vocalWhole : vocalWholeClipClipboardRef.current
-    if (!audioClipboard.length && !midiClipboard.length && !vocalClipboard.length && !wholeVocalClipboard) return 'copy an arrangement clip or selected part first'
-    if (wholeVocalClipboard && menuTrack.type !== 'vocal') return 'vocal clip paste target must be a vocal track'
+    if (!audioClipboard.length && !midiClipboard.length && !vocalClipboard.length && !wholeVocalClipboard) return t('copy an arrangement clip or selected part first')
+    if (wholeVocalClipboard && menuTrack.type !== 'vocal') return t('vocal clip paste target must be a vocal track')
     const populatedTypes = [audioClipboard.length, midiClipboard.length, vocalClipboard.length, wholeVocalClipboard ? 1 : 0].filter(Boolean).length
     for (const item of audioClipboard) {
       const sourceTrack = props.project.tracks.find(track => track.id === item.trackId)
       const targetTrack = sourceTrack || menuTrack
-      if (!targetTrack || (targetTrack.type !== 'audio' && targetTrack.type !== 'accompaniment')) return 'audio paste target must be an audio or accompaniment track'
+      if (!targetTrack || (targetTrack.type !== 'audio' && targetTrack.type !== 'accompaniment')) return t('audio paste target must be an audio or accompaniment track')
     }
     for (const item of midiClipboard) {
       const sourceTrack = props.project.tracks.find(track => track.id === item.sourceTrackId)
       const singleMidiClipboard = populatedTypes === 1 && midiClipboard.length === 1
       const targetTrack = singleMidiClipboard ? menuTrack : (sourceTrack || menuTrack)
-      if (!targetTrack || (targetTrack.type !== 'midi' && targetTrack.type !== 'ai_instrument')) return 'MIDI paste target must be a MIDI or AI-instrument track'
+      if (!targetTrack || (targetTrack.type !== 'midi' && targetTrack.type !== 'ai_instrument')) return t('MIDI paste target must be a MIDI or AI-instrument track')
     }
     for (const item of vocalClipboard) {
       const sourceTrack = props.project.tracks.find(track => track.id === item.sourceTrackId)
       const singleVocalClipboard = populatedTypes === 1 && vocalClipboard.length === 1
-      if (!singleVocalClipboard && !sourceTrack) return 'mixed or multi-track vocal paste requires the original vocal source tracks'
+      if (!singleVocalClipboard && !sourceTrack) return t('mixed or multi-track vocal paste requires the original vocal source tracks')
       const targetTrack = singleVocalClipboard ? menuTrack : sourceTrack
-      if (!targetTrack || targetTrack.type !== 'vocal') return 'vocal paste target must be a vocal track'
+      if (!targetTrack || targetTrack.type !== 'vocal') return t('vocal paste target must be a vocal track')
     }
     return null
   }
@@ -3203,7 +3205,7 @@ export default function ArrangementView(props: Props) {
     const vocalClipboard = activeClipboard.vocalRange
     const wholeVocalClipboard = activeClipboard.vocalWhole
     if (!activeClipboard.audio.length && !activeClipboard.midi.length && !activeClipboard.vocalRange.length && !activeClipboard.vocalWhole) {
-      setClipToolError('copy an arrangement clip or selected part first')
+      setClipToolError(t('copy an arrangement clip or selected part first'))
       return
     }
     const menuTrack = props.project.tracks.find(track => track.id === menuItem.trackId)
@@ -3240,7 +3242,7 @@ export default function ArrangementView(props: Props) {
         const sourceTrack = props.project.tracks.find(track => track.id === item.trackId)
         const targetTrack = sourceTrack || menuTrack
         if (!targetTrack || (targetTrack.type !== 'audio' && targetTrack.type !== 'accompaniment')) {
-          throw new Error('audio paste target must be an audio or accompaniment track')
+          throw new Error(t('audio paste target must be an audio or accompaniment track'))
         }
         return { track_id: targetTrack.id, clip: item.clip, relative_start: item.relativeStart }
       })
@@ -3250,7 +3252,7 @@ export default function ArrangementView(props: Props) {
         const singleMidiClipboard = populatedTypes === 1 && midiClipboard.length === 1
         const targetTrack = singleMidiClipboard ? menuTrack : (sourceTrack || menuTrack)
         if (!targetTrack || (targetTrack.type !== 'midi' && targetTrack.type !== 'ai_instrument')) {
-          throw new Error('MIDI paste target must be a MIDI or AI-instrument track')
+          throw new Error(t('MIDI paste target must be a MIDI or AI-instrument track'))
         }
         return { track_id: targetTrack.id, clip: item.clip, relative_start: item.relativeStart }
       })
@@ -3259,10 +3261,10 @@ export default function ArrangementView(props: Props) {
         const sourceTrack = props.project.tracks.find(track => track.id === item.sourceTrackId)
         const singleVocalClipboard = populatedTypes === 1 && vocalClipboard.length === 1
         if (!singleVocalClipboard && !sourceTrack) {
-          throw new Error('mixed or multi-track vocal paste requires the original vocal source tracks; recreate the missing track or copy the selection again')
+          throw new Error(t('mixed or multi-track vocal paste requires the original vocal source tracks; recreate the missing track or copy the selection again'))
         }
         const targetTrack = singleVocalClipboard ? menuTrack : sourceTrack
-        if (!targetTrack || targetTrack.type !== 'vocal') throw new Error('vocal paste target must be a vocal track')
+        if (!targetTrack || targetTrack.type !== 'vocal') throw new Error(t('vocal paste target must be a vocal track'))
         return { track_id: targetTrack.id, notes: item.notes, relative_start: item.rangeRelativeStart || 0 }
       })
 
@@ -3600,7 +3602,7 @@ export default function ArrangementView(props: Props) {
     if (!items.length) return
     const trackIds = Array.from(new Set(items.map(item => item.trackId)))
     if (trackIds.length !== 1) {
-      setClipToolError('Consolidation currently requires clips from one audio/accompaniment track at a time')
+      setClipToolError(t('Consolidation currently requires clips from one audio/accompaniment track at a time'))
       return
     }
     setClipProcessing('consolidate')
@@ -3612,7 +3614,7 @@ export default function ArrangementView(props: Props) {
         if (index >= 0) project.tracks[index] = result.track
       }, true)
       setSelectedClips([{ trackId: trackIds[0], clipId: result.clip.id }])
-      setClipToolNotice(`Consolidated ${items.length} clip${items.length === 1 ? '' : 's'} into real PCM audio`)
+      setClipToolNotice(items.length === 1 ? t('Consolidated 1 clip into real PCM audio') : t('Consolidated {count} clips into real PCM audio', { count: items.length }))
       setMenu(null)
     } catch (error: any) {
       const raw = error?.message || String(error)
@@ -3662,7 +3664,7 @@ export default function ArrangementView(props: Props) {
         const index = track?.clips.findIndex(item => item.id === targetItem.clipId) ?? -1
         if (track && index >= 0) track.clips[index] = result.clip
       }, true)
-      if (payload.enabled === false) setClipToolNotice('Warp disabled; original unwarped media restored and markers preserved')
+      if (payload.enabled === false) setClipToolNotice(t('Warp disabled; original unwarped media restored and markers preserved'))
     } catch (error: any) {
       const raw = error?.message || String(error)
       setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
@@ -4115,7 +4117,7 @@ export default function ArrangementView(props: Props) {
     setClipProcessing('extract_stem')
     try {
       const job = await api.extractStem(props.project.id, clip.path, clipExtractTrack, undefined, targetItem.clipId)
-      setClipToolNotice(`Queued ${clipExtractTrack.replace('_', ' ')} stem extraction (${job.status}); output will appear as an aligned audio lane`)
+      setClipToolNotice(t('Queued {stem} stem extraction ({status}); output will appear as an aligned audio lane', { stem: t(clipExtractTrack.replace('_', ' ')), status: tStatus(job.status, locale) }))
     } catch (error: any) {
       const raw = error?.message || String(error)
       setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
@@ -4132,7 +4134,7 @@ export default function ArrangementView(props: Props) {
       const raw = bpmInputRef.current?.value.trim() || ''
       bpm = Number(raw)
       if (!raw || !Number.isFinite(bpm) || bpm < 30 || bpm > 300) {
-        setClipToolError('BPM must be blank/cleared or a finite value between 30 and 300')
+        setClipToolError(t('BPM must be blank/cleared or a finite value between 30 and 300'))
         return
       }
     }
@@ -4160,7 +4162,7 @@ export default function ArrangementView(props: Props) {
       }, true)
       const noteCount = Number(result.provenance.note_count || result.track.notes.length)
       const lyricError = String(result.provenance.lyric_error || '')
-      setClipToolNotice(lyricError ? `Created ${noteCount} notes; lyrics unavailable: ${lyricError}` : `Created ${noteCount} editable notes`)
+      setClipToolNotice(lyricError ? t('Created {count} notes; lyrics unavailable: {error}', { count: noteCount, error: lyricError }) : t('Created {count} editable notes', { count: noteCount }))
     } catch (error: any) {
       const raw = error?.message || String(error)
       setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
@@ -4173,7 +4175,7 @@ export default function ArrangementView(props: Props) {
   function pitchShiftFromInput(menuItem: { trackId: string; clipId: string }) {
     const semitones = Number(pitchShiftInputRef.current?.value || 0)
     if (!Number.isFinite(semitones) || !semitones) {
-      setClipToolError('Enter a nonzero pitch shift in semitones')
+      setClipToolError(t('Enter a nonzero pitch shift in semitones'))
       return
     }
     void processClip(menuItem, 'pitch_shift', { pitchSemitones: semitones })
@@ -4182,7 +4184,7 @@ export default function ArrangementView(props: Props) {
   function formantShiftFromInput(menuItem: { trackId: string; clipId: string }) {
     const semitones = Number(formantShiftInputRef.current?.value || 0)
     if (!Number.isFinite(semitones) || !semitones || Math.abs(semitones) > 12) {
-      setClipToolError('Enter a nonzero formant shift within ±12 semitones')
+      setClipToolError(t('Enter a nonzero formant shift within ±12 semitones'))
       return
     }
     void processClip(menuItem, 'formant_shift', { formantSemitones: semitones })
@@ -4192,7 +4194,7 @@ export default function ArrangementView(props: Props) {
     const percent = Number(stretchInputRef.current?.value || 100)
     const factor = percent / 100
     if (!Number.isFinite(factor) || factor < 0.5 || factor > 2 || Math.abs(factor - 1) < 0.000001) {
-      setClipToolError('Speed must be 50–200% and differ from 100%')
+      setClipToolError(t('Speed must be 50–200% and differ from 100%'))
       return
     }
     void processClip(menuItem, 'time_stretch', { tempoFactor: factor })
@@ -4264,7 +4266,7 @@ export default function ArrangementView(props: Props) {
         return ticks < clipEnd && ticks + durationTicks > clip.start_ticks
       })
       if (wouldOverlap) {
-        setClipToolError('Vocal clip cannot overlap an existing vocal clip')
+        setClipToolError(t('Vocal clip cannot overlap an existing vocal clip'))
         return
       }
       setClipToolError('')
@@ -4346,7 +4348,7 @@ export default function ArrangementView(props: Props) {
 
   function placeVoiceAt(voice: { id: string; name: string; path: string }, target: Track | undefined, startTicks: number): boolean {
     if (target && target.type !== 'vocal') {
-      setClipToolError('Drop/click voices on a vocal lane or empty canvas; typed audio/MIDI lanes cannot host a vocal voice')
+      setClipToolError(t('Drop/click voices on a vocal lane or empty canvas; typed audio/MIDI lanes cannot host a vocal voice'))
       return false
     }
     startTicks = Math.max(0, Math.round(startTicks))
@@ -4355,7 +4357,7 @@ export default function ArrangementView(props: Props) {
       const endTicks = startTicks + durationTicks
       const overlap = (target.vocal_clips || []).some(clip => startTicks < clip.start_ticks + clip.duration_ticks && endTicks > clip.start_ticks)
       if (overlap) {
-        setClipToolError('Voice placement would overlap an existing vocal clip')
+        setClipToolError(t('Voice placement would overlap an existing vocal clip'))
         return false
       }
     }
@@ -4436,12 +4438,12 @@ export default function ArrangementView(props: Props) {
     const scoreFiles = externalScoreFiles(event)
     const audioFiles = externalAudioFiles(event)
     if (!scoreFiles.length && !audioFiles.length) {
-      setClipToolError('External arrangement drag supports .mid/.midi/.musicxml/.xml/.mxl/.ufdata score files and .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif/.ape audio files')
+      setClipToolError(t('External arrangement drag supports .mid/.midi/.musicxml/.xml/.mxl/.ufdata score files and .wav/.flac/.ogg/.mp3/.m4a/.aac/.aiff/.aif/.ape audio files'))
       return true
     }
     const mixedFiles = Boolean(scoreFiles.length && audioFiles.length)
     if (scoreFiles.length + audioFiles.length !== files.length) {
-      setClipToolError('External arrangement file drag does not support mixing supported score/audio files with other file types in one drop')
+      setClipToolError(t('External arrangement file drag does not support mixing supported score/audio files with other file types in one drop'))
       return true
     }
     const pos = mediaDropPosition(event)
@@ -4455,18 +4457,18 @@ export default function ArrangementView(props: Props) {
       let response: { project: Project; tracks: Track[] }
       if (mixedFiles) {
         if (pos.track) {
-          setClipToolError('Mixed score/audio drag import currently requires an empty arrangement canvas; exact occupied-lane multi-file placement remains undocumented')
+          setClipToolError(t('Mixed score/audio drag import currently requires an empty arrangement canvas; exact occupied-lane multi-file placement remains undocumented'))
           return true
         }
         response = await api.importArrangementFiles(props.project.id, files, pos.ticks, event.ctrlKey || event.metaKey)
       } else if (audioFiles.length) {
         const isBatch = audioFiles.length > 1
         if (isBatch && pos.track) {
-          setClipToolError('Multi-file audio drag import currently requires an empty arrangement canvas; drop files individually onto an existing audio track')
+          setClipToolError(t('Multi-file audio drag import currently requires an empty arrangement canvas; drop files individually onto an existing audio track'))
           return true
         }
         if (!isBatch && pos.track && pos.track.type !== 'audio' && pos.track.type !== 'accompaniment') {
-          setClipToolError('Audio files can only be dropped onto audio/accompaniment tracks or empty arrangement canvas')
+          setClipToolError(t('Audio files can only be dropped onto audio/accompaniment tracks or empty arrangement canvas'))
           return true
         }
         response = await api.importAudioFiles(props.project.id, audioFiles, pos.ticks, isBatch ? undefined : pos.track?.id)
@@ -4478,7 +4480,7 @@ export default function ArrangementView(props: Props) {
         const isBatch = scoreFiles.length > 1
         const splitPolyphony = isBatch ? wantsSplitPolyphony : (!isMusicXml && !isUfdata && wantsSplitPolyphony)
         if (isBatch && pos.track) {
-          setClipToolError('Multi-file score drag import currently requires an empty arrangement canvas; drop files individually onto an existing track')
+          setClipToolError(t('Multi-file score drag import currently requires an empty arrangement canvas; drop files individually onto an existing track'))
           return true
         }
         response = isBatch
@@ -4561,7 +4563,7 @@ export default function ArrangementView(props: Props) {
   const arrangementContentHeight = Math.max(132, RULER_HEIGHT + props.project.tracks.length * ROW_HEIGHT + 6)
   const arrangementViewportHeight = Math.min(arrangementContentHeight, 210)
   const menuTrack = menu ? props.project.tracks.find(item => item.id === menu.trackId) : undefined
-  const copiedPartPasteProblem = menuTrack ? null : 'copy an arrangement clip or selected part first'
+  const copiedPartPasteProblem = menuTrack ? null : t('copy an arrangement clip or selected part first')
   const midiArrangementMenu = Boolean(menuTrack && (menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument'))
   const vocalArrangementMenu = Boolean(menuTrack && menuTrack.type === 'vocal')
   const vocalClipMenu = Boolean(menu?.vocalClipId)
@@ -4578,34 +4580,34 @@ export default function ArrangementView(props: Props) {
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
         <div className="arrangement-playhead-overlay" style={{ transform: `translateX(${xForTick(props.playheadTicks)}px)` }} />
         {mediaDropTarget && <div className="media-drop-indicator" style={{ left: mediaDropTarget.x, top: mediaDropTarget.y, height: mediaDropTarget.height }} />}
-        {props.voicePlacement && <div className="voice-placement-hint">Click a vocal lane or empty canvas to place <b>{props.voicePlacement.name}</b>; Esc cancels</div>}
+        {props.voicePlacement && <div className="voice-placement-hint">{locale === 'zh-CN' ? <>点击人声轨或空白画布放置 <b>{props.voicePlacement.name}</b>；按 Esc 取消</> : <>Click a vocal lane or empty canvas to place <b>{props.voicePlacement.name}</b>; Esc cancels</>}</div>}
         <input ref={midiImportInputRef} className="midi-clip-import-input" type="file" accept=".mid,.midi,audio/midi" style={{ display: 'none' }} onChange={event => { void onMidiClipImportFile(event) }} />
       {menu && (
         <div className={`piano-context-menu arrangement-context-menu${midiArrangementMenu ? ' midi-arrangement-menu' : ''}${rangeSelection ? ' has-range-selection' : ''}`} style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>
           {rangeSelection && <>
-            <button className="wide-menu-action" aria-label="Copy selected part" title="Copy selected part (Ctrl/⌘+C while hovering the arrangement)" onClick={copySelectedRange}>Copy selected part <span className="shortcut-hint">Ctrl/⌘+C</span></button>
-            <button className="wide-menu-action" onClick={duplicateSelectedRange}>Duplicate selected part</button>
-            <button className="wide-menu-action" onClick={splitSelectedRange}>Split out selected part</button>
-            <button className="wide-menu-action" onClick={toggleSelectedRangeDisabled}>Activate/Deactivate selected part <span className="shortcut-hint">0</span></button>
-            <button className="wide-menu-action" onClick={deleteSelectedRange}>Delete selected part <span className="shortcut-hint">Del</span></button>
+            <button className="wide-menu-action" aria-label={t('Copy selected part')} title={t('Copy selected part (Ctrl/⌘+C while hovering the arrangement)')} onClick={copySelectedRange}>{t('Copy selected part')} <span className="shortcut-hint">Ctrl/⌘+C</span></button>
+            <button className="wide-menu-action" onClick={duplicateSelectedRange}>{t('Duplicate selected part')}</button>
+            <button className="wide-menu-action" onClick={splitSelectedRange}>{t('Split out selected part')}</button>
+            <button className="wide-menu-action" onClick={toggleSelectedRangeDisabled}>{t('Activate/Deactivate selected part')} <span className="shortcut-hint">0</span></button>
+            <button className="wide-menu-action" onClick={deleteSelectedRange}>{t('Delete selected part')} <span className="shortcut-hint">Del</span></button>
             {scoreExportTrackIds(rangeSelection).length > 0 && <div className="arrangement-export-actions" onClick={event => event.stopPropagation()}>
-              <span>Export selected score</span>
+              <span>{t('Export selected score')}</span>
               <a href={scoreSelectionExportUrl('mid')} onClick={() => setMenu(null)}>MID</a>
               <a href={scoreSelectionExportUrl('ufdata')} onClick={() => setMenu(null)}>UFDATA</a>
             </div>}
           </>}
           {!midiArrangementMenu && <>
-            {menu.clipId && <button onClick={() => toggleClipsDisabled(operationClips(menu))}>{operationClips(menu).every(item => item.clip.disabled) ? 'Enable clip' : 'Disable clip'} <span className="shortcut-hint">0</span></button>}
-            {menu.clipId && <button onClick={() => splitClip(menu)}>Split at cursor</button>}
-            {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title="Consolidate selected clips on one audio/accompaniment track into a real PCM clip" onClick={() => void consolidateClips(menu)}>Consolidate <span className="shortcut-hint">Ctrl/⌘+J</span></button>}
-            {menu.clipId && <button aria-label="Copy" title="Copy (Ctrl/⌘+C while hovering the arrangement)" onClick={() => copyClip(menu)}>Copy <span className="shortcut-hint">Ctrl/⌘+C</span></button>}
-            <button aria-label="Paste copied part at cursor" disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || 'Paste the copied arrangement part as one atomic cross-type operation; Ctrl/⌘+V pastes at the playhead while hovering the arrangement'} onClick={() => void pasteCopiedPart(menu)}>Paste copied part at cursor / keyboard playhead <span className="shortcut-hint">Ctrl/⌘+V</span></button>
-            <button className="wide-menu-action" disabled={!(props.repaintRange.end > props.repaintRange.start)} onClick={() => { void rippleDeleteSelectedTimeRange() }}>Ripple delete time range</button>
-            {menu.clipId && <button onClick={() => duplicateClip(menu)}>Duplicate</button>}
-            {menu.clipId && <button onClick={() => deleteClip(menu)}>Delete</button>}
-            {menu.clipId && <button onClick={() => rippleDeleteClip(menu)}>Ripple delete</button>}
-            {menu.clipId && <button className="wide-menu-action" onClick={() => rippleDeleteAcrossTracks(menu)}>Ripple delete across tracks</button>}
-            {menu.clipId && <button className="wide-menu-action" onClick={() => openClipEditor({ trackId: menu.trackId, clipId: menu.clipId! })}>Open audio editor</button>}
+            {menu.clipId && <button onClick={() => toggleClipsDisabled(operationClips(menu))}>{operationClips(menu).every(item => item.clip.disabled) ? t('Enable clip') : t('Disable clip')} <span className="shortcut-hint">0</span></button>}
+            {menu.clipId && <button onClick={() => splitClip(menu)}>{t('Split at cursor')}</button>}
+            {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title={t('Consolidate selected clips on one audio/accompaniment track into a real PCM clip')} onClick={() => void consolidateClips(menu)}>{t('Consolidate')} <span className="shortcut-hint">Ctrl/⌘+J</span></button>}
+            {menu.clipId && <button aria-label={t('Copy')} title={t('Copy (Ctrl/⌘+C while hovering the arrangement)')} onClick={() => copyClip(menu)}>{t('Copy')} <span className="shortcut-hint">Ctrl/⌘+C</span></button>}
+            <button aria-label={t('Paste copied part at cursor')} disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || t('Paste the copied arrangement part as one atomic cross-type operation; Ctrl/⌘+V pastes at the playhead while hovering the arrangement')} onClick={() => void pasteCopiedPart(menu)}>{t('Paste copied part at cursor / keyboard playhead')} <span className="shortcut-hint">Ctrl/⌘+V</span></button>
+            <button className="wide-menu-action" disabled={!(props.repaintRange.end > props.repaintRange.start)} onClick={() => { void rippleDeleteSelectedTimeRange() }}>{t('Ripple delete time range')}</button>
+            {menu.clipId && <button onClick={() => duplicateClip(menu)}>{t('Duplicate')}</button>}
+            {menu.clipId && <button onClick={() => deleteClip(menu)}>{t('Delete')}</button>}
+            {menu.clipId && <button onClick={() => rippleDeleteClip(menu)}>{t('Ripple delete')}</button>}
+            {menu.clipId && <button className="wide-menu-action" onClick={() => rippleDeleteAcrossTracks(menu)}>{t('Ripple delete across tracks')}</button>}
+            {menu.clipId && <button className="wide-menu-action" onClick={() => openClipEditor({ trackId: menu.trackId, clipId: menu.clipId! })}>{t('Open audio editor')}</button>}
           </>}
           {vocalClipMenu && <>
             <button onClick={() => {
@@ -4615,47 +4617,47 @@ export default function ArrangementView(props: Props) {
               }
               props.onOpenEditor?.()
               setMenu(null)
-            }}>Open vocal editor</button>
-            <button onClick={() => void splitVocalClipAtCursor(menu)}>Split at cursor</button>
-            <button aria-label="Copy vocal clip" title="Copy vocal clip (Ctrl/⌘+C while hovering the arrangement)" onClick={() => void copyVocalClip(menu)}>Copy vocal clip <span className="shortcut-hint">Ctrl/⌘+C</span></button>
-            <button onClick={() => void duplicateVocalClip(menu)}>Duplicate vocal clip</button>
-            <button onClick={() => void deleteVocalClip(menu)}>Delete vocal clip</button>
-            <button onClick={() => void toggleVocalClipDisabled(menu)}>{vocalMenuClip(menu)?.clip.disabled ? 'Activate clip' : 'Deactivate clip'}</button>
+            }}>{t('Open vocal editor')}</button>
+            <button onClick={() => void splitVocalClipAtCursor(menu)}>{t('Split at cursor')}</button>
+            <button aria-label={t('Copy vocal clip')} title={t('Copy vocal clip (Ctrl/⌘+C while hovering the arrangement)')} onClick={() => void copyVocalClip(menu)}>{t('Copy vocal clip')} <span className="shortcut-hint">Ctrl/⌘+C</span></button>
+            <button onClick={() => void duplicateVocalClip(menu)}>{t('Duplicate vocal clip')}</button>
+            <button onClick={() => void deleteVocalClip(menu)}>{t('Delete vocal clip')}</button>
+            <button onClick={() => void toggleVocalClipDisabled(menu)}>{vocalMenuClip(menu)?.clip.disabled ? t('Activate clip') : t('Deactivate clip')}</button>
           </>}
           {midiArrangementMenu && <>
-            {menu.midiClipId && <button onClick={() => toggleMidiClipDisabled(menu)}>{midiMenuClip(menu)?.clip.disabled ? 'Enable MIDI clip' : 'Disable MIDI clip'}</button>}
-            {menu.midiClipId && <button aria-label="Copy MIDI clip" title="Copy MIDI clip (Ctrl/⌘+C while hovering the arrangement)" onClick={() => copyMidiClip(menu)}>Copy MIDI clip <span className="shortcut-hint">Ctrl/⌘+C</span></button>}
-            <button aria-label="Paste copied part at cursor" disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || 'Paste the copied arrangement part as one atomic cross-type operation; Ctrl/⌘+V pastes at the playhead while hovering the arrangement'} onClick={() => void pasteCopiedPart(menu)}>Paste copied part at cursor / keyboard playhead <span className="shortcut-hint">Ctrl/⌘+V</span></button>
-            {menu.midiClipId && <button onClick={() => duplicateMidiClip(menu)}>Duplicate MIDI clip</button>}
-            {menu.midiClipId && <button onClick={() => deleteMidiClip(menu)}>Delete MIDI clip</button>}
-            <button className="wide-menu-action" disabled={clipProcessing === 'midi-import'} title="Import a MIDI file as clip content at this arrangement position; destination project tempo remains authoritative" onClick={() => openMidiClipImport(menu)}>{clipProcessing === 'midi-import' ? 'Importing MIDI…' : 'Import MIDI as clip here'}</button>
+            {menu.midiClipId && <button onClick={() => toggleMidiClipDisabled(menu)}>{midiMenuClip(menu)?.clip.disabled ? t('Enable MIDI clip') : t('Disable MIDI clip')}</button>}
+            {menu.midiClipId && <button aria-label={t('Copy MIDI clip')} title={t('Copy MIDI clip (Ctrl/⌘+C while hovering the arrangement)')} onClick={() => copyMidiClip(menu)}>{t('Copy MIDI clip')} <span className="shortcut-hint">Ctrl/⌘+C</span></button>}
+            <button aria-label={t('Paste copied part at cursor')} disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || t('Paste the copied arrangement part as one atomic cross-type operation; Ctrl/⌘+V pastes at the playhead while hovering the arrangement')} onClick={() => void pasteCopiedPart(menu)}>{t('Paste copied part at cursor / keyboard playhead')} <span className="shortcut-hint">Ctrl/⌘+V</span></button>
+            {menu.midiClipId && <button onClick={() => duplicateMidiClip(menu)}>{t('Duplicate MIDI clip')}</button>}
+            {menu.midiClipId && <button onClick={() => deleteMidiClip(menu)}>{t('Delete MIDI clip')}</button>}
+            <button className="wide-menu-action" disabled={clipProcessing === 'midi-import'} title={t('Import a MIDI file as clip content at this arrangement position; destination project tempo remains authoritative')} onClick={() => openMidiClipImport(menu)}>{clipProcessing === 'midi-import' ? t('Importing MIDI…') : t('Import MIDI as clip here')}</button>
           </>}
           {!midiArrangementMenu && menu.clipId && <div className="clip-color-menu" onClick={event => event.stopPropagation()}>
-            <span>Clip color</span>
+            <span>{t('Clip color')}</span>
             <div className="clip-color-swatches">
-              {CLIP_COLORS.map(color => <button key={color} className={`track-color-swatch ${operationClips(menu)[0]?.clip.color === color ? 'active' : ''}`} style={{ background: color }} title={`Clip color ${color}`} onClick={() => setAudioClipColor(menu, color)} />)}
-              <button className="clip-color-reset" title="Follow the current track color" onClick={() => setAudioClipColor(menu, null)}>Track</button>
+              {CLIP_COLORS.map(color => <button key={color} className={`track-color-swatch ${operationClips(menu)[0]?.clip.color === color ? 'active' : ''}`} style={{ background: color }} title={t('Clip color {color}', { color })} onClick={() => setAudioClipColor(menu, color)} />)}
+              <button className="clip-color-reset" title={t('Follow the current track color')} onClick={() => setAudioClipColor(menu, null)}>{t('Track')}</button>
             </div>
           </div>}
           {vocalClipMenu && <div className="clip-color-menu" onClick={event => event.stopPropagation()}>
-            <span>Clip color</span>
+            <span>{t('Clip color')}</span>
             <div className="clip-color-swatches">
-              {CLIP_COLORS.map(color => <button key={color} className={`track-color-swatch ${vocalMenuClip(menu)?.clip.color === color ? 'active' : ''}`} style={{ background: color }} title={`Clip color ${color}`} onClick={() => setVocalClipColor(menu, color)} />)}
-              <button className="clip-color-reset" title="Follow the current track color" onClick={() => setVocalClipColor(menu, null)}>Track</button>
+              {CLIP_COLORS.map(color => <button key={color} className={`track-color-swatch ${vocalMenuClip(menu)?.clip.color === color ? 'active' : ''}`} style={{ background: color }} title={t('Clip color {color}', { color })} onClick={() => setVocalClipColor(menu, color)} />)}
+              <button className="clip-color-reset" title={t('Follow the current track color')} onClick={() => setVocalClipColor(menu, null)}>{t('Track')}</button>
             </div>
           </div>}
           {midiArrangementMenu && menu.midiClipId && <div className="clip-color-menu" onClick={event => event.stopPropagation()}>
-            <span>Clip color</span>
+            <span>{t('Clip color')}</span>
             <div className="clip-color-swatches">
-              {CLIP_COLORS.map(color => <button key={color} className={`track-color-swatch ${midiMenuClip(menu)?.clip.color === color ? 'active' : ''}`} style={{ background: color }} title={`Clip color ${color}`} onClick={() => setMidiClipColor(menu, color)} />)}
-              <button className="clip-color-reset" title="Follow the current track color" onClick={() => setMidiClipColor(menu, null)}>Track</button>
+              {CLIP_COLORS.map(color => <button key={color} className={`track-color-swatch ${midiMenuClip(menu)?.clip.color === color ? 'active' : ''}`} style={{ background: color }} title={t('Clip color {color}', { color })} onClick={() => setMidiClipColor(menu, color)} />)}
+              <button className="clip-color-reset" title={t('Follow the current track color')} onClick={() => setMidiClipColor(menu, null)}>{t('Track')}</button>
             </div>
           </div>}
           <div className="arrangement-grid-menu" onClick={event => event.stopPropagation()}>
-            <span>Grid & Snap</span>
+            <span>{t('Grid & Snap')}</span>
             <DawSelect
               compact
-              ariaLabel="Arrangement grid and snap"
+              ariaLabel={t('Arrangement grid and snap')}
               value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(props.timeline.gridDivision ?? 4) : (props.timeline.gridMode ?? 'fixed')}
               onChange={value => {
                 if (value === 'off' || value.startsWith('auto-')) {
@@ -4669,11 +4671,11 @@ export default function ArrangementView(props: Props) {
                 }
               }}
               options={[
-                { value: 'auto-narrow', label: 'Auto-Narrow' },
-                { value: 'auto-medium', label: 'Auto-Medium' },
-                { value: 'auto-wide', label: 'Auto-Wide' },
-                { value: 'off', label: 'Snap off' },
-                ...Array.from({ length: 16 }, (_, index) => ({ value: String(index + 1), label: `${index + 1} Cell/Beat` })),
+                { value: 'auto-narrow', label: t('Auto-Narrow') },
+                { value: 'auto-medium', label: t('Auto-Medium') },
+                { value: 'auto-wide', label: t('Auto-Wide') },
+                { value: 'off', label: t('Snap off') },
+                ...Array.from({ length: 16 }, (_, index) => ({ value: String(index + 1), label: t('{count} Cell/Beat', { count: index + 1 }) })),
               ]}
             />
           </div>
@@ -4794,7 +4796,7 @@ export default function ArrangementView(props: Props) {
             <div className="audio-clip-editor-header v2-audio-titlebar">
               <div className="v2-audio-title-left">
                 <span className="v2-clip-accent-pill" style={{ background: clipAccent }} aria-hidden="true" />
-                <strong>{clip.label || 'Audio clip'}</strong>
+                <strong>{clip.label || t('Audio clip')}</strong>
                 <span className="v2-audio-meta-sub">{track.name} · {visibleSeconds.toFixed(2)}s</span>
               </div>
               <div className="v2-audio-header-right">
@@ -4804,19 +4806,19 @@ export default function ArrangementView(props: Props) {
                   aria-expanded={audioToolsOpen}
                   onClick={() => setAudioToolsOpen(open => !open)}
                 >
-                  Tempo · Speed · Guide
+                  {t('Tempo · Speed · Guide')}
                 </button>
                 <div className="audio-clip-editor-meta">
-                  <span className="v2-audio-bpm-badge">{clip.analyzed_bpm ? `${clip.analyzed_bpm.toFixed(1)} BPM` : 'No BPM'}</span>
+                  <span className="v2-audio-bpm-badge">{clip.analyzed_bpm ? `${clip.analyzed_bpm.toFixed(1)} BPM` : t('No BPM')}</span>
                   <button
                     type="button"
                     className="v2-clip-close-btn"
-                    aria-label="Close"
-                    title="Close Audio Editor"
+                    aria-label={t('Close')}
+                    title={t('Close Audio Editor')}
                     onClick={() => setClipEditorTarget(null)}
                   >
                     <X size={14} strokeWidth={1.9} aria-hidden="true" />
-                    <span className="sr-only">Close</span>
+                    <span className="sr-only">{t('Close')}</span>
                   </button>
                 </div>
               </div>
@@ -4827,17 +4829,17 @@ export default function ArrangementView(props: Props) {
                   <label>
                     BPM
                     <input key={`panel-bpm-${clip.id}:${clip.analyzed_bpm ?? 'blank'}`} ref={bpmInputRef} type="number" min="30" max="300" step="0.001" defaultValue={clip.analyzed_bpm ?? ''} placeholder="—" />
-                    <button type="button" onClick={() => applyManualClipBpm(target)}>Set</button>
-                    <button type="button" disabled={clip.analyzed_bpm == null} onClick={() => applyManualClipBpm(target, true)}>Clear</button>
+                    <button type="button" onClick={() => applyManualClipBpm(target)}>{t('Set')}</button>
+                    <button type="button" disabled={clip.analyzed_bpm == null} onClick={() => applyManualClipBpm(target, true)}>{t('Clear')}</button>
                   </label>
-                  <button type="button" disabled={busy || !clip.analyzed_bpm} onClick={() => { void processClip(target, 'align_tempo') }}>{clipProcessing === 'align_tempo' ? 'Aligning…' : 'Align project BPM'}</button>
+                  <button type="button" disabled={busy || !clip.analyzed_bpm} onClick={() => { void processClip(target, 'align_tempo') }}>{clipProcessing === 'align_tempo' ? t('Aligning…') : t('Align project BPM')}</button>
                   <label>
-                    Speed %
+                    {t('Speed %')}
                     <input key={`panel-speed-${clip.id}`} ref={stretchInputRef} type="number" min="50" max="200" step="1" defaultValue="125" />
-                    <button type="button" disabled={busy} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? 'Stretching…' : 'Apply'}</button>
+                    <button type="button" disabled={busy} onClick={() => timeStretchFromInput(target)}>{clipProcessing === 'time_stretch' ? t('Stretching…') : t('Apply')}</button>
                   </label>
                 </div>
-                <div className="audio-clip-editor-note">Non-destructive proxy warp: drag the ruler to pan/zoom, double-click the waveform or press Ctrl/⌘+I to insert markers, drag a lone start marker to slide audio, drag interior/end markers (Ctrl/⌘ bypasses snap), double-click interior markers to delete. Other bake actions require Warp off. Stem extraction sends the audible segment to ACE-Step.</div>
+                <div className="audio-clip-editor-note">{t('Non-destructive proxy warp: drag the ruler to pan/zoom, double-click the waveform or press Ctrl/⌘+I to insert markers, drag a lone start marker to slide audio, drag interior/end markers (Ctrl/⌘ bypasses snap), double-click interior markers to delete. Other bake actions require Warp off. Stem extraction sends the audible segment to ACE-Step.')}</div>
               </div>
             )}
             <div className="audio-clip-editor-body v2-audio-body">
@@ -4854,7 +4856,7 @@ export default function ArrangementView(props: Props) {
                         bipolar
                         value={clip.gain_db || 0}
                         label=""
-                        ariaLabel="Clip gain dB"
+                        ariaLabel={t('Clip gain dB')}
                         onChange={value => updateClipGain(target, value)}
                       />
                       <div className="v2-knob-meta">
@@ -4873,7 +4875,7 @@ export default function ArrangementView(props: Props) {
                           />
                           <span className="audio-knob-unit">dB</span>
                         </div>
-                        <span className="v2-knob-sublabel">Gain</span>
+                        <span className="v2-knob-sublabel">{t('Gain')}</span>
                       </div>
                     </div>
                     <div className="audio-knob-cell v2-knob-horiz">
@@ -4886,7 +4888,7 @@ export default function ArrangementView(props: Props) {
                         bipolar
                         value={pitchShiftDraft}
                         label=""
-                        ariaLabel="Pitch shift semitones"
+                        ariaLabel={t('Pitch shift semitones')}
                         onChange={value => {
                           setPitchShiftDraft(value)
                           if (pitchShiftInputRef.current) pitchShiftInputRef.current.value = String(value)
@@ -4911,9 +4913,9 @@ export default function ArrangementView(props: Props) {
                             }}
                           />
                           <span className="audio-knob-unit">st</span>
-                          <button type="button" className="v2-audio-micro-apply" disabled={busy} onClick={() => pitchShiftFromInput(target)}>{clipProcessing === 'pitch_shift' ? '…' : 'Apply'}</button>
+                          <button type="button" className="v2-audio-micro-apply" disabled={busy} onClick={() => pitchShiftFromInput(target)}>{clipProcessing === 'pitch_shift' ? '…' : t('Apply')}</button>
                         </div>
-                        <span className="v2-knob-sublabel">Pitch</span>
+                        <span className="v2-knob-sublabel">{t('Pitch')}</span>
                       </div>
                     </div>
                     <div className="audio-knob-cell v2-knob-horiz">
@@ -4926,7 +4928,7 @@ export default function ArrangementView(props: Props) {
                         bipolar
                         value={formantShiftDraft}
                         label=""
-                        ariaLabel="Formant shift semitones"
+                        ariaLabel={t('Formant shift semitones')}
                         onChange={value => {
                           setFormantShiftDraft(value)
                           if (formantShiftInputRef.current) formantShiftInputRef.current.value = String(value)
@@ -4951,9 +4953,9 @@ export default function ArrangementView(props: Props) {
                             }}
                           />
                           <span className="audio-knob-unit">st</span>
-                          <button type="button" className="v2-audio-micro-apply" disabled={busy} onClick={() => formantShiftFromInput(target)}>{clipProcessing === 'formant_shift' ? '…' : 'Apply'}</button>
+                          <button type="button" className="v2-audio-micro-apply" disabled={busy} onClick={() => formantShiftFromInput(target)}>{clipProcessing === 'formant_shift' ? '…' : t('Apply')}</button>
                         </div>
-                        <span className="v2-knob-sublabel">Formant</span>
+                        <span className="v2-knob-sublabel">{t('Formant')}</span>
                       </div>
                     </div>
                   </div>
@@ -4961,21 +4963,21 @@ export default function ArrangementView(props: Props) {
 
                 <div className="v2-audio-card v2-audio-actions-card">
                   <div className="audio-sidebar-actions">
-                    <button type="button" disabled={busy} onClick={() => { void processClip(target, 'normalize') }}>{clipProcessing === 'normalize' ? 'Normalizing…' : 'Normalize -3dB'}</button>
-                    <button type="button" disabled={busy} onClick={() => { void processClip(target, 'reverse') }}>{clipProcessing === 'reverse' ? 'Reversing…' : 'Reverse'}</button>
+                    <button type="button" disabled={busy} onClick={() => { void processClip(target, 'normalize') }}>{clipProcessing === 'normalize' ? t('Normalizing…') : t('Normalize -3dB')}</button>
+                    <button type="button" disabled={busy} onClick={() => { void processClip(target, 'reverse') }}>{clipProcessing === 'reverse' ? t('Reversing…') : t('Reverse')}</button>
                   </div>
                 </div>
 
                 <div className="v2-audio-card v2-audio-warp-card">
                   <div className="v2-audio-card-head">
-                    <span className="v2-audio-card-label">Warp</span>
+                    <span className="v2-audio-card-label">{t('Warp')}</span>
                     <SegmentedControl
-                      ariaLabel="Warp toggle"
+                      ariaLabel={t('Warp toggle')}
                       disabled={busy}
                       value={clip.warp_active ? 'on' : 'off'}
                       options={[
-                        { value: 'off', label: 'Off' },
-                        { value: 'on', label: 'ON' },
+                        { value: 'off', label: t('Off') },
+                        { value: 'on', label: t('ON') },
                       ]}
                       onChange={val => {
                         if ((val === 'on') !== Boolean(clip.warp_active)) {
@@ -4985,16 +4987,16 @@ export default function ArrangementView(props: Props) {
                     />
                   </div>
                   <div className="v2-audio-mode-row">
-                    <span className="v2-audio-field-label">Mode</span>
+                    <span className="v2-audio-field-label">{t('Mode')}</span>
                     <DawSelect
                       compact
                       selectClassName="clip-warp-mode-select"
-                      ariaLabel="Warp mode"
+                      ariaLabel={t('Warp mode')}
                       value={clip.warp_mode || 'crisp'}
                       options={[
-                        { value: 'crisp', label: 'Crisp' },
-                        { value: 'mixed', label: 'Mixed' },
-                        { value: 'smooth', label: 'Smooth' },
+                        { value: 'crisp', label: t('Crisp') },
+                        { value: 'mixed', label: t('Mixed') },
+                        { value: 'smooth', label: t('Smooth') },
                       ]}
                       onChange={value => { void applyWarp(target, { mode: value }, 'warp_mode') }}
                     />
@@ -5002,38 +5004,38 @@ export default function ArrangementView(props: Props) {
                   <div className="v2-audio-warp-btns">
                     <button type="button" className="v2-audio-sync-btn" disabled={busy || !(clip.downbeat_times || []).length} onClick={() => {
                       const custom = (clip.warp_markers || []).some(item => Math.abs(item.source_seconds - item.target_seconds) > 0.0005)
-                      if (!custom || window.confirm('Sync to Project overwrites existing warp marker positions. Continue?')) void applyWarp(target, { sync_project: true }, 'warp_sync')
-                    }}>{clipProcessing === 'warp_sync' ? 'Syncing…' : 'Sync to Project'}</button>
-                    <button type="button" className="v2-audio-reset-btn" disabled={busy || !(clip.warp_markers || []).length} onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset') }}>{clipProcessing === 'warp_reset' ? '…' : 'Reset'}</button>
+                      if (!custom || window.confirm(t('Sync to Project overwrites existing warp marker positions. Continue?'))) void applyWarp(target, { sync_project: true }, 'warp_sync')
+                    }}>{clipProcessing === 'warp_sync' ? t('Syncing…') : t('Sync to Project')}</button>
+                    <button type="button" className="v2-audio-reset-btn" disabled={busy || !(clip.warp_markers || []).length} onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset') }}>{clipProcessing === 'warp_reset' ? '…' : t('Reset')}</button>
                   </div>
                 </div>
 
                 <div className="v2-audio-card v2-audio-ai-card">
-                  <span className="v2-audio-card-label">AI Tools</span>
-                  <button type="button" disabled={busy} onClick={() => { void vocalToMidi(target) }}>{clipProcessing === 'vocal_to_midi' ? 'Converting…' : 'Vocal to MIDI'}</button>
+                  <span className="v2-audio-card-label">{t('AI Tools')}</span>
+                  <button type="button" disabled={busy} onClick={() => { void vocalToMidi(target) }}>{clipProcessing === 'vocal_to_midi' ? t('Converting…') : t('Vocal to MIDI')}</button>
                   <div className="v2-audio-stem-row">
                     <DawSelect
                       compact
                       selectClassName="clip-extract-stem-select"
-                      ariaLabel="Extract stem"
+                      ariaLabel={t('Extract stem')}
                       value={clipExtractTrack}
-                      options={ACESTEP_STEM_TRACKS.map(name => ({ value: name, label: name.replace('_', ' ') }))}
+                      options={ACESTEP_STEM_TRACKS.map(name => ({ value: name, label: t(name.replace('_', ' ')) }))}
                       onChange={value => setClipExtractTrack(value)}
                     />
-                    <button type="button" disabled={busy} onClick={() => { void extractStemFromClip(target, clip) }}>{clipProcessing === 'extract_stem' ? 'Queueing…' : 'Extract'}</button>
+                    <button type="button" disabled={busy} onClick={() => { void extractStemFromClip(target, clip) }}>{clipProcessing === 'extract_stem' ? t('Queueing…') : t('Extract')}</button>
                   </div>
                 </div>
               </div>
 
               <div className="audio-clip-main v2-audio-main">
-                <div className="audio-clip-ruler" title="Drag horizontally to pan, vertically to zoom, or Ctrl/⌘+wheel to zoom" onPointerDown={event => beginClipEditorRulerDrag(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
+                <div className="audio-clip-ruler" title={t('Drag horizontally to pan, vertically to zoom, or Ctrl/⌘+wheel to zoom')} onPointerDown={event => beginClipEditorRulerDrag(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
                   {audioRulerTicks.map(tick => (
                     <span key={tick.label} className={`v2-audio-ruler-tick ${tick.isBar ? 'bar' : ''}`} style={{ left: `${tick.xPct}%` }}>{tick.label}</span>
                   ))}
-                  {trimStartX >= -1 && trimStartX <= 101 ? <i className="clip-trim-flag clip-trim-start" title="Drag to trim or re-extend clip start" style={{ left: `${Math.max(0, Math.min(100, trimStartX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'start', editorTotalSeconds)} /> : null}
-                  {trimEndX >= -1 && trimEndX <= 101 ? <i className="clip-trim-flag clip-trim-end" title="Drag to trim or re-extend clip end" style={{ left: `${Math.max(0, Math.min(100, trimEndX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'end', editorTotalSeconds)} /> : null}
+                  {trimStartX >= -1 && trimStartX <= 101 ? <i className="clip-trim-flag clip-trim-start" title={t('Drag to trim or re-extend clip start')} style={{ left: `${Math.max(0, Math.min(100, trimStartX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'start', editorTotalSeconds)} /> : null}
+                  {trimEndX >= -1 && trimEndX <= 101 ? <i className="clip-trim-flag clip-trim-end" title={t('Drag to trim or re-extend clip end')} style={{ left: `${Math.max(0, Math.min(100, trimEndX))}%` }} onPointerDown={event => beginClipEditorTrimDrag(event, target, clip, 'end', editorTotalSeconds)} /> : null}
                 </div>
-                <div className="audio-clip-waveform v2-audio-waveform" title="Full source waveform with the audible trim range; double-click to add a warp marker; middle-drag to pan" onDoubleClick={event => addWarpMarkerAt(event, target, clip, visibleSeconds, editorTotalSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, editorTotalSeconds)} onPointerDown={event => beginClipEditorMiddlePan(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
+                <div className="audio-clip-waveform v2-audio-waveform" title={t('Full source waveform with the audible trim range; double-click to add a warp marker; middle-drag to pan')} onDoubleClick={event => addWarpMarkerAt(event, target, clip, visibleSeconds, editorTotalSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, editorTotalSeconds)} onPointerDown={event => beginClipEditorMiddlePan(event, clip, editorTotalSeconds)} onWheel={event => clipEditorWheel(event, clip, editorTotalSeconds)}>
                   {trimStartX > 0 ? <div className="clip-editor-outside-trim clip-editor-outside-left" style={{ width: `${Math.min(100, trimStartX)}%` }} /> : null}
                   {trimEndX < 100 ? <div className="clip-editor-outside-trim clip-editor-outside-right" style={{ left: `${Math.max(0, trimEndX)}%` }} /> : null}
                   {waveform ? (
@@ -5057,7 +5059,7 @@ export default function ArrangementView(props: Props) {
                       {rightCorePath && <path d={rightCorePath} fill="#ffffff" fillOpacity={0.14} stroke="none" />}
                     </svg>
                   ) : (
-                    <span className="v2-audio-loading">Loading waveform…</span>
+                    <span className="v2-audio-loading">{t('Loading waveform…')}</span>
                   )}
                   {liveBeatTimes.map((time, index) => {
                     const x = xForEditorTime(time)
@@ -5069,7 +5071,7 @@ export default function ArrangementView(props: Props) {
                   })}
                   {suggestedWarpBeats.map((beat, index) => {
                     const x = xForEditorTime(beat.target)
-                    return x >= 0 && x <= 100 ? <button type="button" key={`suggest-${index}`} className="warp-beat-suggestion" title={`Insert warp marker at analyzed beat ${beat.source.toFixed(3)}s`} style={{ left: `${x}%` }} onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); addSuggestedWarpMarker(target, clip, visibleSeconds, beat.source) }} /> : null
+                    return x >= 0 && x <= 100 ? <button type="button" key={`suggest-${index}`} className="warp-beat-suggestion" title={t('Insert warp marker at analyzed beat {time}s', { time: beat.source.toFixed(3) })} style={{ left: `${x}%` }} onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); addSuggestedWarpMarker(target, clip, visibleSeconds, beat.source) }} /> : null
                   })}
                   {clip.warp_active && activeWarpMarkers.map(marker => {
                     const markerIndexForDisplay = activeWarpMarkers.findIndex(item => item.id === marker.id)
@@ -5081,19 +5083,19 @@ export default function ArrangementView(props: Props) {
                     const index = warpMarkersFor(clip, visibleSeconds).sort((a, b) => a.source_seconds - b.source_seconds).findIndex(item => item.id === marker.id)
                     const isEnd = index === warpMarkersFor(clip, visibleSeconds).length - 1
                     const keepSlideHandleVisible = markerIndexForDisplay === 0 && activeWarpMarkers.length === 2
-                    return keepSlideHandleVisible || (rawX >= -1 && rawX <= 101) ? <span key={marker.id} className={`warp-marker${isEnd ? ' warp-marker-end' : ''}${warpMarkerSelection?.clipId === clip.id && warpMarkerSelection.ids.includes(marker.id) ? ' selected' : ''}`} title={`Warp marker source ${marker.source_seconds.toFixed(3)}s → target ${preview.toFixed(3)}s; drag the single start marker to slide audio, or drag interior/end markers, double-click interior markers to delete`} style={{ left: `${x}%` }} onPointerDown={event => beginWarpMarkerDrag(event, target, clip, marker, visibleSeconds, editorTotalSeconds)} onClick={event => selectWarpMarker(event, clip, marker, visibleSeconds)} onDoubleClick={event => deleteWarpMarker(event, target, clip, marker, visibleSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, editorTotalSeconds, marker)} /> : null
+                    return keepSlideHandleVisible || (rawX >= -1 && rawX <= 101) ? <span key={marker.id} className={`warp-marker${isEnd ? ' warp-marker-end' : ''}${warpMarkerSelection?.clipId === clip.id && warpMarkerSelection.ids.includes(marker.id) ? ' selected' : ''}`} title={t('Warp marker source {source}s → target {target}s; drag the single start marker to slide audio, or drag interior/end markers, double-click interior markers to delete', { source: marker.source_seconds.toFixed(3), target: preview.toFixed(3) })} style={{ left: `${x}%` }} onPointerDown={event => beginWarpMarkerDrag(event, target, clip, marker, visibleSeconds, editorTotalSeconds)} onClick={event => selectWarpMarker(event, clip, marker, visibleSeconds)} onDoubleClick={event => deleteWarpMarker(event, target, clip, marker, visibleSeconds)} onContextMenu={event => openWarpContextMenu(event, target, clip, visibleSeconds, editorTotalSeconds, marker)} /> : null
                   })}
                   {audioPlayheadX >= 0 && audioPlayheadX <= 100 && <div className="v2-audio-playhead" style={{ left: `${audioPlayheadX}%` }} aria-hidden="true" />}
                   <em style={{ left: `${trimStartX}%`, width: `${Math.min(50, ((clip.fade_in_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
                   <b style={{ left: `${trimEndX - Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%`, width: `${Math.min(50, ((clip.fade_out_ticks || 0) / Math.max(1, clip.duration_ticks || 1)) * (visibleSeconds / Math.max(0.001, editorBounds.span)) * 100)}%` }} />
                 </div>
                 <div className="v2-audio-bottom-pills">
-                  <button type="button" className="v2-audio-analyze-btn" disabled={busy} onClick={() => { void processClip(target, 'analyze_tempo') }}>{clipProcessing === 'analyze_tempo' ? 'Analyzing…' : 'Analyze Tempo'}</button>
+                  <button type="button" className="v2-audio-analyze-btn" disabled={busy} onClick={() => { void processClip(target, 'analyze_tempo') }}>{clipProcessing === 'analyze_tempo' ? t('Analyzing…') : t('Analyze Tempo')}</button>
                 </div>
               </div>
             </div>
             {clipEditorMenu && clipEditorMenu.clipId === clip.id && clipEditorMenu.trackId === track.id ? <div className="warp-context-menu" style={{ left: clipEditorMenu.x, top: clipEditorMenu.y }} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
-              <button type="button" onClick={() => { insertWarpMarker(target, clip, visibleSeconds, clipEditorMenu.targetSeconds); setClipEditorMenu(null) }}>Insert warp marker</button>
+              <button type="button" onClick={() => { insertWarpMarker(target, clip, visibleSeconds, clipEditorMenu.targetSeconds); setClipEditorMenu(null) }}>{t('Insert warp marker')}</button>
               {clipEditorMenu.markerId && (() => {
                 const markerIndex = activeWarpMarkers.findIndex(item => item.id === clipEditorMenu.markerId)
                 return markerIndex > 0 && markerIndex < activeWarpMarkers.length - 1
@@ -5101,9 +5103,9 @@ export default function ArrangementView(props: Props) {
                 const marker = activeWarpMarkers.find(item => item.id === clipEditorMenu.markerId)
                 if (marker) removeWarpMarker(target, clip, marker, visibleSeconds)
                 setClipEditorMenu(null)
-              }}>Delete warp marker</button> : null}
-              <button type="button" onClick={() => { void applyWarp(target, { set_clip_start: clipEditorMenu.targetSeconds }, 'set_clip_start'); setClipEditorMenu(null) }}>Set as clip start</button>
-              <button type="button" onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset'); setClipEditorMenu(null) }}>Reset all warp markers</button>
+              }}>{t('Delete warp marker')}</button> : null}
+              <button type="button" onClick={() => { void applyWarp(target, { set_clip_start: clipEditorMenu.targetSeconds }, 'set_clip_start'); setClipEditorMenu(null) }}>{t('Set as clip start')}</button>
+              <button type="button" onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset'); setClipEditorMenu(null) }}>{t('Reset all warp markers')}</button>
             </div> : null}
             {clipToolError && <div className="clip-tool-error">{clipToolError}</div>}
             {clipToolNotice && <div className="clip-tool-notice">{clipToolNotice}</div>}

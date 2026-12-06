@@ -3505,3 +3505,29 @@ Completed 5 targeted visual refinements on top of V2 (preserving 100% of backend
   5. `tests/test_room_effect_e2e.py`: **PASSED**
   6. `tests/test_ai_instrument_e2e.py`: **PASSED**
   7. `tests/test_visual_alignment_e2e.py`: **PASSED**
+
+### Comprehensive EN / zh-CN Frontend i18n (2026-12-06)
+
+Completed full bilingual (`en` / `zh-CN`) localization across all OpenACE workstation React components, HTML5 canvas overlays, modals, tooltips, aria-labels, context menus, status helpers, and Studio Inspector tabs with zero backend (`openace/`) changes:
+
+- **Architecture (`frontend/src/i18n/`)**:
+  - Zero-dependency phrase-keyed `I18nProvider` + `useI18n()` context (`index.tsx`) and split Simplified Chinese dictionaries (`zhCN/shell.ts`, `zhCN/tracksMixer.ts`, `zhCN/editors.ts`, `zhCN/studioInspector.ts`, `zhCN/index.ts`).
+  - Default locale remains strictly `'en'` when unset (never auto-switches via `navigator.language`), persisted to `localStorage['openace_ui_locale']`, toggled live via `TransportBar` `.lang-toggle`, and overridable via `?lang=zh` / `?lang=zh-CN` / `?lang=en`.
+- **Build & Static Coverage (after final code edit)**:
+  - `npm run build` (`tsc && vite build`) under `taskset -c 6,7 nice -n 19 ionice -c 3` -> exit `0` (`✓ 2264 modules transformed`, `✓ built in 593ms`).
+  - Static check of `1,322` `t()`/`tr()` literal keys against `zhCN/*.ts`: `0` missing keys.
+- **Runtime Chinese DOM & Visual Screenshot Audit (after final build)**:
+  - Audited 12 views in headless Chromium across `1440×900` and narrow `1100×800` (screenshots saved outside repo under `/home/lijiahua/ace-studio-visual-ref/v2_screenshots/i18n_zh/`): `0` console errors, `0` page errors, `docOverflow: 0`, `topOverflow: 0`, `rightOverflow: []`, `leftOverflow: []`, and `0` untranslated UI labels across Transport, Project Library, Mixer + FX + Room Effect, FX Library, Piano Roll + Automation, and all 6 Studio Inspector tabs.
+- **Single-File E2E Regression Suite (10/10 Passed After Final Frontend Build)**:
+  1. `tests/test_i18n_e2e.py`: **PASSED** (verifies strict `'en'` default, `.lang-toggle` switch to `'zh-CN'`, localized Studio/Mixer/FX/Automation views, zero overflow at `1400×900` & `1120×800`, reload persistence, toggle back to `'en'`, and `?lang=zh` / `?lang=en` overrides)
+  2. `tests/test_performance_e2e.py`: **PASSED** (`1 passed`, exit `0`, sustaining `>= 55 FPS` & `p95 <= 22 ms` thresholds at `1400×900@2x`, 3,000 notes)
+  3. `tests/test_visual_alignment_e2e.py`: **PASSED**
+  4. `tests/test_piano_roll_e2e.py`: **PASSED**
+  5. `tests/test_fx_library_e2e.py`: **PASSED**
+  6. `tests/test_room_effect_e2e.py`: **PASSED**
+  7. `tests/test_ai_instrument_e2e.py`: **PASSED**
+  8. `tests/test_track_header_alignment_e2e.py`: **PASSED**
+  9. `tests/test_clip_editor_structure_e2e.py`: **PASSED**
+  10. `tests/test_chord_track_e2e.py`: **PASSED**
+- **Hygiene Check**:
+  - `git diff --name-only openace/` is empty, `backdrop-filter` count in `frontend/src/` is `0`, raw `<select>` / `type="range"` / `type="checkbox"` outside `frontend/src/components/daw/` is `0`, and `artifacts/` was restored cleanly before commit.

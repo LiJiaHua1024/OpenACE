@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { tr, useI18n } from '../i18n'
 import type { LoudnessReading } from '../types'
 
 interface Props {
@@ -11,6 +12,7 @@ function format(value: number) {
 }
 
 export default function LoudnessMeter(props: Props) {
+  const { locale, t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const momentaryRef = useRef<HTMLSpanElement | null>(null)
   const shortTermRef = useRef<HTMLSpanElement | null>(null)
@@ -66,12 +68,12 @@ export default function LoudnessMeter(props: Props) {
           drawLine('shortTerm', '#f59e0b')
           if (momentaryRef.current) momentaryRef.current.textContent = `M ${format(reading.momentary)}`
           if (shortTermRef.current) shortTermRef.current.textContent = `S ${format(reading.shortTerm)}`
-          if (maximumRef.current) maximumRef.current.textContent = `max ${format(reading.maxShortTerm)}`
-          if (unitRef.current) unitRef.current.textContent = `Loudness ${reading.available ? (reading.exact48k ? 'LUFS' : 'LUFS≈') : 'unavailable'}`
+          if (maximumRef.current) maximumRef.current.textContent = `${tr('max')} ${format(reading.maxShortTerm)}`
+          if (unitRef.current) unitRef.current.textContent = `${tr('Loudness')} ${reading.available ? (reading.exact48k ? 'LUFS' : 'LUFS≈') : tr('unavailable')}`
           if (!points.length) {
             ctx.fillStyle = '#6e778c'
             ctx.font = '9px sans-serif'
-            ctx.fillText('No playback loudness history', 38, 25)
+            ctx.fillText(tr('No playback loudness history'), 38, 25)
           }
         }
       }
@@ -79,18 +81,18 @@ export default function LoudnessMeter(props: Props) {
     }
     raf = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(raf)
-  }, [])
+  }, [locale])
 
   const reading = props.getReading()
   const unit = reading.exact48k ? 'LUFS' : 'LUFS≈'
   return (
-    <div className="loudness-panel" title={reading.exact48k ? 'K-weighted BS.1770-style momentary/short-term loudness at the 48 kHz host monitor rate' : 'K-weighted loudness approximation: host monitor rate is not exactly 48 kHz'}>
-      <div className="loudness-head"><span ref={unitRef}>Loudness {reading.available ? unit : 'unavailable'}</span><button onClick={props.onReset}>Reset</button></div>
+    <div className="loudness-panel" title={reading.exact48k ? t('K-weighted BS.1770-style momentary/short-term loudness at the 48 kHz host monitor rate') : t('K-weighted loudness approximation: host monitor rate is not exactly 48 kHz')}>
+      <div className="loudness-head"><span ref={unitRef}>{t('Loudness')} {reading.available ? unit : t('unavailable')}</span><button onClick={props.onReset}>{t('Reset')}</button></div>
       <canvas ref={canvasRef} />
       <div className="loudness-values">
         <span ref={momentaryRef}>M {format(reading.momentary)}</span>
         <span ref={shortTermRef}>S {format(reading.shortTerm)}</span>
-        <span ref={maximumRef}>max {format(reading.maxShortTerm)}</span>
+        <span ref={maximumRef}>{t('max')} {format(reading.maxShortTerm)}</span>
       </div>
     </div>
   )

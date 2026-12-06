@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
+import { useI18n } from '../i18n'
 import type { ChordClip, ChordEvent, Project, TimelineState } from '../types'
 import { DawSelect, DawSlider } from './daw'
 import { gridStepTicks, snapTicksToStep } from '../types'
@@ -42,6 +43,7 @@ function clipEnd(clip: ChordClip) {
 }
 
 export default function ChordLane(props: Props) {
+  const { locale, t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const [selected, setSelected] = useState<{ clipId: string; chordId: string } | null>(null)
@@ -107,7 +109,7 @@ export default function ChordLane(props: Props) {
           if (cycleW > 40 && repeat === 0) {
             ctx.fillStyle = '#101216'
             ctx.font = '600 8.5px Inter, system-ui, sans-serif'
-            ctx.fillText('Chord', x + 5, boxTop + 9.5)
+            ctx.fillText(t('Chord'), x + 5, boxTop + 9.5)
           }
           for (const chord of sortedChords(clip)) {
             const cx = x + (chord.start_ticks / clip.duration_ticks) * cycleW
@@ -138,21 +140,21 @@ export default function ChordLane(props: Props) {
         if ((clip.loop_count || 0) === 0 && totalW > 52) {
           ctx.fillStyle = '#191a1f'; ctx.strokeStyle = 'rgba(236, 114, 198, 0.55)'
           ctx.beginPath(); ctx.roundRect(loopX, 2, 34, 11, 3); ctx.fill(); ctx.stroke()
-          ctx.fillStyle = '#f5bce6'; ctx.font = '600 7px Inter, system-ui, sans-serif'; ctx.fillText('Loop +', loopX + 4, 9.5)
+          ctx.fillStyle = '#f5bce6'; ctx.font = '600 7px Inter, system-ui, sans-serif'; ctx.fillText(t('Loop +'), loopX + 4, 9.5)
         } else if ((clip.loop_count || 0) > 0) {
           ctx.fillStyle = '#f5bce6'; ctx.font = '600 7px Inter, system-ui, sans-serif'; ctx.fillText(`×${(clip.loop_count || 0) + 1}`, baseX + totalW - 18, 9.5)
         }
       }
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText('Chord', 7, 15)
+      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Chord'), 7, 15)
       ctx.restore()
     }
     draw()
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, scrollTicks, pxPerBeat, selected, ppq, state.clips])
+  }, [props.project, scrollTicks, pxPerBeat, selected, ppq, state.clips, locale, t])
 
   function pointer(event: React.PointerEvent | React.MouseEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -230,7 +232,7 @@ export default function ChordLane(props: Props) {
     if (!clipboard) return
     const candidate = freshChordClip(clipboard, snapTick(ticks))
     if (chordClipOverlaps(candidate)) {
-      setError('Chord clips cannot overlap; choose an empty timeline range')
+      setError(t('Chord clips cannot overlap; choose an empty timeline range'))
       setMenu(null)
       return
     }
@@ -249,7 +251,7 @@ export default function ChordLane(props: Props) {
     if (!source) return
     const candidate = freshChordClip(source, clipEnd(source))
     if (chordClipOverlaps(candidate, source.id)) {
-      setError('Chord clips cannot overlap; choose an empty timeline range')
+      setError(t('Chord clips cannot overlap; choose an empty timeline range'))
       return
     }
     setError('')
@@ -276,7 +278,7 @@ export default function ChordLane(props: Props) {
     const candidate = makeDefaultChordClip(props.project, measure)
     const overlap = state.clips.some(clip => measure < clipEnd(clip) && measure + candidate.duration_ticks > clip.start_ticks)
     if (overlap) {
-      setError('Chord clips cannot overlap; choose an empty timeline range')
+      setError(t('Chord clips cannot overlap; choose an empty timeline range'))
       return
     }
     setError('')
@@ -459,9 +461,9 @@ export default function ChordLane(props: Props) {
         return px >= LABEL_WIDTH ? <div className="global-lane-playhead" style={{ transform: `translateX(${px}px)` }} aria-hidden="true" /> : null
       })()}
       <div className="chord-lane-controls" onPointerDown={event => event.stopPropagation()}>
-        <button className={state.mute ? 'toggle active' : 'toggle'} title="Mute chord track" onClick={() => props.updateProject(project => { chordTrack(project).mute = !chordTrack(project).mute }, false)}>M</button>
+        <button className={state.mute ? 'toggle active' : 'toggle'} title={t('Mute chord track')} onClick={() => props.updateProject(project => { chordTrack(project).mute = !chordTrack(project).mute }, false)}>M</button>
         <DawSlider
-          title="Chord volume"
+          title={t('Chord volume')}
           min={0}
           max={2}
           step={0.01}
@@ -472,19 +474,19 @@ export default function ChordLane(props: Props) {
         />
       </div>
       {menu && <div className="piano-context-menu chord-context-menu" style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 150) }} onClick={event => event.stopPropagation()}>
-        {menu.clipId && <button onClick={() => copyChordClip(menu.clipId!)}>Copy chord clip</button>}
-        <button disabled={!chordClipboardRef.current} onClick={() => pasteChordClip(menu.ticks)}>Paste chord clip here</button>
-        {menu.clipId && <button onClick={() => duplicateChordClipAtEnd(menu.clipId!)}>Duplicate chord clip</button>}
-        {menu.clipId && <button className="danger" onClick={() => deleteChordClipById(menu.clipId!)}>Delete chord clip</button>}
+        {menu.clipId && <button onClick={() => copyChordClip(menu.clipId!)}>{t('Copy chord clip')}</button>}
+        <button disabled={!chordClipboardRef.current} onClick={() => pasteChordClip(menu.ticks)}>{t('Paste chord clip here')}</button>
+        {menu.clipId && <button onClick={() => duplicateChordClipAtEnd(menu.clipId!)}>{t('Duplicate chord clip')}</button>}
+        {menu.clipId && <button className="danger" onClick={() => deleteChordClipById(menu.clipId!)}>{t('Delete chord clip')}</button>}
       </div>}
       {error && <div className="chord-lane-error" onClick={() => setError('')}>{error}</div>}
       {selectedClip && selectedChord && (
         <div className="chord-editor-panel">
-          <div className="chord-editor-title"><strong>Chord</strong><span>{chordLabel(selectedChord)}</span><button aria-label="Close chord editor" onClick={() => setSelected(null)}><X size={13} /></button></div>
-          <label>Root
+          <div className="chord-editor-title"><strong>{t('Chord')}</strong><span>{chordLabel(selectedChord)}</span><button aria-label={t('Close chord editor')} onClick={() => setSelected(null)}><X size={13} /></button></div>
+          <label>{t('Root')}
             <DawSelect
               compact
-              ariaLabel="Chord root"
+              ariaLabel={t('Chord root')}
               value={String(selectedChord.root)}
               options={CHORD_ROOT_NAMES.map((name, index) => ({ value: String(index), label: name }))}
               onChange={value => props.updateProject(project => {
@@ -493,10 +495,10 @@ export default function ChordLane(props: Props) {
               }, false)}
             />
           </label>
-          <label>Quality
+          <label>{t('Quality')}
             <DawSelect
               compact
-              ariaLabel="Chord quality"
+              ariaLabel={t('Chord quality')}
               value={selectedChord.quality}
               options={Object.keys(CHORD_QUALITY_INTERVALS).map(quality => ({ value: quality, label: quality }))}
               onChange={value => props.updateProject(project => {
@@ -505,13 +507,13 @@ export default function ChordLane(props: Props) {
               }, false)}
             />
           </label>
-          <label>Bass
+          <label>{t('Bass')}
             <DawSelect
               compact
-              ariaLabel="Chord bass"
+              ariaLabel={t('Chord bass')}
               value={String(selectedChord.bass_pc ?? '')}
               options={[
-                { value: '', label: 'Root position' },
+                { value: '', label: t('Root position') },
                 ...CHORD_ROOT_NAMES.map((name, index) => ({ value: String(index), label: name })),
               ]}
               onChange={value => props.updateProject(project => {
@@ -520,12 +522,12 @@ export default function ChordLane(props: Props) {
               }, false)}
             />
           </label>
-          <button className={showBassKeyboard ? 'toggle active chord-bass-toggle' : 'toggle chord-bass-toggle'} aria-expanded={showBassKeyboard} onClick={() => setShowBassKeyboard(value => !value)}>Bass</button>
-          {showBassKeyboard && <div className="chord-bass-picker" aria-label="Bass keyboard">
-            <div className="chord-bass-keyboard" role="group" aria-label="Bass pitch-class keyboard">
+          <button className={showBassKeyboard ? 'toggle active chord-bass-toggle' : 'toggle chord-bass-toggle'} aria-expanded={showBassKeyboard} onClick={() => setShowBassKeyboard(value => !value)}>{t('Bass')}</button>
+          {showBassKeyboard && <div className="chord-bass-picker" aria-label={t('Bass keyboard')}>
+            <div className="chord-bass-keyboard" role="group" aria-label={t('Bass pitch-class keyboard')}>
               {[0, 2, 4, 5, 7, 9, 11].map((pc, index) => <button
                 key={pc}
-                aria-label={`Bass pitch ${CHORD_ROOT_NAMES[pc]}`}
+                aria-label={t('Bass pitch {pitch}', { pitch: CHORD_ROOT_NAMES[pc] })}
                 className={`chord-bass-key white${selectedChord.bass_pc === pc ? ' selected' : ''}${selectedChord.root === pc ? ' root' : ''}`}
                 style={{ left: index * 28 }}
                 onClick={() => props.updateProject(project => {
@@ -535,7 +537,7 @@ export default function ChordLane(props: Props) {
               ><span>{CHORD_ROOT_NAMES[pc]}</span></button>)}
               {[1, 3, 6, 8, 10].map((pc, index) => <button
                 key={pc}
-                aria-label={`Bass pitch ${CHORD_ROOT_NAMES[pc]}`}
+                aria-label={t('Bass pitch {pitch}', { pitch: CHORD_ROOT_NAMES[pc] })}
                 className={`chord-bass-key black black-${index}${selectedChord.bass_pc === pc ? ' selected' : ''}${selectedChord.root === pc ? ' root' : ''}`}
                 onClick={() => props.updateProject(project => {
                   const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
@@ -544,12 +546,12 @@ export default function ChordLane(props: Props) {
               />
               )}
             </div>
-            <button aria-label="Clear bass inversion" onClick={() => props.updateProject(project => {
+            <button aria-label={t('Clear bass inversion')} onClick={() => props.updateProject(project => {
               const chord = chordTrack(project).clips.find(item => item.id === selectedClip.id)?.chords.find(item => item.id === selectedChord.id)
               if (chord) chord.bass_pc = null
-            }, false)}>Root position</button>
+            }, false)}>{t('Root position')}</button>
           </div>}
-          <span className="chord-editor-hint">OpenACE piano approximation · exact ACE voicings/instrument internals are undocumented</span>
+          <span className="chord-editor-hint">{t('OpenACE piano approximation · exact ACE voicings/instrument internals are undocumented')}</span>
         </div>
       )}
     </div>

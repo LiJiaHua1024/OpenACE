@@ -21,6 +21,7 @@ import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTick
 import type { ArrangementScoreSelection, AudioClip, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, TimelineState, Track } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
+import { tr, useI18n } from './i18n'
 import { videoTrack } from './video'
 
 function clone<T>(value: T): T {
@@ -807,6 +808,7 @@ async function materializeIndependentVocalPlaybackMixes(project: Project): Promi
 }
 
 export default function App() {
+  const { t } = useI18n()
   const [project, setProject] = useState<Project | null>(null)
   const [selectedTrackId, setSelectedTrackId] = useState<string>()
   const [selectedMidiClipId, setSelectedMidiClipId] = useState<string>()
@@ -981,7 +983,7 @@ export default function App() {
       rememberUndoSignature(savedProject)
       if (saveVersion.current === version) {
         setSaveState('saved')
-        setError(current => current.startsWith('save failed:') ? '' : current)
+        setError(current => (current.startsWith('save failed:') || current.startsWith('保存失败：')) ? '' : current)
       }
     } catch (e: any) {
       if (saveVersion.current === version) {
@@ -989,7 +991,7 @@ export default function App() {
         const readable = raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
         setSaveState('error')
         setSaveError(readable)
-        setError(`save failed: ${readable}`)
+        setError(tr('save failed: {reason}', { reason: readable }))
       }
     }
   }, [rememberUndoSignature])
@@ -1250,7 +1252,7 @@ export default function App() {
       }
       playbackRecoveryInFlight.current = false
       playbackRecoveryGeneration.current += 1
-      setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
+      setError(current => (current.startsWith('Audio output') || current.startsWith('音频输出')) ? '' : current)
       setPlaying(false)
       setPlayheadTicks(0)
       setClipEditorAnchorTicks(0)
@@ -1278,7 +1280,7 @@ export default function App() {
       }
       playbackRecoveryInFlight.current = false
       playbackRecoveryGeneration.current += 1
-      setError(current => current.startsWith('Audio output clock stalled') ? '' : current)
+      setError(current => (current.startsWith('Audio output') || current.startsWith('音频输出')) ? '' : current)
       setPlayheadTicks(0); setClipEditorAnchorTicks(0); setPast([]); setFuture([])
       setSourceAudio('')
       setSourceClipId(undefined)
@@ -1318,7 +1320,7 @@ export default function App() {
     const targetId = projectId || current?.id
     if (!targetId) return
     const targetTitle = targetId === current?.id ? current.title : (projectList.find(item => item.id === targetId)?.title || targetId)
-    if (!window.confirm(`Delete project “${targetTitle}”? This cannot be undone.`)) return
+    if (!window.confirm(tr('Delete project “{title}”? This cannot be undone.', { title: targetTitle }))) return
     try {
       if (targetId === current?.id) locallyDeletingProjectId.current = targetId
       await api.deleteProject(targetId)
@@ -1891,8 +1893,8 @@ export default function App() {
     if (!notes.length) {
       const routedTrack = current.tracks.find(track => track.id === session.trackId)
       setError(routedTrack?.midi_input_device_id || routedTrack?.midi_input_channel !== null && routedTrack?.midi_input_channel !== undefined
-        ? 'MIDI recording captured no notes on the selected input/channel; check the track input routing'
-        : 'MIDI recording captured no notes')
+        ? tr('MIDI recording captured no notes on the selected input/channel; check the track input routing')
+        : tr('MIDI recording captured no notes'))
       return
     }
     const sourceTrack = current.tracks.find(track => track.id === session.trackId)
@@ -1968,8 +1970,8 @@ export default function App() {
     }, false)
     if (usedTakeTrack) {
       setError(overlappedExistingNotes
-        ? 'Recorded MIDI overlapped existing notes, so the take was preserved on a new vocal track'
-        : 'Recorded MIDI crossed an existing vocal clip boundary, so the take was preserved on a new vocal track')
+        ? tr('Recorded MIDI overlapped existing notes, so the take was preserved on a new vocal track')
+        : tr('Recorded MIDI crossed an existing vocal clip boundary, so the take was preserved on a new vocal track'))
     } else setError('')
   }
 
@@ -1982,7 +1984,7 @@ export default function App() {
       ? projectRef.current?.tracks.find(track => track.id === trackIdOverride)
       : recordingArmTrack
     if (!isMidiCapableTrack(targetTrack)) {
-      setError('Select a vocal, AI instrument, or instrument MIDI track to record MIDI')
+      setError(tr('Select a vocal, AI instrument, or instrument MIDI track to record MIDI'))
       return
     }
     midiSessionRef.current = {
@@ -2430,7 +2432,7 @@ export default function App() {
     const audible = rendered.filter(track => !anySolo || track.solo)
     const ctx = playbackContext()
     if (!(await ensurePlaybackContextRunning(ctx))) {
-      setError('Audio output could not start. Check the browser/system audio device, then press Play again.')
+      setError(tr('Audio output could not start. Check the browser/system audio device, then press Play again.'))
       return false
     }
     playback.current.ctx = ctx
@@ -2438,7 +2440,7 @@ export default function App() {
       try {
         await ensureLimiterWorklet(ctx)
       } catch (error: any) {
-        setError(error?.message || 'Limiter AudioWorklet could not be loaded')
+        setError(error?.message || tr('Limiter AudioWorklet could not be loaded'))
         return false
       }
     }
@@ -2986,7 +2988,7 @@ export default function App() {
             if (playbackRecoveryAttempts.current < 1) {
               playbackRecoveryAttempts.current += 1
               playbackRecoveryInFlight.current = true
-              setError('Audio output clock stalled; rebuilding the audio engine once automatically…')
+              setError(tr('Audio output clock stalled; rebuilding the audio engine once automatically…'))
               const recoveryGenerationAtStall = playbackRecoveryGeneration.current
               playbackRecoveryTimer.current = window.setTimeout(() => {
                 playbackRecoveryTimer.current = null
@@ -3000,7 +3002,7 @@ export default function App() {
                 playbackRecoveryInFlight.current = false
               }, 400)
             } else {
-              setError('Audio output clock stalled again after automatic recovery; playback was stopped instead of pretending transport time was advancing. Press Play to try a new output engine.')
+              setError(tr('Audio output clock stalled again after automatic recovery; playback was stopped instead of pretending transport time was advancing. Press Play to try a new output engine.'))
             }
             return
           }
@@ -3055,7 +3057,7 @@ export default function App() {
         playback.current.raf = requestAnimationFrame(step)
       }
       playback.current.raf = requestAnimationFrame(step)
-      setError(current => current.startsWith('Audio output') ? '' : current)
+      setError(current => (current.startsWith('Audio output') || current.startsWith('音频输出')) ? '' : current)
       setPlaying(true)
     } catch (e: any) {
       stopPlaybackAudio()
@@ -3373,7 +3375,7 @@ export default function App() {
   }, [updateProject])
 
   if (!project) {
-    return <div className="boot-screen"><div className="brand-mark large">OA</div><div>Loading OpenACE Studio…</div>{error && <div className="error-banner">{error}</div>}</div>
+    return <div className="boot-screen"><div className="brand-mark large">OA</div><div>{t('Loading OpenACE Studio…')}</div>{error && <div className="error-banner">{error}</div>}</div>
   }
 
   const coarsePlayheadTicks = playing ? Math.floor(playheadTicks / 480) * 480 : playheadTicks
@@ -3618,7 +3620,7 @@ export default function App() {
                     type="button"
                     className="clip-editor-owner-hint v2-clip-title-btn"
                     disabled={clipEditorOwnerCandidates.length < 2}
-                    title={clipEditorOwnerCandidates.length > 1 ? 'Overlapping clips at the marker line: click to cycle the explicit OpenACE winner' : 'Active Clip Editor owner'}
+                    title={clipEditorOwnerCandidates.length > 1 ? t('Overlapping clips at the marker line: click to cycle the explicit OpenACE winner') : t('Active Clip Editor owner')}
                     onClick={cycleClipEditorWinner}
                   >
                     <strong>{clipEditorWinner.clip.name || clipEditorWinner.clip.label || clipEditorWinner.track.name}</strong>
@@ -3628,7 +3630,7 @@ export default function App() {
                     )}
                   </button>
                 ) : (
-                  <span className="v2-clip-title-static">{clipEditorTrack?.name || 'Clip Editor'}</span>
+                  <span className="v2-clip-title-static">{clipEditorTrack?.name || t('Clip Editor')}</span>
                 )}
               </>
             )
@@ -3636,8 +3638,8 @@ export default function App() {
               <button
                 type="button"
                 className="editor-visibility-toggle v2-clip-close-btn"
-                title={scoreEditorKind ? 'Hide Clip Editor (Shift+Tab); double-click a vocal or MIDI clip to reopen' : 'Close Clip Editor'}
-                aria-label="Close Clip Editor"
+                title={scoreEditorKind ? t('Hide Clip Editor (Shift+Tab); double-click a vocal or MIDI clip to reopen') : t('Close Clip Editor')}
+                aria-label={t('Close Clip Editor')}
                 onClick={() => {
                   if (scoreEditorKind) setClipEditorVisibility(false)
                   else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
@@ -3717,18 +3719,18 @@ export default function App() {
               <button
                 type="button"
                 className="editor-visibility-toggle"
-                title={scoreEditorKind ? 'Show Clip Editor (Shift+Tab)' : markerAudioClip ? 'Open/close Audio Editor for the audio clip at the marker line (Shift+Tab)' : 'Clip Editor is available for vocal and MIDI score tracks; place the marker line on an audio clip or double-click it to edit audio'}
+                title={scoreEditorKind ? t('Show Clip Editor (Shift+Tab)') : markerAudioClip ? t('Open/close Audio Editor for the audio clip at the marker line (Shift+Tab)') : t('Clip Editor is available for vocal and MIDI score tracks; place the marker line on an audio clip or double-click it to edit audio')}
                 disabled={!scoreEditorKind && !markerAudioClip}
                 onClick={() => {
                   if (scoreEditorKind) setClipEditorVisibility(true)
                   else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
                 }}
               >
-                {scoreEditorKind ? '▴ Clip Editor' : markerAudioClip ? '▴ Audio Editor' : '— Clip Editor'}
+                {scoreEditorKind ? t('▴ Clip Editor') : markerAudioClip ? t('▴ Audio Editor') : t('— Clip Editor')}
               </button>
               {clipEditorWinner && (
-                <button type="button" className="clip-editor-owner-hint" disabled={clipEditorOwnerCandidates.length < 2} title={clipEditorOwnerCandidates.length > 1 ? 'Overlapping clips at the marker line: click to cycle the explicit OpenACE winner' : 'Clip Editor owner at the marker line'} onClick={cycleClipEditorWinner}>
-                  {clipEditorWinner.kind} · {clipEditorWinner.track.name} · {clipEditorWinner.clip.name || clipEditorWinner.clip.label || 'clip'}{clipEditorOwnerCandidates.length > 1 ? ` · ${clipEditorWinnerIndex + 1}/${clipEditorOwnerCandidates.length}` : ''}
+                <button type="button" className="clip-editor-owner-hint" disabled={clipEditorOwnerCandidates.length < 2} title={clipEditorOwnerCandidates.length > 1 ? t('Overlapping clips at the marker line: click to cycle the explicit OpenACE winner') : t('Clip Editor owner at the marker line')} onClick={cycleClipEditorWinner}>
+                  {t(clipEditorWinner.kind)} · {clipEditorWinner.track.name} · {clipEditorWinner.clip.name || clipEditorWinner.clip.label || t('clip')}{clipEditorOwnerCandidates.length > 1 ? ` · ${clipEditorWinnerIndex + 1}/${clipEditorOwnerCandidates.length}` : ''}
                 </button>
               )}
             </div>

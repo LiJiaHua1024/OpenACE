@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Copy, Plus, X } from 'lucide-react'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
+import { tStatus, useI18n } from '../i18n'
 import { barForTick, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import type { ArrangementScoreSelection, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
 import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
@@ -98,6 +99,7 @@ const KARAOKE_SCENE_TEMPLATES = [
 ]
 
 function RenderPanel(props: Props) {
+  const { locale, t } = useI18n()
   const sourceAudio = props.sourceAudio
   const [caption, setCaption] = useState('lush modern pop accompaniment, tight drums, warm bass, cinematic polish')
   const [repaintLyrics, setRepaintLyrics] = useState('')
@@ -213,9 +215,9 @@ function RenderPanel(props: Props) {
     const end = job.finished_at || clockNow / 1000
     const seconds = Math.max(0, end - job.created_at)
     const formatted = seconds < 10 ? seconds.toFixed(1) : Math.round(seconds).toString()
-    if (job.status === 'queued') return `queued ${formatted}s · FIFO #${queuedPositions.get(job.id) || 1}`
-    if (job.status === 'running') return `${formatted}s elapsed`
-    return `${formatted}s total`
+    if (job.status === 'queued') return t('queued {seconds}s · FIFO #{position}', { seconds: formatted, position: queuedPositions.get(job.id) || 1 })
+    if (job.status === 'running') return t('{seconds}s elapsed', { seconds: formatted })
+    return t('{seconds}s total', { seconds: formatted })
   }
   const staleRender = useMemo(() => (props.track ? vocalRenderIsStale(props.project, props.track) : false), [props.project, props.track])
   const independentVocalFresh = useMemo(() => (props.track ? hasFreshIndependentVocalRender(props.project, props.track) : false), [props.project, props.track])
@@ -251,7 +253,7 @@ function RenderPanel(props: Props) {
           try {
             props.onJobCreated(await api.renderVocal(props.project.id, track.id))
           } catch (error: any) {
-            setError(`Auto render: ${readableError(error)}`)
+            setError(t('Auto render: {error}', { error: readableError(error) }))
           }
         }
       })()
@@ -316,7 +318,7 @@ function RenderPanel(props: Props) {
 
   async function saveCurrentUnisonPreset() {
     if (!props.track || !presetName.trim()) {
-      setPresetError('Enter a preset name before saving.')
+      setPresetError(t('Enter a preset name before saving.'))
       return
     }
     setPresetError('')
@@ -329,7 +331,7 @@ function RenderPanel(props: Props) {
       })
       setUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
       setPresetName('')
-      setPresetMessage(`Saved local Unison preset “${preset.name}”.`)
+      setPresetMessage(t('Saved local Unison preset “{name}”.', { name: preset.name }))
     } catch (error: any) {
       setPresetError(readableError(error))
     }
@@ -346,7 +348,7 @@ function RenderPanel(props: Props) {
         const index = project.tracks.findIndex(item => item.id === result.track.id)
         if (index >= 0) project.tracks[index] = result.track
       }, true)
-      setPresetMessage(`Applied local Unison preset “${result.preset.name}”.`)
+      setPresetMessage(t('Applied local Unison preset “{name}”.', { name: result.preset.name }))
     } catch (error: any) {
       setPresetError(readableError(error))
     } finally {
@@ -355,25 +357,25 @@ function RenderPanel(props: Props) {
   }
 
   async function renameSavedUnisonPreset(preset: UnisonPreset) {
-    const name = window.prompt('Rename local Unison preset', preset.name)?.trim()
+    const name = window.prompt(t('Rename local Unison preset'), preset.name)?.trim()
     if (!name || name === preset.name) return
     setPresetError('')
     try {
       const updated = await api.updateUnisonPreset(preset.id, { name })
       setUnisonPresets(current => current.map(item => item.id === preset.id ? updated : item))
-      setPresetMessage(`Renamed local Unison preset to “${updated.name}”.`)
+      setPresetMessage(t('Renamed local Unison preset to “{name}”.', { name: updated.name }))
     } catch (error: any) {
       setPresetError(readableError(error))
     }
   }
 
   async function deleteSavedUnisonPreset(preset: UnisonPreset) {
-    if (!window.confirm(`Delete local Unison preset “${preset.name}”? Tracks already using it are unchanged.`)) return
+    if (!window.confirm(t('Delete local Unison preset “{name}”? Tracks already using it are unchanged.', { name: preset.name }))) return
     setPresetError('')
     try {
       await api.deleteUnisonPreset(preset.id)
       setUnisonPresets(current => current.filter(item => item.id !== preset.id))
-      setPresetMessage(`Deleted local Unison preset “${preset.name}”.`)
+      setPresetMessage(t('Deleted local Unison preset “{name}”.', { name: preset.name }))
     } catch (error: any) {
       setPresetError(readableError(error))
     }
@@ -381,7 +383,7 @@ function RenderPanel(props: Props) {
 
   async function saveCurrentInstrumentUnisonPreset() {
     if (!props.track || !presetName.trim()) {
-      setPresetError('Enter a preset name before saving.')
+      setPresetError(t('Enter a preset name before saving.'))
       return
     }
     setPresetError(''); setPresetMessage('')
@@ -389,7 +391,7 @@ function RenderPanel(props: Props) {
       const preset = await api.saveInstrumentUnisonPreset(props.project.id, props.track.id, { name: presetName.trim(), tags: parsePresetTags(presetTags) })
       setInstrumentUnisonPresets(current => [preset, ...current.filter(item => item.id !== preset.id)])
       setPresetName('')
-      setPresetMessage(`Saved local instrument Unison preset “${preset.name}”.`)
+      setPresetMessage(t('Saved local instrument Unison preset “{name}”.', { name: preset.name }))
     } catch (error: any) { setPresetError(readableError(error)) }
   }
 
@@ -403,12 +405,12 @@ function RenderPanel(props: Props) {
         const index = project.tracks.findIndex(item => item.id === result.track.id)
         if (index >= 0) project.tracks[index] = result.track
       }, true)
-      setPresetMessage(`Applied local instrument Unison preset “${result.preset.name}”.`)
+      setPresetMessage(t('Applied local instrument Unison preset “{name}”.', { name: result.preset.name }))
     } catch (error: any) { setPresetError(readableError(error)) } finally { props.endTransaction?.() }
   }
 
   async function renameSavedInstrumentUnisonPreset(preset: InstrumentUnisonPreset) {
-    const name = window.prompt('Rename local instrument Unison preset', preset.name)?.trim()
+    const name = window.prompt(t('Rename local instrument Unison preset'), preset.name)?.trim()
     if (!name || name === preset.name) return
     try {
       const updated = await api.updateInstrumentUnisonPreset(preset.id, { name })
@@ -417,7 +419,7 @@ function RenderPanel(props: Props) {
   }
 
   async function deleteSavedInstrumentUnisonPreset(preset: InstrumentUnisonPreset) {
-    if (!window.confirm(`Delete local instrument Unison preset “${preset.name}”? Tracks already using it are unchanged.`)) return
+    if (!window.confirm(t('Delete local instrument Unison preset “{name}”? Tracks already using it are unchanged.', { name: preset.name }))) return
     try {
       await api.deleteInstrumentUnisonPreset(preset.id)
       setInstrumentUnisonPresets(current => current.filter(item => item.id !== preset.id))
@@ -563,7 +565,7 @@ function RenderPanel(props: Props) {
   async function renameSelectedVoice() {
     const voice = selectedVoice
     if (!voice) return
-    const name = window.prompt('Rename reference voice', voice.name)?.trim()
+    const name = window.prompt(t('Rename reference voice'), voice.name)?.trim()
     if (!name) return
     setError('')
     try {
@@ -585,7 +587,7 @@ function RenderPanel(props: Props) {
 
   async function deleteSelectedVoice() {
     const voice = selectedVoice
-    if (!voice || !window.confirm(`Delete reference voice "${voice.name}" and unassign it from projects?`)) return
+    if (!voice || !window.confirm(t('Delete reference voice "{name}" and unassign it from projects?', { name: voice.name }))) return
     setError('')
     try {
       await api.deleteVoice(voice.id, true)
@@ -606,8 +608,8 @@ function RenderPanel(props: Props) {
   const sampleSourceOptions = (() => {
     const track = props.track
     if (!track) return [] as { id: string; kind: 'midi' | 'vocal'; label: string }[]
-    if (track.type === 'vocal') return (track.vocal_clips || []).map(clip => ({ id: `vocal:${clip.id}`, kind: 'vocal' as const, label: `${clip.name || 'Vocal Clip'} · vocal` }))
-    if (track.type === 'midi' || track.type === 'ai_instrument') return (track.midi_clips || []).map(clip => ({ id: `midi:${clip.id}`, kind: 'midi' as const, label: `${clip.name || 'MIDI Clip'} · ${track.type === 'midi' ? 'General MIDI' : 'AI instrument'}` }))
+    if (track.type === 'vocal') return (track.vocal_clips || []).map(clip => ({ id: `vocal:${clip.id}`, kind: 'vocal' as const, label: `${clip.name || t('Vocal Clip')} · ${t('vocal')}` }))
+    if (track.type === 'midi' || track.type === 'ai_instrument') return (track.midi_clips || []).map(clip => ({ id: `midi:${clip.id}`, kind: 'midi' as const, label: `${clip.name || t('MIDI Clip')} · ${track.type === 'midi' ? t('General MIDI') : t('AI instrument')}` }))
     return [] as { id: string; kind: 'midi' | 'vocal'; label: string }[]
   })()
   const activeSampleSource = sampleSourceOptions.find(item => item.id === sampleSource) || sampleSourceOptions[0] || null
@@ -620,7 +622,7 @@ function RenderPanel(props: Props) {
 
   async function saveSelectedSample() {
     if (!props.track || !activeSampleSource) {
-      setSampleMessage('Select a vocal or MIDI/AI-instrument track containing a durable clip')
+      setSampleMessage(t('Select a vocal or MIDI/AI-instrument track containing a durable clip'))
       return
     }
     const name = sampleName.trim() || activeSampleSource.label.replace(/ · .*/, '')
@@ -633,7 +635,7 @@ function RenderPanel(props: Props) {
         : await api.saveMidiSample(props.project.id, { ...common, clip_id: clipId })
       setSamples(await api.listSamples())
       setSampleName(''); setSampleDescription(''); setSampleTags('')
-      setSampleMessage(`Saved local sample “${saved.name}”`)
+      setSampleMessage(t('Saved local sample “{name}”', { name: saved.name }))
     } catch (sampleError: any) {
       setSampleMessage(sampleError?.message || String(sampleError))
     }
@@ -642,21 +644,21 @@ function RenderPanel(props: Props) {
   async function saveArrangementSelectionSample() {
     const selection = props.arrangementScoreSelection
     if (!selection || selection.endTicks <= selection.startTicks) {
-      setSampleMessage('Drag an arrangement score marquee selection before saving a range sample')
+      setSampleMessage(t('Drag an arrangement score marquee selection before saving a range sample'))
       return
     }
     const coveredTrackIds = selection.coveredTrackIds?.length ? selection.coveredTrackIds : selection.trackIds
     if (coveredTrackIds.length !== 1) {
-      setSampleMessage('Bounded local range samples currently require exactly one vocal or MIDI/AI-instrument track; multi-track/audio/video capture is not flattened')
+      setSampleMessage(t('Bounded local range samples currently require exactly one vocal or MIDI/AI-instrument track; multi-track/audio/video capture is not flattened'))
       return
     }
     if (!selection.trackIds.length) {
-      setSampleMessage('Arrangement range samples support only vocal or MIDI/AI-instrument score tracks; audio/video content is unsupported')
+      setSampleMessage(t('Arrangement range samples support only vocal or MIDI/AI-instrument score tracks; audio/video content is unsupported'))
       return
     }
     const track = props.project.tracks.find(item => item.id === selection.trackIds[0])
     if (!track || (track.type !== 'vocal' && track.type !== 'midi' && track.type !== 'ai_instrument')) {
-      setSampleMessage('Arrangement range samples support only vocal or MIDI/AI-instrument score tracks; audio/video content is unsupported')
+      setSampleMessage(t('Arrangement range samples support only vocal or MIDI/AI-instrument score tracks; audio/video content is unsupported'))
       return
     }
     try {
@@ -671,7 +673,7 @@ function RenderPanel(props: Props) {
       })
       setSamples(await api.listSamples())
       setSampleName(''); setSampleDescription(''); setSampleTags('')
-      setSampleMessage(`Saved arrangement range sample “${saved.name}”`)
+      setSampleMessage(t('Saved arrangement range sample “{name}”', { name: saved.name }))
     } catch (sampleError: any) {
       setSampleMessage(sampleError?.message || String(sampleError))
     }
@@ -679,13 +681,13 @@ function RenderPanel(props: Props) {
 
   async function insertSampleAtPlayhead(sample: any) {
     if (!activeSampleTarget) {
-      setSampleMessage('No compatible vocal or MIDI/AI-instrument target track exists')
+      setSampleMessage(t('No compatible vocal or MIDI/AI-instrument target track exists'))
       return
     }
     const vocalSample = sample.kind === 'vocal' || sample.kind === 'vocal_arrangement'
     const compatible = vocalSample ? activeSampleTarget.type === 'vocal' : activeSampleTarget.type === 'midi' || activeSampleTarget.type === 'ai_instrument'
     if (!compatible) {
-      setSampleMessage(vocalSample ? 'Choose a vocal target track for this vocal sample' : 'Choose a MIDI or AI-instrument target track for this MIDI sample')
+      setSampleMessage(vocalSample ? t('Choose a vocal target track for this vocal sample') : t('Choose a MIDI or AI-instrument target track for this MIDI sample'))
       return
     }
     props.beginTransaction?.()
@@ -700,7 +702,7 @@ function RenderPanel(props: Props) {
         for (const key of Object.keys(project)) delete (project as any)[key]
         Object.assign(project, result.project)
       }, true)
-      setSampleMessage(`Inserted “${sample.name}” at the playhead`)
+      setSampleMessage(t('Inserted “{name}” at the playhead', { name: sample.name }))
     } catch (sampleError: any) {
       setSampleMessage(sampleError?.message || String(sampleError))
     } finally {
@@ -709,11 +711,11 @@ function RenderPanel(props: Props) {
   }
 
   async function deleteSample(sample: any) {
-    if (!window.confirm(`Delete local sample “${sample.name}”? Inserted project clips are not affected.`)) return
+    if (!window.confirm(t('Delete local sample “{name}”? Inserted project clips are not affected.', { name: sample.name }))) return
     try {
       await api.deleteSample(sample.id)
       setSamples(await api.listSamples())
-      setSampleMessage('Local sample deleted')
+      setSampleMessage(t('Local sample deleted'))
     } catch (sampleError: any) {
       setSampleMessage(sampleError?.message || String(sampleError))
     }
@@ -749,15 +751,15 @@ function RenderPanel(props: Props) {
     return collection.match === 'any' ? results.some(Boolean) : results.every(Boolean)
   }
   const builtInSmartCollections = [
-    { id: 'all', label: 'All media', match: (_item: MediaFile) => true },
-    { id: 'valid', label: 'Valid audio', match: (item: MediaFile) => item.valid },
-    { id: 'invalid', label: 'Invalid files', match: (item: MediaFile) => !item.valid },
-    { id: 'in-use', label: 'In use', match: mediaInUse },
-    { id: 'unused', label: 'Unused', match: (item: MediaFile) => !mediaInUse(item) },
-    { id: 'long', label: 'Long-form ≥60s', match: (item: MediaFile) => item.valid && (item.duration_seconds || 0) >= 60 },
-    { id: 'short', label: 'Short clips <60s', match: (item: MediaFile) => item.valid && (item.duration_seconds || 0) < 60 },
-    { id: 'tagged', label: 'Tagged', match: (item: MediaFile) => Boolean(item.tags?.length) },
-    { id: 'untagged', label: 'Untagged', match: (item: MediaFile) => !item.tags?.length },
+    { id: 'all', label: t('All media'), match: (_item: MediaFile) => true },
+    { id: 'valid', label: t('Valid audio'), match: (item: MediaFile) => item.valid },
+    { id: 'invalid', label: t('Invalid files'), match: (item: MediaFile) => !item.valid },
+    { id: 'in-use', label: t('In use'), match: mediaInUse },
+    { id: 'unused', label: t('Unused'), match: (item: MediaFile) => !mediaInUse(item) },
+    { id: 'long', label: t('Long-form ≥60s'), match: (item: MediaFile) => item.valid && (item.duration_seconds || 0) >= 60 },
+    { id: 'short', label: t('Short clips <60s'), match: (item: MediaFile) => item.valid && (item.duration_seconds || 0) < 60 },
+    { id: 'tagged', label: t('Tagged'), match: (item: MediaFile) => Boolean(item.tags?.length) },
+    { id: 'untagged', label: t('Untagged'), match: (item: MediaFile) => !item.tags?.length },
   ]
   const userSmartCollections = smartMediaCollections.map(collection => ({
     id: `custom:${collection.id}`,
@@ -776,7 +778,7 @@ function RenderPanel(props: Props) {
   })
 
   async function renameMedia(item: MediaFile) {
-    const name = window.prompt('Media display name (blank restores file name)', item.name)
+    const name = window.prompt(t('Media display name (blank restores file name)'), item.name)
     if (name === null) return
     setError('')
     try {
@@ -786,9 +788,9 @@ function RenderPanel(props: Props) {
   }
 
   async function editMediaOrganization(item: MediaFile) {
-    const tags = window.prompt('Comma-separated media tags', (item.tags || []).join(', '))
+    const tags = window.prompt(t('Comma-separated media tags'), (item.tags || []).join(', '))
     if (tags === null) return
-    const folders = window.prompt('Comma-separated media folders', (item.folders || []).join(', '))
+    const folders = window.prompt(t('Comma-separated media folders'), (item.folders || []).join(', '))
     if (folders === null) return
     setError('')
     try {
@@ -820,7 +822,7 @@ function RenderPanel(props: Props) {
   }
 
   async function deleteActiveSmartCollection() {
-    if (!activeUserCollection || !window.confirm(`Delete smart collection "${activeUserCollection.name}"?`)) return
+    if (!activeUserCollection || !window.confirm(t('Delete smart collection "{name}"?', { name: activeUserCollection.name }))) return
     setError('')
     try {
       await api.deleteSmartMediaCollection(activeUserCollection.id)
@@ -857,7 +859,7 @@ function RenderPanel(props: Props) {
   }
 
   async function deleteMedia(item: MediaFile) {
-    if (!window.confirm(`Delete media file "${item.name}"?`)) return
+    if (!window.confirm(t('Delete media file "{name}"?', { name: item.name }))) return
     setError('')
     try {
       await api.deleteMedia(item.file_name)
@@ -930,7 +932,7 @@ function RenderPanel(props: Props) {
     if (!props.track) return
     const tokens = lyricTokens(batchLyrics)
     if (!tokens.length) {
-      setLyricsError('Paste lyrics before applying line-by-line correction.')
+      setLyricsError(t('Paste lyrics before applying line-by-line correction.'))
       setLyricsNotice('')
       return
     }
@@ -951,7 +953,11 @@ function RenderPanel(props: Props) {
     const discarded = Math.max(0, tokens.length - targets.length)
     setBatchLyrics('')
     setLyricsError('')
-    setLyricsNotice(discarded ? `${discarded} excess syllable${discarded === 1 ? '' : 's'} discarded after using all syllabic and existing melismatic notes.` : '')
+    setLyricsNotice(discarded
+      ? (discarded === 1
+        ? t('1 excess syllable discarded after using all syllabic and existing melismatic notes.')
+        : t('{count} excess syllables discarded after using all syllabic and existing melismatic notes.', { count: discarded }))
+      : '')
   }
 
   function updateClipLyric(clipId: string, index: number, patch: Partial<{ text: string; start: number; end: number }>) {
@@ -963,8 +969,8 @@ function RenderPanel(props: Props) {
       const words = (clip.transcribed_lyrics || []).map((word, wordIndex) => {
         if (wordIndex !== index) return word
         const next = { ...word, ...patch }
-        if (!next.text.trim()) invalid = 'Lyric text cannot be empty.'
-        if (!(next.end > next.start)) invalid = 'Lyric end must be after its start.'
+        if (!next.text.trim()) invalid = t('Lyric text cannot be empty.')
+        if (!(next.end > next.start)) invalid = t('Lyric end must be after its start.')
         return next
       })
       return { ...clip, transcribed_lyrics: words }
@@ -1005,8 +1011,10 @@ function RenderPanel(props: Props) {
       const assigned = Number(result.provenance.assigned_word_count || 0)
       const source = String(result.provenance.lyric_source || '')
       setLyricsNotice(source === 'corrected_clip_words'
-        ? `Created ${noteCount} editable notes from corrected clip words; ${assigned} word${assigned === 1 ? '' : 's'} assigned and phonemes will regenerate from the corrected lyrics.`
-        : `Created ${noteCount} editable notes; corrected words were unavailable, so fresh ASR was used.`)
+        ? (assigned === 1
+          ? t('Created {count} editable notes from corrected clip words; 1 word assigned and phonemes will regenerate from the corrected lyrics.', { count: noteCount })
+          : t('Created {count} editable notes from corrected clip words; {assigned} words assigned and phonemes will regenerate from the corrected lyrics.', { count: noteCount, assigned }))
+        : t('Created {count} editable notes; corrected words were unavailable, so fresh ASR was used.', { count: noteCount }))
     } catch (error: any) {
       setLyricsError(error?.message || String(error))
     } finally {
@@ -1022,7 +1030,7 @@ function RenderPanel(props: Props) {
         if (clip.id !== clipId) return clip
         const words = [...(clip.transcribed_lyrics || [])]
         const anchor = words[index]
-        const text = window.prompt('New lyric word')?.trim()
+        const text = window.prompt(t('New lyric word'))?.trim()
         if (!text) return clip
         const start = anchor ? anchor.end + 0.02 : 0
         words.splice(index + 1, 0, { text, start, end: start + 0.3 })
@@ -1147,19 +1155,19 @@ function RenderPanel(props: Props) {
     <aside className={`right-panel studio-drawer ${props.track?.type === 'vocal' ? 'vocal-track-panel' : 'no-vocal-track'}`}>
       <div className="studio-drawer-header">
         <div className="studio-drawer-title">
-          <strong>Studio Inspector</strong>
+          <strong>{t('Studio Inspector')}</strong>
           {props.track && <span className="studio-drawer-track">{props.track.name}</span>}
         </div>
         {props.onClose && (
-          <button type="button" className="studio-drawer-close" aria-label="Close studio drawer" title="Close (Esc)" onClick={props.onClose}>
+          <button type="button" className="studio-drawer-close" aria-label={t('Close studio drawer')} title={t('Close (Esc)')} onClick={props.onClose}>
             <X size={14} aria-hidden="true" />
           </button>
         )}
       </div>
-      <nav className="inspector-nav v2-drawer-tabs" aria-label="Inspector sections">
+      <nav className="inspector-nav v2-drawer-tabs" aria-label={t('Inspector sections')}>
         {(['voice', 'lyrics', 'ai', 'library', 'jobs', 'export'] as const).map(tab => (
           <button key={tab} type="button" className={currentTab === tab ? 'active' : ''} onClick={() => setTab(tab)}>
-            {tab === 'voice' ? 'Voice' : tab === 'lyrics' ? 'Lyrics' : tab === 'ai' ? 'AI' : tab === 'library' ? 'Library' : tab === 'jobs' ? 'Jobs' : 'Export'}
+            {tab === 'voice' ? t('Voice') : tab === 'lyrics' ? t('Lyrics') : tab === 'ai' ? t('AI') : tab === 'library' ? t('Library') : tab === 'jobs' ? t('Jobs') : t('Export')}
           </button>
         ))}
       </nav>
@@ -1167,25 +1175,25 @@ function RenderPanel(props: Props) {
       {currentTab === 'voice' && (
       <>
       <section id="inspector-voice" className="side-section">
-        <div className="panel-title">Voice</div>
+        <div className="panel-title">{t('Voice')}</div>
         {props.track?.type === 'vocal' ? (
           <>
             <div className="voice-card">
               <div className="voice-avatar">{(selectedVoice?.name || props.track.name).slice(0, 1).toUpperCase()}</div>
               <div>
-                <div className="voice-name">{selectedVoice?.name || 'Zero-shot reference slot'}</div>
-                <div className="voice-sub">{selectedVoice ? `${selectedVoice.duration_seconds.toFixed(1)}s · ${(selectedVoice.sample_rate / 1000).toFixed(1)}kHz` : props.track.reference_voice_path ? 'project-local reference loaded' : 'no reference assigned'}</div>
+                <div className="voice-name">{selectedVoice?.name || t('Zero-shot reference slot')}</div>
+                <div className="voice-sub">{selectedVoice ? `${selectedVoice.duration_seconds.toFixed(1)}s · ${(selectedVoice.sample_rate / 1000).toFixed(1)}kHz` : props.track.reference_voice_path ? t('project-local reference loaded') : t('no reference assigned')}</div>
               </div>
             </div>
             <DawSelect
               compact
               className="voice-select-wrap"
               selectClassName="voice-select"
-              ariaLabel="Reference voice"
+              ariaLabel={t('Reference voice')}
               value={selectedVoice?.id || ''}
               onChange={value => assignVoice(value)}
               options={[
-                { value: '', label: 'No reference assigned' },
+                { value: '', label: t('No reference assigned') },
                 ...voices.map(voice => ({
                   value: voice.id,
                   label: `${voice.origin === 'premade-open-demo' ? '◎ ' : ''}${voice.name} · ${voice.duration_seconds.toFixed(1)}s`,
@@ -1197,83 +1205,83 @@ function RenderPanel(props: Props) {
               <div className="voice-quality">
                 <audio controls preload="none" src={voiceAudioUrl(selectedVoice.id) || undefined} />
                 <div className="voice-metrics">
-                  peak {selectedVoice.peak_level.toFixed(2)} · RMS {selectedVoice.rms_dbfs.toFixed(1)}dB · voiced {selectedVoice.voiced_seconds.toFixed(1)}s
+                  {t('peak {peak} · RMS {rms}dB · voiced {voiced}s', { peak: selectedVoice.peak_level.toFixed(2), rms: selectedVoice.rms_dbfs.toFixed(1), voiced: selectedVoice.voiced_seconds.toFixed(1) })}
                 </div>
                 {selectedVoice.quality_warnings.map((warning, index) => <div key={index} className="voice-warning">{warning}</div>)}
                 <div className="voice-trim-row">
-                  <label>start<input type="number" min="0" max={selectedVoice.duration_seconds} step="0.05" value={trimStart} onChange={event => setTrimStart(Number(event.target.value))} /></label>
-                  <label>end<input type="number" min="0" max={selectedVoice.duration_seconds} step="0.05" value={trimEnd} onChange={event => setTrimEnd(Number(event.target.value))} /></label>
-                  <button disabled={trimEnd <= trimStart || trimEnd - trimStart <= 0.05} onClick={trimSelectedVoice}>Trim copy</button>
+                  <label>{t('start')}<input type="number" min="0" max={selectedVoice.duration_seconds} step="0.05" value={trimStart} onChange={event => setTrimStart(Number(event.target.value))} /></label>
+                  <label>{t('end')}<input type="number" min="0" max={selectedVoice.duration_seconds} step="0.05" value={trimEnd} onChange={event => setTrimEnd(Number(event.target.value))} /></label>
+                  <button disabled={trimEnd <= trimStart || trimEnd - trimStart <= 0.05} onClick={trimSelectedVoice}>{t('Trim copy')}</button>
                 </div>
                 {selectedVoice.license_label && <div className="voice-metrics voice-license">{selectedVoice.license_label}</div>}
-                {selectedVoice.source_voice_id && <div className="voice-metrics">trimmed copy {selectedVoice.trim_start_seconds?.toFixed(2)}–{selectedVoice.trim_end_seconds?.toFixed(2)}s; original preserved</div>}
+                {selectedVoice.source_voice_id && <div className="voice-metrics">{t('trimmed copy {start}–{end}s; original preserved', { start: selectedVoice.trim_start_seconds?.toFixed(2) ?? '0.00', end: selectedVoice.trim_end_seconds?.toFixed(2) ?? '0.00' })}</div>}
               </div>
             )}
             <div className="voice-actions">
-              <button onClick={() => referenceInput.current?.click()}>Upload</button>
-              <button disabled={!selectedVoice || selectedVoice.origin === 'premade-open-demo'} title={selectedVoice?.origin === 'premade-open-demo' ? 'Built-in open demo voices cannot be renamed; trim a custom copy instead' : undefined} onClick={renameSelectedVoice}>Rename</button>
-              <button disabled={!selectedVoice || selectedVoice.origin === 'premade-open-demo'} title={selectedVoice?.origin === 'premade-open-demo' ? 'Built-in open demo voices cannot be deleted' : undefined} onClick={deleteSelectedVoice}>Delete</button>
+              <button onClick={() => referenceInput.current?.click()}>{t('Upload')}</button>
+              <button disabled={!selectedVoice || selectedVoice.origin === 'premade-open-demo'} title={selectedVoice?.origin === 'premade-open-demo' ? t('Built-in open demo voices cannot be renamed; trim a custom copy instead') : undefined} onClick={renameSelectedVoice}>{t('Rename')}</button>
+              <button disabled={!selectedVoice || selectedVoice.origin === 'premade-open-demo'} title={selectedVoice?.origin === 'premade-open-demo' ? t('Built-in open demo voices cannot be deleted') : undefined} onClick={deleteSelectedVoice}>{t('Delete')}</button>
             </div>
-            <section className="unison-panel" aria-label="Vocal unison controls">
+            <section className="unison-panel" aria-label={t('Vocal unison controls')}>
               <DawCheckbox
                 className="unison-toggle"
                 checked={Boolean(props.track.unison_enabled)}
                 onChange={checked => setUnisonEnabled(checked)}
-                label="Unison voices"
+                label={t('Unison voices')}
               />
               {props.track.unison_enabled && (
                 <>
-                  <div className="unison-hint">Independent voice layers. ACE does not document exact Offset/Spread distributions or internals; OpenACE uses centered bounded approximations.</div>
-                  <label className="unison-slider">Offset {(props.track.unison_offset_ms ?? 12).toFixed(0)}ms
-                    <DawSlider ariaLabel="Unison offset" min={0} max={50} step={1} defaultValue={12} value={props.track.unison_offset_ms ?? 12} showValue={false} onChange={value => patchUnison(track => { track.unison_offset_ms = value })} />
+                  <div className="unison-hint">{t('Independent voice layers. ACE does not document exact Offset/Spread distributions or internals; OpenACE uses centered bounded approximations.')}</div>
+                  <label className="unison-slider">{t('Offset')} {(props.track.unison_offset_ms ?? 12).toFixed(0)}ms
+                    <DawSlider ariaLabel={t('Unison offset')} min={0} max={50} step={1} defaultValue={12} value={props.track.unison_offset_ms ?? 12} showValue={false} onChange={value => patchUnison(track => { track.unison_offset_ms = value })} />
                   </label>
-                  <label className="unison-slider">Spread {Math.round((props.track.unison_spread ?? 0.5) * 100)}%
-                    <DawSlider ariaLabel="Unison spread" min={0} max={1} step={0.01} defaultValue={0.5} value={props.track.unison_spread ?? 0.5} showValue={false} onChange={value => patchUnison(track => { track.unison_spread = value })} />
+                  <label className="unison-slider">{t('Spread')} {Math.round((props.track.unison_spread ?? 0.5) * 100)}%
+                    <DawSlider ariaLabel={t('Unison spread')} min={0} max={1} step={0.01} defaultValue={0.5} value={props.track.unison_spread ?? 0.5} showValue={false} onChange={value => patchUnison(track => { track.unison_spread = value })} />
                   </label>
                   {(props.track.unison_voices || []).map((voice, index) => (
                     <div className="unison-voice-row" key={voice.id}>
                       <DawSelect
                         compact
-                        ariaLabel={`Unison voice ${index + 1}`}
+                        ariaLabel={t('Unison voice {index}', { index: index + 1 })}
                         value={voice.voice_id}
                         onChange={value => assignUnisonVoice(voice.id, value)}
                         options={[
-                          ...(!voices.some(item => item.id === voice.voice_id) ? [{ value: voice.voice_id, label: 'Project reference' }] : []),
+                          ...(!voices.some(item => item.id === voice.voice_id) ? [{ value: voice.voice_id, label: t('Project reference') }] : []),
                           ...voices.map(item => ({ value: item.id, label: item.name })),
                         ]}
                       />
-                      <DawSlider ariaLabel={`Unison voice ${index + 1} gain`} title={`Gain ${voice.gain.toFixed(2)}`} min={0} max={2} step={0.01} defaultValue={1} value={voice.gain} showValue={false} onChange={value => patchUnisonVoice(voice.id, { gain: value })} />
-                      <button title="Move voice up" disabled={index === 0} onClick={() => moveUnisonVoice(voice.id, -1)}><ArrowUp size={11} aria-hidden="true" /></button>
-                      <button title="Move voice down" disabled={index === (props.track!.unison_voices || []).length - 1} onClick={() => moveUnisonVoice(voice.id, 1)}><ArrowDown size={11} aria-hidden="true" /></button>
-                      <button className="icon-duplicate" aria-label="Duplicate voice" title="Duplicate voice" disabled={(props.track!.unison_voices || []).length >= 8} onClick={() => duplicateUnisonVoice(voice.id)}><Copy size={11} aria-hidden="true" /></button>
-                      <button title="Delete voice" onClick={() => deleteUnisonVoice(voice.id)}><X size={11} aria-hidden="true" /></button>
+                      <DawSlider ariaLabel={t('Unison voice {index} gain', { index: index + 1 })} title={t('Gain {gain}', { gain: voice.gain.toFixed(2) })} min={0} max={2} step={0.01} defaultValue={1} value={voice.gain} showValue={false} onChange={value => patchUnisonVoice(voice.id, { gain: value })} />
+                      <button title={t('Move voice up')} disabled={index === 0} onClick={() => moveUnisonVoice(voice.id, -1)}><ArrowUp size={11} aria-hidden="true" /></button>
+                      <button title={t('Move voice down')} disabled={index === (props.track!.unison_voices || []).length - 1} onClick={() => moveUnisonVoice(voice.id, 1)}><ArrowDown size={11} aria-hidden="true" /></button>
+                      <button className="icon-duplicate" aria-label={t('Duplicate voice')} title={t('Duplicate voice')} disabled={(props.track!.unison_voices || []).length >= 8} onClick={() => duplicateUnisonVoice(voice.id)}><Copy size={11} aria-hidden="true" /></button>
+                      <button title={t('Delete voice')} onClick={() => deleteUnisonVoice(voice.id)}><X size={11} aria-hidden="true" /></button>
                     </div>
                   ))}
-                  <button className="wide-action secondary" disabled={(props.track.unison_voices || []).length >= 8} onClick={addUnisonVoice}>Add unison voice</button>
+                  <button className="wide-action secondary" disabled={(props.track.unison_voices || []).length >= 8} onClick={addUnisonVoice}>{t('Add unison voice')}</button>
 
 
                 </>
               )}
-              <div className="unison-preset-library" aria-label="Voice Library Unison presets">
-                    <div className="unison-preset-tab"><span>Voice Library</span><strong>Unison</strong><em>local</em></div>
-                    <div className="unison-hint">Custom presets are stored locally with name/tags/language. ACE cloud/account synchronization and exact preset schema are undocumented and are not faked.</div>
+              <div className="unison-preset-library" aria-label={t('Voice Library Unison presets')}>
+                    <div className="unison-preset-tab"><span>{t('Voice Library')}</span><strong>{t('Unison')}</strong><em>{t('local')}</em></div>
+                    <div className="unison-hint">{t('Custom presets are stored locally with name/tags/language. ACE cloud/account synchronization and exact preset schema are undocumented and are not faked.')}</div>
                     <div className="unison-preset-save-grid">
-                      <input aria-label="Unison preset name" placeholder="Preset name" value={presetName} onChange={event => setPresetName(event.target.value)} />
-                      <input aria-label="Unison preset tags" placeholder="tags, comma-separated" value={presetTags} onChange={event => setPresetTags(event.target.value)} />
+                      <input aria-label={t('Unison preset name')} placeholder={t('Preset name')} value={presetName} onChange={event => setPresetName(event.target.value)} />
+                      <input aria-label={t('Unison preset tags')} placeholder={t('tags, comma-separated')} value={presetTags} onChange={event => setPresetTags(event.target.value)} />
                       <DawSelect
                         compact
-                        ariaLabel="Unison preset language"
+                        ariaLabel={t('Unison preset language')}
                         value={presetLanguage || props.track.language || 'zh'}
                         onChange={setPresetLanguage}
                         options={[
-                          { value: 'zh', label: 'Mandarin' },
-                          { value: 'en', label: 'English' },
-                          { value: 'mixed', label: 'Mixed Mandarin/English' },
-                          { value: 'mixed-yue', label: 'Mixed Cantonese/English' },
-                          { value: 'yue', label: 'Cantonese' },
+                          { value: 'zh', label: t('Mandarin') },
+                          { value: 'en', label: t('English') },
+                          { value: 'mixed', label: t('Mixed Mandarin/English') },
+                          { value: 'mixed-yue', label: t('Mixed Cantonese/English') },
+                          { value: 'yue', label: t('Cantonese') },
                         ]}
                       />
-                      <button type="button" className="unison-preset-save" disabled={!presetName.trim()} onClick={() => void saveCurrentUnisonPreset()}>Save preset</button>
+                      <button type="button" className="unison-preset-save" disabled={!presetName.trim()} onClick={() => void saveCurrentUnisonPreset()}>{t('Save preset')}</button>
                     </div>
                     {presetError && <div className="inline-error">{presetError}</div>}
                     {presetMessage && <div className="batch-lyric-warning unison-preset-message">{presetMessage}</div>}
@@ -1282,117 +1290,117 @@ function RenderPanel(props: Props) {
                         <div className="unison-preset-row" key={preset.id}>
                           <div className="unison-preset-meta">
                             <strong>{preset.name}</strong>
-                            <span>{preset.voices.length} voices · {preset.offset_ms.toFixed(0)}ms · {Math.round(preset.spread * 100)}% · {preset.language}{preset.tags.length ? ` · ${preset.tags.join(', ')}` : ''}</span>
+                            <span>{t('{count} voices', { count: preset.voices.length })} · {preset.offset_ms.toFixed(0)}ms · {Math.round(preset.spread * 100)}% · {t(preset.language)}{preset.tags.length ? ` · ${preset.tags.join(', ')}` : ''}</span>
                           </div>
-                          <button type="button" onClick={() => void applySavedUnisonPreset(preset.id)}>Apply</button>
-                          <button type="button" onClick={() => void renameSavedUnisonPreset(preset)}>Rename</button>
-                          <button type="button" className="danger" onClick={() => void deleteSavedUnisonPreset(preset)}>Delete</button>
+                          <button type="button" onClick={() => void applySavedUnisonPreset(preset.id)}>{t('Apply')}</button>
+                          <button type="button" onClick={() => void renameSavedUnisonPreset(preset)}>{t('Rename')}</button>
+                          <button type="button" className="danger" onClick={() => void deleteSavedUnisonPreset(preset)}>{t('Delete')}</button>
                         </div>
                       ))}
-                      {!unisonPresets.length && <div className="unison-hint">No local Unison presets yet.</div>}
+                      {!unisonPresets.length && <div className="unison-hint">{t('No local Unison presets yet.')}</div>}
                     </div>
               </div>
             </section>
-            <label className="field-label">Language
+            <label className="field-label">{t('Language')}
               <DawSelect
                 compact
-                ariaLabel="Track language"
+                ariaLabel={t('Track language')}
                 value={props.track.language}
                 onChange={value => props.onPatchTrack(props.track!.id, { language: value })}
                 options={[
-                  { value: 'zh', label: 'Mandarin' },
-                  { value: 'en', label: 'English' },
-                  { value: 'mixed', label: 'Mixed Mandarin/English' },
-                  { value: 'mixed-yue', label: 'Mixed Cantonese/English' },
-                  { value: 'yue', label: 'Cantonese' },
+                  { value: 'zh', label: t('Mandarin') },
+                  { value: 'en', label: t('English') },
+                  { value: 'mixed', label: t('Mixed Mandarin/English') },
+                  { value: 'mixed-yue', label: t('Mixed Cantonese/English') },
+                  { value: 'yue', label: t('Cantonese') },
                 ]}
               />
             </label>
             <div className="transpose-row">
-              <span>Transpose</span>
+              <span>{t('Transpose')}</span>
               <button onClick={() => transposeNotes(-12)}>-12</button>
               <button onClick={() => transposeNotes(-1)}>-1</button>
               <button onClick={() => transposeNotes(1)}>+1</button>
               <button onClick={() => transposeNotes(12)}>+12</button>
             </div>
-            {staleRender && <div className="stale-render-warning">Rendered audio is older than the current notes, expression, tempo, or voice. {independentVocalFresh ? 'Playback/export and generation inputs use fresh independent clip renders; render again only when you need refreshed assembled-track diagnostics/consumers.' : independentVocalGenerationFresh ? 'Playback/export and generation inputs use fresh independent clip mixes, including post-render breath overlays; render again only when you need refreshed assembled-track diagnostics/consumers.' : 'Playback/export still use the old render until you render again.'}</div>}
+            {staleRender && <div className="stale-render-warning">{t('Rendered audio is older than the current notes, expression, tempo, or voice.')} {independentVocalFresh ? t('Playback/export and generation inputs use fresh independent clip renders; render again only when you need refreshed assembled-track diagnostics/consumers.') : independentVocalGenerationFresh ? t('Playback/export and generation inputs use fresh independent clip mixes, including post-render breath overlays; render again only when you need refreshed assembled-track diagnostics/consumers.') : t('Playback/export still use the old render until you render again.')}</div>}
             <button disabled={!props.track.notes.length || busy === 'vocal'} className="render-button" onClick={renderVocalManually}>
-              {busy === 'vocal' ? 'Rendering…' : 'Render vocal'}
+              {busy === 'vocal' ? t('Rendering…') : t('Render vocal')}
             </button>
             <DawCheckbox
               className="auto-render-toggle"
-              title="After edits settle for 1.5 seconds, queue stale or never-rendered vocal tracks through the normal FIFO render queue. Cancelled/failed jobs are not retried until the musical input changes."
+              title={t('After edits settle for 1.5 seconds, queue stale or never-rendered vocal tracks through the normal FIFO render queue. Cancelled/failed jobs are not retried until the musical input changes.')}
               checked={autoRender}
               onChange={setAutoRender}
-              label="Auto render edits"
+              label={t('Auto render edits')}
             />
           </>
-        ) : <div className="empty-state">Select a vocal track</div>}
+        ) : <div className="empty-state">{t('Select a vocal track')}</div>}
       </section>
 
       {props.track && props.track.type !== 'vocal' && (
         <section className="side-section track-context-section">
-          <div className="panel-title">{props.track.type === 'midi' ? 'MIDI track' : props.track.type === 'ai_instrument' ? 'AI instrument track' : props.track.type === 'audio' ? 'Audio track' : 'Accompaniment track'}</div>
+          <div className="panel-title">{props.track.type === 'midi' ? t('MIDI track') : props.track.type === 'ai_instrument' ? t('AI instrument track') : props.track.type === 'audio' ? t('Audio track') : t('Accompaniment track')}</div>
           <div className="track-context-card">
             <strong>{props.track.name}</strong>
-            <span>{props.track.type === 'midi' || props.track.type === 'ai_instrument' ? `${(props.track.midi_clips || []).length} MIDI clips · ${(props.track.midi_clips || []).reduce((count, clip) => count + (clip.notes || []).length, 0)} notes` : `${(props.track.clips || []).length} audio clips`}</span>
+            <span>{props.track.type === 'midi' || props.track.type === 'ai_instrument' ? t('{clips} MIDI clips · {notes} notes', { clips: (props.track.midi_clips || []).length, notes: (props.track.midi_clips || []).reduce((count, clip) => count + (clip.notes || []).length, 0) }) : t('{clips} audio clips', { clips: (props.track.clips || []).length })}</span>
           </div>
-          {props.track.type === 'midi' && <div className="unison-hint">Non-source MIDI tracks use the transparent OpenACE piano-like playback approximation. Vocal voice, lyric, and vocal-render controls are intentionally hidden for this track type.</div>}
+          {props.track.type === 'midi' && <div className="unison-hint">{t('Non-source MIDI tracks use the transparent OpenACE piano-like playback approximation. Vocal voice, lyric, and vocal-render controls are intentionally hidden for this track type.')}</div>}
           {props.track.type === 'ai_instrument' && (
             <>
               {!props.track.instrument_unison_enabled && (
-                <label className="field-label">Open instrument
+                <label className="field-label">{t('Open instrument')}
                   <DawSelect
                     compact
-                    ariaLabel="Open instrument"
+                    ariaLabel={t('Open instrument')}
                     value={props.track.instrument_name || 'violin'}
                     onChange={value => props.onPatchTrack(props.track!.id, { instrument_name: value } as Partial<Track>)}
                     options={instrumentOptions.map((instrument: any) => ({ value: instrument.name, label: instrument.name }))}
                   />
                 </label>
               )}
-              <section className="unison-panel instrument-unison-panel" aria-label="Instrument unison controls">
+              <section className="unison-panel instrument-unison-panel" aria-label={t('Instrument unison controls')}>
                 <DawCheckbox
                   className="unison-toggle"
                   checked={Boolean(props.track.instrument_unison_enabled)}
                   onChange={checked => setInstrumentUnisonEnabled(checked)}
-                  label="Unison instruments"
+                  label={t('Unison instruments')}
                 />
                 {props.track.instrument_unison_enabled && (
                   <>
-                    <div className="unison-hint">Independent open-instrument layers. ACE does not document exact Offset/Spread distributions or internals; OpenACE uses centered bounded approximations.</div>
-                    <label className="unison-slider">Offset {(props.track.instrument_unison_offset_ms ?? 12).toFixed(0)}ms
-                      <DawSlider ariaLabel="Instrument unison offset" min={0} max={50} step={1} defaultValue={12} value={props.track.instrument_unison_offset_ms ?? 12} showValue={false} onChange={value => patchUnison(track => { track.instrument_unison_offset_ms = value })} />
+                    <div className="unison-hint">{t('Independent open-instrument layers. ACE does not document exact Offset/Spread distributions or internals; OpenACE uses centered bounded approximations.')}</div>
+                    <label className="unison-slider">{t('Offset')} {(props.track.instrument_unison_offset_ms ?? 12).toFixed(0)}ms
+                      <DawSlider ariaLabel={t('Instrument unison offset')} min={0} max={50} step={1} defaultValue={12} value={props.track.instrument_unison_offset_ms ?? 12} showValue={false} onChange={value => patchUnison(track => { track.instrument_unison_offset_ms = value })} />
                     </label>
-                    <label className="unison-slider">Spread {Math.round((props.track.instrument_unison_spread ?? 0.5) * 100)}%
-                      <DawSlider ariaLabel="Instrument unison spread" min={0} max={1} step={0.01} defaultValue={0.5} value={props.track.instrument_unison_spread ?? 0.5} showValue={false} onChange={value => patchUnison(track => { track.instrument_unison_spread = value })} />
+                    <label className="unison-slider">{t('Spread')} {Math.round((props.track.instrument_unison_spread ?? 0.5) * 100)}%
+                      <DawSlider ariaLabel={t('Instrument unison spread')} min={0} max={1} step={0.01} defaultValue={0.5} value={props.track.instrument_unison_spread ?? 0.5} showValue={false} onChange={value => patchUnison(track => { track.instrument_unison_spread = value })} />
                     </label>
                     {(props.track.instrument_unison_layers || []).map((layer, index) => (
                       <div className="unison-voice-row" key={layer.id}>
                         <DawSelect
                           compact
-                          ariaLabel={`Instrument unison layer ${index + 1}`}
+                          ariaLabel={t('Instrument unison layer {index}', { index: index + 1 })}
                           value={layer.instrument_name}
                           onChange={value => patchInstrumentLayer(layer.id, { instrument_name: value })}
                           options={instrumentOptions.map((instrument: any) => ({ value: instrument.name, label: instrument.name }))}
                         />
-                        <DawSlider ariaLabel={`Instrument layer ${index + 1} gain`} title={`Gain ${layer.gain.toFixed(2)}`} min={0} max={2} step={0.01} defaultValue={1} value={layer.gain} showValue={false} onChange={value => patchInstrumentLayer(layer.id, { gain: value })} />
-                        <button title="Move instrument up" disabled={index === 0} onClick={() => moveInstrumentLayer(layer.id, -1)}><ArrowUp size={11} aria-hidden="true" /></button>
-                        <button title="Move instrument down" disabled={index === (props.track!.instrument_unison_layers || []).length - 1} onClick={() => moveInstrumentLayer(layer.id, 1)}><ArrowDown size={11} aria-hidden="true" /></button>
-                        <button className="icon-duplicate" aria-label={`Duplicate instrument layer ${index + 1}`} title="Duplicate instrument" disabled={(props.track!.instrument_unison_layers || []).length >= 8} onClick={() => duplicateInstrumentLayer(layer.id)}><Copy size={11} aria-hidden="true" /></button>
-                        <button title="Delete instrument" onClick={() => deleteInstrumentLayer(layer.id)}><X size={11} aria-hidden="true" /></button>
+                        <DawSlider ariaLabel={t('Instrument layer {index} gain', { index: index + 1 })} title={t('Gain {gain}', { gain: layer.gain.toFixed(2) })} min={0} max={2} step={0.01} defaultValue={1} value={layer.gain} showValue={false} onChange={value => patchInstrumentLayer(layer.id, { gain: value })} />
+                        <button title={t('Move instrument up')} disabled={index === 0} onClick={() => moveInstrumentLayer(layer.id, -1)}><ArrowUp size={11} aria-hidden="true" /></button>
+                        <button title={t('Move instrument down')} disabled={index === (props.track!.instrument_unison_layers || []).length - 1} onClick={() => moveInstrumentLayer(layer.id, 1)}><ArrowDown size={11} aria-hidden="true" /></button>
+                        <button className="icon-duplicate" aria-label={t('Duplicate instrument layer {index}', { index: index + 1 })} title={t('Duplicate instrument')} disabled={(props.track!.instrument_unison_layers || []).length >= 8} onClick={() => duplicateInstrumentLayer(layer.id)}><Copy size={11} aria-hidden="true" /></button>
+                        <button title={t('Delete instrument')} onClick={() => deleteInstrumentLayer(layer.id)}><X size={11} aria-hidden="true" /></button>
                       </div>
                     ))}
-                    <button className="wide-action secondary" disabled={(props.track.instrument_unison_layers || []).length >= 8} onClick={addInstrumentUnisonLayer}>Add unison instrument</button>
+                    <button className="wide-action secondary" disabled={(props.track.instrument_unison_layers || []).length >= 8} onClick={addInstrumentUnisonLayer}>{t('Add unison instrument')}</button>
                   </>
                 )}
-                <div className="unison-preset-library instrument-unison-preset-library" aria-label="Instrument Library Unison presets">
-                  <div className="unison-preset-tab"><span>Instrument Library</span><strong>Unison</strong><em>local</em></div>
-                  <div className="unison-hint">Custom presets are stored locally with name/tags. ACE cloud synchronization and proprietary premade presets are absent and not faked.</div>
+                <div className="unison-preset-library instrument-unison-preset-library" aria-label={t('Instrument Library Unison presets')}>
+                  <div className="unison-preset-tab"><span>{t('Instrument Library')}</span><strong>{t('Unison')}</strong><em>{t('local')}</em></div>
+                  <div className="unison-hint">{t('Custom presets are stored locally with name/tags. ACE cloud synchronization and proprietary premade presets are absent and not faked.')}</div>
                   <div className="unison-preset-save-grid instrument-preset-grid">
-                    <input aria-label="Instrument unison preset name" placeholder="Preset name" value={presetName} onChange={event => setPresetName(event.target.value)} />
-                    <input aria-label="Instrument unison preset tags" placeholder="tags, comma-separated" value={presetTags} onChange={event => setPresetTags(event.target.value)} />
-                    <button type="button" className="unison-preset-save" disabled={!presetName.trim() || !props.track.instrument_unison_enabled} onClick={() => void saveCurrentInstrumentUnisonPreset()}>Save preset</button>
+                    <input aria-label={t('Instrument unison preset name')} placeholder={t('Preset name')} value={presetName} onChange={event => setPresetName(event.target.value)} />
+                    <input aria-label={t('Instrument unison preset tags')} placeholder={t('tags, comma-separated')} value={presetTags} onChange={event => setPresetTags(event.target.value)} />
+                    <button type="button" className="unison-preset-save" disabled={!presetName.trim() || !props.track.instrument_unison_enabled} onClick={() => void saveCurrentInstrumentUnisonPreset()}>{t('Save preset')}</button>
                   </div>
                   {presetError && <div className="inline-error">{presetError}</div>}
                   {presetMessage && <div className="batch-lyric-warning unison-preset-message">{presetMessage}</div>}
@@ -1401,21 +1409,21 @@ function RenderPanel(props: Props) {
                       <div className="unison-preset-row" key={preset.id}>
                         <div className="unison-preset-meta">
                           <strong>{preset.name}</strong>
-                          <span>{preset.layers.length} instruments · {preset.offset_ms.toFixed(0)}ms · {Math.round(preset.spread * 100)}%{preset.tags.length ? ` · ${preset.tags.join(', ')}` : ''}</span>
+                          <span>{t('{count} instruments', { count: preset.layers.length })} · {preset.offset_ms.toFixed(0)}ms · {Math.round(preset.spread * 100)}%{preset.tags.length ? ` · ${preset.tags.join(', ')}` : ''}</span>
                         </div>
-                        <button type="button" onClick={() => void applySavedInstrumentUnisonPreset(preset.id)}>Apply</button>
-                        <button type="button" onClick={() => void renameSavedInstrumentUnisonPreset(preset)}>Rename</button>
-                        <button type="button" className="danger" onClick={() => void deleteSavedInstrumentUnisonPreset(preset)}>Delete</button>
+                        <button type="button" onClick={() => void applySavedInstrumentUnisonPreset(preset.id)}>{t('Apply')}</button>
+                        <button type="button" onClick={() => void renameSavedInstrumentUnisonPreset(preset)}>{t('Rename')}</button>
+                        <button type="button" className="danger" onClick={() => void deleteSavedInstrumentUnisonPreset(preset)}>{t('Delete')}</button>
                       </div>
                     ))}
-                    {!instrumentUnisonPresets.length && <div className="unison-hint">No local instrument Unison presets yet.</div>}
+                    {!instrumentUnisonPresets.length && <div className="unison-hint">{t('No local instrument Unison presets yet.')}</div>}
                   </div>
                 </div>
               </section>
               <button className="render-button" disabled={busy === 'instrument' || !(props.track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)} onClick={renderInstrumentManually}>
-                {busy === 'instrument' ? 'Rendering…' : 'Render instrument'}
+                {busy === 'instrument' ? t('Rendering…') : t('Render instrument')}
               </button>
-              <div className="unison-hint">Uses optional Apache-2.0 MIDI-DDSP/URMP at 16kHz. This is an open neural-instrument approximation, not ACE Studio proprietary instrument parity. Unison layers are synthesized independently and mixed with explicit bounded Offset/Spread approximations. Vibrato/brightness/volume/attack expression uses OpenACE's custom MIDI-DDSP driver; the upstream stock CLI cannot consume it and authored vibrato/brightness/volume/attack fails loudly instead of being silently ignored. {instrumentCatalog?.available === false ? `Backend unavailable: ${instrumentCatalog.availability_error}` : ''}</div>
+              <div className="unison-hint">{t("Uses optional Apache-2.0 MIDI-DDSP/URMP at 16kHz. This is an open neural-instrument approximation, not ACE Studio proprietary instrument parity. Unison layers are synthesized independently and mixed with explicit bounded Offset/Spread approximations. Vibrato/brightness/volume/attack expression uses OpenACE's custom MIDI-DDSP driver; the upstream stock CLI cannot consume it and authored vibrato/brightness/volume/attack fails loudly instead of being silently ignored.")} {instrumentCatalog?.available === false ? t('Backend unavailable: {error}', { error: instrumentCatalog.availability_error }) : ''}</div>
             </>
           )}
         </section>
@@ -1427,18 +1435,18 @@ function RenderPanel(props: Props) {
       <>
       {props.track?.type === 'vocal' && (
       <section className="side-section lyric-correction-section">
-        <div className="panel-title">Lyric correction</div>
+        <div className="panel-title">{t('Lyric correction')}</div>
         {props.track?.type === 'vocal' && sortedNotes.length ? (
           <>
-            <div className="lyric-summary"><strong>{sortedNotes.length}</strong> notes · <strong>{missingLyrics}</strong> missing lyrics</div>
+            <div className="lyric-summary">{locale === 'zh-CN' ? <>共 <strong>{sortedNotes.length}</strong> 个音符 · 缺少 <strong>{missingLyrics}</strong> 个歌词</> : <><strong>{sortedNotes.length}</strong> notes · <strong>{missingLyrics}</strong> missing lyrics</>}</div>
             <textarea
               className="batch-lyrics-input"
               rows={2}
               value={batchLyrics}
-              placeholder="Paste line lyrics: syllables fill syllabic notes first; excess syllables use existing - notes; _ means empty"
+              placeholder={t('Paste line lyrics: syllables fill syllabic notes first; excess syllables use existing - notes; _ means empty')}
               onChange={event => setBatchLyrics(event.target.value)}
             />
-            <button className="wide-action secondary" onClick={applyBatchLyrics}>Apply line lyrics</button>
+            <button className="wide-action secondary" onClick={applyBatchLyrics}>{t('Apply line lyrics')}</button>
             {lyricsError && <div className="inline-error">{lyricsError}</div>}
             {lyricsNotice && <div className="batch-lyric-warning">{lyricsNotice}</div>}
             <div ref={lyricListRef} className="lyric-correction-list" onScroll={event => setLyricScrollTop((event.target as HTMLDivElement).scrollTop)}>
@@ -1453,7 +1461,7 @@ function RenderPanel(props: Props) {
                         <span className="lyric-position" title={`${ticksToSeconds(props.project, note.start_ticks).toFixed(2)}s`}>{bar} · {note.pitch}</span>
                         <input
                           defaultValue={note.lyric}
-                          placeholder="missing"
+                          placeholder={t('missing')}
                           onBlur={event => commitLyric(note, event.target.value)}
                           onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur() }}
                         />
@@ -1465,17 +1473,17 @@ function RenderPanel(props: Props) {
               </div>
             </div>
           </>
-        ) : <div className="empty-state">Select a vocal track with notes</div>}
+        ) : <div className="empty-state">{t('Select a vocal track with notes')}</div>}
       </section>
       )}
 
       {transcribedClips.length > 0 && (
         <section className="side-section clip-lyrics-section">
-          <div className="panel-title">SVC clip lyrics</div>
+          <div className="panel-title">{t('SVC clip lyrics')}</div>
           {transcribedClips.map(clip => (
             <div className="clip-lyrics-card" key={clip.id}>
-              <div className="lyric-summary"><strong>{clip.transcribed_lyrics!.length}</strong> editable lyric words · {clip.label || 'audio clip'}</div>
-              <button className="wide-action secondary corrected-vocal-midi" disabled={busy === 'corrected-vocal-midi'} title="Convert the visible clip segment to editable vocal notes using these corrected words and timings instead of running a second ASR guess" onClick={() => void convertCorrectedClipToMidi(clip.id)}>{busy === 'corrected-vocal-midi' ? 'Converting…' : 'Use corrected words → Vocal MIDI'}</button>
+              <div className="lyric-summary">{locale === 'zh-CN' ? <><strong>{clip.transcribed_lyrics!.length}</strong> 个可编辑歌词词条 · {clip.label || t('audio clip')}</> : <><strong>{clip.transcribed_lyrics!.length}</strong> editable lyric words · {clip.label || 'audio clip'}</>}</div>
+              <button className="wide-action secondary corrected-vocal-midi" disabled={busy === 'corrected-vocal-midi'} title={t('Convert the visible clip segment to editable vocal notes using these corrected words and timings instead of running a second ASR guess')} onClick={() => void convertCorrectedClipToMidi(clip.id)}>{busy === 'corrected-vocal-midi' ? t('Converting…') : t('Use corrected words → Vocal MIDI')}</button>
               {lyricsError && <div className="inline-error">{lyricsError}</div>}
               {lyricsNotice && <div className="batch-lyric-warning clip-lyrics-notice">{lyricsNotice}</div>}
               <div className="clip-lyrics-list">
@@ -1484,8 +1492,8 @@ function RenderPanel(props: Props) {
                     <input className="clip-lyric-text" defaultValue={word.text} onBlur={event => updateClipLyric(clip.id, index, { text: event.target.value.trim() })} onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur() }} />
                     <input className="clip-lyric-time" type="number" step="0.01" min="0" defaultValue={word.start} onBlur={event => updateClipLyric(clip.id, index, { start: Number(event.target.value) })} />
                     <input className="clip-lyric-time" type="number" step="0.01" min="0" defaultValue={word.end} onBlur={event => updateClipLyric(clip.id, index, { end: Number(event.target.value) })} />
-                    <button title="Add word after" onClick={() => addClipLyric(clip.id, index)}><Plus size={11} aria-hidden="true" /></button>
-                    <button title="Delete word" onClick={() => deleteClipLyric(clip.id, index)}><X size={11} aria-hidden="true" /></button>
+                    <button title={t('Add word after')} onClick={() => addClipLyric(clip.id, index)}><Plus size={11} aria-hidden="true" /></button>
+                    <button title={t('Delete word')} onClick={() => deleteClipLyric(clip.id, index)}><X size={11} aria-hidden="true" /></button>
                   </div>
                 ))}
               </div>
@@ -1496,8 +1504,8 @@ function RenderPanel(props: Props) {
 
       {props.track?.type !== 'vocal' && !transcribedClips.length && (
         <section className="side-section">
-          <div className="panel-title">Lyrics</div>
-          <div className="empty-state">Select a vocal track or SVC-transcribed clip to edit lyrics.</div>
+          <div className="panel-title">{t('Lyrics')}</div>
+          <div className="empty-state">{t('Select a vocal track or SVC-transcribed clip to edit lyrics.')}</div>
         </section>
       )}
       </>
@@ -1505,101 +1513,101 @@ function RenderPanel(props: Props) {
 
       {currentTab === 'ai' && (
       <section id="inspector-ai" className="side-section">
-        <div className="panel-title">ACE-Step music</div>
+        <div className="panel-title">{t('ACE-Step music')}</div>
         <input ref={audioInput} hidden type="file" accept="audio/*" onChange={e => e.target.files?.[0] && uploadSource(e.target.files[0])} />
-        <button className="wide-button" onClick={() => audioInput.current?.click()}>Upload vocal/audio source</button>
+        <button className="wide-button" onClick={() => audioInput.current?.click()}>{t('Upload vocal/audio source')}</button>
         <input ref={clipInput} hidden type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.aiff,.aif,.ape" onChange={e => { const file = e.target.files?.[0]; if (file) void importClipFile(file); e.target.value = '' }} />
-        <button className="wide-action secondary" onClick={() => clipInput.current?.click()}>Import audio as clip at playhead</button>
-        <div className="path-readout">{sourceAudio ? sourceAudio.split('/').pop() : (usesSelectedVocalRender ? 'selected vocal render' : 'no source selected')}</div>
-        <label className="field-label">Style caption
+        <button className="wide-action secondary" onClick={() => clipInput.current?.click()}>{t('Import audio as clip at playhead')}</button>
+        <div className="path-readout">{sourceAudio ? sourceAudio.split('/').pop() : (usesSelectedVocalRender ? t('selected vocal render') : t('no source selected'))}</div>
+        <label className="field-label">{t('Style caption')}
           <textarea value={caption} onChange={e => setCaption(e.target.value)} rows={3} />
         </label>
-        <div className="bgm-track-picker" aria-label="Vocal2BGM accompaniment instruments">
+        <div className="bgm-track-picker" aria-label={t('Vocal2BGM accompaniment instruments')}>
           {ACESTEP_TRACK_NAMES.map(name => (
             <button
               key={name}
               type="button"
               className={`bgm-track-chip ${selectedBgmTracks.includes(name) ? 'active' : ''}`}
-              title={`${selectedBgmTracks.includes(name) ? 'Remove' : 'Add'} ${name.replace('_', ' ')} in the ACE-Step complete accompaniment`}
+              title={t(selectedBgmTracks.includes(name) ? 'Remove {track} in the ACE-Step complete accompaniment' : 'Add {track} in the ACE-Step complete accompaniment', { track: t(name.replace('_', ' ')) })}
               onClick={() => toggleBgmTrack(name)}
-            >{name.replace('_', ' ')}</button>
+            >{t(name.replace('_', ' '))}</button>
           ))}
         </div>
-        <button disabled={!effectiveSourceAudio || !selectedBgmTracks.length || selectedVocalRenderBlocked || busy === 'bgm'} className="wide-action" title={!selectedBgmTracks.length ? 'Choose at least one accompaniment instrument' : selectedVocalRenderBlocked ? 'Selected vocal render is stale; render it first' : usesSelectedVocalRender && independentVocalGenerationFresh ? 'Use fresh independent vocal clip mix as input' : usesSelectedVocalRender ? 'Use the selected vocal track render as input' : (vocal2bgmClip ? 'Use the matching arrangement clip segment as input' : 'Use the uploaded source file as input')} onClick={() => run('bgm', () => api.vocal2bgm(props.project.id, effectiveSourceAudio, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id, selectedBgmTracks))}>Vocal2BGM</button>
-        {usesSelectedVocalRender && <div className="hint vocal2bgm-source">input: {independentVocalGenerationFresh ? 'fresh independent vocal clip mix' : 'selected vocal render'}</div>}
-        {vocal2bgmClip && <div className="hint vocal2bgm-source">Vocal2BGM/SVC/separation input: visible clip segment · aligned to clip start</div>}
+        <button disabled={!effectiveSourceAudio || !selectedBgmTracks.length || selectedVocalRenderBlocked || busy === 'bgm'} className="wide-action" title={!selectedBgmTracks.length ? t('Choose at least one accompaniment instrument') : selectedVocalRenderBlocked ? t('Selected vocal render is stale; render it first') : usesSelectedVocalRender && independentVocalGenerationFresh ? t('Use fresh independent vocal clip mix as input') : usesSelectedVocalRender ? t('Use the selected vocal track render as input') : (vocal2bgmClip ? t('Use the matching arrangement clip segment as input') : t('Use the uploaded source file as input'))} onClick={() => run('bgm', () => api.vocal2bgm(props.project.id, effectiveSourceAudio, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id, selectedBgmTracks))}>Vocal2BGM</button>
+        {usesSelectedVocalRender && <div className="hint vocal2bgm-source">{t('input:')} {independentVocalGenerationFresh ? t('fresh independent vocal clip mix') : t('selected vocal render')}</div>}
+        {vocal2bgmClip && <div className="hint vocal2bgm-source">{t('Vocal2BGM/SVC/separation input: visible clip segment · aligned to clip start')}</div>}
         <div className="add-layer-panel">
-          <div className="inspire-me-title">Add a Layer <span>bounded ACE-Step lego slice</span></div>
+          <div className="inspire-me-title">{t('Add a Layer')} <span>{t('bounded ACE-Step lego slice')}</span></div>
           <div className="repaint-grid instrument-layer-grid">
-            <label>Instrument layer
+            <label>{t('Instrument layer')}
               <DawSelect
                 compact
                 selectClassName="instrument-layer-select"
-                ariaLabel="Instrument layer"
+                ariaLabel={t('Instrument layer')}
                 value={instrumentLayerTrack}
                 onChange={setInstrumentLayerTrack}
-                options={ACESTEP_LAYER_TRACKS.map(name => ({ value: name, label: name.replace('_', ' ') }))}
+                options={ACESTEP_LAYER_TRACKS.map(name => ({ value: name, label: t(name.replace('_', ' ')) }))}
               />
             </label>
           </div>
           <button
             disabled={!effectiveSourceAudio || selectedVocalRenderBlocked || busy === 'instrument-layer'}
             className="wide-action secondary instrument-layer-button"
-            title="Generate one isolated ACE-Step lego instrument track conditioned on the selected source segment; output is a separate accompaniment lane, not a full mix"
+            title={t('Generate one isolated ACE-Step lego instrument track conditioned on the selected source segment; output is a separate accompaniment lane, not a full mix')}
             onClick={() => run('instrument-layer', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
-          >Generate instrument layer</button>
+          >{t('Generate instrument layer')}</button>
           <button
             disabled={!vocal2bgmClip || !layerTimeSelection || selectedVocalRenderBlocked || busy === 'instrument-layer-selection'}
             className="wide-action secondary add-layer-selection-button"
-            title="Generate one isolated ACE-Step lego layer for the Alt-drag time selection; the selection must lie inside an unwarped source arrangement clip and the output is placed at the selection start"
+            title={t('Generate one isolated ACE-Step lego layer for the Alt-drag time selection; the selection must lie inside an unwarped source arrangement clip and the output is placed at the selection start')}
             onClick={() => vocal2bgmClip && layerTimeSelection && run('instrument-layer-selection', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip.id, layerTimeSelection))}
-          >Add layer to time selection</button>
-          {layerTimeSelection && <div className="hint layer-selection-source">time selection: {layerTimeSelection.startS.toFixed(2)}–{layerTimeSelection.endS.toFixed(2)}s · unwarped source clip required</div>}
+          >{t('Add layer to time selection')}</button>
+          {layerTimeSelection && <div className="hint layer-selection-source">{t('time selection: {start}–{end}s · unwarped source clip required', { start: layerTimeSelection.startS.toFixed(2), end: layerTimeSelection.endS.toFixed(2) })}</div>}
         </div>
         <div className="repaint-grid extract-stem-grid">
-          <label>Extract stem
+          <label>{t('Extract stem')}
             <DawSelect
               compact
               selectClassName="extract-stem-select"
-              ariaLabel="Extract stem"
+              ariaLabel={t('Extract stem')}
               value={extractTrack}
               onChange={setExtractTrack}
-              options={ACESTEP_TRACK_NAMES.map(name => ({ value: name, label: name.replace('_', ' ') }))}
+              options={ACESTEP_TRACK_NAMES.map(name => ({ value: name, label: t(name.replace('_', ' ')) }))}
             />
           </label>
         </div>
         <button
           disabled={!effectiveSourceAudio || selectedVocalRenderBlocked || busy === 'extract-stem'}
           className="wide-action secondary extract-stem-button"
-          title="Extract one isolated ACE-Step stem from the selected source segment; output is a separate audio lane, not a dry/wet Demucs pair"
+          title={t('Extract one isolated ACE-Step stem from the selected source segment; output is a separate audio lane, not a dry/wet Demucs pair')}
           onClick={() => run('extract-stem', () => api.extractStem(props.project.id, effectiveSourceAudio, extractTrack, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
-        >Extract stem</button>
+        >{t('Extract stem')}</button>
         <div className="repaint-grid cover-grid">
-          <label>Cover strength<input className="cover-strength-input" type="number" min="0" max="1" step="0.05" value={coverStrength} onChange={event => setCoverStrength(event.target.value)} /></label>
+          <label>{t('Cover strength')}<input className="cover-strength-input" type="number" min="0" max="1" step="0.05" value={coverStrength} onChange={event => setCoverStrength(event.target.value)} /></label>
         </div>
         <button
           disabled={!effectiveSourceAudio || !caption.trim() || selectedVocalRenderBlocked || busy === 'cover'}
           className="wide-action secondary cover-button"
-          title="Generate a full-length ACE-Step cover from the selected source segment; output is a separate full cover lane, not SVC voice conversion or repaint"
+          title={t('Generate a full-length ACE-Step cover from the selected source segment; output is a separate full cover lane, not SVC voice conversion or repaint')}
           onClick={() => run('cover', () => api.coverGenerate(props.project.id, effectiveSourceAudio, caption, Math.max(0, Math.min(1, Number(coverStrength) || 0)), usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
-        >Generate cover</button>
+        >{t('Generate cover')}</button>
         <div className="inspire-me-panel">
-          <div className="inspire-me-title">Inspire Me <span>local ACE-Step approximation</span></div>
+          <div className="inspire-me-title">{t('Inspire Me')} <span>{t('local ACE-Step approximation')}</span></div>
           <div className="repaint-grid instrumental-grid">
-            <label>Seconds<input className="instrumental-duration-input" type="number" min="1" max="180" step="1" value={instrumentalDuration} onChange={event => setInstrumentalDuration(event.target.value)} /></label>
+            <label>{t('Seconds')}<input className="instrumental-duration-input" type="number" min="1" max="180" step="1" value={instrumentalDuration} onChange={event => setInstrumentalDuration(event.target.value)} /></label>
             <DawCheckbox
               className="inspire-instrumental-check"
               inputClassName="inspire-instrumental-input"
               checked={inspireInstrumental}
               onChange={setInspireInstrumental}
-              label="Instrumental"
+              label={t('Instrumental')}
             />
           </div>
           {!inspireInstrumental && (
             <textarea
               className="inspire-lyrics-input"
               rows={3}
-              placeholder="Lyrics for a lyric-guided ACE-Step song"
+              placeholder={t('Lyrics for a lyric-guided ACE-Step song')}
               value={inspireLyrics}
               onChange={event => setInspireLyrics(event.target.value)}
             />
@@ -1608,20 +1616,20 @@ function RenderPanel(props: Props) {
         <button
           disabled={!caption.trim() || (!inspireInstrumental && !inspireLyrics.trim()) || busy === 'text2music'}
           className="wide-action secondary instrumental-generate-button"
-          title="Generate music at the playhead with the real ACE-Step text2music task; optional lyrics are passed truthfully to ACE-Step, not interpreted by a fake cloud assistant"
+          title={t('Generate music at the playhead with the real ACE-Step text2music task; optional lyrics are passed truthfully to ACE-Step, not interpreted by a fake cloud assistant')}
           onClick={() => run('text2music', () => api.text2music(props.project.id, caption, Math.max(1, Math.min(180, Number(instrumentalDuration) || 8)), props.playheadTicks, inspireInstrumental ? '[Instrumental]' : inspireLyrics))}
-        >{inspireInstrumental ? 'Generate instrumental at playhead' : 'Generate lyric-guided song'}</button>
-        <p className="hint">Alt-drag on the arrangement timeline to draw the repaint region.</p>
+        >{inspireInstrumental ? t('Generate instrumental at playhead') : t('Generate lyric-guided song')}</button>
+        <p className="hint">{t('Alt-drag on the arrangement timeline to draw the repaint region.')}</p>
         <div className="repaint-grid">
-          <label>Start<input type="number" min="0" step="0.1" value={Number(repaintStart.toFixed(2))} onChange={e => props.onRepaintRange({ start: Number(e.target.value), end: repaintEnd })} /></label>
-          <label>End<input type="number" min="0" step="0.1" value={Number(repaintEnd.toFixed(2))} onChange={e => props.onRepaintRange({ start: repaintStart, end: Number(e.target.value) })} /></label>
+          <label>{t('Start')}<input type="number" min="0" step="0.1" value={Number(repaintStart.toFixed(2))} onChange={e => props.onRepaintRange({ start: Number(e.target.value), end: repaintEnd })} /></label>
+          <label>{t('End')}<input type="number" min="0" step="0.1" value={Number(repaintEnd.toFixed(2))} onChange={e => props.onRepaintRange({ start: repaintStart, end: Number(e.target.value) })} /></label>
         </div>
         <div className="repaint-grid repaint-conditioning-grid">
-          <label>Consistency with selection <span className="hint-inline">{Math.round(repaintConsistency * 100)}%</span>
+          <label>{t('Consistency with selection')} <span className="hint-inline">{Math.round(repaintConsistency * 100)}%</span>
             <DawSlider
               inputClassName="repaint-consistency-slider"
-              ariaLabel="Repaint consistency"
-              title="Direct ACE-Step balanced repaint strength: 1 is conservative/close to the selection, 0 is aggressive"
+              ariaLabel={t('Repaint consistency')}
+              title={t('Direct ACE-Step balanced repaint strength: 1 is conservative/close to the selection, 0 is aggressive')}
               min={0}
               max={1}
               step={0.05}
@@ -1631,32 +1639,32 @@ function RenderPanel(props: Props) {
               onChange={setRepaintConsistency}
             />
           </label>
-          <label>Target lyrics (optional)
-            <textarea className="repaint-lyrics-input" rows={2} maxLength={4096} value={repaintLyrics} onChange={event => setRepaintLyrics(event.target.value)} placeholder="blank keeps instrumental repaint" />
+          <label>{t('Target lyrics (optional)')}
+            <textarea className="repaint-lyrics-input" rows={2} maxLength={4096} value={repaintLyrics} onChange={event => setRepaintLyrics(event.target.value)} placeholder={t('blank keeps instrumental repaint')} />
           </label>
         </div>
-        <button disabled={!repaintClip || repaintEnd <= repaintStart || busy === 'repaint'} className="wide-action secondary repaint-selection-button" title={repaintClip ? `Repaint ${repaintClip.label || repaintClip.path.split('/').pop()} using source-file timing, target lyrics, and balanced consistency strength` : 'Draw a region overlapping an accompaniment clip'} onClick={() => repaintClip && run('repaint', () => api.repaint(props.project.id, repaintClip.path, repaintStart, repaintEnd, caption, repaintClip.id, { lyrics: repaintLyrics, repaintStrength: repaintConsistency }))}>Repaint selection</button>
-        {repaintClip && <div className="hint repaint-target">target: {repaintClip.label || repaintClip.path.split('/').pop()} · strength {repaintConsistency.toFixed(2)}{repaintLyrics.trim() ? ' · lyric-guided' : ' · instrumental'}</div>}
+        <button disabled={!repaintClip || repaintEnd <= repaintStart || busy === 'repaint'} className="wide-action secondary repaint-selection-button" title={repaintClip ? t('Repaint {name} using source-file timing, target lyrics, and balanced consistency strength', { name: repaintClip.label || repaintClip.path.split('/').pop() || '' }) : t('Draw a region overlapping an accompaniment clip')} onClick={() => repaintClip && run('repaint', () => api.repaint(props.project.id, repaintClip.path, repaintStart, repaintEnd, caption, repaintClip.id, { lyrics: repaintLyrics, repaintStrength: repaintConsistency }))}>{t('Repaint selection')}</button>
+        {repaintClip && <div className="hint repaint-target">{t('target:')} {repaintClip.label || repaintClip.path.split('/').pop()} · {t('strength')} {repaintConsistency.toFixed(2)}{repaintLyrics.trim() ? ` · ${t('lyric-guided')}` : ` · ${t('instrumental')}`}</div>}
         <div className="add-layer-panel sound-generator-panel">
-          <div className="inspire-me-title">Sound Generator <span>bounded local ACE-Step approximation</span></div>
-          <div className="hint">Uses the Alt-drag time selection for insertion position and duration. This is not SeedAudio or ElevenLabs sound-effect model parity.</div>
-          <label className="field-label">Model
+          <div className="inspire-me-title">{t('Sound Generator')} <span>{t('bounded local ACE-Step approximation')}</span></div>
+          <div className="hint">{t('Uses the Alt-drag time selection for insertion position and duration. This is not SeedAudio or ElevenLabs sound-effect model parity.')}</div>
+          <label className="field-label">{t('Model')}
             <DawSelect
               compact
               selectClassName="sound-model-select"
-              ariaLabel="Sound generator model"
+              ariaLabel={t('Sound generator model')}
               disabled
-              title="Only the local open ACE-Step approximation is available; proprietary SeedAudio/ElevenLabs models are not bundled or faked"
+              title={t('Only the local open ACE-Step approximation is available; proprietary SeedAudio/ElevenLabs models are not bundled or faked')}
               value="openace-acestep"
               onChange={() => {}}
-              options={[{ value: 'openace-acestep', label: 'OpenACE ACE-Step approximation' }]}
+              options={[{ value: 'openace-acestep', label: t('OpenACE ACE-Step approximation') }]}
             />
           </label>
           <textarea
             className="sound-prompt-input"
             rows={3}
             maxLength={1000}
-            placeholder="Describe the sound effect, ambience, or texture"
+            placeholder={t('Describe the sound effect, ambience, or texture')}
             value={soundPrompt}
             onChange={event => setSoundPrompt(event.target.value)}
           />
@@ -1664,12 +1672,12 @@ function RenderPanel(props: Props) {
             <div className="sound-examples">
               {[0, 1, 2].map(index => {
                 const example = SOUND_PROMPT_EXAMPLES[(soundExampleOffset + index) % SOUND_PROMPT_EXAMPLES.length]
-                return <button type="button" key={example} className="sound-example-button" onClick={() => setSoundPrompt(example)}>{example}</button>
+                return <button type="button" key={example} className="sound-example-button" onClick={() => setSoundPrompt(example)}>{t(example)}</button>
               })}
-              <button type="button" className="sound-example-shuffle" onClick={() => setSoundExampleOffset((soundExampleOffset + 3) % SOUND_PROMPT_EXAMPLES.length)}>Shuffle examples</button>
+              <button type="button" className="sound-example-shuffle" onClick={() => setSoundExampleOffset((soundExampleOffset + 3) % SOUND_PROMPT_EXAMPLES.length)}>{t('Shuffle examples')}</button>
             </div>
           )}
-          <label className="field-label">Reference audio optional · one file ≤30s/10MB
+          <label className="field-label">{t('Reference audio optional · one file ≤30s/10MB')}
             <input
               className="sound-reference-input"
               type="file"
@@ -1681,17 +1689,17 @@ function RenderPanel(props: Props) {
                 void uploadFile(file).then(uploaded => {
                   setSoundReferenceAudio(uploaded.path)
                   setSoundReferenceName(file.name)
-                }).catch(exc => setError(`Reference upload failed: ${exc instanceof Error ? exc.message : String(exc)}`))
+                }).catch(exc => setError(t('Reference upload failed: {error}', { error: exc instanceof Error ? exc.message : String(exc) })))
               }}
             />
           </label>
-          {soundReferenceAudio && <div className="hint sound-reference-chip">reference: {soundReferenceName || soundReferenceAudio.split('/').pop()} <button type="button" className="sound-reference-clear" onClick={() => { setSoundReferenceAudio(''); setSoundReferenceName('') }}>Remove</button></div>}
+          {soundReferenceAudio && <div className="hint sound-reference-chip">{t('reference:')} {soundReferenceName || soundReferenceAudio.split('/').pop()} <button type="button" className="sound-reference-clear" onClick={() => { setSoundReferenceAudio(''); setSoundReferenceName('') }}>{t('Remove')}</button></div>}
           <div className="repaint-grid sound-settings-grid">
-            <label>Pitch <span className="hint-inline">{Number(soundPitch) || 0}st</span>
+            <label>{t('Pitch')} <span className="hint-inline">{Number(soundPitch) || 0}st</span>
               <DawSlider
                 inputClassName="sound-pitch-slider"
-                ariaLabel="Sound pitch"
-                title="Real Rubber Band pitch postprocessing; double-click resets"
+                ariaLabel={t('Sound pitch')}
+                title={t('Real Rubber Band pitch postprocessing; double-click resets')}
                 min={-12}
                 max={12}
                 step={1}
@@ -1702,11 +1710,11 @@ function RenderPanel(props: Props) {
                 onChange={value => setSoundPitch(String(value))}
               />
             </label>
-            <label>Loudness <span className="hint-inline">x{(Number(soundLoudness) || 1).toFixed(2)}</span>
+            <label>{t('Loudness')} <span className="hint-inline">x{(Number(soundLoudness) || 1).toFixed(2)}</span>
               <DawSlider
                 inputClassName="sound-loudness-slider"
-                ariaLabel="Sound loudness"
-                title="Real post-generation gain; double-click resets"
+                ariaLabel={t('Sound loudness')}
+                title={t('Real post-generation gain; double-click resets')}
                 min={0.5}
                 max={2}
                 step={0.05}
@@ -1720,29 +1728,29 @@ function RenderPanel(props: Props) {
           <button
             disabled={!layerTimeSelection || !soundPrompt.trim() || (layerTimeSelection.endS - layerTimeSelection.startS) < 1 || (layerTimeSelection.endS - layerTimeSelection.startS) > 120 || busy === 'sound-generate'}
             className="wide-action secondary sound-generate-button"
-            title={soundReferenceAudio ? 'Generate with one reference through truthful ACE-Step cover conditioning; real generated audio is looped or trimmed to the exact selection duration' : 'Generate a prompt-conditioned instrumental texture with real local ACE-Step text2music at the time-selection duration'}
+            title={soundReferenceAudio ? t('Generate with one reference through truthful ACE-Step cover conditioning; real generated audio is looped or trimmed to the exact selection duration') : t('Generate a prompt-conditioned instrumental texture with real local ACE-Step text2music at the time-selection duration')}
             onClick={() => layerTimeSelection && run('sound-generate', () => api.soundGenerate(props.project.id, layerTimeSelection, soundPrompt, { referenceAudio: soundReferenceAudio || undefined, pitch: Math.max(-12, Math.min(12, Number(soundPitch) || 0)), loudness: Math.max(0.5, Math.min(2, Number(soundLoudness) || 1)) }))}
-          >Generate sound in selection</button>
-          {layerTimeSelection && <div className="hint sound-selection-source">sound selection: {layerTimeSelection.startS.toFixed(2)}–{layerTimeSelection.endS.toFixed(2)}s · {(layerTimeSelection.endS - layerTimeSelection.startS).toFixed(2)}s</div>}
+          >{t('Generate sound in selection')}</button>
+          {layerTimeSelection && <div className="hint sound-selection-source">{t('sound selection:')} {layerTimeSelection.startS.toFixed(2)}–{layerTimeSelection.endS.toFixed(2)}s · {(layerTimeSelection.endS - layerTimeSelection.startS).toFixed(2)}s</div>}
         </div>
         <div className="add-layer-panel speech-generator-panel">
-          <div className="inspire-me-title">Speech Generator <span>bounded local Piper neural TTS</span></div>
-          <div className="hint">Inserts real synthesized speech at the current playhead. `@voice-id` switches speakers; up to four curated open Piper voices. Models download without API keys on first use. Not SeedAudio or ElevenLabs parity.</div>
-          <label className="field-label">Default speaker
+          <div className="inspire-me-title">{t('Speech Generator')} <span>{t('bounded local Piper neural TTS')}</span></div>
+          <div className="hint">{t('Inserts real synthesized speech at the current playhead. `@voice-id` switches speakers; up to four curated open Piper voices. Models download without API keys on first use. Not SeedAudio or ElevenLabs parity.')}</div>
+          <label className="field-label">{t('Default speaker')}
             <DawSelect
               compact
               selectClassName="speech-voice-select"
-              ariaLabel="Speech default speaker"
+              ariaLabel={t('Speech default speaker')}
               value={speechVoice}
               onChange={setSpeechVoice}
-              options={PIPER_SPEECH_VOICES.map(voice => ({ value: voice.id, label: voice.label }))}
+              options={PIPER_SPEECH_VOICES.map(voice => ({ value: voice.id, label: t(voice.label) }))}
             />
           </label>
           <textarea
             className="speech-script-input"
             rows={5}
             maxLength={3000}
-            placeholder="Type a script. Example: @en_US-lessac-medium Hello. @zh_CN-huayan-medium 你好。"
+            placeholder={t('Type a script. Example: @en_US-lessac-medium Hello. @zh_CN-huayan-medium 你好。')}
             value={speechScript}
             onChange={event => setSpeechScript(event.target.value)}
           />
@@ -1752,11 +1760,11 @@ function RenderPanel(props: Props) {
             ))}
           </div>
           <div className="repaint-grid sound-settings-grid speech-settings-grid">
-            <label>Speed <span className="hint-inline">x{(Number(speechSpeed) || 1).toFixed(2)}</span>
+            <label>{t('Speed')} <span className="hint-inline">x{(Number(speechSpeed) || 1).toFixed(2)}</span>
               <DawSlider
                 inputClassName="speech-speed-slider"
-                ariaLabel="Speech speed"
-                title="Real Piper length-scale speech-rate conditioning; double-click resets"
+                ariaLabel={t('Speech speed')}
+                title={t('Real Piper length-scale speech-rate conditioning; double-click resets')}
                 min={0.5}
                 max={2}
                 step={0.05}
@@ -1766,11 +1774,11 @@ function RenderPanel(props: Props) {
                 onChange={value => setSpeechSpeed(String(value))}
               />
             </label>
-            <label>Pitch <span className="hint-inline">{Number(speechPitch) || 0}st</span>
+            <label>{t('Pitch')} <span className="hint-inline">{Number(speechPitch) || 0}st</span>
               <DawSlider
                 inputClassName="speech-pitch-slider"
-                ariaLabel="Speech pitch"
-                title="Real Rubber Band pitch postprocessing; double-click resets"
+                ariaLabel={t('Speech pitch')}
+                title={t('Real Rubber Band pitch postprocessing; double-click resets')}
                 min={-12}
                 max={12}
                 step={1}
@@ -1781,11 +1789,11 @@ function RenderPanel(props: Props) {
                 onChange={value => setSpeechPitch(String(value))}
               />
             </label>
-            <label>Loudness <span className="hint-inline">x{(Number(speechLoudness) || 1).toFixed(2)}</span>
+            <label>{t('Loudness')} <span className="hint-inline">x{(Number(speechLoudness) || 1).toFixed(2)}</span>
               <DawSlider
                 inputClassName="speech-loudness-slider"
-                ariaLabel="Speech loudness"
-                title="Real post-generation gain; double-click resets"
+                ariaLabel={t('Speech loudness')}
+                title={t('Real post-generation gain; double-click resets')}
                 min={0.5}
                 max={2}
                 step={0.05}
@@ -1799,25 +1807,25 @@ function RenderPanel(props: Props) {
           <button
             disabled={!speechScript.trim() || busy === 'speech-generate'}
             className="wide-action secondary speech-generate-button"
-            title="Generate real local Piper speech and insert it at the current arrangement playhead"
+            title={t('Generate real local Piper speech and insert it at the current arrangement playhead')}
             onClick={() => run('speech-generate', () => api.speechGenerate(props.project.id, props.playheadTicks, speechScript, { voice: speechVoice, speed: Math.max(0.5, Math.min(2, Number(speechSpeed) || 1)), pitch: Math.max(-12, Math.min(12, Number(speechPitch) || 0)), loudness: Math.max(0.5, Math.min(2, Number(speechLoudness) || 1)) }))}
-          >Generate speech at playhead</button>
-          <div className="hint speech-selection-source">playhead tick: {Math.round(props.playheadTicks)} · script {speechScript.length}/3000</div>
+          >{t('Generate speech at playhead')}</button>
+          <div className="hint speech-selection-source">{t('playhead tick: {tick} · script {len}/3000', { tick: Math.round(props.playheadTicks), len: speechScript.length })}</div>
         </div>
         <div className="add-layer-panel music-enhancer-panel">
-          <div className="inspire-me-title">Music Enhancer <span>bounded local cover slice</span></div>
-          <div className="hint">Uses the exact audible project master inside the Alt-drag selection. No automatic analysis or cloud session behavior is claimed.</div>
-          <label className="field-label">Style
+          <div className="inspire-me-title">{t('Music Enhancer')} <span>{t('bounded local cover slice')}</span></div>
+          <div className="hint">{t('Uses the exact audible project master inside the Alt-drag selection. No automatic analysis or cloud session behavior is claimed.')}</div>
+          <label className="field-label">{t('Style')}
             <textarea className="enhance-style-input" rows={2} value={enhanceCaption} onChange={event => setEnhanceCaption(event.target.value)} />
           </label>
-          <label className="field-label">Lyrics (optional)
-            <textarea className="enhance-lyrics-input" rows={2} maxLength={4096} value={enhanceLyrics} onChange={event => setEnhanceLyrics(event.target.value)} placeholder="blank keeps instrumental enhancement" />
+          <label className="field-label">{t('Lyrics (optional)')}
+            <textarea className="enhance-lyrics-input" rows={2} maxLength={4096} value={enhanceLyrics} onChange={event => setEnhanceLyrics(event.target.value)} placeholder={t('blank keeps instrumental enhancement')} />
           </label>
-          <label className="field-label">Consistency with selection <span className="hint-inline">{Math.round(enhanceConsistency * 100)}%</span>
+          <label className="field-label">{t('Consistency with selection')} <span className="hint-inline">{Math.round(enhanceConsistency * 100)}%</span>
             <DawSlider
               inputClassName="enhance-consistency-slider"
-              ariaLabel="Enhance consistency"
-              title="Mapped to ACE-Step cover noise/melody retention: 1 is closest to the selection, 0 allows the strongest transformation"
+              ariaLabel={t('Enhance consistency')}
+              title={t('Mapped to ACE-Step cover noise/melody retention: 1 is closest to the selection, 0 allows the strongest transformation')}
               min={0}
               max={1}
               step={0.05}
@@ -1830,113 +1838,113 @@ function RenderPanel(props: Props) {
           <button
             disabled={!layerTimeSelection || !enhanceCaption.trim() || busy === 'music-enhance'}
             className="wide-action secondary music-enhance-button"
-            title="Render all audible project audio inside the time selection as model input, transform it with real ACE-Step cover conditioning, and place the enhanced result at the selection start"
+            title={t('Render all audible project audio inside the time selection as model input, transform it with real ACE-Step cover conditioning, and place the enhanced result at the selection start')}
             onClick={() => layerTimeSelection && run('music-enhance', () => api.musicEnhance(props.project.id, layerTimeSelection, enhanceCaption, enhanceLyrics, enhanceConsistency))}
-          >Enhance time selection</button>
-          {layerTimeSelection && <div className="hint enhance-selection-source">enhance selection: {layerTimeSelection.startS.toFixed(2)}–{layerTimeSelection.endS.toFixed(2)}s · all audible audio</div>}
+          >{t('Enhance time selection')}</button>
+          {layerTimeSelection && <div className="hint enhance-selection-source">{t('enhance selection: {start}–{end}s · all audible audio', { start: layerTimeSelection.startS.toFixed(2), end: layerTimeSelection.endS.toFixed(2) })}</div>}
         </div>
-        <button disabled={!sourceAudio || busy === 'separate'} className="wide-action secondary" onClick={() => run('separate', () => api.separate(props.project.id, sourceAudio, vocal2bgmClip?.id))}>{busy === 'separate' ? 'Separating…' : 'Separate vocal/instrumental'}</button>
+        <button disabled={!sourceAudio || busy === 'separate'} className="wide-action secondary" onClick={() => run('separate', () => api.separate(props.project.id, sourceAudio, vocal2bgmClip?.id))}>{busy === 'separate' ? t('Separating…') : t('Separate vocal/instrumental')}</button>
         <div className="svc-transpose-row">
-          <label className="field-label">SVC key/transposition
+          <label className="field-label">{t('SVC key/transposition')}
             <DawSelect
               compact
-              ariaLabel="SVC key and transposition"
+              ariaLabel={t('SVC key and transposition')}
               value={svcTransposeMode}
               onChange={value => setSvcTransposeMode(value as 'preserve' | 'auto' | 'manual')}
               options={[
-                { value: 'preserve', label: 'Preserve source key' },
-                { value: 'auto', label: 'Auto-match reference voice' },
-                { value: 'manual', label: 'Manual semitone shift' },
+                { value: 'preserve', label: t('Preserve source key') },
+                { value: 'auto', label: t('Auto-match reference voice') },
+                { value: 'manual', label: t('Manual semitone shift') },
               ]}
             />
           </label>
           {svcTransposeMode === 'manual' && (
-            <label className="field-label svc-semitone-field">Semitones
+            <label className="field-label svc-semitone-field">{t('Semitones')}
               <input type="number" min="-24" max="24" step="1" value={svcPitchShift} onChange={event => setSvcPitchShift(event.target.value)} onBlur={() => setSvcPitchShift(current => String(Math.max(-24, Math.min(24, Math.round(Number(current) || 0)))))} />
             </label>
           )}
         </div>
-        <button disabled={!sourceAudio || busy === 'svc'} className="wide-action secondary" title={vocal2bgmClip ? 'Convert the exact visible arrangement clip segment' : 'Convert the uploaded source file'} onClick={() => {
+        <button disabled={!sourceAudio || busy === 'svc'} className="wide-action secondary" title={vocal2bgmClip ? t('Convert the exact visible arrangement clip segment') : t('Convert the uploaded source file')} onClick={() => {
           if (!props.track?.reference_voice_path) {
-            setError('Select a vocal track with an uploaded reference voice before SVC conversion')
+            setError(t('Select a vocal track with an uploaded reference voice before SVC conversion'))
             return
           }
           void run('svc', () => api.svc(props.project.id, sourceAudio, props.track!.reference_voice_path!, vocal2bgmClip?.id, { pitchShift: svcTransposeMode === 'manual' ? Math.max(-24, Math.min(24, Math.round(Number(svcPitchShift) || 0))) : 0, autoShift: svcTransposeMode === 'auto' }))
-        }}>SVC voice conversion</button>
+        }}>{t('SVC voice conversion')}</button>
       </section>
       )}
 
       {currentTab === 'library' && (
       <>
       <section id="inspector-library" className="side-section sample-library-section">
-        <div className="panel-title">Sample clips</div>
-        <div className="hint">Local editable MIDI/vocal sample library. No ACE community catalog, cloud download, or fake audio preview is claimed.</div>
-        <label className="field-label">Source clip on selected track
+        <div className="panel-title">{t('Sample clips')}</div>
+        <div className="hint">{t('Local editable MIDI/vocal sample library. No ACE community catalog, cloud download, or fake audio preview is claimed.')}</div>
+        <label className="field-label">{t('Source clip on selected track')}
           <DawSelect
             compact
             selectClassName="sample-source-select"
-            ariaLabel="Sample source clip"
+            ariaLabel={t('Sample source clip')}
             disabled={!sampleSourceOptions.length}
             value={activeSampleSource?.id || ''}
             onChange={value => setSampleSource(value)}
             options={
               sampleSourceOptions.length
                 ? sampleSourceOptions.map(item => ({ value: item.id, label: item.label }))
-                : [{ value: '', label: 'No vocal/MIDI clip on selected track' }]
+                : [{ value: '', label: t('No vocal/MIDI clip on selected track') }]
             }
           />
         </label>
-        <input className="sample-name-input" placeholder="Sample name" value={sampleName} onChange={event => setSampleName(event.target.value)} />
-        <input className="sample-description-input" placeholder="Description (optional)" value={sampleDescription} onChange={event => setSampleDescription(event.target.value)} />
-        <input className="sample-tags-input" placeholder="tags, comma-separated" value={sampleTags} onChange={event => setSampleTags(event.target.value)} />
-        <button className="wide-action secondary sample-save-button" disabled={!activeSampleSource} onClick={() => void saveSelectedSample()}>Save selected clip as sample</button>
-        <button className="wide-action secondary sample-save-range-button" onClick={() => void saveArrangementSelectionSample()}>Save arrangement selection as sample</button>
-        {props.arrangementScoreSelection && props.arrangementScoreSelection.endTicks > props.arrangementScoreSelection.startTicks && <div className="hint">Arrangement selection ticks {props.arrangementScoreSelection.startTicks}–{props.arrangementScoreSelection.endTicks} on {(props.arrangementScoreSelection.coveredTrackIds || props.arrangementScoreSelection.trackIds).length} covered track(s), including {props.arrangementScoreSelection.trackIds.length} score track(s); bounded capture requires exactly one score track and no audio/video.</div>}
+        <input className="sample-name-input" placeholder={t('Sample name')} value={sampleName} onChange={event => setSampleName(event.target.value)} />
+        <input className="sample-description-input" placeholder={t('Description (optional)')} value={sampleDescription} onChange={event => setSampleDescription(event.target.value)} />
+        <input className="sample-tags-input" placeholder={t('tags, comma-separated')} value={sampleTags} onChange={event => setSampleTags(event.target.value)} />
+        <button className="wide-action secondary sample-save-button" disabled={!activeSampleSource} onClick={() => void saveSelectedSample()}>{t('Save selected clip as sample')}</button>
+        <button className="wide-action secondary sample-save-range-button" onClick={() => void saveArrangementSelectionSample()}>{t('Save arrangement selection as sample')}</button>
+        {props.arrangementScoreSelection && props.arrangementScoreSelection.endTicks > props.arrangementScoreSelection.startTicks && <div className="hint">{t('Arrangement selection ticks {start}–{end} on {covered} covered track(s), including {score} score track(s); bounded capture requires exactly one score track and no audio/video.', { start: props.arrangementScoreSelection.startTicks, end: props.arrangementScoreSelection.endTicks, covered: (props.arrangementScoreSelection.coveredTrackIds || props.arrangementScoreSelection.trackIds).length, score: props.arrangementScoreSelection.trackIds.length })}</div>}
         <div className="sample-browser-row">
-          <input className="sample-search-input" placeholder="Search local samples" value={sampleSearch} onChange={event => setSampleSearch(event.target.value)} />
+          <input className="sample-search-input" placeholder={t('Search local samples')} value={sampleSearch} onChange={event => setSampleSearch(event.target.value)} />
           <DawSelect
             compact
             selectClassName="sample-target-select"
-            ariaLabel="Sample target track"
-            title="Insertion target track"
+            ariaLabel={t('Sample target track')}
+            title={t('Insertion target track')}
             value={activeSampleTarget?.id || ''}
             onChange={value => setSampleTargetTrackId(value)}
-            options={sampleTargetOptions.map(track => ({ value: track.id, label: `${track.name} · ${track.type}` }))}
+            options={sampleTargetOptions.map(track => ({ value: track.id, label: `${track.name} · ${t(track.type)}` }))}
           />
         </div>
         {sampleMessage && <div className="hint sample-message">{sampleMessage}</div>}
         <div className="sample-list">
           {visibleSamples.map(sample => (
             <div className="sample-row" key={sample.id}>
-              <div className="sample-summary"><strong>{sample.name}</strong><span>{sample.kind} · {sample.note_count ?? 0} notes · {Math.round((sample.duration_ticks || 0) / props.project.ppq * 100) / 100} beats{(sample.tags || []).length ? ' · ' + sample.tags.map((tag: string) => `#${tag}`).join(' ') : ''}</span>{sample.description && <span>{sample.description}</span>}</div>
-              <button className="sample-insert-button" onClick={() => void insertSampleAtPlayhead(sample)}>Insert</button>
-              <button className="danger sample-delete-button" onClick={() => void deleteSample(sample)}>Delete</button>
+              <div className="sample-summary"><strong>{sample.name}</strong><span>{t(sample.kind)} · {t('{count} notes', { count: sample.note_count ?? 0 })} · {t('{beats} beats', { beats: Math.round((sample.duration_ticks || 0) / props.project.ppq * 100) / 100 })}{(sample.tags || []).length ? ' · ' + sample.tags.map((tag: string) => `#${tag}`).join(' ') : ''}</span>{sample.description && <span>{sample.description}</span>}</div>
+              <button className="sample-insert-button" onClick={() => void insertSampleAtPlayhead(sample)}>{t('Insert')}</button>
+              <button className="danger sample-delete-button" onClick={() => void deleteSample(sample)}>{t('Delete')}</button>
             </div>
           ))}
-          {!visibleSamples.length && <div className="empty-state">No local sample clips</div>}
+          {!visibleSamples.length && <div className="empty-state">{t('No local sample clips')}</div>}
         </div>
       </section>
 
       <section className="side-section media-bin-section">
-        <div className="panel-title">Media bin</div>
-        <div className="media-filter-row"><input className="media-search" placeholder="Search uploaded audio" value={mediaSearch} onChange={event => setMediaSearch(event.target.value)} /><DawSelect compact ariaLabel="Filter media folder" title="Filter media folder" value={mediaFolderFilter} onChange={setMediaFolderFilter} options={[{ value: '', label: 'All folders' }, ...mediaFolders.map(folder => ({ value: folder, label: folder }))]} /></div>
-        <div className="media-smart-collections" title="Truthful derived media collections; no files are copied or duplicated">{smartCollections.map(collection => <button type="button" key={collection.id} className={mediaCollection === collection.id ? 'active' : ''} onClick={() => setMediaCollection(collection.id)}>{collection.label} <b>{mediaFiles.filter(collection.match).length}</b></button>)}</div>
+        <div className="panel-title">{t('Media bin')}</div>
+        <div className="media-filter-row"><input className="media-search" placeholder={t('Search uploaded audio')} value={mediaSearch} onChange={event => setMediaSearch(event.target.value)} /><DawSelect compact ariaLabel={t('Filter media folder')} title={t('Filter media folder')} value={mediaFolderFilter} onChange={setMediaFolderFilter} options={[{ value: '', label: t('All folders') }, ...mediaFolders.map(folder => ({ value: folder, label: folder }))]} /></div>
+        <div className="media-smart-collections" title={t('Truthful derived media collections; no files are copied or duplicated')}>{smartCollections.map(collection => <button type="button" key={collection.id} className={mediaCollection === collection.id ? 'active' : ''} onClick={() => setMediaCollection(collection.id)}>{collection.label} <b>{mediaFiles.filter(collection.match).length}</b></button>)}</div>
         <div className="media-smart-actions">
-          <button type="button" onClick={newSmartEditor}>New smart</button>
-          {activeUserCollection && <button type="button" onClick={() => editSmartCollection(activeUserCollection)}>Edit rules</button>}
-          {activeUserCollection && <button type="button" className="danger" onClick={() => void deleteActiveSmartCollection()}>Delete smart</button>}
+          <button type="button" onClick={newSmartEditor}>{t('New smart')}</button>
+          {activeUserCollection && <button type="button" onClick={() => editSmartCollection(activeUserCollection)}>{t('Edit rules')}</button>}
+          {activeUserCollection && <button type="button" className="danger" onClick={() => void deleteActiveSmartCollection()}>{t('Delete smart')}</button>}
         </div>
         {smartEditor && (
           <div className="media-smart-editor">
             <div className="media-smart-editor-head">
-              <input placeholder="Smart collection name" value={smartEditor.name} onChange={event => setSmartEditor({ ...smartEditor, name: event.target.value })} />
-              <DawSelect compact ariaLabel="Smart collection match" value={smartEditor.match} onChange={value => setSmartEditor({ ...smartEditor, match: value as 'all' | 'any' })} options={[{ value: 'all', label: 'Match all rules' }, { value: 'any', label: 'Match any rule' }]} />
+              <input placeholder={t('Smart collection name')} value={smartEditor.name} onChange={event => setSmartEditor({ ...smartEditor, name: event.target.value })} />
+              <DawSelect compact ariaLabel={t('Smart collection match')} value={smartEditor.match} onChange={value => setSmartEditor({ ...smartEditor, match: value as 'all' | 'any' })} options={[{ value: 'all', label: t('Match all rules') }, { value: 'any', label: t('Match any rule') }]} />
             </div>
             {smartEditor.rules.map((rule, index) => (
               <div className="media-smart-rule" key={index}>
                 <DawSelect
                   compact
-                  ariaLabel={`Rule ${index + 1} field`}
+                  ariaLabel={t('Rule {index} field', { index: index + 1 })}
                   value={rule.field}
                   onChange={value => {
                     const field = value as SmartMediaRule['field']
@@ -1944,46 +1952,46 @@ function RenderPanel(props: Props) {
                     updateSmartRule(index, { field, operator, value: field === 'valid' ? 'true' : rule.value })
                   }}
                   options={[
-                    { value: 'name', label: 'Name' },
-                    { value: 'file_name', label: 'File name' },
-                    { value: 'tag', label: 'Tag' },
-                    { value: 'folder', label: 'Folder' },
-                    { value: 'duration_seconds', label: 'Duration seconds' },
-                    { value: 'sample_rate', label: 'Sample rate' },
-                    { value: 'channels', label: 'Channels' },
-                    { value: 'size', label: 'File bytes' },
-                    { value: 'valid', label: 'Valid audio' },
+                    { value: 'name', label: t('Name') },
+                    { value: 'file_name', label: t('File name') },
+                    { value: 'tag', label: t('Tag') },
+                    { value: 'folder', label: t('Folder') },
+                    { value: 'duration_seconds', label: t('Duration seconds') },
+                    { value: 'sample_rate', label: t('Sample rate') },
+                    { value: 'channels', label: t('Channels') },
+                    { value: 'size', label: t('File bytes') },
+                    { value: 'valid', label: t('Valid audio') },
                   ]}
                 />
                 <DawSelect
                   compact
-                  ariaLabel={`Rule ${index + 1} operator`}
+                  ariaLabel={t('Rule {index} operator', { index: index + 1 })}
                   value={rule.operator}
                   onChange={value => updateSmartRule(index, { operator: value })}
                   options={
                     (rule.field === 'name' || rule.field === 'file_name')
-                      ? [{ value: 'contains', label: 'contains' }, { value: 'not_contains', label: 'does not contain' }, { value: 'equals', label: 'equals' }]
+                      ? [{ value: 'contains', label: t('contains') }, { value: 'not_contains', label: t('does not contain') }, { value: 'equals', label: t('equals') }]
                       : (rule.field === 'tag' || rule.field === 'folder')
-                        ? [{ value: 'includes', label: 'includes' }, { value: 'excludes', label: 'excludes' }]
+                        ? [{ value: 'includes', label: t('includes') }, { value: 'excludes', label: t('excludes') }]
                         : rule.field === 'valid'
-                          ? [{ value: 'is', label: 'is' }]
+                          ? [{ value: 'is', label: t('is') }]
                           : [{ value: 'gte', label: '≥' }, { value: 'gt', label: '>' }, { value: 'lte', label: '≤' }, { value: 'lt', label: '<' }, { value: 'eq', label: '=' }]
                   }
                 />
                 {rule.field === 'valid'
-                  ? <DawSelect compact ariaLabel={`Rule ${index + 1} value`} value={rule.value} onChange={value => updateSmartRule(index, { value })} options={[{ value: 'true', label: 'true' }, { value: 'false', label: 'false' }]} />
+                  ? <DawSelect compact ariaLabel={t('Rule {index} value', { index: index + 1 })} value={rule.value} onChange={value => updateSmartRule(index, { value })} options={[{ value: 'true', label: t('true') }, { value: 'false', label: t('false') }]} />
                   : <input value={rule.value} onChange={event => updateSmartRule(index, { value: event.target.value })} />}
-                <button type="button" aria-label="Remove rule" disabled={smartEditor.rules.length <= 1} onClick={() => setSmartEditor({ ...smartEditor, rules: smartEditor.rules.filter((_item, ruleIndex) => ruleIndex !== index) })}><X size={11} aria-hidden="true" /></button>
+                <button type="button" aria-label={t('Remove rule')} disabled={smartEditor.rules.length <= 1} onClick={() => setSmartEditor({ ...smartEditor, rules: smartEditor.rules.filter((_item, ruleIndex) => ruleIndex !== index) })}><X size={11} aria-hidden="true" /></button>
               </div>
             ))}
             <div className="media-smart-editor-actions">
-              <button type="button" disabled={smartEditor.rules.length >= 8} onClick={() => setSmartEditor({ ...smartEditor, rules: [...smartEditor.rules, { field: 'tag', operator: 'includes', value: '' }] })}>Add rule</button>
-              <button type="button" disabled={!smartEditor.name.trim() || !smartEditor.rules.some(rule => rule.value.trim())} onClick={() => void saveSmartEditor()}>Save smart collection</button>
-              <button type="button" onClick={() => setSmartEditor(null)}>Cancel</button>
+              <button type="button" disabled={smartEditor.rules.length >= 8} onClick={() => setSmartEditor({ ...smartEditor, rules: [...smartEditor.rules, { field: 'tag', operator: 'includes', value: '' }] })}>{t('Add rule')}</button>
+              <button type="button" disabled={!smartEditor.name.trim() || !smartEditor.rules.some(rule => rule.value.trim())} onClick={() => void saveSmartEditor()}>{t('Save smart collection')}</button>
+              <button type="button" onClick={() => setSmartEditor(null)}>{t('Cancel')}</button>
             </div>
           </div>
         )}
-        {!visibleMedia.length && <div className="empty-state">No uploaded audio</div>}
+        {!visibleMedia.length && <div className="empty-state">{t('No uploaded audio')}</div>}
         <div className="media-list">
           {visibleMedia.map(item => {
             const url = renderFileUrl(item.path)
@@ -1999,14 +2007,14 @@ function RenderPanel(props: Props) {
               >
                 <div className="media-row-head">
                   <strong title={item.file_name}>{item.name}</strong>
-                  <span>{item.valid ? `${(item.duration_seconds || 0).toFixed(2)}s · ${Math.round((item.sample_rate || 0) / 100) / 10}k` : 'invalid'}</span>
+                  <span>{item.valid ? `${(item.duration_seconds || 0).toFixed(2)}s · ${Math.round((item.sample_rate || 0) / 100) / 10}k` : t('invalid')}</span>
                 </div>
                 {(!!item.tags?.length || !!item.folders?.length) && <div className="media-labels">{(item.folders || []).map(folder => <span key={`f${folder}`} className="media-folder">▸{folder}</span>)}{(item.tags || []).map(tag => <span key={`t${tag}`} className="media-tag">#{tag}</span>)}</div>}
                 {url && <audio controls preload="none" src={url} />}
                 <div className="media-actions">
-                  <button onClick={() => void renameMedia(item)}>Rename</button><button onClick={() => void editMediaOrganization(item)}>Tags</button>
-                  <button disabled={!item.valid} onClick={() => void placeMedia(item)}>Add at playhead</button>
-                  <button className="danger" onClick={() => void deleteMedia(item)}>Delete</button>
+                  <button onClick={() => void renameMedia(item)}>{t('Rename')}</button><button onClick={() => void editMediaOrganization(item)}>{t('Tags')}</button>
+                  <button disabled={!item.valid} onClick={() => void placeMedia(item)}>{t('Add at playhead')}</button>
+                  <button className="danger" onClick={() => void deleteMedia(item)}>{t('Delete')}</button>
                 </div>
               </div>
             )
@@ -2019,21 +2027,21 @@ function RenderPanel(props: Props) {
       {currentTab === 'jobs' && (
       <>
       <section id="inspector-jobs" className="side-section jobs-section">
-        <div className="panel-title">Render jobs</div>
-        {activeJobs.length === 0 && <div className="empty-state">No renders yet</div>}
+        <div className="panel-title">{t('Render jobs')}</div>
+        {activeJobs.length === 0 && <div className="empty-state">{t('No renders yet')}</div>}
         {activeJobs.map(job => (
           <div key={job.id} className={`job-card ${job.status}`}>
-            <div className="job-row"><strong>{job.mode}{job.fixture ? ' · CI FIXTURE' : ''}</strong><span>{job.status} · {Math.round(job.progress * 100)}%</span></div>
+            <div className="job-row"><strong>{t(job.mode)}{job.fixture ? ` · ${t('CI FIXTURE')}` : ''}</strong><span>{tStatus(job.status, locale)} · {Math.round(job.progress * 100)}%</span></div>
             <div className="progress"><div style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
             <div className="job-message">{job.error || job.message}</div>
-            {job.mode === 'svc' && <div className="job-message svc-key-mode">key: {job.auto_shift ? 'auto-match reference' : ((job.pitch_shift || 0) === 0 ? 'preserve source' : `${(job.pitch_shift || 0) > 0 ? '+' : ''}${job.pitch_shift} semitones`)}</div>}
-            {job.mode === 'vocal2bgm' && !!job.music_track_classes?.length && <div className="job-message bgm-job-tracks">tracks: {job.music_track_classes.join(', ')}</div>}
-            {job.mode === 'instrument_layer' && !!job.music_track && <div className="job-message bgm-job-tracks">layer: {job.music_track.replace('_', ' ')}</div>}
-            {job.mode === 'extract_stem' && !!job.music_track && <div className="job-message bgm-job-tracks">stem: {job.music_track.replace('_', ' ')}</div>}
-            {job.mode === 'cover' && <div className="job-message bgm-job-tracks">cover strength: {(job.cover_strength ?? 1).toFixed(2)}</div>}
-            {job.mode === 'svs_score' && !!job.acoustic_metrics && <div className="job-message acoustic-metrics">acoustics: onset {job.acoustic_metrics.onset?.median_abs_error_ms ?? '—'}ms med / {job.acoustic_metrics.onset?.max_abs_error_ms ?? '—'}ms max ({job.acoustic_metrics.onset?.measured_count ?? 0}/{job.acoustic_metrics.onset ? (job.acoustic_metrics.onset.measured_count || 0) + (job.acoustic_metrics.onset.unmeasured_count || 0) : 0}); pitch {job.acoustic_metrics.pitch?.median_abs_error_cents ?? '—'}¢ med / {job.acoustic_metrics.pitch?.p95_abs_error_cents ?? '—'}¢ p95</div>}
+            {job.mode === 'svc' && <div className="job-message svc-key-mode">{t('key:')} {job.auto_shift ? t('auto-match reference') : ((job.pitch_shift || 0) === 0 ? t('preserve source') : t('{shift} semitones', { shift: `${(job.pitch_shift || 0) > 0 ? '+' : ''}${job.pitch_shift}` }))}</div>}
+            {job.mode === 'vocal2bgm' && !!job.music_track_classes?.length && <div className="job-message bgm-job-tracks">{t('tracks:')} {job.music_track_classes.map(name => t(name.replace('_', ' '))).join(', ')}</div>}
+            {job.mode === 'instrument_layer' && !!job.music_track && <div className="job-message bgm-job-tracks">{t('layer:')} {t(job.music_track.replace('_', ' '))}</div>}
+            {job.mode === 'extract_stem' && !!job.music_track && <div className="job-message bgm-job-tracks">{t('stem:')} {t(job.music_track.replace('_', ' '))}</div>}
+            {job.mode === 'cover' && <div className="job-message bgm-job-tracks">{t('cover strength:')} {(job.cover_strength ?? 1).toFixed(2)}</div>}
+            {job.mode === 'svs_score' && !!job.acoustic_metrics && <div className="job-message acoustic-metrics">{t('acoustics: onset {med}ms med / {max}ms max ({measured}/{total}); pitch {pitchMed}¢ med / {pitchP95}¢ p95', { med: job.acoustic_metrics.onset?.median_abs_error_ms ?? '—', max: job.acoustic_metrics.onset?.max_abs_error_ms ?? '—', measured: job.acoustic_metrics.onset?.measured_count ?? 0, total: job.acoustic_metrics.onset ? (job.acoustic_metrics.onset.measured_count || 0) + (job.acoustic_metrics.onset.unmeasured_count || 0) : 0, pitchMed: job.acoustic_metrics.pitch?.median_abs_error_cents ?? '—', pitchP95: job.acoustic_metrics.pitch?.p95_abs_error_cents ?? '—' })}</div>}
             <div className="job-timing">{jobTiming(job)}</div>
-            {(job.status === 'queued' || job.status === 'running') && <button className="job-cancel danger" onClick={() => void cancelRenderJob(job)}>{job.status === 'queued' ? 'Cancel queued job' : 'Cancel running job'}</button>}
+            {(job.status === 'queued' || job.status === 'running') && <button className="job-cancel danger" onClick={() => void cancelRenderJob(job)}>{job.status === 'queued' ? t('Cancel queued job') : t('Cancel running job')}</button>}
             {job.output_path && renderFileUrl(job.output_path) && <audio controls src={renderFileUrl(job.output_path)!} />}
           </div>
         ))}
@@ -2041,8 +2049,8 @@ function RenderPanel(props: Props) {
 
       {latestDiagnostic && renderFileUrl(latestDiagnostic) && (
         <section className="side-section">
-          <div className="panel-title">Acoustic X-ray</div>
-          <img className="diagnostic-image" src={renderFileUrl(latestDiagnostic)!} alt="diagnostic" />
+          <div className="panel-title">{t('Acoustic X-ray')}</div>
+          <img className="diagnostic-image" src={renderFileUrl(latestDiagnostic)!} alt={t('diagnostic')} />
         </section>
       )}
       </>
@@ -2050,56 +2058,56 @@ function RenderPanel(props: Props) {
 
       {currentTab === 'export' && (
       <section id="inspector-export" className="side-section">
-        <div className="panel-title">Export</div>
+        <div className="panel-title">{t('Export')}</div>
         <div className="export-grid">
           {['wav', 'mp3', 'flac', 'ogg', 'stems', 'mp4', 'mid', 'lrc', 'ustx', 'ufdata', 'svp', 'vpr'].map(fmt => (
-            <a key={fmt} className="export-button" href={api.exportUrl(props.project.id, fmt, rangeForExportFormat(fmt), { ...(fmt === 'ufdata' ? { include_lyrics: ufdataIncludeLyrics, include_phonemes: ufdataIncludePhonemes, merge_tracks: ufdataMergeTracks } : {}), ...((fmt === 'mid' || fmt === 'ufdata') && scoreTrackParam ? { track_ids: scoreTrackParam } : {}) })}>{fmt.toUpperCase()}</a>
+            <a key={fmt} className="export-button" href={api.exportUrl(props.project.id, fmt, rangeForExportFormat(fmt), { ...(fmt === 'ufdata' ? { include_lyrics: ufdataIncludeLyrics, include_phonemes: ufdataIncludePhonemes, merge_tracks: ufdataMergeTracks } : {}), ...((fmt === 'mid' || fmt === 'ufdata') && scoreTrackParam ? { track_ids: scoreTrackParam } : {}) })}>{fmt === 'stems' ? t('STEMS') : fmt.toUpperCase()}</a>
           ))}
         </div>
-        <div className="ufdata-export-options" title="UtaFormatix export options">
+        <div className="ufdata-export-options" title={t('UtaFormatix export options')}>
           <span>UFDATA</span>
-          <DawCheckbox checked={ufdataIncludeLyrics} onChange={setUfdataIncludeLyrics} label="Lyrics" />
-          <DawCheckbox checked={ufdataIncludePhonemes} onChange={setUfdataIncludePhonemes} label="Phonemes" />
-          <DawCheckbox checked={ufdataMergeTracks} onChange={setUfdataMergeTracks} label="Merge tracks" />
+          <DawCheckbox checked={ufdataIncludeLyrics} onChange={setUfdataIncludeLyrics} label={t('Lyrics')} />
+          <DawCheckbox checked={ufdataIncludePhonemes} onChange={setUfdataIncludePhonemes} label={t('Phonemes')} />
+          <DawCheckbox checked={ufdataMergeTracks} onChange={setUfdataMergeTracks} label={t('Merge tracks')} />
         </div>
-        <label className="export-range-control">Range
+        <label className="export-range-control">{t('Range')}
           <DawSelect
             compact
-            ariaLabel="Export range"
+            ariaLabel={t('Export range')}
             value={exportRangeMode}
             onChange={value => setExportRangeMode(value as 'full' | 'loop' | 'arrangement')}
             options={[
-              { value: 'full', label: 'Full project' },
-              { value: 'loop', label: 'Playback loop range', disabled: !playbackLoop },
-              { value: 'arrangement', label: 'Arrangement score selection', disabled: !arrangementScoreRange },
+              { value: 'full', label: t('Full project') },
+              { value: 'loop', label: t('Playback loop range'), disabled: !playbackLoop },
+              { value: 'arrangement', label: t('Arrangement score selection'), disabled: !arrangementScoreRange },
             ]}
           />
         </label>
-        {exportRangeMode === 'loop' && playbackLoop && <div className="export-range-hint">Audio/stem exports use loop ticks {playbackLoop.start}–{playbackLoop.end}. MIDI/UFDATA use the same ticks as an explicit OpenACE score-range interpretation (overlapping notes/clips are cut and shifted to zero); other karaoke/project interchange formats remain full-length. Export Video has its own range control below.</div>}
-        {exportRangeMode === 'loop' && !playbackLoop && <div className="export-range-hint warning">No valid playback loop range is saved in this project.</div>}
-        {exportRangeMode === 'arrangement' && arrangementScoreRange && <div className="export-range-hint">MIDI/UFDATA export ticks {arrangementScoreRange.start}–{arrangementScoreRange.end} from the arrangement marquee selection, restricted to its {props.arrangementScoreSelection?.trackIds.length || 0} selected score track(s). Overlapping notes/clips are cut and shifted to zero under OpenACE's documented interpretation; audio, karaoke, and project interchange exports remain full-length because ACE does not document exact selection semantics for them.</div>}
-        {exportRangeMode === 'arrangement' && !arrangementScoreRange && <div className="export-range-hint warning">No active arrangement score selection. Drag a marquee across vocal or MIDI score clips first.</div>}
+        {exportRangeMode === 'loop' && playbackLoop && <div className="export-range-hint">{t('Audio/stem exports use loop ticks {start}–{end}. MIDI/UFDATA use the same ticks as an explicit OpenACE score-range interpretation (overlapping notes/clips are cut and shifted to zero); other karaoke/project interchange formats remain full-length. Export Video has its own range control below.', { start: playbackLoop.start, end: playbackLoop.end })}</div>}
+        {exportRangeMode === 'loop' && !playbackLoop && <div className="export-range-hint warning">{t('No valid playback loop range is saved in this project.')}</div>}
+        {exportRangeMode === 'arrangement' && arrangementScoreRange && <div className="export-range-hint">{t("MIDI/UFDATA export ticks {start}–{end} from the arrangement marquee selection, restricted to its {count} selected score track(s). Overlapping notes/clips are cut and shifted to zero under OpenACE's documented interpretation; audio, karaoke, and project interchange exports remain full-length because ACE does not document exact selection semantics for them.", { start: arrangementScoreRange.start, end: arrangementScoreRange.end, count: props.arrangementScoreSelection?.trackIds.length || 0 })}</div>}
+        {exportRangeMode === 'arrangement' && !arrangementScoreRange && <div className="export-range-hint warning">{t('No active arrangement score selection. Drag a marquee across vocal or MIDI score clips first.')}</div>}
         {videoClip && (
           <div className="video-export-editor">
-            <div className="panel-subtitle">Export Video</div>
-            <div className="export-range-hint">Source: {videoClip.width}×{videoClip.height} · {videoClip.duration_seconds.toFixed(2)}s · {(videoClip.path.split('.').pop() || 'video').toUpperCase()}</div>
-            <label>Range
+            <div className="panel-subtitle">{t('Export Video')}</div>
+            <div className="export-range-hint">{t('Source:')} {videoClip.width}×{videoClip.height} · {videoClip.duration_seconds.toFixed(2)}s · {(videoClip.path.split('.').pop() || 'video').toUpperCase()}</div>
+            <label>{t('Range')}
               <DawSelect
                 compact
-                ariaLabel="Video export range"
+                ariaLabel={t('Video export range')}
                 value={videoRangeMode}
                 onChange={value => setVideoRangeMode(value as 'whole' | 'loop' | 'video')}
                 options={[
-                  { value: 'whole', label: 'Whole Project' },
-                  { value: 'loop', label: 'Loop', disabled: !playbackLoop },
-                  { value: 'video', label: 'Video Range' },
+                  { value: 'whole', label: t('Whole Project') },
+                  { value: 'loop', label: t('Loop'), disabled: !playbackLoop },
+                  { value: 'video', label: t('Video Range') },
                 ]}
               />
             </label>
-            <label>File Type
+            <label>{t('File Type')}
               <DawSelect
                 compact
-                ariaLabel="Video file type"
+                ariaLabel={t('Video file type')}
                 value={videoFileType}
                 onChange={value => changeVideoFileType(value as 'mp4' | 'mov' | 'webm')}
                 options={[
@@ -2109,10 +2117,10 @@ function RenderPanel(props: Props) {
                 ]}
               />
             </label>
-            <label>Video Codec
+            <label>{t('Video Codec')}
               <DawSelect
                 compact
-                ariaLabel="Video codec"
+                ariaLabel={t('Video codec')}
                 value={videoCodec}
                 onChange={setVideoCodec}
                 options={
@@ -2122,29 +2130,29 @@ function RenderPanel(props: Props) {
                 }
               />
             </label>
-            <label>Audio Codec
+            <label>{t('Audio Codec')}
               <DawSelect
                 compact
-                ariaLabel="Audio codec"
+                ariaLabel={t('Audio codec')}
                 value={videoAudioCodec}
                 onChange={setVideoAudioCodec}
                 options={
                   videoFileType === 'webm'
                     ? [{ value: 'opus', label: 'Opus' }, { value: 'vorbis', label: 'Vorbis' }]
                     : videoFileType === 'mov'
-                      ? [{ value: 'aac', label: 'AAC' }, { value: 'mp3', label: 'MP3' }, { value: 'pcm_s16le', label: 'PCM 16-bit' }]
+                      ? [{ value: 'aac', label: 'AAC' }, { value: 'mp3', label: 'MP3' }, { value: 'pcm_s16le', label: t('PCM 16-bit') }]
                       : [{ value: 'aac', label: 'AAC' }, { value: 'mp3', label: 'MP3' }]
                 }
               />
             </label>
-            <label>Resolution
+            <label>{t('Resolution')}
               <DawSelect
                 compact
-                ariaLabel="Video resolution"
+                ariaLabel={t('Video resolution')}
                 value={videoResolution}
                 onChange={setVideoResolution}
                 options={[
-                  { value: 'source', label: 'Source' },
+                  { value: 'source', label: t('Source') },
                   { value: '1920x1080', label: '1920×1080' },
                   { value: '1280x720', label: '1280×720' },
                   { value: '854x480', label: '854×480' },
@@ -2152,14 +2160,14 @@ function RenderPanel(props: Props) {
                 ]}
               />
             </label>
-            <label>Frame Rate
+            <label>{t('Frame Rate')}
               <DawSelect
                 compact
-                ariaLabel="Video frame rate"
+                ariaLabel={t('Video frame rate')}
                 value={videoFrameRate}
                 onChange={setVideoFrameRate}
                 options={[
-                  { value: 'source', label: 'Source' },
+                  { value: 'source', label: t('Source') },
                   { value: '24', label: '24 fps' },
                   { value: '25', label: '25 fps' },
                   { value: '30', label: '30 fps' },
@@ -2167,10 +2175,10 @@ function RenderPanel(props: Props) {
                 ]}
               />
             </label>
-            <label>Video Bitrate
+            <label>{t('Video Bitrate')}
               <DawSelect
                 compact
-                ariaLabel="Video bitrate"
+                ariaLabel={t('Video bitrate')}
                 value={videoBitrate}
                 onChange={setVideoBitrate}
                 options={[
@@ -2180,10 +2188,10 @@ function RenderPanel(props: Props) {
                 ]}
               />
             </label>
-            <label>Audio Bitrate
+            <label>{t('Audio Bitrate')}
               <DawSelect
                 compact
-                ariaLabel="Audio bitrate"
+                ariaLabel={t('Audio bitrate')}
                 value={videoAudioBitrate}
                 onChange={setVideoAudioBitrate}
                 disabled={videoAudioCodec === 'pcm_s16le'}
@@ -2198,103 +2206,103 @@ function RenderPanel(props: Props) {
               className="video-export-copy"
               checked={useSourceCodecs}
               onChange={setUseSourceCodecs}
-              label="Use source codecs when possible"
+              label={t('Use source codecs when possible')}
             />
-            <a className="export-button video-export-button" href={exportVideoHref()}>EXPORT VIDEO</a>
-            <div className="export-range-hint">OpenACE interpretation: export audio is the transport/master mix, including embedded video audio unless detached or solo/muted out; Video Range starts at the clip boundary, and larger ranges use black frames outside the single video segment.</div>
+            <a className="export-button video-export-button" href={exportVideoHref()}>{t('EXPORT VIDEO')}</a>
+            <div className="export-range-hint">{t('OpenACE interpretation: export audio is the transport/master mix, including embedded video audio unless detached or solo/muted out; Video Range starts at the clip boundary, and larger ranges use black frames outside the single video segment.')}</div>
           </div>
         )}
         <div className="karaoke-style-editor">
-          <div className="panel-subtitle">Karaoke video style</div>
-          <div className="karaoke-template-row" title="Apply complete export-affecting scene presets; later manual edits mark the scene as custom">
-            {KARAOKE_SCENE_TEMPLATES.map(template => <button type="button" key={template.id} className={karaokeStyle.scene_template === template.id ? 'active' : ''} onClick={() => updateKaraokeStyle(template.settings)}>{template.label}</button>)}
+          <div className="panel-subtitle">{t('Karaoke video style')}</div>
+          <div className="karaoke-template-row" title={t('Apply complete export-affecting scene presets; later manual edits mark the scene as custom')}>
+            {KARAOKE_SCENE_TEMPLATES.map(template => <button type="button" key={template.id} className={karaokeStyle.scene_template === template.id ? 'active' : ''} onClick={() => updateKaraokeStyle(template.settings)}>{t(template.label)}</button>)}
           </div>
-          {karaokeStyle.scene_template === 'custom' && <div className="export-range-hint">Custom scene: template presets remain available below.</div>}
-          <label>Lyric font<input value={karaokeStyle.font_family} onChange={event => updateKaraokeStyle({ font_family: event.target.value })} /></label>
-          <label>Font size<input type="number" min="36" max="96" value={karaokeStyle.font_size} onChange={event => updateKaraokeStyle({ font_size: Number(event.target.value) })} /></label>
-          <label>Lane spacing<input type="number" min="52" max="112" value={karaokeStyle.lane_spacing} onChange={event => updateKaraokeStyle({ lane_spacing: Number(event.target.value) })} /></label>
-          <label>Sung<input type="color" value={karaokeStyle.sung_color} onChange={event => updateKaraokeStyle({ sung_color: event.target.value })} /></label>
-          <label>Unsung<input type="color" value={karaokeStyle.unsung_color} onChange={event => updateKaraokeStyle({ unsung_color: event.target.value })} /></label>
-          <label>Position
+          {karaokeStyle.scene_template === 'custom' && <div className="export-range-hint">{t('Custom scene: template presets remain available below.')}</div>}
+          <label>{t('Lyric font')}<input value={karaokeStyle.font_family} onChange={event => updateKaraokeStyle({ font_family: event.target.value })} /></label>
+          <label>{t('Font size')}<input type="number" min="36" max="96" value={karaokeStyle.font_size} onChange={event => updateKaraokeStyle({ font_size: Number(event.target.value) })} /></label>
+          <label>{t('Lane spacing')}<input type="number" min="52" max="112" value={karaokeStyle.lane_spacing} onChange={event => updateKaraokeStyle({ lane_spacing: Number(event.target.value) })} /></label>
+          <label>{t('Sung')}<input type="color" value={karaokeStyle.sung_color} onChange={event => updateKaraokeStyle({ sung_color: event.target.value })} /></label>
+          <label>{t('Unsung')}<input type="color" value={karaokeStyle.unsung_color} onChange={event => updateKaraokeStyle({ unsung_color: event.target.value })} /></label>
+          <label>{t('Position')}
             <DawSelect
               compact
-              ariaLabel="Karaoke lyric position"
+              ariaLabel={t('Karaoke lyric position')}
               value={karaokeStyle.lyric_position}
               onChange={value => updateKaraokeStyle({ lyric_position: value })}
               options={[
-                { value: 'bottom', label: 'Bottom' },
-                { value: 'center', label: 'Center' },
-                { value: 'top', label: 'Top' },
+                { value: 'bottom', label: t('Bottom') },
+                { value: 'center', label: t('Center') },
+                { value: 'top', label: t('Top') },
               ]}
             />
           </label>
-          <label>Outline<input type="number" min="0" max="8" value={karaokeStyle.outline_width} onChange={event => updateKaraokeStyle({ outline_width: Number(event.target.value) })} /></label>
-          <label>Shadow<input type="number" min="0" max="6" value={karaokeStyle.shadow_depth} onChange={event => updateKaraokeStyle({ shadow_depth: Number(event.target.value) })} /></label>
-          <label>Spacing<input type="number" min="0" max="8" value={karaokeStyle.letter_spacing} onChange={event => updateKaraokeStyle({ letter_spacing: Number(event.target.value) })} /></label>
-          <label>Lane step<input type="number" min="0" max="12" value={karaokeStyle.lane_font_step} onChange={event => updateKaraokeStyle({ lane_font_step: Number(event.target.value) })} /></label>
-          <label>Theme
+          <label>{t('Outline')}<input type="number" min="0" max="8" value={karaokeStyle.outline_width} onChange={event => updateKaraokeStyle({ outline_width: Number(event.target.value) })} /></label>
+          <label>{t('Shadow')}<input type="number" min="0" max="6" value={karaokeStyle.shadow_depth} onChange={event => updateKaraokeStyle({ shadow_depth: Number(event.target.value) })} /></label>
+          <label>{t('Spacing')}<input type="number" min="0" max="8" value={karaokeStyle.letter_spacing} onChange={event => updateKaraokeStyle({ letter_spacing: Number(event.target.value) })} /></label>
+          <label>{t('Lane step')}<input type="number" min="0" max="12" value={karaokeStyle.lane_font_step} onChange={event => updateKaraokeStyle({ lane_font_step: Number(event.target.value) })} /></label>
+          <label>{t('Theme')}
             <DawSelect
               compact
-              ariaLabel="Karaoke background theme"
+              ariaLabel={t('Karaoke background theme')}
               value={karaokeStyle.background_theme}
               onChange={value => updateKaraokeStyle({ background_theme: value })}
               options={[
-                { value: 'midnight', label: 'Midnight' },
-                { value: 'ember', label: 'Ember' },
-                { value: 'forest', label: 'Forest' },
-                { value: 'monochrome', label: 'Monochrome' },
+                { value: 'midnight', label: t('Midnight') },
+                { value: 'ember', label: t('Ember') },
+                { value: 'forest', label: t('Forest') },
+                { value: 'monochrome', label: t('Monochrome') },
               ]}
             />
           </label>
-          <label>Effect
+          <label>{t('Effect')}
             <DawSelect
               compact
-              ariaLabel="Karaoke background effect"
+              ariaLabel={t('Karaoke background effect')}
               value={karaokeStyle.background_effect}
               onChange={value => updateKaraokeStyle({ background_effect: value })}
               options={[
-                { value: 'clean', label: 'Clean gradient' },
-                { value: 'texture', label: 'Animated texture' },
-                { value: 'grid', label: 'Studio grid' },
-                { value: 'stage', label: 'Stage light beams' },
-                { value: 'aurora', label: 'Aurora ribbons' },
-                { value: 'broadcast', label: 'Broadcast scanline' },
+                { value: 'clean', label: t('Clean gradient') },
+                { value: 'texture', label: t('Animated texture') },
+                { value: 'grid', label: t('Studio grid') },
+                { value: 'stage', label: t('Stage light beams') },
+                { value: 'aurora', label: t('Aurora ribbons') },
+                { value: 'broadcast', label: t('Broadcast scanline') },
               ]}
             />
           </label>
-          <label>Visualizer
+          <label>{t('Visualizer')}
             <DawSelect
               compact
-              ariaLabel="Karaoke visualizer"
+              ariaLabel={t('Karaoke visualizer')}
               value={karaokeStyle.visualizer}
               onChange={value => updateKaraokeStyle({ visualizer: value })}
               options={[
-                { value: 'off', label: 'Off' },
-                { value: 'waveform', label: 'Audio waveform' },
-                { value: 'spectrum', label: 'Frequency spectrum' },
+                { value: 'off', label: t('Off') },
+                { value: 'waveform', label: t('Audio waveform') },
+                { value: 'spectrum', label: t('Frequency spectrum') },
               ]}
             />
           </label>
-          <label>Visual color<input type="color" value={karaokeStyle.visualizer_color} onChange={event => updateKaraokeStyle({ visualizer_color: event.target.value })} /></label>
-          <label>Visual height<input type="number" min="72" max="240" value={karaokeStyle.visualizer_height} onChange={event => updateKaraokeStyle({ visualizer_height: Number(event.target.value) })} /></label>
-          <label>Visual opacity<input type="number" min="0.2" max="0.9" step="0.05" value={karaokeStyle.visualizer_opacity} onChange={event => updateKaraokeStyle({ visualizer_opacity: Number(event.target.value) })} /></label>
-          <label>Visual position
+          <label>{t('Visual color')}<input type="color" value={karaokeStyle.visualizer_color} onChange={event => updateKaraokeStyle({ visualizer_color: event.target.value })} /></label>
+          <label>{t('Visual height')}<input type="number" min="72" max="240" value={karaokeStyle.visualizer_height} onChange={event => updateKaraokeStyle({ visualizer_height: Number(event.target.value) })} /></label>
+          <label>{t('Visual opacity')}<input type="number" min="0.2" max="0.9" step="0.05" value={karaokeStyle.visualizer_opacity} onChange={event => updateKaraokeStyle({ visualizer_opacity: Number(event.target.value) })} /></label>
+          <label>{t('Visual position')}
             <DawSelect
               compact
-              ariaLabel="Karaoke visual position"
+              ariaLabel={t('Karaoke visual position')}
               value={karaokeStyle.visualizer_position}
               onChange={value => updateKaraokeStyle({ visualizer_position: value })}
               options={[
-                { value: 'bottom', label: 'Bottom' },
-                { value: 'center', label: 'Center' },
-                { value: 'top', label: 'Top' },
+                { value: 'bottom', label: t('Bottom') },
+                { value: 'center', label: t('Center') },
+                { value: 'top', label: t('Top') },
               ]}
             />
           </label>
-          <DawCheckbox className="check-row" checked={karaokeStyle.lyric_bold} onChange={checked => updateKaraokeStyle({ lyric_bold: checked })} label="Bold" />
-          <DawCheckbox className="check-row" checked={karaokeStyle.background_motion} onChange={checked => updateKaraokeStyle({ background_motion: checked })} label="Motion" />
-          <DawCheckbox className="check-row" checked={karaokeStyle.show_title} onChange={checked => updateKaraokeStyle({ show_title: checked })} label="Title" />
-          <DawCheckbox className="check-row" checked={karaokeStyle.show_brand} onChange={checked => updateKaraokeStyle({ show_brand: checked })} label="Brand" />
+          <DawCheckbox className="check-row" checked={karaokeStyle.lyric_bold} onChange={checked => updateKaraokeStyle({ lyric_bold: checked })} label={t('Bold')} />
+          <DawCheckbox className="check-row" checked={karaokeStyle.background_motion} onChange={checked => updateKaraokeStyle({ background_motion: checked })} label={t('Motion')} />
+          <DawCheckbox className="check-row" checked={karaokeStyle.show_title} onChange={checked => updateKaraokeStyle({ show_title: checked })} label={t('Title')} />
+          <DawCheckbox className="check-row" checked={karaokeStyle.show_brand} onChange={checked => updateKaraokeStyle({ show_brand: checked })} label={t('Brand')} />
         </div>
       </section>
       )}

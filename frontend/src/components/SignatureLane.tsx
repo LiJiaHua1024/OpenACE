@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useI18n } from '../i18n'
 import { barForTick, normalizedSignatureMap, signatureAtBar, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import type { Project, TimelineState } from '../types'
@@ -48,6 +49,7 @@ function writeMarker(project: Project, originalBar: number | null, target: { bar
 }
 
 export default function SignatureLane(props: Props) {
+  const { locale, t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const clipboardRef = useRef<{ numerator: number; denominator: number } | null>(null)
@@ -119,7 +121,7 @@ export default function SignatureLane(props: Props) {
       }
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText('Signature', 7, 17)
+      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Signature'), 7, 17)
       ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.time_signature.numerator}/${props.project.time_signature.denominator}`, 7, 30)
       ctx.restore()
     }
@@ -127,7 +129,7 @@ export default function SignatureLane(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, scrollTicks, pxPerBeat, selectedBar, hoverBar, markers, markerBars, ppq])
+  }, [props.project, scrollTicks, pxPerBeat, selectedBar, hoverBar, markers, markerBars, ppq, locale, t])
 
   function pointer(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -160,7 +162,7 @@ export default function SignatureLane(props: Props) {
     const numerator = Math.round(Number(state.numerator))
     const denominator = Math.round(Number(state.denominator))
     if (!Number.isFinite(numerator) || numerator < 1 || numerator > 32 || !Number.isFinite(denominator) || !validDenominator(denominator)) {
-      setEditError('Numerator must be 1–32; denominator must be a power of two from 1–32')
+      setEditError(t('Numerator must be 1–32; denominator must be a power of two from 1–32'))
       return
     }
     props.updateProject(project => {
@@ -302,7 +304,7 @@ export default function SignatureLane(props: Props) {
       {editing && (
         <div className="signature-editor" style={{ left: Math.max(LABEL_WIDTH + 2, editX), top: 8 }} onClick={event => event.stopPropagation()}>
           <input
-            aria-label="Signature numerator"
+            aria-label={t('Signature numerator')}
             autoFocus
             type="number"
             min="1"
@@ -319,7 +321,7 @@ export default function SignatureLane(props: Props) {
           />
           <span>/</span>
           <input
-            aria-label="Signature denominator"
+            aria-label={t('Signature denominator')}
             type="number"
             min="1"
             max="32"

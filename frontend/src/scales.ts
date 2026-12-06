@@ -1,3 +1,5 @@
+import { tr } from './i18n'
+
 export const SCALE_INTERVALS: Record<string, number[]> = {
   major: [0, 2, 4, 5, 7, 9, 11],
   minor: [0, 2, 3, 5, 7, 8, 10],
@@ -29,7 +31,7 @@ export const SCALE_TYPES = [
 ] as const
 
 export function scaleTypeLabel(scaleType: string): string {
-  return SCALE_TYPES.find(([id]) => id === scaleType)?.[1] || SCALE_TYPES[0][1]
+  return tr(SCALE_TYPES.find(([id]) => id === scaleType)?.[1] || SCALE_TYPES[0][1])
 }
 
 export function validScaleType(scaleType: string | null): string {

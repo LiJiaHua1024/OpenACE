@@ -11,6 +11,7 @@ import {
   Sparkles,
   Wand2,
 } from 'lucide-react'
+import { useI18n } from '../i18n'
 
 export type StudioDrawerTab = 'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export'
 
@@ -30,14 +31,15 @@ interface Props {
  * Clean-room floating glass capsule dock anchored at the bottom of the arrangement workspace.
  */
 function StudioDock(props: Props) {
+  const { t } = useI18n()
   return (
-    <div className="oa-studio-dock-layer" aria-label="Studio floating dock">
+    <div className="oa-studio-dock-layer" aria-label={t('Studio floating dock')}>
       <div className="oa-studio-dock-capsule oa-studio-dock-center">
         <button
           type="button"
           className="oa-dock-icon-btn"
-          title="Add Vocal track"
-          aria-label="Add Vocal track"
+          title={t('Add Vocal track')}
+          aria-label={t('Add Vocal track')}
           onClick={() => props.onAddTrack('vocal')}
         >
           <Mic size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -45,8 +47,8 @@ function StudioDock(props: Props) {
         <button
           type="button"
           className="oa-dock-icon-btn"
-          title="Add MIDI track"
-          aria-label="Add MIDI track"
+          title={t('Add MIDI track')}
+          aria-label={t('Add MIDI track')}
           onClick={() => props.onAddTrack('midi')}
         >
           <Music2 size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -54,8 +56,8 @@ function StudioDock(props: Props) {
         <button
           type="button"
           className="oa-dock-icon-btn"
-          title="Add Audio/BGM track"
-          aria-label="Add Audio track"
+          title={t('Add Audio/BGM track')}
+          aria-label={t('Add Audio track')}
           onClick={() => props.onAddTrack('accompaniment')}
         >
           <AudioWaveform size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -63,8 +65,8 @@ function StudioDock(props: Props) {
         <button
           type="button"
           className={`oa-dock-icon-btn ${props.studioDrawerTab === 'ai' ? 'active' : ''}`}
-          title="AI Tools (Vocal2BGM, Repaint, Sound, Speech)"
-          aria-label="AI Tools"
+          title={t('AI Tools (Vocal2BGM, Repaint, Sound, Speech)')}
+          aria-label={t('AI Tools')}
           onClick={() => props.onToggleStudioTab('ai')}
         >
           <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -72,8 +74,8 @@ function StudioDock(props: Props) {
         <button
           type="button"
           className={`oa-dock-icon-btn ${props.studioDrawerTab === 'library' ? 'active' : ''}`}
-          title="Sample & Media Library"
-          aria-label="Sample & Media Library"
+          title={t('Sample & Media Library')}
+          aria-label={t('Sample & Media Library')}
           onClick={() => props.onToggleStudioTab('library')}
         >
           <Library size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -84,8 +86,8 @@ function StudioDock(props: Props) {
         <button
           type="button"
           className={`oa-dock-icon-btn ${props.studioDrawerTab === 'voice' ? 'active' : ''}`}
-          title="Voice & Vocal Render"
-          aria-label="Voice & Render"
+          title={t('Voice & Vocal Render')}
+          aria-label={t('Voice & Render')}
           onClick={() => props.onToggleStudioTab('voice')}
         >
           <Wand2 size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -93,8 +95,8 @@ function StudioDock(props: Props) {
         <button
           type="button"
           className={`oa-dock-icon-btn ${props.clipEditorOpen ? 'active' : ''}`}
-          title="Clip Editor (Shift+Tab)"
-          aria-label="Toggle Clip Editor"
+          title={t('Clip Editor (Shift+Tab)')}
+          aria-label={t('Toggle Clip Editor')}
           onClick={props.onToggleClipEditor}
         >
           <Piano size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -105,8 +107,8 @@ function StudioDock(props: Props) {
         <button
           type="button"
           className={`oa-dock-icon-btn ${props.mixerOpen ? 'active' : ''}`}
-          title="Mixer (M)"
-          aria-label="Dock Mixer"
+          title={t('Mixer (M)')}
+          aria-label={t('Dock Mixer')}
           onClick={props.onToggleMixer}
         >
           <SlidersVertical size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -114,8 +116,8 @@ function StudioDock(props: Props) {
         <button
           type="button"
           className={`oa-dock-icon-btn ${props.videoTrackVisible ? 'active' : ''}`}
-          title="Video Track"
-          aria-label="Dock Video Track"
+          title={t('Video Track')}
+          aria-label={t('Dock Video Track')}
           onClick={props.onToggleVideo}
         >
           <Film size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -124,12 +126,12 @@ function StudioDock(props: Props) {
         <button
           type="button"
           className={`oa-dock-pill ${props.studioDrawerTab !== null ? 'active' : ''}`}
-          title="Open/close Studio Inspector drawer"
-          aria-label="Toggle Studio Drawer"
+          title={t('Open/close Studio Inspector drawer')}
+          aria-label={t('Toggle Studio Drawer')}
           onClick={() => props.onToggleStudioTab(props.studioDrawerTab || 'voice')}
         >
           <Layers size={14} strokeWidth={1.8} aria-hidden="true" />
-          <span>Studio</span>
+          <span>{t('Studio')}</span>
         </button>
       </div>
     </div>

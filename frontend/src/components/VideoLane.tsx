@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useI18n } from '../i18n'
 import type { Project, TimelineState } from '../types'
 import { barForTick, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
@@ -24,6 +25,7 @@ interface Props {
 }
 
 export default function VideoLane(props: Props) {
+  const { t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const dragRef = useRef<{ startX: number; originalStart: number; moved: boolean } | null>(null)
   const importInput = useRef<HTMLInputElement | null>(null)
@@ -71,9 +73,9 @@ export default function VideoLane(props: Props) {
           ctx.lineWidth = 1.1
           ctx.beginPath(); ctx.roundRect(x + 1, CLIP_TOP, w - 2, CLIP_HEIGHT, 5); ctx.fill(); ctx.stroke()
           ctx.fillStyle = '#e2e5ec'; ctx.font = '600 10px Inter, system-ui, sans-serif'
-          ctx.fillText(`▸ ${clip.label || 'Video'}`, x + 8, CLIP_TOP + 14)
+          ctx.fillText(`▸ ${clip.label || t('Video')}`, x + 8, CLIP_TOP + 14)
           ctx.fillStyle = '#9298a6'; ctx.font = '500 8px Inter, system-ui, sans-serif'
-          ctx.fillText(`${clip.width}×${clip.height} · ${clip.has_audio ? (clip.audio_detached ? 'audio detached' : 'embedded audio') : 'no audio'}`, x + 8, CLIP_TOP + 26)
+          ctx.fillText(`${clip.width}×${clip.height} · ${clip.has_audio ? (clip.audio_detached ? t('audio detached') : t('embedded audio')) : t('no audio')}`, x + 8, CLIP_TOP + 26)
           if ((clip.fade_in_ticks || 0) > 0) {
             const fw = (clip.fade_in_ticks! / ppq) * pxPerBeat
             ctx.fillStyle = '#ffffff22'; ctx.beginPath(); ctx.moveTo(x + 1, CLIP_TOP + CLIP_HEIGHT); ctx.lineTo(x + 1 + fw, CLIP_TOP); ctx.lineTo(x + 1 + fw, CLIP_TOP + CLIP_HEIGHT); ctx.closePath(); ctx.fill()
@@ -84,7 +86,7 @@ export default function VideoLane(props: Props) {
           }
         }
       } else {
-        ctx.fillStyle = '#6c7280'; ctx.font = '500 10px Inter, system-ui, sans-serif'; ctx.fillText('Import a video file onto the Video Track', LABEL_WIDTH + 12, 34)
+        ctx.fillStyle = '#6c7280'; ctx.font = '500 10px Inter, system-ui, sans-serif'; ctx.fillText(t('Import a video file onto the Video Track'), LABEL_WIDTH + 12, 34)
       }
       const px = Math.floor(xForTick(props.playheadTicks)) + 0.5
       if (px >= LABEL_WIDTH && px < width) {
@@ -92,7 +94,7 @@ export default function VideoLane(props: Props) {
       }
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText('Video', 7, 50)
+      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Video'), 7, 50)
       ctx.restore()
     }
     draw()
@@ -219,10 +221,10 @@ export default function VideoLane(props: Props) {
     <div className="video-lane" onDragOver={onDragOver} onDrop={onDrop}>
       <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={() => clip && props.onOpenMonitor()} onWheel={onWheel} />
       <div className="video-lane-controls" onPointerDown={event => event.stopPropagation()}>
-        <button className={state.mute ? 'toggle active' : 'toggle'} title="Mute video audio" onClick={() => props.updateProject(project => { videoTrack(project).mute = !videoTrack(project).mute }, false)}>M</button>
-        <button className={state.solo ? 'toggle active solo' : 'toggle solo'} title="Solo video audio" onClick={() => props.updateProject(project => { const state = videoTrack(project); state.solo = !state.solo; if (state.solo) project.tracks.forEach(track => { track.solo = false }) }, false)}>S</button>
+        <button className={state.mute ? 'toggle active' : 'toggle'} title={t('Mute video audio')} onClick={() => props.updateProject(project => { videoTrack(project).mute = !videoTrack(project).mute }, false)}>M</button>
+        <button className={state.solo ? 'toggle active solo' : 'toggle solo'} title={t('Solo video audio')} onClick={() => props.updateProject(project => { const state = videoTrack(project); state.solo = !state.solo; if (state.solo) project.tracks.forEach(track => { track.solo = false }) }, false)}>S</button>
         <DawSlider
-          title="Video volume"
+          title={t('Video volume')}
           min={0}
           max={2}
           step={0.01}
@@ -234,15 +236,15 @@ export default function VideoLane(props: Props) {
       </div>
       <input ref={importInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) importVideo(file); event.target.value = '' }} />
       <input ref={replaceInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) replaceVideo(file); event.target.value = '' }} />
-      {!clip && <button className="video-import-button" disabled={busy} onClick={() => importInput.current?.click()}>{busy ? 'Importing…' : 'Import video'}</button>}
+      {!clip && <button className="video-import-button" disabled={busy} onClick={() => importInput.current?.click()}>{busy ? t('Importing…') : t('Import video')}</button>}
       {clip && (
         <div className="video-clip-controls" onPointerDown={event => event.stopPropagation()}>
-          <label>gain<input aria-label="Video clip gain" type="number" min="-60" max="12" step="0.5" value={clip.gain_db || 0} onChange={event => patchClip({ gain_db: Number(event.target.value) })} /></label>
-          <label>in<input aria-label="Video fade in ticks" type="number" min="0" max={clip.duration_ticks} step="120" value={clip.fade_in_ticks || 0} onChange={event => patchClip({ fade_in_ticks: Number(event.target.value) })} /></label>
-          <label>out<input aria-label="Video fade out ticks" type="number" min="0" max={clip.duration_ticks} step="120" value={clip.fade_out_ticks || 0} onChange={event => patchClip({ fade_out_ticks: Number(event.target.value) })} /></label>
-          <button disabled={busy} onClick={() => replaceInput.current?.click()}>Replace</button>
-          {!clip.audio_detached && <button disabled={busy || !clip.has_audio} title="Detach embedded audio to an audio track" onClick={detachAudio}>Detach</button>}
-          {clip.audio_detached && <button disabled={busy} title="Reattach only while the generated separated clip is unmodified; edited detached audio is rejected rather than silently discarded" onClick={reattachAudio}>Reattach</button>}
+          <label>{t('gain')}<input aria-label={t('Video clip gain')} type="number" min="-60" max="12" step="0.5" value={clip.gain_db || 0} onChange={event => patchClip({ gain_db: Number(event.target.value) })} /></label>
+          <label>{t('in')}<input aria-label={t('Video fade in ticks')} type="number" min="0" max={clip.duration_ticks} step="120" value={clip.fade_in_ticks || 0} onChange={event => patchClip({ fade_in_ticks: Number(event.target.value) })} /></label>
+          <label>{t('out')}<input aria-label={t('Video fade out ticks')} type="number" min="0" max={clip.duration_ticks} step="120" value={clip.fade_out_ticks || 0} onChange={event => patchClip({ fade_out_ticks: Number(event.target.value) })} /></label>
+          <button disabled={busy} onClick={() => replaceInput.current?.click()}>{t('Replace')}</button>
+          {!clip.audio_detached && <button disabled={busy || !clip.has_audio} title={t('Detach embedded audio to an audio track')} onClick={detachAudio}>{t('Detach')}</button>}
+          {clip.audio_detached && <button disabled={busy} title={t('Reattach only while the generated separated clip is unmodified; edited detached audio is rejected rather than silently discarded')} onClick={reattachAudio}>{t('Reattach')}</button>}
         </div>
       )}
       {actionError && <div className="video-lane-error" onClick={() => setActionError('')}>{actionError}</div>}

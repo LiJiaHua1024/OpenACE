@@ -4,7 +4,7 @@
 
 **OpenACE** is a local-first, open-source virtual singer & AI music production DAW workstation inspired by the daily workflow of ACE Studio—built cleanly with zero bundled proprietary voicebanks, zero commercial visual/font assets, and zero cloud API-key lock-in.
 
-- **Clean-room V2.5 dark workstation UI** (`59.26 FPS` playback / `59.50 FPS` scroll at `1400×900@2x` with 3,000 notes)
+- **Clean-room V2.5 dark workstation UI** (`59.26 FPS` playback / `59.50 FPS` scroll at `1400×900@2x` with 3,000 notes) with built-in **EN / 简体中文** live UI switching (`?lang=zh` / `?lang=en` & `localStorage['openace_ui_locale']`)
 - **Zero-shot voice architecture** powered by open **SoulX-Singer** (Apache-2.0), keeping code, model weights, and voice references cleanly separated
 - **Full CPU DAW editing & cross-software export** (`.ustx`, `.svp`, `.vpr`, `.ufdata`, `.mid` + `.lrc`, MusicXML, WAV, lyric MP4) even without a GPU
 - **Agent-native automation** via CLI (`openace-tool`), MCP (`openace-mcp`), and real-time FastAPI SSE UI sync
@@ -165,7 +165,7 @@ External edits performed through `openace-tool` or `openace-mcp` publish loopbac
 - [openace/engines/](openace/engines/) — Adapters for SoulX-Singer/SVC, ACE-Step 1.5, Demucs, Piper TTS, MIDI-DDSP, serialized `VRAMManager`, and isolated test fixture
 - [openace/server/](openace/server/) — FastAPI server, durable job queue, SSE sync, uploads, and media serving
 - [openace/exporters/](openace/exporters/) & [openace/importers/](openace/importers/) — Interoperability codecs & EBU R128 mastering
-- [frontend/](frontend/) — React + Vite + HTML5 Canvas V2.5 workstation UI (`components/daw/` custom dark controls)
+- [frontend/](frontend/) — React + Vite + HTML5 Canvas V2.5 workstation UI (`components/daw/` custom dark controls, `src/i18n/` zero-dependency EN/zh-CN UI i18n)
 - [scripts/](scripts/) — Model bootstrap (`bootstrap_models.py`), MIDI-DDSP setup (`setup_midi_ddsp.sh`), and local GPU verifier (`verify_local_gpu.py`)
 - [skills/openace/](skills/openace/) — Agent workflow skill
 

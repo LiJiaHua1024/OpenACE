@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { tr, useI18n } from '../i18n'
 import type { Breath, BreathTimbre, EnvelopePoint, Note, Phoneme, Project, TimelineState, Track } from '../types'
 import { gridStepTicks, snapTicksToStep } from '../types'
 import { barTicks as musicalBarTicks, isBeatStart, isMeasureStart, tickDurationSeconds } from '../tempo'
@@ -60,12 +61,12 @@ function parseAutomationClipboardText(text: string): { clipboard: AutomationClip
   if (!text.includes(AUTOMATION_CLIPBOARD_KIND)) return { clipboard: null, error: '' }
   try {
     const parsed = JSON.parse(text)
-    if (parsed?.application !== 'openace' || parsed.kind !== AUTOMATION_CLIPBOARD_KIND || parsed.version !== 1) return { clipboard: null, error: 'system clipboard contains invalid OpenACE automation data; paste was not changed' }
+    if (parsed?.application !== 'openace' || parsed.kind !== AUTOMATION_CLIPBOARD_KIND || parsed.version !== 1) return { clipboard: null, error: tr('system clipboard contains invalid OpenACE automation data; paste was not changed') }
     const clipboard = validateAutomationClipboard(parsed.clipboard)
-    if (!clipboard) return { clipboard: null, error: 'system clipboard contains invalid OpenACE automation data; paste was not changed' }
+    if (!clipboard) return { clipboard: null, error: tr('system clipboard contains invalid OpenACE automation data; paste was not changed') }
     return { clipboard, error: '' }
   } catch {
-    return { clipboard: null, error: 'system clipboard contains invalid OpenACE automation data; paste was not changed' }
+    return { clipboard: null, error: tr('system clipboard contains invalid OpenACE automation data; paste was not changed') }
   }
 }
 
@@ -86,6 +87,7 @@ function clonePoints(points: EnvelopePoint[]) {
 }
 
 function AutomationLane(props: Props) {
+  const { locale, t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [tab, setTab] = useState<Tab>('dynamic')
   const [lane, setLane] = useState<LaneKey>('dynamic')
@@ -333,12 +335,12 @@ function AutomationLane(props: Props) {
       ctx.beginPath(); ctx.moveTo(KEY_WIDTH - .5, 0); ctx.lineTo(KEY_WIDTH - .5, height); ctx.stroke()
 
       if (!props.track) {
-        ctx.fillStyle = '#7c8392'; ctx.font = '12px Inter, system-ui, sans-serif'; ctx.fillText('Select a vocal track', 76, 28)
+        ctx.fillStyle = '#7c8392'; ctx.font = '12px Inter, system-ui, sans-serif'; ctx.fillText(t('Select a vocal track'), 76, 28)
         ctx.restore(); return
       }
 
       if (tab === 'breath') {
-        ctx.fillStyle = '#9ba1ae'; ctx.font = '600 10px Inter, system-ui, sans-serif'; ctx.fillText('Breath & Phoneme', 76, 18)
+        ctx.fillStyle = '#9ba1ae'; ctx.font = '600 10px Inter, system-ui, sans-serif'; ctx.fillText(t('Breath & Phoneme'), 76, 18)
         for (const breath of props.track.breaths) {
           const x = xForTick(breath.start_ticks)
           const w = Math.max(10, (breath.duration_ticks / ppq) * props.timeline.pxPerBeat)
@@ -405,7 +407,7 @@ function AutomationLane(props: Props) {
               }
             }
           } else {
-            ctx.fillStyle = '#7f89a8'; ctx.font = '9px Inter'; ctx.fillText(note.lyric ? 'phonemes generated on validate/render' : 'no lyric', x + 3, y + 18)
+            ctx.fillStyle = '#7f89a8'; ctx.font = '9px Inter'; ctx.fillText(note.lyric ? t('phonemes generated on validate/render') : t('no lyric'), x + 3, y + 18)
           }
         }
       } else {
@@ -424,15 +426,15 @@ function AutomationLane(props: Props) {
         ctx.fillStyle = '#636978'
         ctx.font = '500 8.5px Inter, system-ui, sans-serif'
         if (minValue < 0) {
-          ctx.fillText(lane === 'pitch_cents' ? '+600¢' : 'R', KEY_WIDTH + 6, 13)
-          ctx.fillText(lane === 'pitch_cents' ? '0¢' : 'C', KEY_WIDTH + 6, Math.max(24, neutral - 4))
-          ctx.fillText(lane === 'pitch_cents' ? '-600¢' : 'L', KEY_WIDTH + 6, height - 6)
+          ctx.fillText(lane === 'pitch_cents' ? '+600¢' : t('R'), KEY_WIDTH + 6, 13)
+          ctx.fillText(lane === 'pitch_cents' ? '0¢' : t('C'), KEY_WIDTH + 6, Math.max(24, neutral - 4))
+          ctx.fillText(lane === 'pitch_cents' ? '-600¢' : t('L'), KEY_WIDTH + 6, height - 6)
         } else {
           ctx.fillText('+100%', KEY_WIDTH + 6, 13)
-          ctx.fillText('Normal', KEY_WIDTH + 6, Math.min(height - 5, Math.max(24, neutral - 4)))
+          ctx.fillText(t('Normal'), KEY_WIDTH + 6, Math.min(height - 5, Math.max(24, neutral - 4)))
         }
         if (!points.length) {
-          ctx.fillStyle = '#525866'; ctx.font = '11px Inter, system-ui, sans-serif'; ctx.fillText('AUTO', KEY_WIDTH + 18, neutral - 14)
+          ctx.fillStyle = '#525866'; ctx.font = '11px Inter, system-ui, sans-serif'; ctx.fillText(t('AUTO'), KEY_WIDTH + 18, neutral - 14)
         }
         const yForValue = (value: number) => yForLaneValue(value, height)
         const ordered = [...points].sort((a, b) => a.ticks - b.ticks)
@@ -490,7 +492,7 @@ function AutomationLane(props: Props) {
     const observer = new ResizeObserver(draw)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [props.project, props.track, props.timeline, props.clipId, tab, lane, ppq, xForTick, selectedBreathId, selection])
+  }, [props.project, props.track, props.timeline, props.clipId, tab, lane, ppq, xForTick, selectedBreathId, selection, locale, t])
 
   function pointer(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -639,13 +641,13 @@ function AutomationLane(props: Props) {
           const start = Math.max(lower, Math.min(upper, phonemeDrag.originalBoundary + deltaMs))
           first.start_ms = start
           first.duration_ms = fixedEnd - start
-          setPhonemeReadout(`${first.symbol} onset · ${Math.round(start)} ms`)
+          setPhonemeReadout(t('{symbol} onset · {ms} ms', { symbol: first.symbol, ms: Math.round(start) }))
         } else {
           const last = phonemes[phonemeDrag.index]
           if (!last) return
           const end = Math.max(last.start_ms + minimum, Math.min(phonemeDrag.durationMs, phonemeDrag.originalBoundary + deltaMs))
           last.duration_ms = end - last.start_ms
-          setPhonemeReadout(`${last.symbol} end · ${Math.round(end)} ms`)
+          setPhonemeReadout(t('{symbol} end · {ms} ms', { symbol: last.symbol, ms: Math.round(end) }))
         }
         note.phonemes = phonemes
       }, true)
@@ -809,9 +811,9 @@ function AutomationLane(props: Props) {
   }
 
   function automationPasteProblem(clipboard: AutomationClipboard | null) {
-    if (!props.track) return 'open a vocal automation lane first'
-    if (!clipboard) return 'copy automation first'
-    if (clipboard.lane !== lane) return `copied automation belongs to ${clipboard.lane}; switch lanes before pasting`
+    if (!props.track) return t('open a vocal automation lane first')
+    if (!clipboard) return t('copy automation first')
+    if (clipboard.lane !== lane) return t('copied automation belongs to {lane}; switch lanes before pasting', { lane: locale === 'en' ? clipboard.lane : t(clipboard.lane) })
     return null
   }
 
@@ -819,7 +821,7 @@ function AutomationLane(props: Props) {
     const clipboard = clipboardOverride === undefined ? automationClipboardRef.current : clipboardOverride
     const problem = automationPasteProblem(clipboard)
     if (problem || !clipboard || !props.track) {
-      setAutomationClipboardError(problem || 'copy automation first')
+      setAutomationClipboardError(problem || t('copy automation first'))
       return false
     }
     const targetStart = snapMusicalTicks(props.playheadTicks)
@@ -982,8 +984,8 @@ function AutomationLane(props: Props) {
               step={1}
               defaultValue={0}
               value={globalOffsetPct}
-              label="Global"
-              ariaLabel="Global expression offset"
+              label={t('Global')}
+              ariaLabel={t('Global expression offset')}
               formatValue={v => `${v >= 0 ? '+' : ''}${Math.round(v)}%`}
               onChange={applyGlobalOffset}
               onCommit={() => props.endTransaction()}
@@ -991,11 +993,11 @@ function AutomationLane(props: Props) {
           </div>
         )}
         {tab === 'breath' && selectedBreath && (
-          <div className="breath-inspector" title="Honest post-render shaping of real donor aspiration; not neural breath synthesis">
-            <span>Intensity</span>
+          <div className="breath-inspector" title={t('Honest post-render shaping of real donor aspiration; not neural breath synthesis')}>
+            <span>{t('Intensity')}</span>
             <span className="breath-slider-wrap" onPointerDown={props.beginTransaction} onPointerUp={props.endTransaction}>
               <DawSlider
-                ariaLabel="Breath intensity"
+                ariaLabel={t('Breath intensity')}
                 min={0}
                 max={2}
                 step={0.05}
@@ -1009,13 +1011,13 @@ function AutomationLane(props: Props) {
             <span className="breath-value">{Math.round((selectedBreath.intensity ?? 1) * 100)}%</span>
             <DawSelect
               compact
-              ariaLabel="Breath timbre"
+              ariaLabel={t('Breath timbre')}
               value={selectedBreath.timbre || 'natural'}
               onChange={value => setSelectedTimbre(value as BreathTimbre)}
               options={[
-                { value: 'soft', label: 'Soft' },
-                { value: 'natural', label: 'Natural' },
-                { value: 'strong', label: 'Strong' },
+                { value: 'soft', label: t('Soft') },
+                { value: 'natural', label: t('Natural') },
+                { value: 'strong', label: t('Strong') },
               ]}
             />
           </div>
@@ -1027,31 +1029,31 @@ function AutomationLane(props: Props) {
           {automationClipboardError && <span className="automation-clipboard-error" role="alert">{automationClipboardError}</span>}
         </div>
         <div className="tool-group v2-auto-pill-dock">
-          <button className={tab === 'breath' ? 'param-tab active' : 'param-tab'} onClick={() => setTab('breath')}>Breath & Phoneme</button>
+          <button className={tab === 'breath' ? 'param-tab active' : 'param-tab'} onClick={() => setTab('breath')}>{t('Breath & Phoneme')}</button>
           <span className="v2-pill-sep" aria-hidden="true" />
-          {advancedButton('dynamic', 'Dynamic')}
-          {advancedButton('pitch_cents', 'Pitch')}
-          {advancedButton('air', 'Air')}
-          {advancedButton('falsetto', 'Falsetto')}
-          {advancedButton('tension', 'Tension')}
-          {advancedButton('energy', 'Energy')}
-          {advancedButton('volume', 'Volume')}
-          {advancedButton('pan', 'Pan')}
+          {advancedButton('dynamic', t('Dynamic'))}
+          {advancedButton('pitch_cents', t('Pitch'))}
+          {advancedButton('air', t('Air'))}
+          {advancedButton('falsetto', t('Falsetto'))}
+          {advancedButton('tension', t('Tension'))}
+          {advancedButton('energy', t('Energy'))}
+          {advancedButton('volume', t('Volume'))}
+          {advancedButton('pan', t('Pan'))}
         </div>
         {tab === 'breath' ? (
           <div className="breath-actions v2-auto-tools">
             {phonemeReadout && <span className="phoneme-readout">{phonemeReadout}</span>}
-            <button className="tiny-button" onClick={addAllBreaths}>Add all breaths</button>
+            <button className="tiny-button" onClick={addAllBreaths}>{t('Add all breaths')}</button>
           </div>
         ) : (
           <div className="tool-group v2-auto-tools">
-            <button className={tool === 'brush' ? 'tool active' : 'tool'} onClick={() => setTool('brush')}>Brush</button>
-            <button className={tool === 'line' ? 'tool active' : 'tool'} onClick={() => setTool('line')}>Line</button>
-            <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')}>Erase</button>
+            <button className={tool === 'brush' ? 'tool active' : 'tool'} onClick={() => setTool('brush')}>{t('Brush')}</button>
+            <button className={tool === 'line' ? 'tool active' : 'tool'} onClick={() => setTool('line')}>{t('Line')}</button>
+            <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')}>{t('Erase')}</button>
             <span className="v2-pill-sep" aria-hidden="true" />
-            {selection && <button className="tool" title="Copy selected automation segment (Ctrl/⌘+C)" onClick={copyAutomationSelection}>Copy</button>}
-            <button className="tool" title={automationPasteProblem(automationClipboardRef.current) || 'Paste copied automation at playhead (Ctrl/⌘+V); validates system clipboard first'} onClick={() => void pasteAutomationClipboard()}>Paste</button>
-            {selection && <button className="tool" title="Delete points inside selected automation range" onClick={deleteAutomationSelection}>Delete</button>}
+            {selection && <button className="tool" title={t('Copy selected automation segment (Ctrl/⌘+C)')} onClick={copyAutomationSelection}>{t('Copy')}</button>}
+            <button className="tool" title={automationPasteProblem(automationClipboardRef.current) || t('Paste copied automation at playhead (Ctrl/⌘+V); validates system clipboard first')} onClick={() => void pasteAutomationClipboard()}>{t('Paste')}</button>
+            {selection && <button className="tool" title={t('Delete points inside selected automation range')} onClick={deleteAutomationSelection}>{t('Delete')}</button>}
           </div>
         )}
       </div>

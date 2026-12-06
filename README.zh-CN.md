@@ -4,7 +4,7 @@
 
 **OpenACE** 是一个本地优先、开源的虚拟歌手与 AI 音乐制作 DAW 工作站，面向日常编曲与调声生产工作流打造——坚持完全洁净室设计，仓库内不打包任何商业闭源歌手声库、不夹带商业图标/字体资产、也不绑定任何云端 API Key。
 
-- **V2.5 商业级深色工作站界面**：`1400×900@2x` 高分屏 3,000 音符下实测 `59.26 FPS` 播放 / `59.50 FPS` 密集滚动流畅体验
+- **V2.5 商业级深色工作站界面**：`1400×900@2x` 高分屏 3,000 音符下实测 `59.26 FPS` 播放 / `59.50 FPS` 密集滚动流畅体验，支持顶部 **EN / 中文** 一键实时切换界面语言（默认英文，支持 `?lang=zh` / `?lang=en` 与 `localStorage` 记忆）
 - **零样本参考声库架构**：人声核心对接开源 **SoulX-Singer**（Apache-2.0），代码、模型权重与歌手参考干声三者完全分离，无任何版权包袱
 - **无显卡也可完整编曲调音**：全套钢琴卷帘、普通话/粤语/英语歌词音素、和弦轨、Audio Warp、混音效果链与 `.ustx`/`.svp`/`.vpr`/`.ufdata`/`.mid`/MP4 导出均支持纯 CPU 运行
 - **Agent 原生自动化**：内置原子 CLI（`openace-tool`）、MCP 服务（`openace-mcp`）以及实时 FastAPI SSE 浏览器无刷新同步
@@ -165,7 +165,7 @@ openace-mcp --transport streamable-http --host 127.0.0.1 --port 8788
 - [openace/engines/](openace/engines/) — SoulX-Singer / SVC、ACE-Step 1.5、Demucs、Piper、MIDI-DDSP 适配器、串行显存调度 `VRAMManager` 与测试占位器
 - [openace/server/](openace/server/) — FastAPI 后端、持久化可断点恢复/可取消任务队列、SSE 推送与媒体服务
 - [openace/exporters/](openace/exporters/) 与 [openace/importers/](openace/importers/) — 跨软件工程编解码与母带渲染
-- [frontend/](frontend/) — React + Vite + Canvas V2.5 工作站前端（含 `components/daw/` 定制暗色控件库）
+- [frontend/](frontend/) — React + Vite + Canvas V2.5 工作站前端（含 `components/daw/` 定制暗色控件库与 `src/i18n/` 零依赖中英双语切换）
 - [scripts/](scripts/) — 模型权重拉取（`bootstrap_models.py`）、MIDI-DDSP 环境装配（`setup_midi_ddsp.sh`）与 GPU 验收脚本（`verify_local_gpu.py`）
 - [skills/openace/](skills/openace/) — Agent 协作技能描述
 

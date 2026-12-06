@@ -10,6 +10,7 @@ import {
   Folder,
   FolderOpen,
   Keyboard,
+  Languages,
   Layers,
   Mic,
   Pause,
@@ -31,6 +32,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, importAudioClip } from '../api'
+import { tr, useI18n } from '../i18n'
 import type { Project } from '../types'
 import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { DawCheckbox, DawSelect, MetronomeIcon } from './daw'
@@ -152,7 +154,7 @@ function trimAudioBuffer(decoder: BaseAudioContext, buffer: AudioBuffer, trimSec
   const trimFrames = Math.floor(trimSeconds * buffer.sampleRate)
   if (trimFrames <= 0) return buffer
   const minimumFrames = Math.max(1, Math.floor(buffer.sampleRate * 0.05))
-  if (buffer.length - trimFrames < minimumFrames) throw new Error('latency compensation consumes the entire recording')
+  if (buffer.length - trimFrames < minimumFrames) throw new Error(tr('latency compensation consumes the entire recording'))
   const output = decoder.createBuffer(buffer.numberOfChannels, buffer.length - trimFrames, buffer.sampleRate)
   for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
     output.copyToChannel(buffer.getChannelData(channel).subarray(trimFrames), channel)
@@ -164,7 +166,7 @@ function cropAudioBuffer(decoder: BaseAudioContext, buffer: AudioBuffer, startSe
   const minimumFrames = Math.max(1, Math.floor(buffer.sampleRate * 0.05))
   const startFrame = Math.max(0, Math.min(buffer.length, Math.round(startSeconds * buffer.sampleRate)))
   const endFrame = Math.max(startFrame, Math.min(buffer.length, Math.round(endSeconds * buffer.sampleRate)))
-  if (endFrame - startFrame < minimumFrames) throw new Error('recording stopped before capturing a usable punch range')
+  if (endFrame - startFrame < minimumFrames) throw new Error(tr('recording stopped before capturing a usable punch range'))
   const output = decoder.createBuffer(buffer.numberOfChannels, endFrame - startFrame, buffer.sampleRate)
   for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
     output.copyToChannel(buffer.getChannelData(channel).subarray(startFrame, endFrame), channel)
@@ -259,6 +261,7 @@ function formatTime(project: Project, ticks: number) {
 }
 
 export default function TransportBar(props: Props) {
+  const { locale, toggleLocale, t } = useI18n()
   const [managerOpen, setManagerOpen] = useState(false)
   const [templates, setTemplates] = useState<any[]>([])
   const [templateName, setTemplateName] = useState('')
@@ -334,31 +337,31 @@ export default function TransportBar(props: Props) {
     setRecordBusy(true)
     setRecordError('')
     try {
-      if (!blob.size) throw new Error('recording contained no audio data')
+      if (!blob.size) throw new Error(t('recording contained no audio data'))
       const encoded = await blob.arrayBuffer()
       const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
       const decoder = new AudioContextClass() as AudioContext
       try {
-        const decoded = await withTimeout(decoder.decodeAudioData(encoded.slice(0)), 5000, 'Recording decode')
-        if (!decoded.length || decoded.duration < 0.05) throw new Error('recording is too short or empty')
+        const decoded = await withTimeout(decoder.decodeAudioData(encoded.slice(0)), 5000, t('Recording decode'))
+        if (!decoded.length || decoded.duration < 0.05) throw new Error(t('recording is too short or empty'))
         let captured = decoded
         if (inputChannel > 0) {
           if (decoded.numberOfChannels < inputChannel) {
-            throw new Error(`Input channel ${inputChannel} is unavailable; captured audio contains ${decoded.numberOfChannels || 'no'} channel${decoded.numberOfChannels === 1 ? '' : 's'}`)
+            throw new Error(t('Input channel {channel} is unavailable; captured audio contains {count} channels', { channel: inputChannel, count: decoded.numberOfChannels || t('no') }))
           }
           captured = extractAudioBufferChannel(decoder, decoded, inputChannel - 1)
         }
         const compensated = trimAudioBuffer(decoder, captured, latencyCompMs / 1000)
-        if (compensated.duration < 0.05) throw new Error('recording is too short after latency compensation')
+        if (compensated.duration < 0.05) throw new Error(t('recording is too short after latency compensation'))
         let output = compensated
         if (punch) {
-          if (compensated.duration <= punch.offsetSeconds) throw new Error('recording stopped before the punch-in range')
+          if (compensated.duration <= punch.offsetSeconds) throw new Error(t('recording stopped before the punch-in range'))
           output = cropAudioBuffer(decoder, compensated, punch.offsetSeconds, Math.min(compensated.duration, punch.offsetSeconds + punch.durationSeconds))
         }
         const wav = encodeWav(output)
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const file = new File([wav], `recording-${stamp}.wav`, { type: 'audio/wav' })
-        await withTimeout(importAudioClip(props.project.id, file, startTicks, targetTrackId), 10000, 'Recording import')
+        await withTimeout(importAudioClip(props.project.id, file, startTicks, targetTrackId), 10000, t('Recording import'))
       } finally {
         void decoder.close().catch(() => {})
       }
@@ -373,7 +376,7 @@ export default function TransportBar(props: Props) {
     setLatencyEstimateError('')
     setRecordError('')
     if (!navigator.mediaDevices?.getUserMedia) {
-      setLatencyEstimateError('This browser does not expose microphone input for latency estimation')
+      setLatencyEstimateError(t('This browser does not expose microphone input for latency estimation'))
       return
     }
     setLatencyEstimateBusy(true)
@@ -391,7 +394,7 @@ export default function TransportBar(props: Props) {
       const settings = track?.getSettings() || {}
       const inputLatencySeconds = Number((settings as MediaTrackSettings & { latency?: number }).latency)
       if (!Number.isFinite(inputLatencySeconds) || inputLatencySeconds < 0) {
-        throw new Error('This browser did not expose input-device latency; enter compensation manually or use an acoustic loopback measurement')
+        throw new Error(t('This browser did not expose input-device latency; enter compensation manually or use an acoustic loopback measurement'))
       }
       const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
       probeContext = new AudioContextClass() as AudioContext
@@ -400,7 +403,7 @@ export default function TransportBar(props: Props) {
         ? directOutputLatency
         : Number(probeContext.baseLatency)
       if (!Number.isFinite(outputLatencySeconds) || outputLatencySeconds < 0) {
-        throw new Error('This browser did not expose output latency; enter compensation manually or use an acoustic loopback measurement')
+        throw new Error(t('This browser did not expose output latency; enter compensation manually or use an acoustic loopback measurement'))
       }
       const inputMs = inputLatencySeconds * 1000
       const outputMs = outputLatencySeconds * 1000
@@ -433,15 +436,15 @@ export default function TransportBar(props: Props) {
     setRecordError('')
     const activePunchRange = autoPunchEnabled ? propsRef.current.loopRange : null
     if (autoPunchEnabled && (!activePunchRange || activePunchRange.end <= activePunchRange.start)) {
-      setRecordError('Automatic punch recording requires a valid loop range')
+      setRecordError(t('Automatic punch recording requires a valid loop range'))
       return
     }
     if (activePunchRange && Math.max(0, Math.round(propsRef.current.playheadTicks)) >= Math.round(activePunchRange.end)) {
-      setRecordError('Move the playhead before the punch-out locator to use automatic punch recording')
+      setRecordError(t('Move the playhead before the punch-out locator to use automatic punch recording'))
       return
     }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setRecordError('This browser does not expose microphone recording.')
+      setRecordError(t('This browser does not expose microphone recording.'))
       return
     }
     setRecordBusy(true)
@@ -456,7 +459,7 @@ export default function TransportBar(props: Props) {
       recordStreamRef.current = stream
       const settingsChannelCount = Number(stream.getAudioTracks()[0]?.getSettings().channelCount || 0)
       if (requestedChannel && settingsChannelCount && settingsChannelCount < requestedChannel) {
-        throw new Error(`Input channel ${requestedChannel} is unavailable; this device exposes ${settingsChannelCount} channel${settingsChannelCount === 1 ? '' : 's'}`)
+        throw new Error(t('Input channel {channel} is unavailable; this device exposes {count} channels', { channel: requestedChannel, count: settingsChannelCount }))
       }
       const captureStream = stream
       const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(candidate => MediaRecorder.isTypeSupported(candidate))
@@ -475,7 +478,7 @@ export default function TransportBar(props: Props) {
             durationSeconds: Math.max(0.05, ticksToSeconds(timingProject, punchOutTicks) - ticksToSeconds(timingProject, punchInTicks)),
           }
         : undefined
-      if (activePunchRange && startTicks >= punchOutTicks) throw new Error('Move the playhead before the punch-out locator to use automatic punch recording')
+      if (activePunchRange && startTicks >= punchOutTicks) throw new Error(t('Move the playhead before the punch-out locator to use automatic punch recording'))
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
       recorder.onstop = () => {
         stream.getTracks().forEach(track => track.stop())
@@ -576,11 +579,11 @@ export default function TransportBar(props: Props) {
     setRecordError('')
     const activePunchRange = autoPunchEnabled ? propsRef.current.loopRange : null
     if (autoPunchEnabled && (!activePunchRange || activePunchRange.end <= activePunchRange.start)) {
-      setRecordError('Automatic punch recording requires a valid loop range')
+      setRecordError(t('Automatic punch recording requires a valid loop range'))
       return
     }
     if (activePunchRange && Math.max(0, Math.round(propsRef.current.playheadTicks)) >= Math.round(activePunchRange.end)) {
-      setRecordError('Move the playhead before the punch-out locator to use automatic punch recording')
+      setRecordError(t('Move the playhead before the punch-out locator to use automatic punch recording'))
       return
     }
     const beginCapture = () => {
@@ -597,7 +600,7 @@ export default function TransportBar(props: Props) {
           }
         : undefined
       if (activePunchRange && startTicks >= punchOutTicks) {
-        setRecordError('Move the playhead before the punch-out locator to use automatic punch recording')
+        setRecordError(t('Move the playhead before the punch-out locator to use automatic punch recording'))
         return
       }
       setPreCounting(false)
@@ -735,7 +738,7 @@ export default function TransportBar(props: Props) {
   async function saveCurrentTemplate() {
     const name = templateName.trim()
     if (!name) {
-      setTemplateMessage('Template name is required')
+      setTemplateMessage(t('Template name is required'))
       return
     }
     try {
@@ -743,18 +746,18 @@ export default function TransportBar(props: Props) {
       const saved = await api.saveTemplate(props.project.id, { name, description: templateDescription, tags: templateTags.split(',').map(tag => tag.trim()).filter(Boolean) })
       setTemplates(await api.listTemplates())
       setTemplateName(''); setTemplateDescription(''); setTemplateTags('')
-      setTemplateMessage(`Saved local template “${saved.name}”`)
+      setTemplateMessage(t('Saved local template “{name}”', { name: saved.name }))
     } catch (error: any) {
       setTemplateMessage(error?.message || String(error))
     }
   }
 
   async function deleteTemplate(templateId: string) {
-    if (!window.confirm('Delete this local template? Instantiated projects keep their copied assets.')) return
+    if (!window.confirm(t('Delete this local template? Instantiated projects keep their copied assets.'))) return
     try {
       await api.deleteTemplate(templateId)
       setTemplates(await api.listTemplates())
-      setTemplateMessage('Local template deleted')
+      setTemplateMessage(t('Local template deleted'))
     } catch (error: any) {
       setTemplateMessage(error?.message || String(error))
     }
@@ -781,7 +784,7 @@ export default function TransportBar(props: Props) {
     const denominator = match ? Number(match[2]) : 0
     const validDenominator = denominator >= 1 && denominator <= 32 && (denominator & (denominator - 1)) === 0
     if (!match || numerator < 1 || numerator > 32 || !validDenominator) {
-      setSignatureEditError('Use numerator/denominator; numerator 1–32, denominator a power of two up to 32')
+      setSignatureEditError(t('Use numerator/denominator; numerator 1–32, denominator a power of two up to 32'))
       return
     }
     props.onTimeSignatureChange(numerator, denominator)
@@ -821,15 +824,15 @@ export default function TransportBar(props: Props) {
   return (
     <header className="transport-bar">
       <div className="transport-group transport-left">
-        <div className="brand v2-brand" title="OpenACE Studio (Local)">
+        <div className="brand v2-brand" title={t('OpenACE Studio (Local)')}>
           <span className="brand-mark">OA</span>
         </div>
         <DawSelect
           compact
           className="project-select-wrap"
           selectClassName="project-select"
-          ariaLabel="Open project"
-          title="Open project"
+          ariaLabel={t('Open project')}
+          title={t('Open project')}
           value={props.project.id}
           onChange={value => props.onOpenProject(value)}
           options={props.projects.map(item => ({ value: item.id, label: item.title }))}
@@ -839,55 +842,55 @@ export default function TransportBar(props: Props) {
           className={`icon-button project-action ${managerOpen ? 'active' : ''}`}
           data-short="Proj"
           onClick={() => setManagerOpen(open => !open)}
-          title="Project manager"
-          aria-label="Project manager"
+          title={t('Project manager')}
+          aria-label={t('Project manager')}
         >
           <FolderOpen size={14} strokeWidth={1.8} aria-hidden="true" />
         </button>
-        <button type="button" className="new-project" data-short="+" onClick={props.onNewProject} title="New project" aria-label="New project">
+        <button type="button" className="new-project" data-short="+" onClick={props.onNewProject} title={t('New project')} aria-label={t('New project')}>
           <Plus size={14} strokeWidth={2} aria-hidden="true" />
         </button>
         <input
           className="title-input"
-          aria-label="Project title"
+          aria-label={t('Project title')}
           value={props.project.title}
           onChange={e => props.onTitleChange(e.target.value)}
         />
         <button
           type="button"
           className={`save-state ${props.saveState}`}
-          title={props.saveError || (props.saveState === 'saved' ? 'Project saved locally' : props.saveState === 'saving' ? 'Saving project…' : 'Save failed; click to retry')}
+          title={props.saveError || (props.saveState === 'saved' ? t('Project saved locally') : props.saveState === 'saving' ? t('Saving project…') : t('Save failed; click to retry'))}
           onClick={props.saveState === 'error' ? props.onRetrySave : undefined}
         >
           <span className="save-dot" aria-hidden="true" />
-          <span className="save-label">{props.saveState === 'saved' ? 'Saved' : props.saveState === 'saving' ? 'Saving…' : 'Retry'}</span>
+          <span className="save-label">{props.saveState === 'saved' ? t('Saved') : props.saveState === 'saving' ? t('Saving…') : t('Retry')}</span>
         </button>
       </div>
 
       {managerOpen && (
         <>
           <div className="project-manager-backdrop" onClick={() => setManagerOpen(false)} />
-          <div className="project-manager-popover" role="dialog" aria-label="Project manager">
+          <div className="project-manager-popover" role="dialog" aria-label={t('Project manager')}>
             <div className="popover-header">
-              <strong>Project Library</strong>
-              <button type="button" className="popover-close" aria-label="Close project manager" onClick={() => setManagerOpen(false)}>
+              <strong>{t('Project Library')}</strong>
+              <button type="button" className="popover-close" aria-label={t('Close project manager')} onClick={() => setManagerOpen(false)}>
                 <X size={13} aria-hidden="true" />
               </button>
             </div>
             <div className="project-manager-toolbar">
               <div className="search-input-wrap">
                 <Search size={12} className="search-icon" aria-hidden="true" />
-                <input className="project-manager-search" autoFocus placeholder="Search projects…" value={search} onChange={event => setSearch(event.target.value)} />
+                <input className="project-manager-search" autoFocus placeholder={t('Search projects…')} value={search} onChange={event => setSearch(event.target.value)} />
               </div>
               <DawSelect
                 compact
                 className="project-folder-filter-wrap"
                 selectClassName="project-folder-filter"
-                ariaLabel="Filter by folder"
-                title="Filter by folder"
+                ariaLabel={t('Filter by folder')}
+                title={t('Filter by folder')}
                 value={folderFilter}
                 onChange={setFolderFilter}
-                options={[{ value: '', label: 'All folders' }, ...allFolders.map(folder => ({ value: folder, label: folder }))]}
+                options={[{ value: '', label: t('All folders') }, ...allFolders.map(folder => ({ value: folder, label: folder }))]}
               />
             </div>
             <div className="project-manager-list">
@@ -895,29 +898,29 @@ export default function TransportBar(props: Props) {
                 <div className={`project-manager-row ${item.id === props.project.id ? 'current' : ''}`} key={item.id}>
                   <button type="button" className="project-open-button" onClick={() => { props.onOpenProject(item.id); setManagerOpen(false) }}>
                     <strong>{item.pinned ? '★ ' : ''}{item.title}</strong>
-                    <span>{item.updated_at ? new Date(item.updated_at * 1000).toLocaleDateString() : 'recent'} · {item.track_count ?? '?'} tracks · {item.bpm ?? props.project.bpm} BPM{(item.tags || []).length ? ' · ' + (item.tags || []).map(tag => `#${tag}`).join(' ') : ''}{(item.folders || []).length ? ' · ' + (item.folders || []).map(folder => `▸${folder}`).join(' ') : ''}</span>
+                    <span>{item.updated_at ? new Date(item.updated_at * 1000).toLocaleDateString() : t('recent')} · {item.track_count ?? '?'} {t('tracks')} · {item.bpm ?? props.project.bpm} BPM{(item.tags || []).length ? ' · ' + (item.tags || []).map(tag => `#${tag}`).join(' ') : ''}{(item.folders || []).length ? ' · ' + (item.folders || []).map(folder => `▸${folder}`).join(' ') : ''}</span>
                   </button>
-                  <button type="button" className={item.pinned ? 'pin active' : 'pin'} title={item.pinned ? 'Unpin project' : 'Pin project'} onClick={() => props.onUpdateProjectOrganization(item.id, { pinned: !item.pinned })}>
+                  <button type="button" className={item.pinned ? 'pin active' : 'pin'} title={item.pinned ? t('Unpin project') : t('Pin project')} onClick={() => props.onUpdateProjectOrganization(item.id, { pinned: !item.pinned })}>
                     <Star size={11} fill={item.pinned ? 'currentColor' : 'none'} aria-hidden="true" />
                   </button>
-                  <button type="button" className={tagEditor?.projectId === item.id ? 'active' : ''} title="Edit tags" onClick={() => setTagEditor(tagEditor?.projectId === item.id ? null : { projectId: item.id, value: (item.tags || []).join(', ') })}>
-                    <Tag size={10} aria-hidden="true" /><span>Tags</span>
+                  <button type="button" className={tagEditor?.projectId === item.id ? 'active' : ''} title={t('Edit tags')} onClick={() => setTagEditor(tagEditor?.projectId === item.id ? null : { projectId: item.id, value: (item.tags || []).join(', ') })}>
+                    <Tag size={10} aria-hidden="true" /><span>{t('Tags')}</span>
                   </button>
-                  <button type="button" className={folderEditor?.projectId === item.id ? 'active' : ''} title="Edit folders" onClick={() => setFolderEditor(folderEditor?.projectId === item.id ? null : { projectId: item.id, value: (item.folders || []).join(', ') })}>
-                    <Folder size={10} aria-hidden="true" /><span>Folders</span>
+                  <button type="button" className={folderEditor?.projectId === item.id ? 'active' : ''} title={t('Edit folders')} onClick={() => setFolderEditor(folderEditor?.projectId === item.id ? null : { projectId: item.id, value: (item.folders || []).join(', ') })}>
+                    <Folder size={10} aria-hidden="true" /><span>{t('Folders')}</span>
                   </button>
-                  <button type="button" title="Duplicate project" onClick={() => { props.onDuplicateProject(item.id); setManagerOpen(false) }}>
-                    <Copy size={10} aria-hidden="true" /><span>Copy</span>
+                  <button type="button" title={t('Duplicate project')} onClick={() => { props.onDuplicateProject(item.id); setManagerOpen(false) }}>
+                    <Copy size={10} aria-hidden="true" /><span>{t('Copy')}</span>
                   </button>
-                  <button type="button" className="danger" title="Delete project" onClick={() => props.onDeleteProject(item.id)}>
-                    <Trash2 size={10} aria-hidden="true" /><span>Delete</span>
+                  <button type="button" className="danger" title={t('Delete project')} onClick={() => props.onDeleteProject(item.id)}>
+                    <Trash2 size={10} aria-hidden="true" /><span>{t('Delete')}</span>
                   </button>
                   {tagEditor?.projectId === item.id && (
                     <div className="project-tag-editor">
                       <input
                         autoFocus
                         value={tagEditor.value}
-                        placeholder="comma-separated tags"
+                        placeholder={t('comma-separated tags')}
                         onChange={event => setTagEditor({ projectId: item.id, value: event.target.value })}
                         onKeyDown={event => {
                           if (event.key === 'Escape') setTagEditor(null)
@@ -930,7 +933,7 @@ export default function TransportBar(props: Props) {
                       <button type="button" onClick={() => {
                         props.onUpdateProjectOrganization(item.id, { tags: tagEditor.value.split(',').map(tag => tag.trim()).filter(Boolean) })
                         setTagEditor(null)
-                      }}>Save</button>
+                      }}>{t('Save')}</button>
                     </div>
                   )}
                   {folderEditor?.projectId === item.id && (
@@ -938,7 +941,7 @@ export default function TransportBar(props: Props) {
                       <input
                         autoFocus
                         value={folderEditor.value}
-                        placeholder="comma-separated folders"
+                        placeholder={t('comma-separated folders')}
                         onChange={event => setFolderEditor({ projectId: item.id, value: event.target.value })}
                         onKeyDown={event => {
                           if (event.key === 'Escape') setFolderEditor(null)
@@ -951,29 +954,29 @@ export default function TransportBar(props: Props) {
                       <button type="button" onClick={() => {
                         props.onUpdateProjectOrganization(item.id, { folders: folderEditor.value.split(',').map(folder => folder.trim()).filter(Boolean) })
                         setFolderEditor(null)
-                      }}>Save</button>
+                      }}>{t('Save')}</button>
                     </div>
                   )}
                 </div>
               ))}
-              {!visibleProjects.length && <div className="empty-state">No projects</div>}
+              {!visibleProjects.length && <div className="empty-state">{t('No projects')}</div>}
             </div>
             <div className="template-library-panel">
-              <div className="template-library-title">Local song templates <span>user-defined · no community/cloud parity</span></div>
-              <input className="template-name-input" placeholder="Template name" value={templateName} onChange={event => setTemplateName(event.target.value)} />
-              <input className="template-description-input" placeholder="Description (optional)" value={templateDescription} onChange={event => setTemplateDescription(event.target.value)} />
-              <input className="template-tags-input" placeholder="tags, comma-separated" value={templateTags} onChange={event => setTemplateTags(event.target.value)} />
-              <button type="button" className="template-save-button" onClick={() => void saveCurrentTemplate()}>Save current as template</button>
+              <div className="template-library-title">{t('Local song templates')} <span>{t('user-defined · no community/cloud parity')}</span></div>
+              <input className="template-name-input" placeholder={t('Template name')} value={templateName} onChange={event => setTemplateName(event.target.value)} />
+              <input className="template-description-input" placeholder={t('Description (optional)')} value={templateDescription} onChange={event => setTemplateDescription(event.target.value)} />
+              <input className="template-tags-input" placeholder={t('tags, comma-separated')} value={templateTags} onChange={event => setTemplateTags(event.target.value)} />
+              <button type="button" className="template-save-button" onClick={() => void saveCurrentTemplate()}>{t('Save current as template')}</button>
               {templateMessage && <div className="template-message">{templateMessage}</div>}
               <div className="template-library-list">
                 {templates.map(item => (
                   <div className="template-library-row" key={item.id}>
-                    <div className="template-summary"><strong>{item.name}</strong><span>{item.track_count ?? '?'} tracks · {Math.round((item.asset_bytes || 0) / 1024)} KB assets{(item.tags || []).length ? ' · ' + item.tags.map((tag: string) => `#${tag}`).join(' ') : ''}</span>{item.description && <span>{item.description}</span>}</div>
-                    <button type="button" className="template-instantiate-button" onClick={() => { props.onInstantiateTemplate(item.id); setManagerOpen(false) }}>Use</button>
-                    <button type="button" className="danger template-delete-button" onClick={() => void deleteTemplate(item.id)}>Delete</button>
+                    <div className="template-summary"><strong>{item.name}</strong><span>{item.track_count ?? '?'} {t('tracks')} · {Math.round((item.asset_bytes || 0) / 1024)} KB {t('assets')}{(item.tags || []).length ? ' · ' + item.tags.map((tag: string) => `#${tag}`).join(' ') : ''}</span>{item.description && <span>{item.description}</span>}</div>
+                    <button type="button" className="template-instantiate-button" onClick={() => { props.onInstantiateTemplate(item.id); setManagerOpen(false) }}>{t('Use')}</button>
+                    <button type="button" className="danger template-delete-button" onClick={() => void deleteTemplate(item.id)}>{t('Delete')}</button>
                   </div>
                 ))}
-                {!templates.length && <div className="empty-state">No local templates</div>}
+                {!templates.length && <div className="empty-state">{t('No local templates')}</div>}
               </div>
             </div>
           </div>
@@ -982,14 +985,14 @@ export default function TransportBar(props: Props) {
 
       <div className="transport-group transport-center">
         <div className="transport-meter-pills">
-          <label className="tempo-box" title="Drag vertically to adjust tempo; double-click to type an exact value">
+          <label className="tempo-box" title={t('Drag vertically to adjust tempo; double-click to type an exact value')}>
             <input
               type="number"
-              aria-label="Tempo BPM"
+              aria-label={t('Tempo BPM')}
               min="1"
               max="360"
               step="0.1"
-              title="Drag vertically to adjust tempo; double-click to type an exact value"
+              title={t('Drag vertically to adjust tempo; double-click to type an exact value')}
               value={activeBpm}
               onPointerDown={onTempoPointerDown}
               onPointerMove={onTempoPointerMove}
@@ -1007,8 +1010,8 @@ export default function TransportBar(props: Props) {
           </label>
           <input
             className={`time-signature-input ${signatureEditError ? 'error' : ''}`}
-            aria-label="Time signature"
-            title={signatureEditError || 'Time signature for the section at the playhead; double-click to type numerator/denominator'}
+            aria-label={t('Time signature')}
+            title={signatureEditError || t('Time signature for the section at the playhead; double-click to type numerator/denominator')}
             value={signatureEdit ?? activeSignatureText}
             readOnly={signatureEdit === null}
             onDoubleClick={event => {
@@ -1036,55 +1039,55 @@ export default function TransportBar(props: Props) {
         </div>
 
         <div className="transport-controls">
-          <button type="button" className="icon-button transport-icon back-start-button" title="Back to start — Enter" aria-label="Back to start" onClick={props.onBackToStart}>
+          <button type="button" className="icon-button transport-icon back-start-button" title={t('Back to start — Enter')} aria-label={t('Back to start')} onClick={props.onBackToStart}>
             <SkipBack size={14} strokeWidth={1.8} aria-hidden="true" />
           </button>
-          <button type="button" className={`play-button ${props.playing ? 'playing' : ''}`} title="Play / Pause — Space" aria-label={props.playing ? 'Pause' : 'Play'} onClick={props.onPlayToggle}>
+          <button type="button" className={`play-button ${props.playing ? 'playing' : ''}`} title={t('Play / Pause — Space')} aria-label={props.playing ? t('Pause') : t('Play')} onClick={props.onPlayToggle}>
             {props.playing
               ? <Pause size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
               : <Play size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />}
           </button>
-          <button type="button" className="icon-button transport-icon stop-button" title="Stop" aria-label="Stop" onClick={props.onStop}>
+          <button type="button" className="icon-button transport-icon stop-button" title={t('Stop')} aria-label={t('Stop')} onClick={props.onStop}>
             <Square size={11} fill="currentColor" strokeWidth={1.6} aria-hidden="true" />
           </button>
           <button
             type="button"
             className={`icon-button transport-icon record-toggle ${anyRecording ? 'active' : ''}`}
             disabled={recordBusy}
-            title={recordError || (anyRecording ? 'Stop recording and playback — R/Space' : (props.recordingTrackType === 'vocal' || props.recordingTrackType === 'midi' || props.recordingTrackType === 'ai_instrument') ? 'Record MIDI at the playhead — R' : 'Record microphone audio at the playhead — R')}
-            aria-label="Record"
+            title={recordError || (anyRecording ? t('Stop recording and playback — R/Space') : (props.recordingTrackType === 'vocal' || props.recordingTrackType === 'midi' || props.recordingTrackType === 'ai_instrument') ? t('Record MIDI at the playhead — R') : t('Record microphone audio at the playhead — R'))}
+            aria-label={t('Record')}
             onClick={toggleRecording}
           >
             <Circle size={10} fill="currentColor" strokeWidth={2} className="record-dot" aria-hidden="true" />
             {(anyRecording || recordBusy || preCounting) && (
-              <span>{recordBusy ? 'Saving…' : props.midiRecording ? 'MIDI' : preCounting ? `Count ${countInBeat || '…'}` : `${recordElapsed.toFixed(1)}s`}</span>
+              <span>{recordBusy ? t('Saving…') : props.midiRecording ? 'MIDI' : preCounting ? t('Count {beat}', { beat: countInBeat || '…' }) : `${recordElapsed.toFixed(1)}s`}</span>
             )}
           </button>
-          <button type="button" className={props.metronomeEnabled ? 'icon-button transport-icon metro-toggle active' : 'icon-button transport-icon metro-toggle'} data-short="Met" title="Metronome clicks during playback" aria-label="Metronome" onClick={props.onMetronomeToggle}>
+          <button type="button" className={props.metronomeEnabled ? 'icon-button transport-icon metro-toggle active' : 'icon-button transport-icon metro-toggle'} data-short="Met" title={t('Metronome clicks during playback')} aria-label={t('Metronome')} onClick={props.onMetronomeToggle}>
             <MetronomeIcon size={13} />
           </button>
-          <button type="button" className={props.loopEnabled ? 'icon-button transport-icon loop-toggle active' : 'icon-button transport-icon loop-toggle'} data-short="Lp" title="Loop playback — L" aria-label="Loop playback" onClick={props.onLoopToggle}>
+          <button type="button" className={props.loopEnabled ? 'icon-button transport-icon loop-toggle active' : 'icon-button transport-icon loop-toggle'} data-short="Lp" title={t('Loop playback — L')} aria-label={t('Loop playback')} onClick={props.onLoopToggle}>
             <Repeat size={13} strokeWidth={1.85} aria-hidden="true" />
           </button>
-          <button type="button" className={props.followPlayback ? 'icon-button transport-icon follow-toggle active' : 'icon-button transport-icon follow-toggle'} data-short="Flw" title="Follow playhead during playback" aria-label="Follow playhead" onClick={props.onFollowToggle}>
+          <button type="button" className={props.followPlayback ? 'icon-button transport-icon follow-toggle active' : 'icon-button transport-icon follow-toggle'} data-short="Flw" title={t('Follow playhead during playback')} aria-label={t('Follow playhead')} onClick={props.onFollowToggle}>
             <ArrowRightToLine size={13} strokeWidth={1.85} aria-hidden="true" />
           </button>
 
           {recordPrefsOpen && (
             <>
               <div className="recording-prefs-backdrop" onClick={() => setRecordPrefsOpen(false)} />
-              <div className="recording-prefs-popover" role="dialog" aria-label="Recording preferences" onClick={event => event.stopPropagation()}>
+              <div className="recording-prefs-popover" role="dialog" aria-label={t('Recording preferences')} onClick={event => event.stopPropagation()}>
                 <div className="popover-header">
-                  <strong>Recording Preferences</strong>
-                  <button type="button" className="popover-close" aria-label="Close recording preferences" onClick={() => setRecordPrefsOpen(false)}>
+                  <strong>{t('Recording Preferences')}</strong>
+                  <button type="button" className="popover-close" aria-label={t('Close recording preferences')} onClick={() => setRecordPrefsOpen(false)}>
                     <X size={13} aria-hidden="true" />
                   </button>
                 </div>
                 <label className="prefs-row">
-                  <span>Pre-count</span>
+                  <span>{t('Pre-count')}</span>
                   <DawSelect
                     compact
-                    ariaLabel="Recording pre-count"
+                    ariaLabel={t('Recording pre-count')}
                     value={String(preCountBars)}
                     onChange={raw => {
                       const value = Number(raw)
@@ -1092,16 +1095,16 @@ export default function TransportBar(props: Props) {
                       window.localStorage.setItem('openace_record_precount_bars', String(value))
                     }}
                     options={[
-                      { value: '0', label: 'Off' },
-                      { value: '1', label: '1 Bar' },
-                      { value: '2', label: '2 Bars' },
+                      { value: '0', label: t('Off') },
+                      { value: '1', label: t('1 Bar') },
+                      { value: '2', label: t('2 Bars') },
                     ]}
                   />
                 </label>
                 <div className="prefs-row">
-                  <span>Auto punch</span>
+                  <span>{t('Auto punch')}</span>
                   <DawCheckbox
-                    ariaLabel="Automatic punch recording"
+                    ariaLabel={t('Automatic punch recording')}
                     checked={autoPunchEnabled}
                     onChange={next => {
                       setAutoPunchEnabled(next)
@@ -1110,10 +1113,10 @@ export default function TransportBar(props: Props) {
                   />
                 </div>
                 <label className="prefs-row">
-                  <span>Latency comp</span>
+                  <span>{t('Latency comp')}</span>
                   <div className="prefs-input-unit">
                     <input
-                      aria-label="Recording latency compensation milliseconds"
+                      aria-label={t('Recording latency compensation milliseconds')}
                       type="number"
                       min="0"
                       max="500"
@@ -1128,26 +1131,26 @@ export default function TransportBar(props: Props) {
                     <span>ms</span>
                   </div>
                 </label>
-                <button type="button" className="latency-estimate-button" disabled={latencyEstimateBusy} onClick={() => void estimateRecordingLatency()}>{latencyEstimateBusy ? 'Estimating…' : 'Auto-estimate'}</button>
-                {latencyEstimate && <p className="latency-estimate-detail" aria-label="Recording latency estimate detail">Last browser estimate: {latencyEstimate.totalMs}ms {latencyEstimate.clamped ? `applied, clamped from ${latencyEstimate.unclampedMs.toFixed(1)}ms` : 'total'} ({latencyEstimate.inputMs.toFixed(1)}ms input + {latencyEstimate.outputMs.toFixed(1)}ms output via {latencyEstimate.outputSource}).</p>}
+                <button type="button" className="latency-estimate-button" disabled={latencyEstimateBusy} onClick={() => void estimateRecordingLatency()}>{latencyEstimateBusy ? t('Estimating…') : t('Auto-estimate')}</button>
+                {latencyEstimate && <p className="latency-estimate-detail" aria-label={t('Recording latency estimate detail')}>{t('Last browser estimate: {total}ms {clampNote} ({input}ms input + {output}ms output via {source}).', { total: latencyEstimate.totalMs, clampNote: latencyEstimate.clamped ? t('applied, clamped from {ms}ms', { ms: latencyEstimate.unclampedMs.toFixed(1) }) : t('total'), input: latencyEstimate.inputMs.toFixed(1), output: latencyEstimate.outputMs.toFixed(1), source: latencyEstimate.outputSource })}</p>}
                 {latencyEstimateError && <p className="latency-estimate-error" role="alert">{latencyEstimateError}</p>}
-                <p>Positive compensation trims that many milliseconds from the start of captured audio and shifts recorded MIDI notes earlier by the same amount, moving recorded transients/onsets earlier.</p>
-                <p>Auto-estimate is bounded to browser-reported input latency plus output/base latency for the currently selected input device; it is not an acoustic loopback measurement or ACE proprietary calibration.</p>
-                <p>Pre-count plays forced clicks first, then recording and playback begin at the marker; ACE’s documentation does not specify pre-roll playback during count-in.</p>
-                <p>Automatic punch uses the current loop range as punch locators, crops the real captured PCM to that range, and stops capture at punch-out while playback continues. This locator reuse is an explicit OpenACE interpretation because ACE does not document independent punch-marker internals.</p>
+                <p>{t('Positive compensation trims that many milliseconds from the start of captured audio and shifts recorded MIDI notes earlier by the same amount, moving recorded transients/onsets earlier.')}</p>
+                <p>{t('Auto-estimate is bounded to browser-reported input latency plus output/base latency for the currently selected input device; it is not an acoustic loopback measurement or ACE proprietary calibration.')}</p>
+                <p>{t('Pre-count plays forced clicks first, then recording and playback begin at the marker; ACE’s documentation does not specify pre-roll playback during count-in.')}</p>
+                <p>{t('Automatic punch uses the current loop range as punch locators, crops the real captured PCM to that range, and stops capture at punch-out while playback continues. This locator reuse is an explicit OpenACE interpretation because ACE does not document independent punch-marker internals.')}</p>
               </div>
             </>
           )}
           {recordChoiceOpen && (
             <>
               <div className="recording-prefs-backdrop" onClick={() => setRecordChoiceOpen(false)} />
-              <div className="recording-prefs-popover record-choice-popover" role="dialog" aria-label="Choose recording type" onClick={event => event.stopPropagation()}>
-                <strong>Record to empty track</strong>
-                <p>This track is empty. Choose whether to capture microphone audio or MIDI notes.</p>
+              <div className="recording-prefs-popover record-choice-popover" role="dialog" aria-label={t('Choose recording type')} onClick={event => event.stopPropagation()}>
+                <strong>{t('Record to empty track')}</strong>
+                <p>{t('This track is empty. Choose whether to capture microphone audio or MIDI notes.')}</p>
                 <div className="record-choice-actions">
                   <button type="button" autoFocus onClick={() => chooseRecordingMode('audio')}>
                     <Mic size={13} aria-hidden="true" />
-                    <span>Audio</span>
+                    <span>{t('Audio')}</span>
                   </button>
                   <button type="button" onClick={() => chooseRecordingMode('midi')}>
                     <Piano size={13} aria-hidden="true" />
@@ -1159,41 +1162,52 @@ export default function TransportBar(props: Props) {
           )}
         </div>
 
-        <div className="position-readout" title="Bar.Beat.Subdivision / Elapsed time">
+        <div className="position-readout" title={t('Bar.Beat.Subdivision / Elapsed time')}>
           <strong>{bars}.{beats}.{subdivisions}</strong>
           <span>{formatTime(props.project, props.playheadTicks)}</span>
         </div>
       </div>
 
       <div className="transport-group transport-right">
-        {recordError && <button type="button" className="record-error" title={recordError} onClick={() => setRecordError('')}>Record failed</button>}
-        <button type="button" className="icon-button transport-icon" title="Undo Ctrl+Z" aria-label="Undo" disabled={!props.canUndo} onClick={props.onUndo}>
+        {recordError && <button type="button" className="record-error" title={recordError} onClick={() => setRecordError('')}>{t('Record failed')}</button>}
+        <button type="button" className="icon-button transport-icon" title={t('Undo Ctrl+Z')} aria-label={t('Undo')} disabled={!props.canUndo} onClick={props.onUndo}>
           <Undo2 size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>
-        <button type="button" className="icon-button transport-icon" title="Redo Ctrl+Y" aria-label="Redo" disabled={!props.canRedo} onClick={props.onRedo}>
+        <button type="button" className="icon-button transport-icon" title={t('Redo Ctrl+Y')} aria-label={t('Redo')} disabled={!props.canRedo} onClick={props.onRedo}>
           <Redo2 size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>
         <button
           type="button"
           className={`icon-button transport-icon record-prefs-toggle ${recordPrefsOpen ? 'active' : ''}`}
-          title="Recording preferences — pre-count and latency compensation"
-          aria-label="Recording preferences"
+          title={t('Recording preferences — pre-count and latency compensation')}
+          aria-label={t('Recording preferences')}
           onClick={() => setRecordPrefsOpen(open => !open)}
         >
           <SlidersHorizontal size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>
-        <button type="button" className={`icon-button transport-icon mixer-toggle ${props.mixerOpen ? 'active' : ''}`} data-short="Mix" title="Open/collapse mixer — M" aria-label="Toggle mixer" onClick={props.onMixerToggle}>
+        <button type="button" className={`icon-button transport-icon mixer-toggle ${props.mixerOpen ? 'active' : ''}`} data-short="Mix" title={t('Open/collapse mixer — M')} aria-label={t('Toggle mixer')} onClick={props.onMixerToggle}>
           <SlidersVertical size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>
         <button
           type="button"
           className={`icon-button transport-icon virtual-midi-toggle ${props.virtualKeyboardActive ? 'active' : ''}`}
-          title={`Virtual MIDI keyboard — / (octave ${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}, velocity ${props.virtualKeyboardVelocity || 96})`}
-          aria-label="Virtual MIDI keyboard"
+          title={t('Virtual MIDI keyboard — / (octave {octave}, velocity {velocity})', { octave: `${(props.virtualKeyboardOctave || 0) >= 0 ? '+' : ''}${props.virtualKeyboardOctave || 0}`, velocity: props.virtualKeyboardVelocity || 96 })}
+          aria-label={t('Virtual MIDI keyboard')}
           data-short="Keys"
           onClick={props.onVirtualKeyboardToggle}
         >
           <Keyboard size={13} strokeWidth={1.85} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="icon-button lang-toggle"
+          title={t('Switch interface language (EN / 中文)')}
+          aria-label={t('Switch interface language')}
+          data-locale={locale}
+          onClick={toggleLocale}
+        >
+          <Languages size={13} strokeWidth={1.85} aria-hidden="true" />
+          <span className="lang-label">{locale === 'zh-CN' ? '中文' : 'EN'}</span>
         </button>
         <span className="transport-subdivider" aria-hidden="true" />
         <div className="import-menu-wrap">
@@ -1201,38 +1215,38 @@ export default function TransportBar(props: Props) {
             type="button"
             className={`icon-button import-menu-button ${importMenuOpen ? 'active' : ''} ${props.importingAudio ? 'importing' : ''}`}
             data-short="Imp"
-            title="Import project, vocal score, or audio"
-            aria-label="Import files"
+            title={t('Import project, vocal score, or audio')}
+            aria-label={t('Import files')}
             aria-haspopup="menu"
             aria-expanded={importMenuOpen}
             onClick={() => setImportMenuOpen(open => !open)}
           >
             <Upload size={13} strokeWidth={1.85} aria-hidden="true" />
-            <span className="btn-label">{props.importingAudio ? 'Importing…' : 'Import'}</span>
+            <span className="btn-label">{props.importingAudio ? t('Importing…') : t('Import')}</span>
           </button>
           {importMenuOpen && (
             <>
               <div className="import-menu-backdrop" onClick={() => setImportMenuOpen(false)} />
-              <div className="import-menu-popover" role="menu" aria-label="Import files">
+              <div className="import-menu-popover" role="menu" aria-label={t('Import files')}>
                 <button type="button" role="menuitem" onClick={() => chooseImport('midi')}>
                   <FileMusic size={14} className="import-menu-icon" aria-hidden="true" />
                   <div className="import-menu-copy">
                     <strong>MIDI / MusicXML</strong>
-                    <span>.mid, .midi, .musicxml, .xml, .mxl project import</span>
+                    <span>{t('.mid, .midi, .musicxml, .xml, .mxl project import')}</span>
                   </div>
                 </button>
                 <button type="button" role="menuitem" onClick={() => chooseImport('ustx')}>
                   <FileCode2 size={14} className="import-menu-icon" aria-hidden="true" />
                   <div className="import-menu-copy">
                     <strong>USTX / UFDATA</strong>
-                    <span>OpenUtau or UtaFormatix vocal project</span>
+                    <span>{t('OpenUtau or UtaFormatix vocal project')}</span>
                   </div>
                 </button>
                 <button type="button" role="menuitem" disabled={props.importingAudio} onClick={() => chooseImport('audio')}>
                   <FileAudio2 size={14} className="import-menu-icon" aria-hidden="true" />
                   <div className="import-menu-copy">
-                    <strong>{props.importingAudio ? 'Transcribing audio…' : 'Audio'}</strong>
-                    <span>Import/transcribe wav, mp3, flac, or browser audio</span>
+                    <strong>{props.importingAudio ? t('Transcribing audio…') : t('Audio')}</strong>
+                    <span>{t('Import/transcribe wav, mp3, flac, or browser audio')}</span>
                   </div>
                 </button>
               </div>
@@ -1245,22 +1259,22 @@ export default function TransportBar(props: Props) {
         <button
           type="button"
           className={`icon-button export-drawer-button ${props.studioDrawerTab === 'export' ? 'active' : ''}`}
-          title="Export audio, video, or score"
-          aria-label="Export"
+          title={t('Export audio, video, or score')}
+          aria-label={t('Export')}
           onClick={() => props.onOpenExport?.()}
         >
           <Download size={13} strokeWidth={1.85} aria-hidden="true" />
-          <span className="btn-label">Export</span>
+          <span className="btn-label">{t('Export')}</span>
         </button>
         <button
           type="button"
           className={`icon-button studio-drawer-toggle ${props.studioDrawerOpen && props.studioDrawerTab !== 'export' ? 'active' : ''}`}
-          title="Open/close Studio Inspector drawer"
-          aria-label="Toggle Studio Drawer"
+          title={t('Open/close Studio Inspector drawer')}
+          aria-label={t('Toggle Studio Drawer')}
           onClick={() => props.onToggleStudioDrawer?.()}
         >
           <Layers size={13} strokeWidth={1.85} aria-hidden="true" />
-          <span className="btn-label">Studio</span>
+          <span className="btn-label">{t('Studio')}</span>
         </button>
       </div>
     </header>

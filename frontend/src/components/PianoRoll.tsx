@@ -11,6 +11,7 @@ import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, scalePitchClasses, validScaleType } from '../scales'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
+import { tr, useI18n } from '../i18n'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
 import { DawCheckbox, DawSelect, DawSlider, PitchCurveIcon, VibratoIcon } from './daw'
@@ -261,11 +262,11 @@ function parsePianoClipboardText(text: string): { notes: Note[] | null; error: s
   try {
     parsed = JSON.parse(text)
   } catch {
-    return text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND) ? { notes: null, error: 'system clipboard contains malformed OpenACE note data; paste was not changed' } : { notes: null, error: '' }
+    return text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND) ? { notes: null, error: tr('system clipboard contains malformed OpenACE note data; paste was not changed') } : { notes: null, error: '' }
   }
   if (!parsed || typeof parsed !== 'object' || (parsed as Record<string, unknown>).kind !== PIANO_NOTE_SYSTEM_CLIPBOARD_KIND) return { notes: null, error: '' }
   const notes = validatePianoClipboardPayload(parsed)
-  return notes ? { notes, error: '' } : { notes: null, error: 'system clipboard contains invalid OpenACE note data; paste was not changed' }
+  return notes ? { notes, error: '' } : { notes: null, error: tr('system clipboard contains invalid OpenACE note data; paste was not changed') }
 }
 
 function readStoredPianoNoteClipboard(): Note[] {
@@ -313,21 +314,22 @@ function lyricLanguageProblem(text: string, language: string): string {
   const firstInvalid = (allowed: (char: string) => boolean) => chars.find(char => !punctuation.has(char) && char !== '-' && char !== '_' && !allowed(char))
   if (['zh', 'zh-cn', 'mandarin', 'cmn'].includes(lower)) {
     const invalid = firstInvalid(cjk)
-    if (invalid) return `Mandarin lyrics contain unsupported character '${invalid}'`
+    if (invalid) return tr("Mandarin lyrics contain unsupported character '{char}'", { char: invalid })
   } else if (['yue', 'cantonese', 'zh-hk'].includes(lower)) {
     const invalid = firstInvalid(cjk)
-    if (invalid) return `Cantonese lyrics contain unsupported character '${invalid}'`
+    if (invalid) return tr("Cantonese lyrics contain unsupported character '{char}'", { char: invalid })
   } else if (['mixed', 'multilingual', 'zh-en', 'en-zh', 'mixed-yue', 'yue-en', 'en-yue', 'cantonese-english'].includes(lower)) {
-    if (/[\u3040-\u30ff]/u.test(value)) return 'Japanese script is not supported in mixed Mandarin/English mode'
+    if (/[\u3040-\u30ff]/u.test(value)) return tr('Japanese script is not supported in mixed Mandarin/English mode')
     const invalid = firstInvalid(char => cjk(char) || latin(char))
-    if (invalid) return `mixed-language lyrics contain unsupported character '${invalid}'`
+    if (invalid) return tr("mixed-language lyrics contain unsupported character '{char}'", { char: invalid })
   } else if (['en', 'en-us', 'en-gb', 'english'].includes(lower) && value !== '-' && value !== '_' && !/[A-Za-z]/u.test(value)) {
-    return `no English words found in '${value}'`
+    return tr("no English words found in '{value}'", { value })
   }
   return ''
 }
 
 export default function PianoRoll(props: Props) {
+  const { locale, t } = useI18n()
   const latestTimelineRef = useRef(props.timeline)
   latestTimelineRef.current = props.timeline
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -777,7 +779,7 @@ export default function PianoRoll(props: Props) {
       ctx.stroke()
       ctx.fillStyle = '#7c8392'
       ctx.font = '600 9px Inter, system-ui, sans-serif'
-      ctx.fillText('VEL', 22, velocityTop + 15)
+      ctx.fillText(t('VEL'), 22, velocityTop + 15)
 
       if (props.loopRange && props.loopRange.end > props.loopRange.start) {
         const sx = xForTick(props.loopRange.start)
@@ -794,7 +796,7 @@ export default function PianoRoll(props: Props) {
           ctx.lineWidth = 1
           ctx.fillStyle = props.loopEnabled ? '#a8eaff' : '#6ba9bd'
           ctx.font = '9px Inter, sans-serif'
-          ctx.fillText(props.loopEnabled ? 'loop' : 'loop off', Math.max(KEY_WIDTH + 4, sx + 4), 12)
+          ctx.fillText(props.loopEnabled ? t('loop') : t('loop off'), Math.max(KEY_WIDTH + 4, sx + 4), 12)
         }
       }
 
@@ -1103,7 +1105,7 @@ export default function PianoRoll(props: Props) {
       ctx.restore()
     }
     draw()
-  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, editorNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, wrapResizeVersion])
+  }, [props.project, props.track, props.timeline, props.loopRange, props.loopEnabled, view, selectedNoteIds, selectedPitchAnchors, selectedVibratoNoteIds, marquee, anchorMarquee, vibratoMarquee, melismaDraft, xForTick, yForPitch, ppq, tool, freshRenderedF0, editorNotes, props.clipId, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, wrapResizeVersion, locale, t])
 
   function pitchAutomationCentsAt(points: { ticks: number; value: number; absolute_pitch?: number | null }[], ticks: number, referencePitch?: number): number {
     if (!points.length) return 0
@@ -1215,7 +1217,9 @@ export default function PianoRoll(props: Props) {
       }))
       vocalAutomationTarget(track, props.clipId).pitch_cents = [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks)
     }, true)
-    setPitchReadout(note ? `${ticks} ticks · ${cents > 0 ? '+' : ''}${cents}¢ ${voiced ? 'voiced' : 'voiceless'} pitch` : `${ticks} ticks · absolute ${drawnPitch.toFixed(2)} ${voiced ? 'voiced' : 'voiceless'} pitch`)
+    setPitchReadout(note
+      ? t('{ticks} ticks · {cents}¢ {voicing} pitch', { ticks, cents: `${cents > 0 ? '+' : ''}${cents}`, voicing: voiced ? t('voiced') : t('voiceless') })
+      : t('{ticks} ticks · absolute {pitch} {voicing} pitch', { ticks, pitch: drawnPitch.toFixed(2), voicing: voiced ? t('voiced') : t('voiceless') }))
   }
 
   function finalizePitchStrokeVoicing() {
@@ -1308,7 +1312,7 @@ export default function PianoRoll(props: Props) {
       const rewritten = new Map(stroke.points.map(point => [point.ticks, point]))
       vocalAutomationTarget(track, props.clipId).pitch_cents = [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks)
     }, true)
-    setPitchReadout(`${ticks} ticks · fixed ${fixedSourceF0Ref.current ? 'rendered' : 'target'} pitch ${cents > 0 ? '+' : ''}${cents}¢`)
+    setPitchReadout(t('{ticks} ticks · fixed {source} pitch {cents}¢', { ticks, source: fixedSourceF0Ref.current ? t('rendered') : t('target'), cents: `${cents > 0 ? '+' : ''}${cents}` }))
   }
 
   function erasePitchAutomationAt(x: number) {
@@ -1336,7 +1340,7 @@ export default function PianoRoll(props: Props) {
         })
       }
     }, true)
-    setPitchReadout(`${ticks} ticks · erased user pitch`)
+    setPitchReadout(t('{ticks} ticks · erased user pitch', { ticks }))
   }
 
   function mutateTrack(mutator: (track: Track) => void, transient = true) {
@@ -1508,7 +1512,7 @@ export default function PianoRoll(props: Props) {
       const note = track.notes.find(item => item.id === gesture.noteId)
       if (note) note.vibrato = { ...next }
     }, true)
-    setPitchReadout(`vibrato ${next.depth_cents.toFixed(0)}¢ · ${next.frequency_hz.toFixed(1)}Hz · start ${(next.start_ratio * 100).toFixed(0)}% · env ${(((next.attack_ratio || 0) + (next.release_ratio || 0)) * 100).toFixed(0)}%`)
+    setPitchReadout(t('vibrato {depth}¢ · {freq}Hz · start {start}% · env {env}%', { depth: next.depth_cents.toFixed(0), freq: next.frequency_hz.toFixed(1), start: (next.start_ratio * 100).toFixed(0), env: (((next.attack_ratio || 0) + (next.release_ratio || 0)) * 100).toFixed(0) }))
   }
 
   function pitchPointPosition(note: Note, point: { offset_ms: number; cents: number }) {
@@ -1966,7 +1970,7 @@ export default function PianoRoll(props: Props) {
         const note = track.notes.find(item => item.id === dragMod.noteId)
         if (note) note.pitch_modulation = value
       }, true)
-      setPitchReadout(`pitch modulation ×${value.toFixed(2)}`)
+      setPitchReadout(t('pitch modulation ×{value}', { value: value.toFixed(2) }))
       return
     }
 
@@ -2010,7 +2014,7 @@ export default function PianoRoll(props: Props) {
           point.cents = Math.round(Math.max(-600, Math.min(600, original.cents + deltaCents)))
         }
       }, true)
-      setPitchReadout(`${Math.round(primary.offset_ms + deltaMs)} ms · ${Math.round(primary.cents + deltaCents) > 0 ? '+' : ''}${Math.round(primary.cents + deltaCents)}¢${pitchDrag.originals.length > 1 ? ` · ${pitchDrag.originals.length} anchors` : ''}`)
+      setPitchReadout(`${Math.round(primary.offset_ms + deltaMs)} ms · ${Math.round(primary.cents + deltaCents) > 0 ? '+' : ''}${Math.round(primary.cents + deltaCents)}¢${pitchDrag.originals.length > 1 ? t(' · {count} anchors', { count: pitchDrag.originals.length }) : ''}`)
       return
     }
 
@@ -2389,7 +2393,7 @@ export default function PianoRoll(props: Props) {
     }
     const clipboard = systemClipboard.notes ?? clipboardRef.current
     if (!clipboard.length) {
-      setSplitError('copy notes first')
+      setSplitError(t('copy notes first'))
       return
     }
     if (insertClipboardNotes(clipboard, targetStart)) setSplitError(null)
@@ -2426,7 +2430,7 @@ export default function PianoRoll(props: Props) {
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error)
       const detail = raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
-      setSplitError(detail.includes('sustained vowel') ? 'Melisma boundaries must land inside a sustained vowel' : detail)
+      setSplitError(detail.includes('sustained vowel') ? t('Melisma boundaries must land inside a sustained vowel') : detail)
       window.setTimeout(() => setSplitError(null), 3600)
     } finally {
       props.endTransaction()
@@ -2438,7 +2442,7 @@ export default function PianoRoll(props: Props) {
     const note = editorNotes.find(item => item.id === noteId)
     if (!note) return
     if (splitTicks <= note.start_ticks || splitTicks >= note.start_ticks + note.duration_ticks) {
-      setSplitError('Split position must be inside the note')
+      setSplitError(t('Split position must be inside the note'))
       window.setTimeout(() => setSplitError(null), 2400)
       return
     }
@@ -2458,7 +2462,7 @@ export default function PianoRoll(props: Props) {
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error)
       const detail = raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
-      setSplitError(detail.includes('sustained vowel') ? 'Split must land inside a sustained vowel' : detail)
+      setSplitError(detail.includes('sustained vowel') ? t('Split must land inside a sustained vowel') : detail)
       window.setTimeout(() => setSplitError(null), 3200)
     } finally {
       props.endTransaction()
@@ -2846,7 +2850,7 @@ export default function PianoRoll(props: Props) {
           </div>
         )}
         <div className="editor-toolbar-controls v2-toolbar-selects">
-          <label className="v2-toolbar-select-label"><span className="v2-sr-label">Grid</span>
+          <label className="v2-toolbar-select-label"><span className="v2-sr-label">{t('Grid')}</span>
             <DawSelect
               compact
               value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(gridDivision) : (props.timeline.gridMode ?? 'fixed')}
@@ -2862,55 +2866,55 @@ export default function PianoRoll(props: Props) {
                 }
               }}
               options={[
-                { value: 'auto-narrow', label: 'Auto-Narrow' },
-                { value: 'auto-medium', label: 'Auto-Medium' },
-                { value: 'auto-wide', label: 'Auto-Wide' },
-                { value: 'off', label: 'Snap off' },
-                ...Array.from({ length: 16 }, (_, index) => ({ value: String(index + 1), label: `${index + 1} Cell/Beat` })),
+                { value: 'auto-narrow', label: t('Auto-Narrow') },
+                { value: 'auto-medium', label: t('Auto-Medium') },
+                { value: 'auto-wide', label: t('Auto-Wide') },
+                { value: 'off', label: t('Snap off') },
+                ...Array.from({ length: 16 }, (_, index) => ({ value: String(index + 1), label: t('{count} Cell/Beat', { count: index + 1 }) })),
               ]}
             />
           </label>
-          <label className="v2-toolbar-select-label"><span className="v2-sr-label">Lang</span>
+          <label className="v2-toolbar-select-label"><span className="v2-sr-label">{t('Lang')}</span>
             <DawSelect
               compact
               disabled={!selectedNoteIds.length}
               value={selectedNoteIds.length === 1 ? (editorNotes.find(note => note.id === selectedNoteIds[0])?.language || '') : ''}
               onChange={value => setSelectedNoteLanguage(value)}
-              title="ACE-style per-note lyric language; blank inherits the track language"
+              title={t('ACE-style per-note lyric language; blank inherits the track language')}
               options={[
-                { value: '', label: 'Track Lang' },
-                { value: 'zh', label: 'Mandarin' },
-                { value: 'en', label: 'English' },
-                { value: 'yue', label: 'Cantonese' },
+                { value: '', label: t('Track Lang') },
+                { value: 'zh', label: t('Mandarin') },
+                { value: 'en', label: t('English') },
+                { value: 'yue', label: t('Cantonese') },
               ]}
             />
           </label>
         </div>
         <span className="v2-toolbar-sep" aria-hidden="true" />
         <div className="tool-group">
-          <button className={tool === 'select' ? 'tool active' : 'tool'} onClick={() => setTool('select')} title="Note Mover (V); select/move"><MousePointer2 size={12} aria-hidden="true" /></button>
-          <button className={tool === 'pencil' ? 'tool active' : 'tool'} onClick={() => setTool('pencil')} title="Note Brush (B); drag to draw, hold Ctrl/⌘ for off-grid editing"><Pencil size={12} aria-hidden="true" /></button>
-          <button className={tool === 'slicer' ? 'tool active' : 'tool'} onClick={() => setTool('slicer')} title="Note Slicer (X); click inside a note to split at the grid, hold Ctrl/⌘ to split off-grid"><Scissors size={12} aria-hidden="true" /><span>Slice</span></button>
-          <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')} title="Eraser (E)"><Eraser size={12} aria-hidden="true" /></button>
+          <button className={tool === 'select' ? 'tool active' : 'tool'} onClick={() => setTool('select')} title={t('Note Mover (V); select/move')}><MousePointer2 size={12} aria-hidden="true" /></button>
+          <button className={tool === 'pencil' ? 'tool active' : 'tool'} onClick={() => setTool('pencil')} title={t('Note Brush (B); drag to draw, hold Ctrl/⌘ for off-grid editing')}><Pencil size={12} aria-hidden="true" /></button>
+          <button className={tool === 'slicer' ? 'tool active' : 'tool'} onClick={() => setTool('slicer')} title={t('Note Slicer (X); click inside a note to split at the grid, hold Ctrl/⌘ to split off-grid')}><Scissors size={12} aria-hidden="true" /><span>{t('Slice')}</span></button>
+          <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')} title={t('Eraser (E)')}><Eraser size={12} aria-hidden="true" /></button>
           <span className="v2-toolbar-sep" aria-hidden="true" />
-          <button className={tool === 'pitchBrush' ? 'tool active' : 'tool'} onClick={() => setTool('pitchBrush')} title="Freehand user-pitch brush (1); left-drag draws voiced pitch, Alt draws dashed voiceless pitch, voiceless consonants default dashed, Shift+Alt forces voiced, right-drag erases"><Paintbrush size={12} aria-hidden="true" /><span>Pitch</span></button>
-          <button className={tool === 'fixedBrush' ? 'tool active' : 'tool'} onClick={() => setTool('fixedBrush')} title="Fixed brush (2); lock fresh rendered pitch when available, otherwise the deterministic target pitch, as user pitch"><Lock size={12} aria-hidden="true" /><span>Fixed</span></button>
-          <button className={tool === 'pitchEraser' ? 'tool active' : 'tool'} onClick={() => setTool('pitchEraser')} title="Pitch eraser (3); drag to erase user-pitch automation and per-note anchors while preserving outside automation"><Eraser size={12} aria-hidden="true" /><span>Pitch</span></button>
-          <button className={tool === 'vibrato' ? 'tool active' : 'tool'} onClick={() => setTool('vibrato')} title="Vibrato tool (4); drag right-to-left on a note to reshape vibrato, drag blank space to marquee-select vibratos, Delete removes selected vibratos"><VibratoIcon size={12} aria-hidden="true" /><span>Vib</span></button>
-          <button className={tool === 'modulation' ? 'tool active' : 'tool'} onClick={() => setTool('modulation')} title="Pitch modulation (5); drag vertically on a note: down flattens deterministic vibrato, up amplifies it"><SlidersVertical size={12} aria-hidden="true" /><span>Mod</span></button>
-          <button className={tool === 'pitch' ? 'tool active' : 'tool'} onClick={() => setTool('pitch')} title="Per-note pitch anchors (P); double-click starts a curve, clicks append, right-click/Escape ends, marquee selects, Alt+click deletes"><PitchCurveIcon size={12} aria-hidden="true" /><span>Anchor</span></button>
+          <button className={tool === 'pitchBrush' ? 'tool active' : 'tool'} onClick={() => setTool('pitchBrush')} title={t('Freehand user-pitch brush (1); left-drag draws voiced pitch, Alt draws dashed voiceless pitch, voiceless consonants default dashed, Shift+Alt forces voiced, right-drag erases')}><Paintbrush size={12} aria-hidden="true" /><span>{t('Pitch')}</span></button>
+          <button className={tool === 'fixedBrush' ? 'tool active' : 'tool'} onClick={() => setTool('fixedBrush')} title={t('Fixed brush (2); lock fresh rendered pitch when available, otherwise the deterministic target pitch, as user pitch')}><Lock size={12} aria-hidden="true" /><span>{t('Fixed')}</span></button>
+          <button className={tool === 'pitchEraser' ? 'tool active' : 'tool'} onClick={() => setTool('pitchEraser')} title={t('Pitch eraser (3); drag to erase user-pitch automation and per-note anchors while preserving outside automation')}><Eraser size={12} aria-hidden="true" /><span>{t('Pitch')}</span></button>
+          <button className={tool === 'vibrato' ? 'tool active' : 'tool'} onClick={() => setTool('vibrato')} title={t('Vibrato tool (4); drag right-to-left on a note to reshape vibrato, drag blank space to marquee-select vibratos, Delete removes selected vibratos')}><VibratoIcon size={12} aria-hidden="true" /><span>{t('Vib')}</span></button>
+          <button className={tool === 'modulation' ? 'tool active' : 'tool'} onClick={() => setTool('modulation')} title={t('Pitch modulation (5); drag vertically on a note: down flattens deterministic vibrato, up amplifies it')}><SlidersVertical size={12} aria-hidden="true" /><span>{t('Mod')}</span></button>
+          <button className={tool === 'pitch' ? 'tool active' : 'tool'} onClick={() => setTool('pitch')} title={t('Per-note pitch anchors (P); double-click starts a curve, clicks append, right-click/Escape ends, marquee selects, Alt+click deletes')}><PitchCurveIcon size={12} aria-hidden="true" /><span>{t('Anchor')}</span></button>
         </div>
         <div className="v2-toolbar-right">
-          {selectedNoteIds.length ? <div className="selection-count">{`${selectedNoteIds.length} selected`}</div> : <div className="selection-count" />}
+          {selectedNoteIds.length ? <div className="selection-count">{t('{count} selected', { count: selectedNoteIds.length })}</div> : <div className="selection-count" />}
           {pitchReadout ? <div className="pitch-readout">{pitchReadout}</div> : null}
-          <button className="tool v2-ghost-text-btn" onClick={openLyricsPanel} disabled={!editorNotes.length} title="Open the ACE-style lyrics panel (Ctrl/⌘+E)">Lyrics…</button>
+          <button className="tool v2-ghost-text-btn" onClick={openLyricsPanel} disabled={!editorNotes.length} title={t('Open the ACE-style lyrics panel (Ctrl/⌘+E)')}>{t('Lyrics…')}</button>
           <div ref={actionsWrapRef} className="v2-editor-actions-wrap">
             <button
               type="button"
               className={`tool v2-actions-trigger ${actionsMenuOpen ? 'active' : ''}`}
-              aria-label="Clip editor actions"
+              aria-label={t('Clip editor actions')}
               aria-expanded={actionsMenuOpen}
-              title="Edit actions & view zoom (Copy, Paste, Quantize, Split, Merge, Zoom, Row)"
+              title={t('Edit actions & view zoom (Copy, Paste, Quantize, Split, Merge, Zoom, Row)')}
               onClick={() => setActionsMenuOpen(open => !open)}
             >
               <MoreHorizontal size={13} aria-hidden="true" />
@@ -2918,17 +2922,17 @@ export default function PianoRoll(props: Props) {
             {actionsMenuOpen && (
               <div className="v2-editor-actions-popover" role="menu" onClick={event => event.stopPropagation()}>
                 <div className="v2-actions-grid">
-                  <button className="tool" onClick={() => { copySelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title="Copy (Ctrl+C)">Copy</button>
-                  <button className="tool" onClick={() => { pasteClipboard(); setActionsMenuOpen(false) }} title="Paste at playhead (Ctrl+V)">Paste</button>
-                  <button className="tool" onClick={() => { duplicateSelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title="Duplicate (Ctrl+D)">Duplicate</button>
-                  <button className="tool" onClick={() => { quantizeSelection(); setActionsMenuOpen(false) }} title="Quantize selection/all (Q or Ctrl/⌘+U)">Quantize</button>
-                  <button className="tool" onClick={() => { splitSelectedAtPlayhead(); setActionsMenuOpen(false) }} disabled={!selectedNoteContainsPlayhead()} title="Split selected note at playhead (Ctrl/⌘+Shift+E)">Split note</button>
-                  <button className="tool" onClick={() => { void mergeSelectedNotes(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length < 2} title="Merge exactly contiguous selected notes (Ctrl+J)">Merge notes</button>
-                  <button className="tool" onClick={() => { openVibratoEditor(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length !== 1} title="Edit vibrato numerically for selected note">Vibrato…</button>
+                  <button className="tool" onClick={() => { copySelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title={t('Copy (Ctrl+C)')}>{t('Copy')}</button>
+                  <button className="tool" onClick={() => { pasteClipboard(); setActionsMenuOpen(false) }} title={t('Paste at playhead (Ctrl+V)')}>{t('Paste')}</button>
+                  <button className="tool" onClick={() => { duplicateSelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title={t('Duplicate (Ctrl+D)')}>{t('Duplicate')}</button>
+                  <button className="tool" onClick={() => { quantizeSelection(); setActionsMenuOpen(false) }} title={t('Quantize selection/all (Q or Ctrl/⌘+U)')}>{t('Quantize')}</button>
+                  <button className="tool" onClick={() => { splitSelectedAtPlayhead(); setActionsMenuOpen(false) }} disabled={!selectedNoteContainsPlayhead()} title={t('Split selected note at playhead (Ctrl/⌘+Shift+E)')}>{t('Split note')}</button>
+                  <button className="tool" onClick={() => { void mergeSelectedNotes(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length < 2} title={t('Merge exactly contiguous selected notes (Ctrl+J)')}>{t('Merge notes')}</button>
+                  <button className="tool" onClick={() => { openVibratoEditor(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length !== 1} title={t('Edit vibrato numerically for selected note')}>{t('Vibrato…')}</button>
                 </div>
                 <div className="v2-actions-sliders">
-                  <label><span>Zoom</span><DawSlider min={32} max={360} step={1} value={props.timeline.pxPerBeat} showValue={false} onChange={value => props.onTimelineChange({ ...props.timeline, pxPerBeat: value })} /></label>
-                  <label><span>Row</span><DawSlider min={8} max={28} step={1} value={view.rowHeight} showValue={false} onChange={value => setView(v => ({ ...v, rowHeight: value }))} /></label>
+                  <label><span>{t('Zoom')}</span><DawSlider min={32} max={360} step={1} value={props.timeline.pxPerBeat} showValue={false} onChange={value => props.onTimelineChange({ ...props.timeline, pxPerBeat: value })} /></label>
+                  <label><span>{t('Row')}</span><DawSlider min={8} max={28} step={1} value={view.rowHeight} showValue={false} onChange={value => setView(v => ({ ...v, rowHeight: value }))} /></label>
                 </div>
               </div>
             )}
@@ -2965,7 +2969,7 @@ export default function PianoRoll(props: Props) {
           }}
           foldEnabled={scaleFoldEnabled}
           foldDisabled={scaleMode === 'chord' && !foldedPitchClasses}
-          foldDisabledTitle="No chord tones in the visible range; scroll to a chord clip or add one before folding"
+          foldDisabledTitle={t('No chord tones in the visible range; scroll to a chord clip or add one before folding')}
           onToggleFold={() => {
             const next = !scaleFoldEnabled
             setScaleFoldEnabled(next)
@@ -2990,17 +2994,17 @@ export default function PianoRoll(props: Props) {
         })()}
         {menu && (
           <div className="piano-context-menu" style={{ left: menu.x, top: menu.y }}>
-            <button disabled={!menu.noteId || menu.splitTicks === undefined} onClick={() => menuAction(() => { if (menu.noteId && menu.splitTicks !== undefined) void splitNoteAtTick(menu.noteId, menu.splitTicks) })}>Split here</button>
-            <button disabled={!selectedNoteContainsPlayhead()} onClick={() => menuAction(splitSelectedAtPlayhead)}>Split at playhead</button>
-            <button disabled={!selectedNoteIds.length} onClick={() => menuAction(copySelection)}>Copy</button>
-            <button title="Paste at playhead; validates system clipboard first and loudly reports an empty/invalid clipboard" onClick={() => menuAction(() => pasteClipboard())}>Paste at playhead</button>
-            <button disabled={!selectedNoteIds.length} onClick={() => menuAction(duplicateSelection)}>Duplicate</button>
-            <button disabled={!selectedNoteIds.length} onClick={() => menuAction(quantizeSelection)}>Quantize</button>
-            <button disabled={selectedNoteIds.length < 2} onClick={() => menuAction(() => void mergeSelectedNotes())}>Merge contiguous</button>
-            <button disabled={selectedNoteIds.length !== 1} onClick={() => openVibratoEditor(menu.x + 8, menu.y + 8)}>Vibrato…</button>
-            <button disabled={selectedNoteIds.length !== 1} onClick={() => openPhonemeEditor(menu.x + 8, menu.y + 8)}>Phonemes…</button>
-            <button disabled={!editorNotes.length} onClick={() => menuAction(openLyricsPanel)}>Edit lyrics…</button>
-            <button disabled={!selectedNoteIds.length} className="danger" onClick={() => menuAction(deleteSelection)}>Delete</button>
+            <button disabled={!menu.noteId || menu.splitTicks === undefined} onClick={() => menuAction(() => { if (menu.noteId && menu.splitTicks !== undefined) void splitNoteAtTick(menu.noteId, menu.splitTicks) })}>{t('Split here')}</button>
+            <button disabled={!selectedNoteContainsPlayhead()} onClick={() => menuAction(splitSelectedAtPlayhead)}>{t('Split at playhead')}</button>
+            <button disabled={!selectedNoteIds.length} onClick={() => menuAction(copySelection)}>{t('Copy')}</button>
+            <button title={t('Paste at playhead; validates system clipboard first and loudly reports an empty/invalid clipboard')} onClick={() => menuAction(() => pasteClipboard())}>{t('Paste at playhead')}</button>
+            <button disabled={!selectedNoteIds.length} onClick={() => menuAction(duplicateSelection)}>{t('Duplicate')}</button>
+            <button disabled={!selectedNoteIds.length} onClick={() => menuAction(quantizeSelection)}>{t('Quantize')}</button>
+            <button disabled={selectedNoteIds.length < 2} onClick={() => menuAction(() => void mergeSelectedNotes())}>{t('Merge contiguous')}</button>
+            <button disabled={selectedNoteIds.length !== 1} onClick={() => openVibratoEditor(menu.x + 8, menu.y + 8)}>{t('Vibrato…')}</button>
+            <button disabled={selectedNoteIds.length !== 1} onClick={() => openPhonemeEditor(menu.x + 8, menu.y + 8)}>{t('Phonemes…')}</button>
+            <button disabled={!editorNotes.length} onClick={() => menuAction(openLyricsPanel)}>{t('Edit lyrics…')}</button>
+            <button disabled={!selectedNoteIds.length} className="danger" onClick={() => menuAction(deleteSelection)}>{t('Delete')}</button>
           </div>
         )}
         {batchLyricEditor && props.track && (() => {
@@ -3012,11 +3016,11 @@ export default function PianoRoll(props: Props) {
           const languageProblem = lyricLanguageProblem(batchLyricEditor.value, props.track.language)
           return (
             <div className="batch-lyric-editor">
-              <div className="vibrato-header"><strong>Lyrics panel</strong><button aria-label="Close lyrics panel" onClick={() => setBatchLyricEditor(null)}><X size={13} aria-hidden="true" /></button></div>
+              <div className="vibrato-header"><strong>{t('Lyrics panel')}</strong><button aria-label={t('Close lyrics panel')} onClick={() => setBatchLyricEditor(null)}><X size={13} aria-hidden="true" /></button></div>
               <textarea
                 autoFocus
                 value={batchLyricEditor.value}
-                placeholder={props.track.language.toLowerCase().startsWith('en') ? 'Type words separated by spaces; use - for melisma continuations and _ for an empty lyric' : '输入整句歌词；每个汉字分配到下一个音符，- 表示延音，_ 表示空歌词'}
+                placeholder={props.track.language.toLowerCase().startsWith('en') ? t('Type words separated by spaces; use - for melisma continuations and _ for an empty lyric') : '输入整句歌词；每个汉字分配到下一个音符，- 表示延音，_ 表示空歌词'}
                 onChange={event => setBatchLyricEditor({ ...batchLyricEditor, value: event.target.value })}
                 onKeyDown={event => {
                   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') applyBatchLyrics()
@@ -3027,20 +3031,20 @@ export default function PianoRoll(props: Props) {
                 className="lyrics-panel-option"
                 checked={batchLyricEditor.skipTenuto}
                 onChange={checked => setBatchLyricEditor({ ...batchLyricEditor, skipTenuto: checked })}
-                label={<>Skip Tenuto <span>do not fill existing melismatic - notes</span></>}
+                label={<>{t('Skip Tenuto')} <span>{t('do not fill existing melismatic - notes')}</span></>}
               />
               <DawCheckbox
                 className="lyrics-panel-option"
                 checked={batchLyricEditor.fillRest}
                 onChange={checked => setBatchLyricEditor({ ...batchLyricEditor, fillRest: checked })}
-                label={<>Fill the Rest Lyrics <span>continue excess syllables onto subsequent notes</span></>}
+                label={<>{t('Fill the Rest Lyrics')} <span>{t('continue excess syllables onto subsequent notes')}</span></>}
               />
-              <div className="batch-lyric-count">{tokens.length} syllables → {fillable} of {slots.length} fill slots ({selectedNoteIds.length ? 'selected' : 'track'} scope)</div>
-              {(languageProblem || unsupportedJapanese) && <div className="batch-lyric-warning">{languageProblem || 'Japanese script is not supported in Mixed Mandarin/English mode; use Mandarin or English lyric units.'}</div>}
-              {discarded > 0 && <div className="batch-lyric-warning">{discarded} excess syllable{discarded === 1 ? '' : 's'} will be discarded{batchLyricEditor.fillRest ? ' because no further notes are available' : '; enable Fill the Rest Lyrics to continue onto subsequent notes'}.</div>}
+              <div className="batch-lyric-count">{t('{tokens} syllables → {fillable} of {slots} fill slots ({scope} scope)', { tokens: tokens.length, fillable, slots: slots.length, scope: selectedNoteIds.length ? t('selected') : t('track') })}</div>
+              {(languageProblem || unsupportedJapanese) && <div className="batch-lyric-warning">{languageProblem || t('Japanese script is not supported in Mixed Mandarin/English mode; use Mandarin or English lyric units.')}</div>}
+              {discarded > 0 && <div className="batch-lyric-warning">{batchLyricEditor.fillRest ? (discarded === 1 ? t('{count} excess syllable will be discarded because no further notes are available.', { count: discarded }) : t('{count} excess syllables will be discarded because no further notes are available.', { count: discarded })) : (discarded === 1 ? t('{count} excess syllable will be discarded; enable Fill the Rest Lyrics to continue onto subsequent notes.', { count: discarded }) : t('{count} excess syllables will be discarded; enable Fill the Rest Lyrics to continue onto subsequent notes.', { count: discarded }))}</div>}
               <div className="phoneme-actions">
-                <button disabled={!tokens.length || !slots.length || unsupportedJapanese || Boolean(languageProblem)} title={languageProblem || (unsupportedJapanese ? 'Japanese script is not supported in mixed mode' : '')} onClick={applyBatchLyrics}>Apply Ctrl+Enter</button>
-                <button onClick={() => setBatchLyricEditor(null)}>Cancel</button>
+                <button disabled={!tokens.length || !slots.length || unsupportedJapanese || Boolean(languageProblem)} title={languageProblem || (unsupportedJapanese ? t('Japanese script is not supported in mixed mode') : '')} onClick={applyBatchLyrics}>{t('Apply Ctrl+Enter')}</button>
+                <button onClick={() => setBatchLyricEditor(null)}>{t('Cancel')}</button>
               </div>
             </div>
           )
@@ -3061,18 +3065,18 @@ export default function PianoRoll(props: Props) {
         )}
         {phonemeEditor && (
           <div className="phoneme-editor" style={{ left: phonemeEditor.x, top: phonemeEditor.y }}>
-            <div className="vibrato-header"><strong>Manual phonemes</strong><button aria-label="Close phoneme editor" onClick={() => setPhonemeEditor(null)}><X size={13} aria-hidden="true" /></button></div>
+            <div className="vibrato-header"><strong>{t('Manual phonemes')}</strong><button aria-label={t('Close phoneme editor')} onClick={() => setPhonemeEditor(null)}><X size={13} aria-hidden="true" /></button></div>
             <input
               autoFocus
               value={phonemeEditor.value}
-              placeholder="space-separated IPA/phoneme symbols"
+              placeholder={t('space-separated IPA/phoneme symbols')}
               onChange={event => setPhonemeEditor({ ...phonemeEditor, value: event.target.value, error: undefined })}
               onKeyDown={event => { if (event.key === 'Enter') applyPhonemeOverride() }}
             />
             {phonemeEditor.error && <div className="phoneme-error">{phonemeEditor.error}</div>}
             <div className="phoneme-actions">
-              <button onClick={applyPhonemeOverride}>Apply</button>
-              <button onClick={resetPhonemes}>Reset auto</button>
+              <button onClick={applyPhonemeOverride}>{t('Apply')}</button>
+              <button onClick={resetPhonemes}>{t('Reset auto')}</button>
             </div>
           </div>
         )}
@@ -3083,31 +3087,31 @@ export default function PianoRoll(props: Props) {
           return (
             <div className="vibrato-editor" style={{ left: vibratoEditor.x, top: vibratoEditor.y }}>
               <div className="vibrato-header">
-                <strong>Vibrato</strong>
-                <button aria-label="Close vibrato editor" onClick={closeVibratoEditor}><X size={13} aria-hidden="true" /></button>
+                <strong>{t('Vibrato')}</strong>
+                <button aria-label={t('Close vibrato editor')} onClick={closeVibratoEditor}><X size={13} aria-hidden="true" /></button>
               </div>
               <DawCheckbox
                 className="vibrato-enable"
                 checked={!!note.vibrato}
                 onChange={checked => updateVibrato(note.id, checked ? {} : null)}
-                label="Enabled"
+                label={t('Enabled')}
               />
-              <label>Start {(vibrato.start_ratio * 100).toFixed(0)}%
+              <label>{t('Start')} {(vibrato.start_ratio * 100).toFixed(0)}%
                 <DawSlider min={0} max={0.85} step={0.01} value={vibrato.start_ratio} disabled={!note.vibrato} showValue={false} onChange={value => updateVibrato(note.id, { start_ratio: value })} />
               </label>
-              <label>Depth {vibrato.depth_cents.toFixed(0)}¢
+              <label>{t('Depth')} {vibrato.depth_cents.toFixed(0)}¢
                 <DawSlider min={0} max={120} step={1} value={vibrato.depth_cents} disabled={!note.vibrato} showValue={false} onChange={value => updateVibrato(note.id, { depth_cents: value })} />
               </label>
-              <label>Rate {vibrato.frequency_hz.toFixed(1)}Hz
+              <label>{t('Rate')} {vibrato.frequency_hz.toFixed(1)}Hz
                 <DawSlider min={2.5} max={8} step={0.1} value={vibrato.frequency_hz} disabled={!note.vibrato} showValue={false} onChange={value => updateVibrato(note.id, { frequency_hz: value })} />
               </label>
-              <label>Phase {vibrato.phase.toFixed(2)}
+              <label>{t('Phase')} {vibrato.phase.toFixed(2)}
                 <DawSlider min={0} max={Math.PI * 2} step={0.01} value={vibrato.phase} disabled={!note.vibrato} showValue={false} onChange={value => updateVibrato(note.id, { phase: value })} />
               </label>
-              <label>Attack {((vibrato.attack_ratio || 0) * 100).toFixed(0)}%
+              <label>{t('Attack')} {((vibrato.attack_ratio || 0) * 100).toFixed(0)}%
                 <DawSlider min={0} max={1} step={0.01} value={vibrato.attack_ratio || 0} disabled={!note.vibrato} showValue={false} onChange={value => updateVibrato(note.id, { attack_ratio: value })} />
               </label>
-              <label>Release {((vibrato.release_ratio || 0) * 100).toFixed(0)}%
+              <label>{t('Release')} {((vibrato.release_ratio || 0) * 100).toFixed(0)}%
                 <DawSlider min={0} max={1} step={0.01} value={vibrato.release_ratio || 0} disabled={!note.vibrato} showValue={false} onChange={value => updateVibrato(note.id, { release_ratio: value })} />
               </label>
             </div>

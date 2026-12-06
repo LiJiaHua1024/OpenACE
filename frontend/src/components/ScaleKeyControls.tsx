@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
+import { useI18n } from '../i18n'
 import { SCALE_ROOT_NAMES, SCALE_TYPES, scaleTypeLabel } from '../scales'
 import { DawCheckbox, DawSelect } from './daw'
 
@@ -19,6 +20,7 @@ interface Props {
 }
 
 export default function ScaleKeyControls(props: Props) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
 
@@ -31,42 +33,42 @@ export default function ScaleKeyControls(props: Props) {
     return () => window.removeEventListener('pointerdown', close)
   }, [open])
 
-  const label = props.mode === 'chord' ? 'Chord' : `${SCALE_ROOT_NAMES[props.root] || 'C'} ${scaleTypeLabel(props.scaleType)}`
+  const label = props.mode === 'chord' ? t('Chord') : `${SCALE_ROOT_NAMES[props.root] || 'C'} ${scaleTypeLabel(props.scaleType)}`
   return (
     <div className="scale-key-controls" ref={rootRef}>
-      <button type="button" aria-label="Scale background" className={props.enabled ? 'scale-key-toggle active' : 'scale-key-toggle'} title="Toggle scale/chord background highlighting" onClick={props.onToggleEnabled}>{label}</button>
-      <button type="button" aria-label="Scale background settings" className={open ? 'scale-settings-toggle active' : 'scale-settings-toggle'} title="Open scale/chord background settings" onClick={() => setOpen(current => !current)}>{open ? <ChevronDown size={10} aria-hidden="true" /> : <ChevronRight size={10} aria-hidden="true" />}</button>
+      <button type="button" aria-label={t('Scale background')} className={props.enabled ? 'scale-key-toggle active' : 'scale-key-toggle'} title={t('Toggle scale/chord background highlighting')} onClick={props.onToggleEnabled}>{label}</button>
+      <button type="button" aria-label={t('Scale background settings')} className={open ? 'scale-settings-toggle active' : 'scale-settings-toggle'} title={t('Open scale/chord background settings')} onClick={() => setOpen(current => !current)}>{open ? <ChevronDown size={10} aria-hidden="true" /> : <ChevronRight size={10} aria-hidden="true" />}</button>
       {open && (
         <div className="scale-settings-popover">
-          <label>View
+          <label>{t('View')}
             <DawSelect
               compact
-              ariaLabel="Scale mode"
+              ariaLabel={t('Scale mode')}
               value={props.mode}
               options={[
-                { value: 'scale', label: 'Scale' },
-                { value: 'chord', label: 'Chord' },
+                { value: 'scale', label: t('Scale') },
+                { value: 'chord', label: t('Chord') },
               ]}
               onChange={value => props.onModeChange(value)}
             />
           </label>
           {props.mode === 'scale' && (
             <>
-              <label>Key
+              <label>{t('Key')}
                 <DawSelect
                   compact
-                  ariaLabel="Scale root"
+                  ariaLabel={t('Scale root')}
                   value={String(props.root)}
                   options={SCALE_ROOT_NAMES.map((name, index) => ({ value: String(index), label: name }))}
                   onChange={value => props.onRootChange(Number(value))}
                 />
               </label>
-              <label>Scale
+              <label>{t('Scale')}
                 <DawSelect
                   compact
-                  ariaLabel="Scale type"
+                  ariaLabel={t('Scale type')}
                   value={props.scaleType}
-                  options={SCALE_TYPES.map(([id, name]) => ({ value: id, label: name }))}
+                  options={SCALE_TYPES.map(([id, name]) => ({ value: id, label: t(name) }))}
                   onChange={value => props.onScaleTypeChange(value)}
                 />
               </label>
@@ -75,12 +77,12 @@ export default function ScaleKeyControls(props: Props) {
           {props.onToggleFold && (
             <DawCheckbox
               className="scale-fold-row"
-              title={props.foldDisabled ? props.foldDisabledTitle || 'Folding is unavailable' : 'Compress visible rows to the active scale/chord pitch classes'}
-              ariaLabel="Fold scale rows"
+              title={props.foldDisabled ? props.foldDisabledTitle || t('Folding is unavailable') : t('Compress visible rows to the active scale/chord pitch classes')}
+              ariaLabel={t('Fold scale rows')}
               checked={!!props.foldEnabled}
               disabled={!!props.foldDisabled}
               onChange={() => props.onToggleFold?.()}
-              label="Fold"
+              label={t('Fold')}
             />
           )}
         </div>

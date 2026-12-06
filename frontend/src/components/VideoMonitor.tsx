@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Clock, Plus, X } from 'lucide-react'
+import { tStatus, useI18n } from '../i18n'
 import type { Project, RenderJob } from '../types'
 import { tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { api, renderFileUrl } from '../api'
@@ -31,6 +32,7 @@ interface Props {
 }
 
 export default function VideoMonitor(props: Props) {
+  const { locale, t } = useI18n()
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const messagesRef = useRef<HTMLDivElement | null>(null)
   const [blocked, setBlocked] = useState(false)
@@ -135,34 +137,40 @@ export default function VideoMonitor(props: Props) {
   if (!clip) return null
   const fullSeconds = tickDurationSeconds(props.project, clip.start_ticks, clip.duration_ticks)
   const loopSeconds = props.loopRange ? tickDurationSeconds(props.project, props.loopRange.start, props.loopRange.end - props.loopRange.start) : 0
-  const rangeText = useLoop && props.loopRange ? `Loop range · ${loopSeconds.toFixed(2)}s` : `Full video · ${fullSeconds.toFixed(2)}s`
+  const rangeText = useLoop && props.loopRange
+    ? t('Loop range · {seconds}s', { seconds: loopSeconds.toFixed(2) })
+    : t('Full video · {seconds}s', { seconds: fullSeconds.toFixed(2) })
   return (
     <div className="video-monitor-shell">
       <div className="video-monitor">
         <div className="video-monitor-title">
-          <strong>{clip.label || 'Video monitor'}</strong>
-          <span>{clip.width}×{clip.height} · {clip.audio_detached ? 'embedded audio detached' : clip.has_audio ? 'embedded audio' : 'no embedded audio'}</span>
-          <button aria-label="Close video monitor" onClick={props.onClose}><X size={13} aria-hidden="true" /></button>
+          <strong>{clip.label || t('Video monitor')}</strong>
+          <span>{clip.width}×{clip.height} · {clip.audio_detached ? t('embedded audio detached') : clip.has_audio ? t('embedded audio') : t('no embedded audio')}</span>
+          <button aria-label={t('Close video monitor')} onClick={props.onClose}><X size={13} aria-hidden="true" /></button>
         </div>
-        {src ? <video ref={videoRef} src={src} playsInline preload="auto" controls={false} /> : <div className="inline-error">Video media is outside the served uploads store</div>}
-        {blocked && <button className="video-audio-unblock" onClick={() => videoRef.current?.play().then(() => setBlocked(false)).catch(() => setBlocked(true))}>Enable video playback</button>}
-        <div className="video-monitor-hint">Timeline-synchronized visual preview. {clip.audio_detached ? 'Embedded audio is detached; the separated clip owns playback.' : 'Embedded audio is mixed through the transport engine.'} Reattach is intentionally conservative: only an unmodified generated detached clip can be removed and folded back into embedded playback.</div>
+        {src ? <video ref={videoRef} src={src} playsInline preload="auto" controls={false} /> : <div className="inline-error">{t('Video media is outside the served uploads store')}</div>}
+        {blocked && <button className="video-audio-unblock" onClick={() => videoRef.current?.play().then(() => setBlocked(false)).catch(() => setBlocked(true))}>{t('Enable video playback')}</button>}
+        <div className="video-monitor-hint">
+          {t('Timeline-synchronized visual preview.')}{' '}
+          {clip.audio_detached ? t('Embedded audio is detached; the separated clip owns playback.') : t('Embedded audio is mixed through the transport engine.')}{' '}
+          {t('Reattach is intentionally conservative: only an unmodified generated detached clip can be removed and folded back into embedded playback.')}
+        </div>
 
         <details className="video-composer" open>
-          <summary><span>Video Composer</span><em>local music scoring</em></summary>
+          <summary><span>{t('Video Composer')}</span><em>{t('local music scoring')}</em></summary>
           <div className="video-composer-toolbar">
-            <button type="button" className="video-composer-new" title="Start a new scoring session" onClick={() => void createSession()}><Plus size={12} aria-hidden="true" /></button>
-            <button type="button" className={showHistory ? 'video-composer-history-toggle active' : 'video-composer-history-toggle'} title="Reopen an earlier scoring session" onClick={() => setShowHistory(current => !current)}><Clock size={12} aria-hidden="true" /></button>
-            <strong>{activeSession?.title || 'New session'}</strong>
+            <button type="button" className="video-composer-new" title={t('Start a new scoring session')} onClick={() => void createSession()}><Plus size={12} aria-hidden="true" /></button>
+            <button type="button" className={showHistory ? 'video-composer-history-toggle active' : 'video-composer-history-toggle'} title={t('Reopen an earlier scoring session')} onClick={() => setShowHistory(current => !current)}><Clock size={12} aria-hidden="true" /></button>
+            <strong>{activeSession?.title || t('New session')}</strong>
             <DawSelect
               compact
-              ariaLabel="Video composer mode"
-              title="OpenACE currently exposes only real ACE-Step music scoring; third-party sound-effect generation is not faked"
+              ariaLabel={t('Video composer mode')}
+              title={t('OpenACE currently exposes only real ACE-Step music scoring; third-party sound-effect generation is not faked')}
               value="music"
               onChange={() => {}}
               options={[
-                { value: 'music', label: 'Music' },
-                { value: 'sfx', label: 'Sound effects unavailable locally', disabled: true },
+                { value: 'music', label: t('Music') },
+                { value: 'sfx', label: t('Sound effects unavailable locally'), disabled: true },
               ]}
             />
           </div>
@@ -171,16 +179,16 @@ export default function VideoMonitor(props: Props) {
               compact
               className="video-composer-history-wrap"
               selectClassName="video-composer-history"
-              ariaLabel="Video Composer session history"
-              title="Video Composer session history"
+              ariaLabel={t('Video Composer session history')}
+              title={t('Video Composer session history')}
               value={activeSession?.id || ''}
               onChange={setActiveSessionId}
               options={
                 sessions.length === 0
-                  ? [{ value: '', label: 'No sessions yet' }]
+                  ? [{ value: '', label: t('No sessions yet') }]
                   : sessions.map(session => ({
                       value: session.id,
-                      label: `${session.title} · ${session.messages?.length || 0} messages`,
+                      label: t('{title} · {count} messages', { title: session.title, count: session.messages?.length || 0 }),
                     }))
               }
             />
@@ -188,32 +196,32 @@ export default function VideoMonitor(props: Props) {
           <div className="video-composer-range">
             <span>{rangeText}</span>
             <DawCheckbox
-              title="OpenACE uses the visible loop/time range as the documented selected range; ACE does not document exact selection boundaries"
+              title={t('OpenACE uses the visible loop/time range as the documented selected range; ACE does not document exact selection boundaries')}
               inputClassName="video-composer-loop-toggle"
               checked={useLoop && Boolean(props.loopRange)}
               disabled={!props.loopRange}
               onChange={setUseLoop}
-              label="use loop range"
+              label={t('use loop range')}
             />
           </div>
           <div className="video-composer-messages" ref={messagesRef}>
-            {(activeSession?.messages || []).length === 0 && <div className="video-composer-empty">Describe the cue. Generation uses measurable local brightness/color/motion signals plus real ACE-Step text2music; semantic frame understanding and third-party sound effects are not faked.</div>}
+            {(activeSession?.messages || []).length === 0 && <div className="video-composer-empty">{t('Describe the cue. Generation uses measurable local brightness/color/motion signals plus real ACE-Step text2music; semantic frame understanding and third-party sound effects are not faked.')}</div>}
             {(activeSession?.messages || []).map(message => {
               const job = message.job_id ? props.jobs.find(item => item.id === message.job_id) : undefined
               return (
                 <div key={message.id} className={`video-composer-message ${message.role}`}>
                   <div>{message.text}</div>
-                  {message.job_id && <div className="video-composer-job-status">{job ? `${job.status} · ${Math.round((job.progress || 0) * 100)}%` : 'queued'}</div>}
-                  {message.analysis && <div className="video-composer-analysis">{message.analysis.frames_analyzed} frames · {message.analysis.brightness_class} · {message.analysis.motion_class} motion · {message.analysis.scene_change_count} scene changes</div>}
+                  {message.job_id && <div className="video-composer-job-status">{job ? `${tStatus(job.status, locale)} · ${Math.round((job.progress || 0) * 100)}%` : tStatus('queued', locale)}</div>}
+                  {message.analysis && <div className="video-composer-analysis">{t('{frames} frames · {brightness} · {motion} motion · {scenes} scene changes', { frames: message.analysis.frames_analyzed, brightness: t(String(message.analysis.brightness_class)), motion: t(String(message.analysis.motion_class)), scenes: message.analysis.scene_change_count })}</div>}
                 </div>
               )
             })}
           </div>
-          <textarea className="video-composer-prompt" placeholder="Describe mood, timing, style, or events for a music cue…" value={prompt} onChange={event => setPrompt(event.target.value)} onKeyDown={event => {
+          <textarea className="video-composer-prompt" placeholder={t('Describe mood, timing, style, or events for a music cue…')} value={prompt} onChange={event => setPrompt(event.target.value)} onKeyDown={event => {
             if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') void generateMusic()
           }} />
           <div className="video-composer-actions">
-            <button type="button" className="video-composer-generate" disabled={!prompt.trim() || busy} onClick={() => void generateMusic()}>{busy ? 'Analyzing…' : 'Generate music cue'}</button>
+            <button type="button" className="video-composer-generate" disabled={!prompt.trim() || busy} onClick={() => void generateMusic()}>{busy ? t('Analyzing…') : t('Generate music cue')}</button>
             <span>Ctrl/⌘+Enter</span>
           </div>
           {composerError && <div className="inline-error video-composer-error" onClick={() => setComposerError('')}>{composerError}</div>}

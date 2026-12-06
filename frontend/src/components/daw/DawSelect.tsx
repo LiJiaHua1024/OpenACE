@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
+import { useI18n } from '../../i18n'
 
 export interface DawSelectOption {
   value: string
@@ -26,6 +27,7 @@ export interface DawSelectProps {
  * bridge so Playwright `.select_option()` and screen readers work natively.
  */
 export function DawSelect(props: DawSelectProps) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [highlightIndex, setHighlightIndex] = useState(-1)
   const [menuPos, setMenuPos] = useState<{ top: number; left: number; minWidth: number } | null>(null)
@@ -153,7 +155,7 @@ export function DawSelect(props: DawSelectProps) {
           ref={menuRef}
           className="oa-select-menu"
           role="listbox"
-          aria-label={props.ariaLabel || props.title || 'Options'}
+          aria-label={props.ariaLabel || props.title || t('Options')}
           style={{ top: menuPos.top, left: menuPos.left, minWidth: menuPos.minWidth }}
           onMouseDown={event => event.stopPropagation()}
         >

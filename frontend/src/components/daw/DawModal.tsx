@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { X } from 'lucide-react'
+import { useI18n } from '../../i18n'
 
 export interface DawModalProps {
   open: boolean
@@ -15,6 +16,7 @@ export interface DawModalProps {
 
 /** Unified dark-glass commercial DAW modal with Escape close and crisp two-column form support. */
 export function DawModal(props: DawModalProps) {
+  const { t } = useI18n()
   useEffect(() => {
     if (!props.open) return
     const onKey = (event: KeyboardEvent) => {
@@ -41,7 +43,7 @@ export function DawModal(props: DawModalProps) {
       >
         <header className="oa-modal-header">
           <h3 className="oa-modal-title">{props.title}</h3>
-          <button type="button" className="oa-modal-close" aria-label={`Close ${props.title}`} onClick={props.onClose}>
+          <button type="button" className="oa-modal-close" aria-label={t('Close {title}', { title: props.title })} onClick={props.onClose}>
             <X size={14} />
           </button>
         </header>
