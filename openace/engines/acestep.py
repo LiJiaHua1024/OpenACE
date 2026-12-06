@@ -66,6 +66,18 @@ def acestep_repo_path() -> Path:
     return Path(os.environ.get("OPENACE_ACESTEP_REPO", external_dir() / "ACE-Step-1.5")).resolve()
 
 
+def uses_pre_ampere_cuda(device: str) -> bool:
+    """Return whether an auto/CUDA request resolves to a pre-Ampere NVIDIA GPU."""
+    if device not in {"auto", "cuda"}:
+        return False
+    try:
+        import torch
+
+        return bool(torch.cuda.is_available() and torch.cuda.get_device_capability(0)[0] < 8)
+    except Exception:
+        return False
+
+
 def _toml_value(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -124,11 +136,16 @@ class ACEStepEngine:
                 "normalization_db": -1.0,
             }
             merged.update(config)
+            for audio_key in ("src_audio", "reference_audio"):
+                if merged.get(audio_key):
+                    merged[audio_key] = str(Path(str(merged[audio_key])).expanduser().resolve())
             config_path = tmpdir / "generation.toml"
             write_toml(config_path, merged)
             env = os.environ.copy()
             env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
             env.setdefault("ACESTEP_CHECKPOINTS_DIR", str(self.repo / "checkpoints"))
+            if uses_pre_ampere_cuda(self.device):
+                env.setdefault("ACESTEP_DTYPE", "float32")
             cmd = [sys.executable, "cli.py", "--config", str(config_path), "--backend", "pt"]
             if progress: progress(0.16, "waiting for ACE-Step VRAM slot")
             with self.vram.acquire("ace-step-1.5", estimated_gb=4.0):
@@ -147,7 +164,7 @@ class ACEStepEngine:
             candidates = sorted(save_dir.glob("*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)
             if progress: progress(0.78, "collecting ACE-Step output")
             if not candidates:
-                raise EngineUnavailable("ACE-Step completed without a wav output")
+                raise EngineUnavailable("ACE-Step completed without a wav output; CLI output tail:\n" + proc.stdout[-6000:])
             shutil.copyfile(candidates[0], output_path)
         return output_path
 

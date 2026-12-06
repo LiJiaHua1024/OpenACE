@@ -85,6 +85,7 @@ def main() -> int:
     print(f"SoulX-Singer source: {soulx}")
     print(f"ACE-Step source: {acestep}")
     apply_git_patch(soulx, ROOT / "scripts/patches/soulx_transformers_position_embeddings.patch")
+    apply_git_patch(acestep, ROOT / "scripts/patches/acestep_cuda_dtype_override.patch")
 
     if args.install_deps:
         install_cmd = [sys.executable, "-m", "pip", "install", "-e", ".[gpu]"]
