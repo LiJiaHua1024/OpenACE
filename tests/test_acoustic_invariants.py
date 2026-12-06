@@ -492,3 +492,13 @@ def test_consonant_only_manual_phonemes_still_fail():
     note.phonemes = [Phoneme(symbol="n", start_ms=0.0, duration_ms=100.0)]
     with pytest.raises(PhonemeError):
         ensure_note_phonemes(note, "zh")
+
+
+def test_true_peak_measurement_handles_channels_independently():
+    from openace.core.audio import true_peak_db
+
+    sample_rate = 48000
+    t = np.arange(sample_rate // 10) / sample_rate
+    mono = 0.5 * np.sin(2 * np.pi * 997 * t)
+    stereo = np.stack([np.zeros_like(mono), mono], axis=1)
+    assert true_peak_db(stereo, sample_rate) == pytest.approx(true_peak_db(mono, sample_rate), abs=0.01)

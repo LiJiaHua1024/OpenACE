@@ -97,18 +97,21 @@ def mono_audio(path: Path) -> tuple[np.ndarray, int]:
 
 
 def audio_metrics(path: Path, expected_duration: float | None = None, duration_tolerance: float = 1.0, active_regions: list[tuple[float, float]] | None = None) -> dict:
-    samples, sr = mono_audio(path)
+    multichannel, sr = read_audio(path)
+    samples = np.asarray(multichannel, dtype=np.float32)
+    mono = samples.mean(axis=1) if samples.ndim > 1 else samples
+    loudness_input = samples if samples.ndim > 1 and samples.shape[1] > 1 else mono
     duration = len(samples) / float(sr) if sr else 0.0
     finite = bool(np.isfinite(samples).all()) if samples.size else False
     peak = float(np.max(np.abs(samples))) if samples.size else 0.0
-    lufs = float(integrated_loudness_lufs(samples, sr)) if samples.size else -120.0
-    tp = float(true_peak_db(samples, sr)) if samples.size else -120.0
+    lufs = float(integrated_loudness_lufs(loudness_input, sr)) if samples.size else -120.0
+    tp = float(true_peak_db(loudness_input, sr)) if samples.size else -120.0
     clipped = float(np.mean(np.abs(samples) >= 0.999)) if samples.size else 1.0
     longest_dead = 0.0
     if samples.size:
         frame = max(1, int(sr * 0.05))
         count = int(math.ceil(len(samples) / frame))
-        rms = np.array([float(np.sqrt(np.mean(np.square(samples[i * frame:(i + 1) * frame])))) for i in range(count)])
+        rms = np.array([float(np.sqrt(np.mean(np.square(mono[i * frame:(i + 1) * frame])))) for i in range(count)])
         threshold = max(1e-5, peak * 0.015)
         active = np.flatnonzero(rms >= threshold)
         if active_regions is not None:

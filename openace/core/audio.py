@@ -26,7 +26,7 @@ def true_peak_db(samples: np.ndarray, sample_rate: int, oversample: int = 4) -> 
     # conservative local validation gate when ffmpeg/pyloudnorm is unavailable.
     x = np.asarray(samples)
     if x.ndim > 1:
-        x = np.max(np.abs(x), axis=1)
+        return max(true_peak_db(x[:, channel], sample_rate, oversample) for channel in range(x.shape[1]))
     xp = np.arange(len(x) * oversample) / oversample
     interp = np.interp(xp, np.arange(len(x)), x)
     peak = float(np.max(np.abs(interp)))
