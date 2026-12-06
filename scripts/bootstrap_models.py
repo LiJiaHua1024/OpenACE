@@ -51,6 +51,26 @@ def pip_install(requirements: Path, mirror: str = "") -> None:
     run(cmd)
 
 
+def apply_git_patch(repo: Path, patch: Path) -> None:
+    """Apply a downstream compatibility patch once to a cloned upstream source tree."""
+    forward = subprocess.run(
+        ["git", "apply", "--check", str(patch)], cwd=repo, capture_output=True, text=True, check=False
+    )
+    if forward.returncode == 0:
+        run(["git", "apply", str(patch)], cwd=repo)
+        print(f"Applied compatibility patch: {patch.name}")
+        return
+    reverse = subprocess.run(
+        ["git", "apply", "--reverse", "--check", str(patch)], cwd=repo, capture_output=True, text=True, check=False
+    )
+    if reverse.returncode == 0:
+        print(f"Compatibility patch already applied: {patch.name}")
+        return
+    raise RuntimeError(
+        f"Cannot apply {patch} to {repo}. forward: {forward.stderr.strip()} reverse: {reverse.stderr.strip()}"
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Clone/download the real open-source OpenACE engines")
     parser.add_argument("--install-deps", action="store_true", help="install upstream Python requirements")
@@ -64,6 +84,7 @@ def main() -> int:
     soulx, acestep = ensure_engine_sources()
     print(f"SoulX-Singer source: {soulx}")
     print(f"ACE-Step source: {acestep}")
+    apply_git_patch(soulx, ROOT / "scripts/patches/soulx_transformers_position_embeddings.patch")
 
     if args.install_deps:
         install_cmd = [sys.executable, "-m", "pip", "install", "-e", ".[gpu]"]

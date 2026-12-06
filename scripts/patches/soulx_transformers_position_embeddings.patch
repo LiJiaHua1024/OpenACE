@@ -1,0 +1,72 @@
+diff --git a/soulxsinger/models/modules/llama.py b/soulxsinger/models/modules/llama.py
+index f9fee9c..a3ec140 100644
+--- a/soulxsinger/models/modules/llama.py
++++ b/soulxsinger/models/modules/llama.py
+@@ -3,10 +3,15 @@ import torch
+ import torch.nn as nn
+ from typing import List, Optional, Tuple, Union
+ import math
++import inspect
+ 
+ from transformers.models.llama.modeling_llama import LlamaDecoderLayer
+ from transformers.models.llama.modeling_llama import BaseModelOutputWithPast
+ 
++_TRANSFORMERS_POSITION_EMBEDDINGS = (
++    "position_embeddings" in inspect.signature(LlamaDecoderLayer.forward).parameters
++)
++
+ 
+ # sinusoidal positional encoding
+ class SinusoidalPosEmb(nn.Module):
+@@ -66,6 +71,7 @@ class LlamaNARDecoderLayer(LlamaDecoderLayer):
+         past_key_value: Optional[Tuple[torch.Tensor]] = None,
+         output_attentions: Optional[bool] = False,
+         use_cache: Optional[bool] = False,
++        position_embeddings: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
+     ) -> Tuple[
+         torch.FloatTensor, Optional[Tuple[torch.FloatTensor, torch.FloatTensor]]
+     ]:
+@@ -90,14 +96,21 @@ class LlamaNARDecoderLayer(LlamaDecoderLayer):
+         )
+ 
+         # Self Attention
+-        hidden_states, self_attn_weights, present_key_value = self.self_attn(
++        attention_kwargs = dict(
+             hidden_states=hidden_states,
+             attention_mask=attention_mask,
+             position_ids=position_ids,
+-            past_key_value=past_key_value,
+             output_attentions=output_attentions,
+             use_cache=use_cache,
+         )
++        if _TRANSFORMERS_POSITION_EMBEDDINGS:
++            attention_kwargs["past_key_values"] = past_key_value
++            attention_kwargs["position_embeddings"] = position_embeddings
++        else:
++            attention_kwargs["past_key_value"] = past_key_value
++        attention_outputs = self.self_attn(**attention_kwargs)
++        hidden_states, self_attn_weights = attention_outputs[:2]
++        present_key_value = attention_outputs[2] if len(attention_outputs) > 2 else None
+         hidden_states = residual + hidden_states
+ 
+         # Fully Connected
+@@ -308,6 +321,11 @@ class DiffLlama(LlamaModel):
+         )
+ 
+         hidden_states = inputs_embeds
++        position_embeddings = (
++            self.rotary_emb(hidden_states, position_ids)
++            if _TRANSFORMERS_POSITION_EMBEDDINGS and hasattr(self, "rotary_emb")
++            else None
++        )
+ 
+         if self.gradient_checkpointing and self.training:
+             if use_cache:
+@@ -353,6 +371,7 @@ class DiffLlama(LlamaModel):
+                     past_key_value=past_key_value,
+                     output_attentions=output_attentions,
+                     use_cache=use_cache,
++                    position_embeddings=position_embeddings,
+                     cond_embedding=diffusion_step,
+                 )
+ 
