@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
-from openace.core.consolidation import consolidate_track_clips
+from openace.core.consolidation import consolidate_project_clips, consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip, validate_video_track
 from openace.core.video_composer import create_video_composer_session, get_video_composer_session, prepare_video_music_scoring, record_video_composer_generation, video_composer_sessions
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
@@ -3068,6 +3068,39 @@ def place_media_clip(project_id: str, request: PlaceMediaClipRequest):
     return {"project": project.model_dump(mode="json"), "track": track.model_dump(mode="json"), "clip": clip.model_dump(mode="json")}
 
 
+def _consolidation_payload(project: Project, results) -> dict:
+    rows = []
+    for track, consolidated, output in results:
+        media = media_entry(output)
+        publish_media_library("created", media)
+        rows.append({
+            "track": track.model_dump(mode="json"),
+            "clip": consolidated.model_dump(mode="json"),
+            "media": media,
+        })
+    first = rows[0]
+    return {
+        "project": project.model_dump(mode="json"),
+        "results": rows,
+        "track": first["track"],
+        "clip": first["clip"],
+        "media": first["media"],
+    }
+
+
+@app.post("/api/projects/{project_id}/clips/consolidate")
+def consolidate_project_clip_selection(project_id: str, request: ConsolidateClipsRequest):
+    project = get_project(project_id)
+    try:
+        results = consolidate_project_clips(project, request.clip_ids, UPLOADS)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    validate_project_editing_invariants(project)
+    store.save(project)
+    publish_project(project)
+    return _consolidation_payload(project, results)
+
+
 @app.post("/api/projects/{project_id}/tracks/{track_id}/clips/consolidate")
 def consolidate_clips(project_id: str, track_id: str, request: ConsolidateClipsRequest):
     project = get_project(project_id)
@@ -3082,14 +3115,8 @@ def consolidate_clips(project_id: str, track_id: str, request: ConsolidateClipsR
     validate_project_editing_invariants(project)
     store.save(project)
     publish_project(project)
-    media = media_entry(output)
-    publish_media_library("created", media)
-    return {
-        "project": project.model_dump(mode="json"),
-        "track": track.model_dump(mode="json"),
-        "clip": consolidated.model_dump(mode="json"),
-        "media": media,
-    }
+    result_track = project.track(track_id)
+    return _consolidation_payload(project, [(result_track, consolidated, output)])
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/clips/{clip_id}/process")

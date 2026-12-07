@@ -310,6 +310,21 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
 
     demucs_available = importlib.util.find_spec("demucs") is not None
 
+    from openace.engines.fluidsynth import fluidsynth_status
+
+    fluidsynth = fluidsynth_status()
+    if fluidsynth["available"]:
+        fluidsynth_state = "ready"
+    elif fluidsynth["library_installed"] or fluidsynth["executable"]:
+        fluidsynth_state = "partial"
+    else:
+        fluidsynth_state = "missing"
+    fluidsynth_missing = []
+    if not fluidsynth["library_installed"]:
+        fluidsynth_missing.append("fluidsynth shared library")
+    if not fluidsynth["soundfont_path"]:
+        fluidsynth_missing.append("GM SF2 SoundFont")
+
     return [
         {
             "id": "soulx_singer",
@@ -357,6 +372,14 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
             "detail": piper_detail,
         },
         {
+            "id": "fluidsynth_gm",
+            "name": "FluidSynth General MIDI",
+            "status": fluidsynth_state,
+            "path": str(fluidsynth["soundfont_path"] or fluidsynth["executable"] or ""),
+            "missing": fluidsynth_missing,
+            "detail": str(fluidsynth["detail"]),
+        },
+        {
             "id": "demucs",
             "name": "Demucs Stem Separation",
             "status": "ready" if demucs_available else "missing",
@@ -396,6 +419,10 @@ def collect_runtime_diagnostics(
         ),
         "ffmpeg_install": (
             "winget install Gyan.FFmpeg" if win else "sudo apt-get install -y ffmpeg fonts-noto-cjk"
+        ),
+        "fluidsynth_install": (
+            "Install FluidSynth plus a freely redistributable GM SF2 and set OPENACE_FLUIDSYNTH_SF2 to the .sf2 path"
+            if win else "sudo apt-get install -y fluidsynth fluid-soundfont-gm"
         ),
         "windows_msvc": windows_msvc_install_hint() if win else "",
     }

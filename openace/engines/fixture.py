@@ -156,7 +156,7 @@ class FixtureMusicEngine:
         if progress: progress(0.82, "writing fixture accompaniment output")
         return write_fixture_wav(output_path, chord * gate, sr)
 
-    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, cancellation=None, progress=None) -> Path:
+    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", cancellation=None, progress=None) -> Path:
         require_fixture_enabled()
         sr = 24000
         n = int(max(0.25, duration) * sr)
@@ -168,6 +168,9 @@ class FixtureMusicEngine:
             audio = 0.11 * np.sign(np.sin(2 * np.pi * 190 * t)) * gate
         elif name == "bass":
             audio = 0.11 * np.sin(2 * np.pi * 82.5 * t) * (np.sin(2 * np.pi * beat_hz * t) > -0.4)
+        elif name in {"vocals", "backing_vocals"}:
+            vibrato = 1.0 + 0.006 * np.sin(2 * np.pi * 5.0 * t)
+            audio = 0.09 * np.sin(2 * np.pi * 220.0 * np.cumsum(vibrato) / sr) * (np.sin(2 * np.pi * beat_hz * 0.5 * t) > -0.55)
         else:
             semitone = (ACESTEP_INSTRUMENT_TRACK_NAMES.index(name) if name in ACESTEP_INSTRUMENT_TRACK_NAMES else 0) * 2
             freq = 220.0 * (2 ** (semitone / 12.0))

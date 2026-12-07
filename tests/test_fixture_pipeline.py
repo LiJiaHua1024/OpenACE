@@ -148,15 +148,16 @@ def test_acestep_lego_instrument_layer_contract():
     assert "backing_vocals" not in ACESTEP_INSTRUMENT_TRACK_NAMES
     assert len(ACESTEP_INSTRUMENT_TRACK_NAMES) == 10
     assert normalize_instrument_track_name(" Strings ") == "strings"
+    assert normalize_instrument_track_name("backing_vocals") == "backing_vocals"
+    assert normalize_instrument_track_name(" Vocals ") == "vocals"
     with pytest.raises(ValueError, match="unsupported ACE-Step instrument layer"):
         normalize_instrument_track_name("kazoo")
-    with pytest.raises(ValueError, match="vocal layer generation requires lyrics"):
-        normalize_instrument_track_name("backing_vocals")
     source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
     layer_fn = source.split("def instrument_layer", 1)[1].split("def repaint", 1)[0]
     assert '"task_type": "lego"' in layer_fn
     assert '"lego_track": track' in layer_fn
-    assert '"instrumental": True' in layer_fn
+    assert '"instrumental": not vocal_layer' in layer_fn
+    assert '"lyrics": lyric_text if vocal_layer else "[Instrumental]"' in layer_fn
     assert '"task_type": "complete"' not in layer_fn
 
 
@@ -408,6 +409,8 @@ def test_mcp_cover_and_music_enhance_conditioning_contract():
     assert "lyrics" in cover_parameters
     enhance_parameters = inspect.signature(mcp_module.music_enhance).parameters
     assert {"start_s", "end_s", "caption", "lyrics", "consistency"}.issubset(set(enhance_parameters))
+    layer_parameters = inspect.signature(mcp_module.instrument_layer).parameters
+    assert {"music_track", "caption", "lyrics", "start_s", "end_s"}.issubset(set(layer_parameters))
 
 
 def test_cover_generates_full_length_aligned_lane(tmp_path, monkeypatch):
@@ -811,9 +814,9 @@ class RecordingMusicEngine(FixtureMusicEngine):
         self.vocal_calls.append({"source": Path(vocal_audio), "duration": duration, "bpm": bpm, "track_classes": list(track_classes or [])})
         return super().vocal_to_bgm(vocal_audio, output_path, caption, duration, bpm, cancellation=cancellation, progress=progress, track_classes=track_classes)
 
-    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, cancellation=None, progress=None) -> Path:
-        self.layer_calls.append({"source": Path(source_audio), "track": track_name, "duration": duration, "bpm": bpm})
-        return super().instrument_layer(source_audio, output_path, track_name, caption, duration, bpm, cancellation=cancellation, progress=progress)
+    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", cancellation=None, progress=None) -> Path:
+        self.layer_calls.append({"source": Path(source_audio), "track": track_name, "duration": duration, "bpm": bpm, "lyrics": lyrics})
+        return super().instrument_layer(source_audio, output_path, track_name, caption, duration, bpm, lyrics=lyrics, cancellation=cancellation, progress=progress)
 
     def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation=None, progress=None) -> Path:
         self.repaint_calls.append({"lyrics": lyrics, "strength": repaint_strength, "start": start_s, "end": end_s})
@@ -855,6 +858,8 @@ def test_instrument_layer_generates_isolated_project_aligned_track(tmp_path, mon
 
     with pytest.raises(ValueError, match="vocal layer generation requires lyrics"):
         service.create_job(project.id, RenderMode.INSTRUMENT_LAYER, source_audio=str(source), music_track="vocals")
+    with pytest.raises(ValueError, match="lyrics apply only to vocals/backing_vocals"):
+        service.create_job(project.id, RenderMode.INSTRUMENT_LAYER, source_audio=str(source), music_track="drums", lyrics="words")
     with pytest.raises(ValueError, match="unsupported ACE-Step instrument layer"):
         service.create_job(project.id, RenderMode.INSTRUMENT_LAYER, source_audio=str(source), music_track="kazoo")
     with pytest.raises(ValueError, match="music_track applies only"):
@@ -876,6 +881,13 @@ def test_instrument_layer_generates_isolated_project_aligned_track(tmp_path, mon
     regenerated_project = store.get(project.id)
     assert sum(1 for track in regenerated_project.tracks if track.name == "ACE-Step Strings") == 1
     assert sum(1 for track in regenerated_project.tracks for item in track.clips if item.created_by_job_id == job.id) == 1
+
+    vocal_job = service.create_job(project.id, RenderMode.INSTRUMENT_LAYER, source_audio=str(source), caption="airy backing vocals", music_track="backing_vocals", lyrics="啦啦啦")
+    assert vocal_job.lyrics == "啦啦啦"
+    vocal_result = asyncio.run(service.run_music_generation(vocal_job.id, str(source), "airy backing vocals"))
+    assert vocal_result.status == "completed"
+    assert recorder.layer_calls[-1]["track"] == "backing_vocals"
+    assert recorder.layer_calls[-1]["lyrics"] == "啦啦啦"
 
 
 def test_time_selection_instrument_layer_maps_source_and_arrangement_position(tmp_path, monkeypatch):
@@ -950,6 +962,37 @@ def test_time_selection_instrument_layer_maps_source_and_arrangement_position(tm
     cli_layer = next(clip for track in cli_project.tracks for clip in track.clips if clip.created_by_job_id == cli_job["id"])
     assert cli_layer.start_ticks == 1200
     assert cli_layer.duration_ticks == 480
+
+    vocal_cli = subprocess.run(
+        [
+            sys.executable, "-m", "openace.cli", "instrument-layer", project.id,
+            "--source-audio", str(source), "--music-track", "backing_vocals",
+            "--lyrics", "啦啦啦",
+        ],
+        cwd=Path(__file__).resolve().parent.parent,
+        env=env,
+        encoding="utf-8",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert vocal_cli.returncode == 0, vocal_cli.stderr + vocal_cli.stdout
+    vocal_cli_job = json.loads(vocal_cli.stdout)
+    assert vocal_cli_job["music_track"] == "backing_vocals"
+    assert vocal_cli_job["lyrics"] == "啦啦啦"
+
+    invalid_vocal_cli = subprocess.run(
+        [
+            sys.executable, "-m", "openace.cli", "instrument-layer", project.id,
+            "--source-audio", str(source), "--music-track", "backing_vocals",
+        ],
+        cwd=Path(__file__).resolve().parent.parent,
+        env=env,
+        encoding="utf-8",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert invalid_vocal_cli.returncode != 0
+    assert "vocal layer generation requires lyrics" in invalid_vocal_cli.stderr + invalid_vocal_cli.stdout
 
 
 

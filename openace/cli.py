@@ -11,7 +11,7 @@ from typing import Any
 from openace.core import editing
 from openace.core.platform_utils import configure_utf8_stdio
 from openace.core.runtime_diagnostics import collect_runtime_diagnostics
-from openace.core.consolidation import consolidate_track_clips
+from openace.core.consolidation import consolidate_project_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
@@ -690,7 +690,7 @@ def cmd_vocal2bgm(args) -> None:
 
 def cmd_instrument_layer(args) -> None:
     store, service = services()
-    job = service.create_job(args.project, RenderMode.INSTRUMENT_LAYER, args.track, source_audio=args.source_audio, caption=args.caption, start_s=args.start_s, end_s=args.end_s, clip_id=args.clip_id, music_track=args.music_track)
+    job = service.create_job(args.project, RenderMode.INSTRUMENT_LAYER, args.track, source_audio=args.source_audio, caption=args.caption, lyrics=args.lyrics, start_s=args.start_s, end_s=args.end_s, clip_id=args.clip_id, music_track=args.music_track)
     result = asyncio.run(service.run_music_generation(job.id, args.source_audio, args.caption))
     notify_web(store.get(args.project))
     emit(result.model_dump(mode="json"))
@@ -1147,16 +1147,19 @@ def cmd_upsert_clip(args) -> None:
 def cmd_consolidate_clips(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    track = project.track(args.track)
+    project.track(args.track)
     clip_ids = [item for item in str(args.clip_ids).split(",") if item]
     try:
-        consolidated, output = consolidate_track_clips(project, track, clip_ids, DATA / "uploads")
+        results = consolidate_project_clips(project, clip_ids, DATA / "uploads")
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     save_and_notify(store, project)
-    media = core_media_entry(output)
-    notify_media(media, "created")
-    emit({"clip": consolidated.model_dump(mode="json"), "media": media})
+    rows = []
+    for result_track, consolidated, output in results:
+        media = core_media_entry(output)
+        notify_media(media, "created")
+        rows.append({"track": result_track.model_dump(mode="json"), "clip": consolidated.model_dump(mode="json"), "media": media})
+    emit({"results": rows, "track": rows[0]["track"], "clip": rows[0]["clip"], "media": rows[0]["media"]})
 
 
 def cmd_process_clip(args) -> None:
@@ -1927,7 +1930,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--track", default=None, help="rendered vocal track to use as project-aware input")
     p.add_argument("--clip-id", default=None, help="arrangement clip whose visible segment is the input")
     p.add_argument("--source-audio", default=None)
-    p.add_argument("--music-track", required=True, help="non-vocal ACE-Step lego track, e.g. drums/bass/guitar/keyboard/strings/synth")
+    p.add_argument("--music-track", required=True, help="ACE-Step lego track, e.g. drums/bass/guitar/keyboard/strings/synth/vocals/backing_vocals")
+    p.add_argument("--lyrics", default="", help="required for vocals/backing_vocals lego layers; rejected for instrumental layers")
     p.add_argument("--caption", default="musically coherent instrument layer")
     p.add_argument("--start-s", type=float, default=None, help="optional arrangement time-selection start in seconds; must lie inside the source clip")
     p.add_argument("--end-s", type=float, default=None, help="optional arrangement time-selection end in seconds; output is placed at the selection start")
@@ -2131,7 +2135,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_upsert_clip)
 
     p = sub.add_parser("consolidate-clips")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip_ids", help="comma-separated clip ids on this track")
+    p.add_argument("project"); p.add_argument("track", help="compatibility anchor track id; selection is still resolved project-wide"); p.add_argument("clip_ids", help="comma-separated clip ids; ids may span audio/accompaniment tracks")
     p.set_defaults(func=cmd_consolidate_clips)
 
     p = sub.add_parser("process-clip")

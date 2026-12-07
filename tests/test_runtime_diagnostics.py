@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from openace.core import runtime_diagnostics as diag
+from openace.engines import fluidsynth as fluidsynth_engine
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,6 +38,21 @@ def _make_fake_models(root: Path, data: Path) -> None:
     (voices / "en_US-lessac-medium.onnx").write_bytes(b"onnx")
 
 
+def _stub_fluidsynth(monkeypatch, available: bool) -> None:
+    monkeypatch.setattr(
+        fluidsynth_engine,
+        "fluidsynth_status",
+        lambda: {
+            "available": available,
+            "library_installed": available,
+            "executable": "/usr/bin/fluidsynth" if available else None,
+            "version": "2.2.5" if available else None,
+            "soundfont_path": "/usr/share/sounds/sf2/default-GM.sf2" if available else None,
+            "detail": "FluidSynth ready." if available else "FluidSynth missing.",
+        },
+    )
+
+
 def test_collect_runtime_diagnostics_reports_missing_ffmpeg_and_models(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
     monkeypatch.setattr(diag, "find_nvidia_smi", lambda: None)
@@ -45,6 +61,7 @@ def test_collect_runtime_diagnostics_reports_missing_ffmpeg_and_models(tmp_path:
     monkeypatch.setattr(diag, "is_windows", lambda: False)
     monkeypatch.setattr(diag.importlib.util, "find_spec", lambda _name: None)
     monkeypatch.setitem(sys.modules, "torch", None)
+    _stub_fluidsynth(monkeypatch, False)
 
     result = diag.collect_runtime_diagnostics(repo_root=tmp_path, data_dir=tmp_path / "data")
     assert result["overall_status"] == "missing_required"
@@ -56,7 +73,10 @@ def test_collect_runtime_diagnostics_reports_missing_ffmpeg_and_models(tmp_path:
     assert models["acestep_15"]["status"] == "missing"
     assert models["piper_tts"]["status"] == "missing"
     assert models["demucs"]["status"] == "missing"
+    assert models["fluidsynth_gm"]["status"] == "missing"
+    assert "GM SF2 SoundFont" in models["fluidsynth_gm"]["missing"]
     assert "official" in result["setup_commands"]
+    assert "fluidsynth_install" in result["setup_commands"]
     assert "china_mirror" in result["setup_commands"]
     assert result["warnings"]
 
@@ -87,6 +107,7 @@ def test_collect_runtime_diagnostics_reports_ready_when_all_present(tmp_path: Pa
         return SimpleNamespace(returncode=0, stdout=" ... rubberband A->A\n ... subtitles V->V\n")
 
     monkeypatch.setattr(diag.subprocess, "run", fake_run)
+    _stub_fluidsynth(monkeypatch, True)
 
     result = diag.collect_runtime_diagnostics(repo_root=tmp_path, data_dir=data)
     assert result["overall_status"] == "ready"
@@ -98,6 +119,7 @@ def test_collect_runtime_diagnostics_reports_ready_when_all_present(tmp_path: Pa
     models = {m["id"]: m for m in result["models"]}
     assert all(m["status"] == "ready" for m in models.values())
     assert models["piper_tts"]["installed_voices"] == ["en_US-lessac-medium"]
+    assert models["fluidsynth_gm"]["status"] == "ready"
     assert result["warnings"] == []
 
 
@@ -136,6 +158,7 @@ def test_collect_runtime_diagnostics_flags_low_windows_pagefile_and_cpu_torch(
             returncode=0, stdout="ffmpeg 7.1\nrubberband\nsubtitles\n"
         ),
     )
+    _stub_fluidsynth(monkeypatch, True)
 
     result = diag.collect_runtime_diagnostics(repo_root=tmp_path, data_dir=data)
     assert result["overall_status"] == "degraded"

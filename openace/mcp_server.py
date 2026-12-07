@@ -10,7 +10,7 @@ from typing import List, Optional
 from openace.core import editing
 from openace.core.platform_utils import configure_utf8_stdio
 from openace.core.runtime_diagnostics import collect_runtime_diagnostics
-from openace.core.consolidation import consolidate_track_clips
+from openace.core.consolidation import consolidate_project_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
 from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
@@ -802,9 +802,9 @@ async def vocal2bgm(project_id: str, source_audio: str = "", caption: str = "pro
     return dumps(result.model_dump(mode="json"))
 
 
-async def instrument_layer(project_id: str, music_track: str, source_audio: str = "", caption: str = "musically coherent instrument layer", track_id: str = "", clip_id: str = "", start_s: Optional[float] = None, end_s: Optional[float] = None) -> str:
-    """Generate one isolated ACE-Step lego instrument layer, optionally anchored to an arrangement time selection."""
-    job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, track_id or None, source_audio=source_audio or None, caption=caption, start_s=start_s, end_s=end_s, clip_id=clip_id or None, music_track=music_track)
+async def instrument_layer(project_id: str, music_track: str, source_audio: str = "", caption: str = "musically coherent instrument layer", track_id: str = "", clip_id: str = "", start_s: Optional[float] = None, end_s: Optional[float] = None, lyrics: str = "") -> str:
+    """Generate one isolated ACE-Step lego layer, optionally anchored to an arrangement time selection; vocals/backing_vocals require lyrics."""
+    job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, music_track=music_track)
     result = await render_service.run_music_generation(job.id, source_audio, caption)
     notify_web(store.get(project_id))
     return dumps(result.model_dump(mode="json"))
@@ -1134,14 +1134,17 @@ def upsert_audio_clip(project_id: str, track_id: str, clip: dict, clip_id: Optio
 
 
 def consolidate_clips(project_id: str, track_id: str, clip_ids: list[str]) -> str:
-    """Consolidate selected same-track audio clips into one real pre-fader PCM clip, baking trims/gain/fades/selected-clip crossfades/rendered warp output while preserving gaps."""
+    """Consolidate selected audio clips independently per owning audio/accompaniment track, baking trims/gain/fades/selected-clip crossfades/rendered warp output while preserving gaps; track_id is retained as a compatibility anchor."""
     project = store.get(project_id)
-    track = project.track(track_id)
-    consolidated, output = consolidate_track_clips(project, track, clip_ids, DATA / "uploads")
+    project.track(track_id)
+    results = consolidate_project_clips(project, clip_ids, DATA / "uploads")
     save_and_notify(project)
-    media = core_media_entry(output)
-    notify_media(media, "created")
-    return dumps({"clip": consolidated.model_dump(mode="json"), "media": media})
+    rows = []
+    for result_track, consolidated, output in results:
+        media = core_media_entry(output)
+        notify_media(media, "created")
+        rows.append({"track": result_track.model_dump(mode="json"), "clip": consolidated.model_dump(mode="json"), "media": media})
+    return dumps({"results": rows, "track": rows[0]["track"], "clip": rows[0]["clip"], "media": rows[0]["media"]})
 
 
 def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, pitch_semitones: float = 0.0, formant_semitones: float = 0.0, tempo_factor: Optional[float] = None) -> str:

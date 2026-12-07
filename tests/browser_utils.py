@@ -50,9 +50,9 @@ def default_browser_executable() -> str:
 def open_studio_tab(page, tab: str, timeout_ms: int = 5000):
     """Open a Studio Inspector tab through the visible V2 dock/nav user path."""
     labels = {
-        "voice": "Voice & Render",
-        "ai": "AI Tools",
-        "library": "Sample & Media Library",
+        "voice": ("Voice & Render", "人声与渲染"),
+        "ai": ("AI Tools", "AI 工具"),
+        "library": ("Sample & Media Library", "样本与媒体库"),
     }
     nav_names = {
         "voice": "Voice",
@@ -65,7 +65,14 @@ def open_studio_tab(page, tab: str, timeout_ms: int = 5000):
     }
     drawer = page.locator(".studio-drawer")
     if drawer.count() == 0:
-        page.get_by_label(labels.get(tab, "Toggle Studio Drawer"), exact=True).first.click(timeout=timeout_ms)
+        candidates = labels.get(tab, ("Toggle Studio Drawer",))
+        for label in candidates:
+            trigger = page.get_by_label(label, exact=True).first
+            if trigger.count():
+                trigger.click(timeout=timeout_ms)
+                break
+        else:
+            page.get_by_label(candidates[0], exact=True).first.click(timeout=timeout_ms)
     if drawer.count() == 0 or drawer.locator("nav button.active").inner_text(timeout=timeout_ms) != nav_names[tab]:
         drawer.locator("nav button", has_text=nav_names[tab]).first.click(timeout=timeout_ms)
     return drawer
