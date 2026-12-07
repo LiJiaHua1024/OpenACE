@@ -659,6 +659,7 @@ def test_karaoke_export_bounds_gradient_duration_and_decouples_visualizer_input(
     assert "[0:v]scale=1920:1080:flags=bilinear,format=rgba[bg]" in fc
     assert "[4:a]showwaves=" in fc
     assert "[1:a]showwaves" not in fc
+    assert ",fps=30" not in fc
     assert "[scenebg][visualizer]overlay=0:" in fc
     assert ":format=auto:eof_action=pass[scene]" in fc
 

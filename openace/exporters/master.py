@@ -969,7 +969,7 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
         else:
             source = f"showfreqs=s=1920x{height}:mode=bar:ascale=sqrt:fscale=log:colors={color}|{color}:cmode=combined"
         filter_chains.append(
-            f"[{viz_input_index}:a]{source},fps=30,format=rgba,colorkey=0x000000:0.01:0.0,colorchannelmixer=aa={opacity:.2f}[visualizer]"
+            f"[{viz_input_index}:a]{source},format=rgba,colorkey=0x000000:0.01:0.0,colorchannelmixer=aa={opacity:.2f}[visualizer]"
         )
         if style["visualizer_position"] == "top":
             overlay_y = 72
