@@ -84,10 +84,7 @@ jobs:
           sudo apt-get install -y ffmpeg
       - name: Locate Chromium
         run: |
-          chrome_path=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux/chrome 2>/dev/null | head -n 1)
-          if [ -z "$chrome_path" ]; then
-            chrome_path=$(ls -d "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-linux/headless_shell 2>/dev/null | head -n 1)
-          fi
+          chrome_path=$(python -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
           test -x "$chrome_path"
           echo "OPENACE_CHROME=$chrome_path" >> "$GITHUB_ENV"
       - name: Run fast Studio smoke E2E
