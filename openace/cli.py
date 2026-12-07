@@ -1762,7 +1762,7 @@ def cmd_import_vocal_midi(args) -> None:
 def cmd_import_musicxml_arrangement(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    imported = import_musicxml(Path(args.path), title=Path(args.path).stem)
+    imported = import_musicxml(Path(args.path), title=Path(args.path).stem, lyric_verse=args.lyric_verse)
     result = place_imported_musicxml_project(project, imported, args.track or None, args.start_ticks)
     save_and_notify(store, project)
     emit({
@@ -1811,7 +1811,7 @@ def cmd_import_score_files(args) -> None:
 
 def cmd_import_musicxml(args) -> None:
     store, _ = services()
-    project = import_musicxml(Path(args.path), title=args.title, mode=args.mode)
+    project = import_musicxml(Path(args.path), title=args.title, mode=args.mode, lyric_verse=args.lyric_verse)
     save_and_notify(store, project)
     emit(project.model_dump(mode="json"))
 
@@ -2659,6 +2659,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path")
     p.add_argument("--track", default="")
     p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--lyric-verse", default="", help="optional MusicXML lyric verse number/name to make active; all verses remain preserved")
     p.set_defaults(func=cmd_import_musicxml_arrangement)
 
 
@@ -2673,6 +2674,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path")
     p.add_argument("--title")
     p.add_argument("--mode", choices=["auto", "vocal", "midi"], default="auto")
+    p.add_argument("--lyric-verse", default="", help="optional MusicXML lyric verse number/name to make active; all verses remain preserved")
     p.set_defaults(func=cmd_import_musicxml)
 
     p = sub.add_parser("import-vocal-ufdata")

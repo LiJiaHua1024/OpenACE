@@ -82,6 +82,8 @@ class Note(BaseModel):
     duration_ticks: int
     pitch: int
     lyric: str = ""
+    # Alternate MusicXML lyric verses preserved without changing the selected active lyric.
+    lyric_verses: dict[str, str] = Field(default_factory=dict)
     # Optional ACE-style per-note language override; null inherits the track language.
     language: str | None = None
     velocity: int = 90

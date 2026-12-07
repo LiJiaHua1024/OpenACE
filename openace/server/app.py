@@ -1860,6 +1860,7 @@ async def import_musicxml_arrangement_endpoint(
     file: Annotated[UploadFile, File(...)],
     track_id: str = Form(""),
     start_ticks: int = Form(0),
+    lyric_verse: str = Form(""),
 ):
     project = get_project(project_id)
     filename = file.filename or "input.musicxml"
@@ -1871,7 +1872,7 @@ async def import_musicxml_arrangement_endpoint(
         tmp_path = Path(tmp.name)
     try:
         try:
-            imported = import_musicxml(tmp_path, title=Path(filename).stem)
+            imported = import_musicxml(tmp_path, title=Path(filename).stem, lyric_verse=lyric_verse or None)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from exc
         result = place_imported_musicxml_project(project, imported, track_id or None, start_ticks)
@@ -3543,7 +3544,7 @@ async def import_midi_file(file: Annotated[UploadFile, File(...)], general_midi:
 
 
 @app.post("/api/import/musicxml")
-async def import_musicxml_file(file: Annotated[UploadFile, File(...)], mode: str = Form("auto")):
+async def import_musicxml_file(file: Annotated[UploadFile, File(...)], mode: str = Form("auto"), lyric_verse: str = Form("")):
     suffix = Path(file.filename or "input.musicxml").suffix.lower() or ".musicxml"
     if suffix not in {".musicxml", ".xml", ".mxl"}:
         raise HTTPException(status_code=400, detail="MusicXML import requires .musicxml, .xml, or .mxl")
@@ -3551,7 +3552,7 @@ async def import_musicxml_file(file: Annotated[UploadFile, File(...)], mode: str
         shutil.copyfileobj(file.file, tmp)
         tmp_path = Path(tmp.name)
     try:
-        project = import_musicxml(tmp_path, title=Path(file.filename or "Imported MusicXML").stem, mode=mode)
+        project = import_musicxml(tmp_path, title=Path(file.filename or "Imported MusicXML").stem, mode=mode, lyric_verse=lyric_verse or None)
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")

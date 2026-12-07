@@ -760,7 +760,7 @@ def import_vocal_midi_into_project(project_id: str, path: str, track_id: str = "
     })
 
 
-def import_musicxml_into_project(project_id: str, path: str, track_id: str = "", start_ticks: int = 0) -> str:
+def import_musicxml_into_project(project_id: str, path: str, track_id: str = "", start_ticks: int = 0, lyric_verse: str = "") -> str:
     """Import vocal and instrumental MusicXML parts into a project at an arrangement position.
 
     This bounded arrangement placement accepts .musicxml/.xml/.mxl files. Vocal parts
@@ -774,7 +774,7 @@ def import_musicxml_into_project(project_id: str, path: str, track_id: str = "",
     instrumental_tracks_imported counts touched destination tracks after any merge.
     """
     project = store.get(project_id)
-    imported = import_musicxml(Path(path), title=Path(path).stem)
+    imported = import_musicxml(Path(path), title=Path(path).stem, lyric_verse=lyric_verse or None)
     result = place_imported_musicxml_project(project, imported, track_id or None, start_ticks)
     store.save(project)
     notify_web(project)
@@ -1741,9 +1741,9 @@ def import_midi_project(path: str, title: str | None = None) -> str:
     return dumps(project.model_dump(mode="json"))
 
 
-def import_musicxml_project(path: str, title: str | None = None, mode: str = "auto") -> str:
-    """Import score-partwise MusicXML/.mxl as vocal lyric parts plus General MIDI instrumental parts."""
-    project = import_musicxml(Path(path), title=title, mode=mode)
+def import_musicxml_project(path: str, title: str | None = None, mode: str = "auto", lyric_verse: str = "") -> str:
+    """Import partwise/timewise MusicXML/.mxl as vocal lyric parts plus General MIDI instrumental parts, optionally selecting one lyric verse while preserving all verses."""
+    project = import_musicxml(Path(path), title=title, mode=mode, lyric_verse=lyric_verse or None)
     store.save(project)
     notify_web(project)
     return dumps(project.model_dump(mode="json"))
