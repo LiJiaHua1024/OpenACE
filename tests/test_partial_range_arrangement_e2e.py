@@ -98,7 +98,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             def drag_range():
                 page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 50)
                 page.mouse.down()
-                page.mouse.move(box["x"] + x_for_tick(960), box["y"] + 75, steps=8)
+                page.mouse.move(box["x"] + x_for_tick(960), box["y"] + 110, steps=8)
                 page.mouse.up()
                 page.wait_for_timeout(260)
 
@@ -347,7 +347,7 @@ def test_vertical_media_only_range_drag_move_browser(tmp_path):
             def select_range():
                 page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 50)
                 page.mouse.down()
-                page.mouse.move(box["x"] + x_for_tick(960), box["y"] + 75, steps=8)
+                page.mouse.move(box["x"] + x_for_tick(960), box["y"] + 110, steps=8)
                 page.mouse.up()
                 page.wait_for_timeout(260)
 
@@ -355,7 +355,7 @@ def test_vertical_media_only_range_drag_move_browser(tmp_path):
             start_x = box["x"] + x_for_tick(480)
             start_y = box["y"] + 35
             end_x = box["x"] + x_for_tick(600)
-            end_y = start_y + 68
+            end_y = start_y + 124
             page.mouse.move(start_x, start_y)
             page.mouse.down()
             page.mouse.move(end_x, end_y, steps=10)

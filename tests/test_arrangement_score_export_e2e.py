@@ -12,7 +12,7 @@ from PIL import Image
 from openace.core.midi_clips import create_midi_track
 from openace.core.models import MidiClip, MidiNote, Note, Project, Track, TrackType, VocalClip
 from openace.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/arrangement_score_export_qa"
@@ -84,7 +84,7 @@ def test_arrangement_selection_exports_score_range_browser(tmp_path):
             # the arrangement's musical snap.
             page.mouse.move(box["x"] + x_for_tick(0) + 3, box["y"] + 50)
             page.mouse.down()
-            page.mouse.move(box["x"] + x_for_tick(960), box["y"] + 78, steps=8)
+            page.mouse.move(box["x"] + x_for_tick(960), box["y"] + 110, steps=8)
             page.mouse.up()
             page.wait_for_timeout(260)
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
@@ -122,6 +122,7 @@ def test_arrangement_selection_exports_score_range_browser(tmp_path):
 
             # The same marquee selection is surfaced in the Export panel, where
             # UFDATA lyric/phoneme/merge options remain user-controlled.
+            open_studio_tab(page, "export")
             page.locator('.export-range-control select').select_option('arrangement')
             page.wait_for_timeout(160)
             panel_mid = page.locator('a.export-button', has_text='MID').get_attribute('href')

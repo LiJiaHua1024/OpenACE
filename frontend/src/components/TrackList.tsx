@@ -39,6 +39,14 @@ interface MenuState {
 
 const TRACK_COLORS = ['#7c5cff', '#2fb996', '#e6a23c', '#e45c7a', '#46a3ff', '#9b7e46']
 
+const TRACK_TYPE_LABEL_KEYS: Record<Track['type'], string> = {
+  vocal: 'Vocal',
+  audio: 'Audio',
+  accompaniment: 'Accompaniment',
+  midi: 'MIDI',
+  ai_instrument: 'AI instrument',
+}
+
 function uid(prefix: string) {
   return `${prefix}_${crypto.randomUUID().slice(0, 12)}`
 }
@@ -642,7 +650,7 @@ function TrackList(props: Props) {
                 <span
                   className={`track-avatar-badge track-type-icon type-${track.type}`}
                   style={{ borderColor: track.color }}
-                  title={t('{type} track', { type: t(track.type) })}
+                  title={t('{type} track', { type: t(TRACK_TYPE_LABEL_KEYS[track.type]) })}
                 >
                   {track.type === 'midi' ? (
                     <Music2 size={13} strokeWidth={1.85} aria-hidden="true" />

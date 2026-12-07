@@ -60,7 +60,7 @@ def test_vocal_note_mover_creation_workflow(tmp_path):
                 };
             """)
             page.goto(base, wait_until="networkidle")
-            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".piano-roll-canvas", timeout=5000)
             mover = page.locator('button[title="Note Mover (V); select/move"]')
             brush = page.locator('button[title="Note Brush (B); drag to draw, hold Ctrl/⌘ for off-grid editing"]')

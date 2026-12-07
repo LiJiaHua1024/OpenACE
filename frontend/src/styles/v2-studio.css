@@ -155,6 +155,11 @@
   color: #d6dae2;
 }
 
+.transport-bar .icon-button.import-menu-button {
+  padding: 0 7px;
+  gap: 4px;
+}
+
 .transport-bar .new-project:hover:not(:disabled),
 .transport-bar .icon-button:hover:not(:disabled),
 .transport-bar .play-button:hover:not(:disabled) {

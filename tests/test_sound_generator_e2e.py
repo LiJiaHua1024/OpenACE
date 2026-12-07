@@ -13,7 +13,7 @@ import soundfile as sf
 from openace.core.audio import read_audio
 from openace.core.models import Project
 from openace.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "sound_generator_qa"
@@ -110,6 +110,7 @@ def test_sound_generator_time_selection_browser(tmp_path):
             page.keyboard.up("Alt")
             page.wait_for_timeout(250)
 
+            open_studio_tab(page, "ai")
             assert "sound selection: 1.00–3.00s" in page.locator(".sound-selection-source").inner_text()
             first_example = page.locator(".sound-example-button").first.inner_text()
             page.locator(".sound-example-button").first.click()

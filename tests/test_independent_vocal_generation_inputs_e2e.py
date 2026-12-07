@@ -10,7 +10,7 @@ import pytest
 import soundfile as sf
 
 from openace.core.audio import read_audio
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "independent_vocal_generation_qa"
@@ -98,6 +98,7 @@ def test_vocal2bgm_ui_uses_independent_clips_after_disable_without_rerender(tmp_
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.on("requestfailed", lambda request: failed_requests.append(request.url) if "/api/events" not in request.url and "/renders/" not in request.url else None)
             page.goto(base + "/?task325=independent-bgm", wait_until="networkidle")
+            open_studio_tab(page, "ai")
             button = page.get_by_role("button", name="Vocal2BGM")
             button.wait_for(timeout=5000)
             assert button.is_enabled()

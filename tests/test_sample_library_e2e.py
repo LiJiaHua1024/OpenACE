@@ -22,7 +22,7 @@ from openace.core.models import (
     ensure_track_vocal_clip_integrity,
 )
 from openace.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "sample_library_qa"
@@ -101,6 +101,7 @@ def test_local_sample_library_browser(tmp_path):
             page.mouse.click(box["x"] + x_for_tick(1920), box["y"] + 10)
             page.wait_for_timeout(250)
 
+            open_studio_tab(page, "library")
             source = page.locator(".sample-source-select")
             source.scroll_into_view_if_needed()
             assert "Browser Riff" in source.inner_text()
@@ -149,7 +150,7 @@ def test_local_sample_library_browser(tmp_path):
             else:
                 raise AssertionError("redo did not restore inserted MIDI sample")
 
-            page.locator(f'[data-track-id="{vocal_track.id}"]').click()
+            page.locator(f'[data-track-id="{vocal_track.id}"] .track-name').click()
             page.wait_for_timeout(300)
             source = page.locator(".sample-source-select")
             assert "Browser Hook" in source.inner_text()
@@ -183,6 +184,7 @@ def test_local_sample_library_browser(tmp_path):
             assert any(clip["start_ticks"] == 1920 for track in persisted["tracks"] for clip in track.get("vocal_clips", []))
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
+            open_studio_tab(page, "library")
             assert page.locator("text=No ACE community catalog").count() >= 1
             overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert overflow <= 1

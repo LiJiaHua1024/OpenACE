@@ -302,7 +302,7 @@ def test_multi_vocal_arrangement_range_drag_move_browser(tmp_path):
             def select_range():
                 page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 40)
                 page.mouse.down()
-                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 65, steps=8)
+                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 110, steps=8)
                 page.mouse.up()
                 page.wait_for_timeout(240)
 
@@ -420,7 +420,7 @@ def test_mixed_arrangement_range_drag_move_browser(tmp_path):
             def select_range():
                 page.mouse.move(box["x"] + x_for_tick(240) + 2, box["y"] + 40)
                 page.mouse.down()
-                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 110, steps=8)
+                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 160, steps=8)
                 page.mouse.up()
                 page.wait_for_timeout(240)
 
@@ -542,7 +542,7 @@ def test_mixed_arrangement_range_duplicate_browser(tmp_path):
             def select_range():
                 page.mouse.move(box["x"] + x_for_tick(240) + 2, box["y"] + 40)
                 page.mouse.down()
-                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 110, steps=8)
+                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 160, steps=8)
                 page.mouse.up()
                 page.wait_for_timeout(240)
 
@@ -656,7 +656,7 @@ def test_multi_vocal_range_paste_atomic_browser(tmp_path):
             def select_range():
                 page.mouse.move(box["x"] + x_for_tick(0) + 2, box["y"] + 40)
                 page.mouse.down()
-                page.mouse.move(box["x"] + x_for_tick(960), box["y"] + 65, steps=8)
+                page.mouse.move(box["x"] + x_for_tick(960), box["y"] + 110, steps=8)
                 page.mouse.up()
                 page.wait_for_timeout(240)
 
@@ -765,7 +765,7 @@ def test_mixed_arrangement_range_paste_browser(tmp_path):
             def select_range():
                 page.mouse.move(box["x"] + x_for_tick(240) + 2, box["y"] + 40)
                 page.mouse.down()
-                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 110, steps=8)
+                page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 160, steps=8)
                 page.mouse.up()
                 page.wait_for_timeout(240)
 
@@ -894,7 +894,7 @@ def test_vertical_vocal_arrangement_range_drag_move_browser(tmp_path):
             start_x = box["x"] + x_for_tick(720)
             start_y = box["y"] + 31
             end_x = start_x + (-240 / PPQ) * PX_PER_BEAT
-            end_y = start_y + 34
+            end_y = start_y + 68
             page.mouse.move(start_x, start_y)
             page.mouse.down()
             page.mouse.move(end_x, end_y, steps=10)
@@ -1007,12 +1007,12 @@ def test_vertical_mixed_arrangement_range_drag_move_browser(tmp_path):
 
             page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 30)
             page.mouse.down()
-            page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 98, steps=8)
+            page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 160, steps=8)
             page.mouse.up()
             page.wait_for_timeout(300)
             start_x = box["x"] + x_for_tick(720)
             start_y = box["y"] + 31
-            end_y = start_y + 102
+            end_y = start_y + 186
             page.mouse.move(start_x, start_y)
             page.mouse.down()
             page.mouse.move(start_x, end_y, steps=10)
@@ -1032,7 +1032,7 @@ def test_vertical_mixed_arrangement_range_drag_move_browser(tmp_path):
 
             page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 30)
             page.mouse.down()
-            page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 98, steps=8)
+            page.mouse.move(box["x"] + x_for_tick(1200), box["y"] + 160, steps=8)
             page.mouse.up()
             page.wait_for_timeout(300)
             page.mouse.move(start_x, start_y)

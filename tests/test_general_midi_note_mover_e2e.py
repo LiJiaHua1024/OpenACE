@@ -65,7 +65,7 @@ def test_general_midi_note_mover_creation_and_key_audition(tmp_path):
                 };
             """)
             page.goto(base, wait_until="networkidle")
-            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".general-midi-editor", timeout=5000)
 
             mover = page.get_by_role("button", name="Mover", exact=True)
@@ -136,7 +136,7 @@ def test_general_midi_note_mover_creation_and_key_audition(tmp_path):
 
             page.screenshot(path=str(ARTIFACTS / "01_mover_creation_and_key_audition.png"), full_page=True)
 
-            page.locator(f'[data-track-id="{vocal_track["id"]}"]').click()
+            page.locator(f'[data-track-id="{vocal_track["id"]}"] .track-name').click()
             page.wait_for_selector(".piano-roll-wrap canvas", timeout=5000)
             vocal_wrap_box = page.locator(".piano-roll-wrap").bounding_box()
             vocal_speaker_box = page.locator(".piano-roll-wrap").get_by_role("button", name="Toggle note audition preview", exact=True).bounding_box()

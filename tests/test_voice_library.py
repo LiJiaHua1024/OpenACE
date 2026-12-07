@@ -308,8 +308,9 @@ def test_svc_transpose_options_validate_and_persist_in_render_job(tmp_path):
         service.create_job(project.id, RenderMode.SVS_SCORE, track_id=project.tracks[0].id, pitch_shift=99)
 
 
-def test_fixture_svc_manual_pitch_shift_is_real_measurable_dsp(tmp_path):
+def test_fixture_svc_manual_pitch_shift_is_real_measurable_dsp(tmp_path, monkeypatch):
     pytest.importorskip("librosa")
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
     from openace.engines.fixture import FixtureVocalEngine
 
     source = tmp_path / "source.wav"

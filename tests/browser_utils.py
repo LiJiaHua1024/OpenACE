@@ -45,3 +45,59 @@ def default_browser_executable() -> str:
         if candidate.exists():
             return str(candidate)
     return str(candidates[-1]) if candidates else "browser-not-found"
+
+
+def open_studio_tab(page, tab: str, timeout_ms: int = 5000):
+    """Open a Studio Inspector tab through the visible V2 dock/nav user path."""
+    labels = {
+        "voice": "Voice & Render",
+        "ai": "AI Tools",
+        "library": "Sample & Media Library",
+    }
+    nav_names = {
+        "voice": "Voice",
+        "lyrics": "Lyrics",
+        "ai": "AI",
+        "library": "Library",
+        "jobs": "Jobs",
+        "export": "Export",
+        "system": "Setup",
+    }
+    drawer = page.locator(".studio-drawer")
+    if drawer.count() == 0:
+        page.get_by_label(labels.get(tab, "Toggle Studio Drawer"), exact=True).first.click(timeout=timeout_ms)
+    if drawer.count() == 0 or drawer.locator("nav button.active").inner_text(timeout=timeout_ms) != nav_names[tab]:
+        drawer.locator("nav button", has_text=nav_names[tab]).first.click(timeout=timeout_ms)
+    return drawer
+
+
+def open_midi_clip_actions(page, timeout_ms: int = 3000):
+    """Open the V2 MIDI clip actions popover when it is currently closed."""
+    trigger = page.get_by_label("MIDI clip actions", exact=True)
+    if trigger.count() == 0:
+        raise AssertionError("MIDI clip actions trigger is not available")
+    if trigger.get_attribute("aria-expanded") != "true":
+        trigger.click(timeout=timeout_ms)
+        page.wait_for_selector(".v2-editor-actions-popover", timeout=timeout_ms)
+    return page.locator(".v2-editor-actions-popover")
+
+
+def open_clip_editor_actions(page, timeout_ms: int = 3000):
+    """Open the V2 vocal clip-editor actions popover when it is currently closed."""
+    trigger = page.get_by_label("Clip editor actions", exact=True)
+    if trigger.count() == 0:
+        raise AssertionError("Clip editor actions trigger is not available")
+    if trigger.get_attribute("aria-expanded") != "true":
+        trigger.click(timeout=timeout_ms)
+        page.wait_for_selector(".v2-editor-actions-popover", timeout=timeout_ms)
+    return page.locator(".v2-editor-actions-popover")
+
+
+def click_tempo_signature_toggle(page, timeout_ms: int = 3000):
+    """Toggle the global BPM/signature lanes through the visible V2 rail path."""
+    toggle = page.locator('button[title="Show/hide Tempo and Signature tracks"]').first
+    if toggle.count() and toggle.is_visible():
+        toggle.click(timeout=timeout_ms)
+        return
+    page.get_by_label("Track lanes menu", exact=True).click(timeout=timeout_ms)
+    page.locator(".rail-menu-popover .rail-menu-item", has_text="BPM/SIG").first.click(timeout=timeout_ms)

@@ -58,8 +58,8 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             page.wait_for_selector(".track-card")
             assert page.locator(".track-card").count() == 4
 
-            page.locator(".track-card").nth(1).click()
-            page.locator(".track-card").nth(3).click(modifiers=["Shift"])
+            page.locator(".track-card").nth(1).locator(".track-name").click()
+            page.locator(".track-card").nth(3).locator(".track-name").click(modifiers=["Shift"])
             page.wait_for_timeout(250)
             assert page.locator(".track-card.multi-selected").count() == 3
             assert page.locator(".track-card.selected").count() == 1
@@ -78,7 +78,10 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             assert "MIDI" in page.locator(".record-toggle").inner_text()
             page.keyboard.press("r")
             page.wait_for_timeout(500)
-            assert "Rec" in page.locator(".record-toggle").inner_text()
+            record_toggle = page.locator(".record-toggle")
+            assert "active" not in (record_toggle.get_attribute("class") or "")
+            assert record_toggle.get_attribute("aria-label") == "Record"
+            assert page.locator(".play-button.playing").count() == 0
 
             page.locator(".track-card").nth(3).click(button="right")
             assert page.locator(".track-selection-count").inner_text() == "3 tracks selected"
@@ -97,8 +100,8 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             page.screenshot(path=str(ARTIFACTS / "02_pasted_tracks_below.png"))
 
             # Multi-duplicate preserves order as a contiguous copied block and assigns fresh nested ids.
-            page.locator(".track-card").nth(1).click()
-            page.locator(".track-card").nth(3).click(modifiers=["Shift"])
+            page.locator(".track-card").nth(1).locator(".track-name").click()
+            page.locator(".track-card").nth(3).locator(".track-name").click(modifiers=["Shift"])
             page.locator(".track-card").nth(3).click(button="right")
             page.locator(".track-context-menu button", has_text="Duplicate 3 tracks").click()
             page.wait_for_timeout(800)
@@ -109,8 +112,8 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
 
             # Group coloring is one undoable project transaction across all selected tracks.
             before_colors = [track["color"] for track in httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"][4:7]]
-            page.locator(".track-card").nth(4).click()
-            page.locator(".track-card").nth(6).click(modifiers=["Shift"])
+            page.locator(".track-card").nth(4).locator(".track-name").click()
+            page.locator(".track-card").nth(6).locator(".track-name").click(modifiers=["Shift"])
             page.locator(".track-card").nth(6).click(button="right")
             page.locator(".track-color-swatch").nth(2).click()
             page.wait_for_timeout(700)
@@ -122,8 +125,8 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             assert [track["color"] for track in saved["tracks"][4:7]] == before_colors
 
             # Cut three selected tracks, paste them below the target, then verify both paste and cut undo cleanly.
-            page.locator(".track-card").nth(1).click()
-            page.locator(".track-card").nth(3).click(modifiers=["Shift"])
+            page.locator(".track-card").nth(1).locator(".track-name").click()
+            page.locator(".track-card").nth(3).locator(".track-name").click(modifiers=["Shift"])
             page.locator(".track-card").nth(3).click(button="right")
             page.locator(".track-context-menu button", has_text="Cut 3 tracks").click()
             page.wait_for_timeout(800)
@@ -147,8 +150,8 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             assert len(httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"]) == 10
 
             # Multi-delete is also one undo transaction.
-            page.locator(".track-card").nth(4).click()
-            page.locator(".track-card").nth(6).click(modifiers=["Shift"])
+            page.locator(".track-card").nth(4).locator(".track-name").click()
+            page.locator(".track-card").nth(6).locator(".track-name").click(modifiers=["Shift"])
             page.locator(".track-card").nth(6).click(button="right")
             page.locator(".track-context-menu button", has_text="Delete 3 tracks").click()
             page.wait_for_timeout(800)

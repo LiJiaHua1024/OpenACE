@@ -1584,7 +1584,7 @@
 .chord-lane-controls { position: absolute; left: 5px; top: 18px; width: 56px; display: flex; align-items: center; gap: 3px; }
 .chord-lane-controls input[type="range"] { width: 31px; height: 14px; accent-color: #6be0d0; }
 .chord-lane-error { position: absolute; left: 72px; top: 5px; z-index: 4; color: #ff9caf; background: #30151f; border: 1px solid #824153; border-radius: 5px; padding: 3px 6px; font-size: 10px; }
-.chord-editor-panel { position: fixed; z-index: 45; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid #3f6f72; border-radius: 10px; background: linear-gradient(180deg, #17202b, #101722); box-shadow: 0 12px 36px rgba(0,0,0,.55); color: #d8e8ef; font-size: 11px; }
+.chord-editor-panel { position: fixed; z-index: 45; left: 50%; bottom: 70px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid #3f6f72; border-radius: 10px; background: linear-gradient(180deg, #17202b, #101722); box-shadow: 0 12px 36px rgba(0,0,0,.55); color: #d8e8ef; font-size: 11px; }
 .chord-editor-title { display: flex; align-items: center; gap: 7px; color: #a6fff1; }
 .chord-editor-title button { border: 0; background: transparent; color: #91a0bd; font-size: 14px; }
 .chord-editor-panel label { display: flex; align-items: center; gap: 5px; }

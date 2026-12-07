@@ -38,7 +38,7 @@ def test_expanded_scale_catalog_highlight_and_persistence_browser(tmp_path):
             page=browser.new_page(viewport={'width':1400,'height':900});errors=[]
             page.on('console',lambda m:errors.append(m.text) if m.type=='error' else None)
             page.goto(base+'/?qa=scale-catalog',wait_until='networkidle');page.wait_for_timeout(700)
-            page.locator(f'[data-track-id="{track["id"]}"]').click();page.wait_for_selector('.general-midi-editor',timeout=5000);page.wait_for_timeout(300)
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click();page.wait_for_selector('.general-midi-editor',timeout=5000);page.wait_for_timeout(300)
             def pixel(selector,x,y):
                 return page.evaluate("""([s,x,y])=>Array.from(document.querySelector(s).getContext('2d').getImageData(x,y,1,1).data)""",[selector,x,y])
             gm='.general-midi-canvas-wrap canvas'
@@ -58,12 +58,12 @@ def test_expanded_scale_catalog_highlight_and_persistence_browser(tmp_path):
             assert page.evaluate("localStorage.getItem('openace_scale_type')")=='harmonic_minor'
             ARTIFACTS.mkdir(parents=True,exist_ok=True);page.screenshot(path=str(ARTIFACTS/'01_harmonic_minor_gm.png'),full_page=True)
             page.reload(wait_until='networkidle');page.wait_for_timeout(800)
-            page.locator(f'[data-track-id="{track["id"]}"]').click();page.wait_for_selector('.general-midi-editor',timeout=5000);page.wait_for_timeout(300)
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click();page.wait_for_selector('.general-midi-editor',timeout=5000);page.wait_for_timeout(300)
             assert page.locator('.general-midi-editor [aria-label="Scale background"]').inner_text()=='A Harmonic minor'
             assert pixel(gm,*gsharp4)==after['gsharp'];assert pixel(gm,*g4)==after['g']
 
             # The shared catalog is also real in the vocal editor. C Lydian contains F#5 but not F5.
-            page.locator('.track-card').first.click();page.wait_for_selector('.piano-roll-canvas',timeout=5000);page.wait_for_timeout(300)
+            page.locator('.track-card').first.locator('.track-name').click();page.wait_for_selector('.piano-roll-canvas',timeout=5000);page.wait_for_timeout(300)
             page.locator('.piano-roll-shell [aria-label="Scale background"]').click();page.wait_for_timeout(200)
             vocal='.piano-roll-canvas';fsharp5=(120,52);f5=(120,67)
             before={k:pixel(vocal,*v) for k,v in {'fsharp':fsharp5,'f':f5}.items()}

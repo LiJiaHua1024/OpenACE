@@ -11,7 +11,7 @@ import pytest
 from openace.core.audio import read_audio
 from openace.core.models import Project
 from openace.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "speech_generator_qa"
@@ -80,6 +80,7 @@ def test_speech_generator_playhead_browser(tmp_path):
             page.mouse.click(box["x"] + x_for_tick(960), box["y"] + 10)
             page.wait_for_timeout(250)
 
+            open_studio_tab(page, "ai")
             page.locator(".speech-script-input").fill("@en_US-lessac-medium Hello from the browser. @zh_CN-huayan-medium 你好，浏览器。")
             page.locator(".speech-speed-slider").fill("1.25")
             page.locator(".speech-pitch-slider").fill("2")
@@ -131,6 +132,7 @@ def test_speech_generator_playhead_browser(tmp_path):
 
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
+            open_studio_tab(page, "ai")
             assert page.locator("text=Speech Generator").count() >= 1
             persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
             assert any(clip.get("label") == "Generated speech" for track in persisted["tracks"] for clip in track.get("clips", []))

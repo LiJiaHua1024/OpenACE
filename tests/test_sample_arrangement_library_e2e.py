@@ -23,7 +23,7 @@ from openace.core.models import (
     ensure_track_vocal_clip_integrity,
 )
 from openace.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "sample_arrangement_library_qa"
@@ -119,6 +119,7 @@ def test_arrangement_range_sample_browser(tmp_path):
             page.wait_for_timeout(350)
             page.screenshot(path=str(ARTIFACTS / "01_arrangement_range_selected.png"), full_page=True)
 
+            open_studio_tab(page, "library")
             button = page.locator(".sample-save-range-button")
             button.scroll_into_view_if_needed()
             page.locator(".sample-name-input").fill("Browser Range Sample")
@@ -152,7 +153,7 @@ def test_arrangement_range_sample_browser(tmp_path):
             assert box
             page.mouse.move(box["x"] + x_for_tick(0) + 2, box["y"] + 50)
             page.mouse.down()
-            page.mouse.move(box["x"] + x_for_tick(1680), box["y"] + 86, steps=8)
+            page.mouse.move(box["x"] + x_for_tick(1680), box["y"] + 110, steps=8)
             page.mouse.up()
             page.wait_for_timeout(250)
             page.locator(".sample-save-range-button").click()
@@ -161,9 +162,9 @@ def test_arrangement_range_sample_browser(tmp_path):
 
             box = page.locator(".arrangement-view canvas").bounding_box()
             assert box
-            page.mouse.move(box["x"] + x_for_tick(0) + 2, box["y"] + 64)
+            page.mouse.move(box["x"] + x_for_tick(0) + 2, box["y"] + 106)
             page.mouse.down()
-            page.mouse.move(box["x"] + x_for_tick(1680), box["y"] + 90, steps=5)
+            page.mouse.move(box["x"] + x_for_tick(1680), box["y"] + 120, steps=5)
             page.mouse.up()
             page.wait_for_timeout(250)
             page.locator(".sample-save-range-button").click()
@@ -178,6 +179,7 @@ def test_arrangement_range_sample_browser(tmp_path):
             assert any(item["start_ticks"] == 2400 for item in persisted_vocal["vocal_clips"])
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
+            open_studio_tab(page, "library")
             assert page.locator("text=Bounded capture requires one score track").count() == 0
             overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert overflow <= 1

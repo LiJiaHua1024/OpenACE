@@ -79,10 +79,12 @@ def test_video_composer_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     import openace.server.app as app_module
     import openace.mcp_server as mcp_module
     from fastapi.testclient import TestClient
+    from openace.server.render_service import RenderService
 
     store_root = tmp_path / "stores"
     monkeypatch.setattr(app_module.store, "root", store_root)
     monkeypatch.setattr(mcp_module.store, "root", store_root)
+    monkeypatch.setattr(mcp_module, "render_service", RenderService(mcp_module.store, tmp_path / "mcp-renders"))
     monkeypatch.setattr(app_module, "UPLOADS", tmp_path / "uploads")
     client = TestClient(app_module.app)
     created = client.post("/api/projects", json={"title": "Video composer API"}).json()

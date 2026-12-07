@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_midi_clip_actions
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/general_midi_note_editing_qa"
@@ -61,7 +61,7 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
             page.wait_for_timeout(650)
-            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             page.get_by_role("button", name="Mover", exact=True).click()
             page.wait_for_timeout(250)
@@ -96,15 +96,15 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             page.mouse.move(editor_x(470), note_y(62) + 12, steps=6)
             page.mouse.up()
             page.wait_for_timeout(250)
-            assert page.get_by_role("button", name="Copy notes").is_enabled()
+            assert open_midi_clip_actions(page).get_by_role("button", name="Copy notes").is_enabled()
             initial = state_clip()["notes"]
             source_ids = {note["id"] for note in initial[:2]}
 
-            page.get_by_role("button", name="Copy notes").click()
+            open_midi_clip_actions(page).get_by_role("button", name="Copy notes").click()
             page.wait_for_timeout(150)
             page.mouse.click(editor_x(960), ebox["y"] + 9)
             page.wait_for_timeout(250)
-            paste = page.get_by_role("button", name="Paste notes")
+            paste = open_midi_clip_actions(page).get_by_role("button", name="Paste notes")
             assert paste.is_enabled(), paste.get_attribute("title")
             paste.click()
             page.wait_for_timeout(650)
@@ -159,7 +159,7 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             page.mouse.move(editor_x(470), note_y(62) + 12, steps=6)
             page.mouse.up()
             page.wait_for_timeout(250)
-            duplicate = page.get_by_role("button", name="Duplicate notes")
+            duplicate = open_midi_clip_actions(page).get_by_role("button", name="Dup notes")
             assert duplicate.is_enabled(), duplicate.get_attribute("title")
             duplicate.click()
             page.wait_for_timeout(650)
@@ -178,7 +178,7 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
 
             # Pencil drawing is a real brush gesture: a rightward drag determines the
             # created note length, remains grid-quantized, and is one undo transaction.
-            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             page.get_by_role("button", name="Brush", exact=True).click()
             page.wait_for_timeout(300)

@@ -11,7 +11,7 @@ import soundfile as sf
 
 from openace.core.models import AudioClip, Project, Track, TrackType
 from openace.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "music_enhancer_qa"
@@ -81,6 +81,7 @@ def test_music_enhancer_time_selection_browser(tmp_path):
             page.keyboard.up("Alt")
             page.wait_for_timeout(250)
 
+            open_studio_tab(page, "ai")
             assert "enhance selection: 1.00–2.00s" in page.locator(".enhance-selection-source").inner_text()
             page.locator(".enhance-style-input").fill("orchestral cinematic enhancement")
             page.locator(".enhance-lyrics-input").fill("shine through the night")

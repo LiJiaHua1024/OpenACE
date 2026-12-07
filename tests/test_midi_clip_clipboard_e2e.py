@@ -95,7 +95,7 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             # ACE's documented type-conversion path and must preserve clip identity.
             page.mouse.move(box["x"] + 150, box["y"] + 34)
             page.mouse.down()
-            page.mouse.move(box["x"] + 150, box["y"] + 75, steps=6)
+            page.mouse.move(box["x"] + 150, box["y"] + 95, steps=6)
             page.mouse.up()
             page.wait_for_timeout(600)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -105,16 +105,19 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             assert len(ai_saved["midi_clips"]) == 1
             assert ai_saved["midi_clips"][0]["id"] == clip.id
             assert ai_saved["midi_clips"][0]["start_ticks"] == 0
-            assert page.get_by_text("AI instrument track", exact=True).is_visible()
+            ai_icon = page.locator(f'[data-track-id="{ai_track.id}"] .track-type-icon.type-ai_instrument')
+            assert ai_icon.is_visible() and ai_icon.get_attribute("title") == "AI instrument track"
             page.keyboard.press("Control+z")
             page.wait_for_timeout(500)
-            assert page.get_by_text("MIDI track", exact=True).is_visible()
+            midi_icon = page.locator(f'[data-track-id="{midi_track.id}"] .track-type-icon.type-midi')
+            assert midi_icon.is_visible() and midi_icon.get_attribute("title") == "MIDI track"
             page.keyboard.press("Control+y")
             page.wait_for_timeout(500)
-            assert page.get_by_text("AI instrument track", exact=True).is_visible()
+            ai_icon = page.locator(f'[data-track-id="{ai_track.id}"] .track-type-icon.type-ai_instrument')
+            assert ai_icon.is_visible() and ai_icon.get_attribute("title") == "AI instrument track"
 
             # Copy the converted AI-instrument clip and paste it back onto the MIDI lane.
-            page.mouse.click(box["x"] + 150, box["y"] + 75, button="right")
+            page.mouse.click(box["x"] + 150, box["y"] + 95, button="right")
             page.get_by_role("button", name="Copy MIDI clip").click()
             page.wait_for_timeout(120)
             stored = page.evaluate("() => JSON.parse(localStorage.getItem('openace-arrangement-clipboard-v1') || '{}')")

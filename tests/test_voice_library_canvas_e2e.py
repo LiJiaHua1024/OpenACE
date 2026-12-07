@@ -107,7 +107,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
 
             canvas = page.locator(".arrangement-content canvas")
             voice_card = page.locator(".voice-library-card", has_text="Aria").first
-            voice_card.drag_to(canvas, target_position={"x": 620, "y": 104})
+            voice_card.drag_to(canvas, target_position={"x": 620, "y": 152})
             page.wait_for_timeout(600)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert len(saved["tracks"]) == 3
@@ -129,21 +129,21 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             assert not lead["vocal_clips"]
 
             # Dropping onto a vocal lane both loads the voice and creates a real durable clip.
-            voice_b_card.drag_to(canvas, target_position={"x": 180, "y": 42})
+            voice_b_card.drag_to(canvas, target_position={"x": 400, "y": 42})
             page.wait_for_timeout(600)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             lead = saved["tracks"][0]
             assert len(lead["vocal_clips"]) == 1
             lane_clip = lead["vocal_clips"][0]
-            assert lane_clip["start_ticks"] == 480
+            assert lane_clip["start_ticks"] == 1440
             assert lane_clip["duration_ticks"] == 1920
 
             # Collision and typed non-vocal lanes are loud no-ops rather than hidden partial mutations.
             before = httpx.get(f"{base}/api/projects/{project.id}").json()
-            voice_b_card.drag_to(canvas, target_position={"x": 180, "y": 42})
+            voice_b_card.drag_to(canvas, target_position={"x": 400, "y": 42})
             page.wait_for_timeout(400)
             assert "overlap" in (page.locator(".audio-tool-toast").text_content() or "")
-            voice_b_card.drag_to(canvas, target_position={"x": 180, "y": 76})
+            voice_b_card.drag_to(canvas, target_position={"x": 400, "y": 110})
             page.wait_for_timeout(400)
             assert "typed audio/MIDI lanes" in (page.locator(".audio-tool-toast").text_content() or "")
             assert httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"] == before["tracks"]
@@ -153,20 +153,20 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             page.locator(".voice-library-card", has_text="Aria").first.click()
             page.wait_for_selector(".voice-placement-hint", timeout=3000)
             assert "Click a vocal lane or empty canvas" in (page.locator(".voice-placement-hint").text_content() or "")
-            canvas.click(position={"x": 620, "y": 42})
+            canvas.click(position={"x": 900, "y": 42})
             page.wait_for_timeout(600)
             assert page.locator(".voice-placement-hint").count() == 0
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             lead = saved["tracks"][0]
             assert len(lead["vocal_clips"]) == 2
             clicked_clip = sorted(lead["vocal_clips"], key=lambda clip: clip["start_ticks"])[-1]
-            assert clicked_clip["start_ticks"] == 2400
+            assert clicked_clip["start_ticks"] == 3600
             assert clicked_clip["duration_ticks"] == 1920
 
             # Invalid typed-lane click is loud and keeps placement armed; Escape cancels without mutation.
             before = httpx.get(f"{base}/api/projects/{project.id}").json()
             page.locator(".voice-library-card", has_text="Bella").first.click()
-            canvas.click(position={"x": 620, "y": 76})
+            canvas.click(position={"x": 620, "y": 110})
             page.wait_for_timeout(300)
             assert "typed audio/MIDI lanes" in (page.locator(".audio-tool-toast").text_content() or "")
             assert page.locator(".voice-placement-hint").count() == 1
@@ -180,7 +180,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             page.locator(f'[data-track-id="{vocal.id}"] .track-voice-entry').click()
             page.wait_for_selector(".voice-library-card", timeout=3000)
             page.locator(".voice-library-card", has_text="Bella").first.click()
-            canvas.click(position={"x": 820, "y": 129})
+            canvas.click(position={"x": 820, "y": 214})
             page.wait_for_timeout(600)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert len(saved["tracks"]) == 4

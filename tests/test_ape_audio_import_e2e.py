@@ -53,6 +53,15 @@ def test_ape_drag_import_decodes_for_browser_waveform_and_playback_url(tmp_path)
             page=browser.new_page(viewport={'width':1400,'height':900});errors=[];decoded=[]
             page.on('console',lambda m:errors.append(m.text) if m.type=='error' else None)
             page.on('response',lambda r:decoded.append((r.status,r.url)) if '/decoded-audio' in r.url else None)
+            page.add_init_script("""(() => {
+              window.__decodedAudioFetches=[]
+              const originalFetch=window.fetch.bind(window)
+              window.fetch=(...args)=>{
+                const url=String(args[0]?.url || args[0] || '')
+                if(url.includes('/decoded-audio'))window.__decodedAudioFetches.push(url)
+                return originalFetch(...args)
+              }
+            })()""")
             page.goto(base+'/?qa=ape-audio',wait_until='networkidle');page.wait_for_selector('.arrangement-view canvas',timeout=5000);page.wait_for_timeout(700)
             payload=[{'b64':base64.b64encode(FIXTURE.read_bytes()).decode(),'name':'openace-sine.ape','type':'audio/ape'}]
             page.evaluate(drop_script(),{'files':payload,'x':288,'y':140})
@@ -66,14 +75,14 @@ def test_ape_drag_import_decodes_for_browser_waveform_and_playback_url(tmp_path)
             clip=saved['tracks'][1]['clips'][0]
             assert clip['start_ticks']==960;assert clip['duration_ticks']==355
             assert clip['path'].endswith('openace-sine.ape') and Path(clip['path']).exists()
-            page.wait_for_selector('text=Audio — openace-sine',timeout=5000)
+            page.wait_for_selector('input[value="Audio — openace-sine"]',timeout=5000)
             # The same render URL used by transport audio is transformed to a cached PCM decode;
             # waveform decoding must consume it successfully because Chrome cannot decode APE natively.
             media_name=clip['path'].replace(chr(92),'/').split('/uploads/')[-1]
             decoded_url=base+'/api/uploads/'+media_name+'/decoded-audio'
             end=time.time()+5
             while time.time()<end:
-                resource_hit=page.evaluate("() => performance.getEntriesByType('resource').some(e => e.name.includes('/decoded-audio'))")
+                resource_hit=page.evaluate("() => window.__decodedAudioFetches.length > 0")
                 if resource_hit:break
                 time.sleep(.1)
             assert resource_hit,'frontend waveform/playback layer did not request decoded audio'

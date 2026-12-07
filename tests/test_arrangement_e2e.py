@@ -77,7 +77,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
                 """() => {
                   const canvas = document.querySelector('.arrangement-view canvas')
                   const ctx = canvas.getContext('2d')
-                  const data = ctx.getImageData(75, 68, 420, 15).data
+                  const data = ctx.getImageData(75, 120, 420, 15).data
                   let count = 0
                   for (let i = 0; i < data.length; i += 4) {
                     const darkStroke = data[i] < 80 && data[i + 1] < 100 && data[i + 2] < 90
@@ -90,9 +90,9 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert waveform_pixels > 80  # decoded waveform strokes inside the clip interior
 
             # BGM is the second row; dragging 100px at 112px/beat snaps to +480 ticks.
-            page.mouse.move(box["x"] + 220, box["y"] + 65)
+            page.mouse.move(box["x"] + 220, box["y"] + 95)
             page.mouse.down()
-            page.mouse.move(box["x"] + 320, box["y"] + 65, steps=5)
+            page.mouse.move(box["x"] + 320, box["y"] + 95, steps=5)
             page.mouse.up()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -116,22 +116,22 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert starts and abs((starts[0]["when"] - starts[0]["now"]) - 0.5) < 0.2
             assert starts[0]["offset"] == 0
 
-            page.mouse.move(box["x"] + 320, box["y"] + 65)
+            page.mouse.move(box["x"] + 320, box["y"] + 95)
             page.mouse.down()
-            page.mouse.move(box["x"] + 220, box["y"] + 65, steps=5)
+            page.mouse.move(box["x"] + 220, box["y"] + 95, steps=5)
             page.mouse.up()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert saved["tracks"][1]["clips"][0]["start_ticks"] == 0
 
             # Drag clip fade handles on the top edge: half a beat inward on both sides.
-            page.mouse.move(box["x"] + 64, box["y"] + 68)
+            page.mouse.move(box["x"] + 64, box["y"] + 95)
             page.mouse.down()
-            page.mouse.move(box["x"] + 120, box["y"] + 68, steps=4)
+            page.mouse.move(box["x"] + 120, box["y"] + 95, steps=4)
             page.mouse.up()
-            page.mouse.move(box["x"] + 512, box["y"] + 68)
+            page.mouse.move(box["x"] + 512, box["y"] + 95)
             page.mouse.down()
-            page.mouse.move(box["x"] + 456, box["y"] + 68, steps=4)
+            page.mouse.move(box["x"] + 456, box["y"] + 95, steps=4)
             page.mouse.up()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -139,20 +139,20 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert (clip["fade_in_ticks"], clip["fade_out_ticks"]) == (240, 240)
 
             # The visible inner endpoint of the fade slope is itself draggable.
-            page.mouse.move(box["x"] + 120, box["y"] + 68)
+            page.mouse.move(box["x"] + 120, box["y"] + 95)
             page.mouse.down()
-            page.mouse.move(box["x"] + 176, box["y"] + 68, steps=3)
+            page.mouse.move(box["x"] + 176, box["y"] + 95, steps=3)
             page.mouse.up()
             page.wait_for_timeout(450)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert saved["tracks"][1]["clips"][0]["fade_in_ticks"] == 480
-            page.mouse.move(box["x"] + 176, box["y"] + 68)
+            page.mouse.move(box["x"] + 176, box["y"] + 95)
             page.mouse.down()
-            page.mouse.move(box["x"] + 120, box["y"] + 68, steps=3)
+            page.mouse.move(box["x"] + 120, box["y"] + 95, steps=3)
             page.mouse.up()
             page.wait_for_timeout(450)
 
-            page.mouse.click(box["x"] + 220, box["y"] + 75, button="right")
+            page.mouse.click(box["x"] + 220, box["y"] + 95, button="right")
             page.get_by_role("button", name="Open audio editor").click()
             gain_input = page.locator(".audio-clip-editor-controls input").first
             gain_input.fill("-6")
@@ -161,7 +161,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert saved["tracks"][1]["clips"][0]["gain_db"] == -6
             gain_input.fill("0")
             page.get_by_role("button", name="Close").click()
-            page.mouse.click(box["x"] + 40, box["y"] + 75)
+            page.mouse.click(box["x"] + 40, box["y"] + 95)
 
             page.locator('button[title="Stop"]').click()
             page.wait_for_timeout(100)
@@ -182,17 +182,17 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert page.evaluate("() => window.__openaceRampCount") >= 2
 
             # Trim the right edge inward by one beat, then the left edge inward by one beat.
-            page.mouse.move(box["x"] + 512, box["y"] + 75)
+            page.mouse.move(box["x"] + 512, box["y"] + 120)
             page.mouse.down()
-            page.mouse.move(box["x"] + 400, box["y"] + 75, steps=4)
+            page.mouse.move(box["x"] + 400, box["y"] + 120, steps=4)
             page.mouse.up()
             page.wait_for_timeout(500)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert saved["tracks"][1]["clips"][0]["duration_ticks"] == 1440
 
-            page.mouse.move(box["x"] + 64, box["y"] + 75)
+            page.mouse.move(box["x"] + 64, box["y"] + 120)
             page.mouse.down()
-            page.mouse.move(box["x"] + 176, box["y"] + 75, steps=4)
+            page.mouse.move(box["x"] + 176, box["y"] + 120, steps=4)
             page.mouse.up()
             page.wait_for_timeout(500)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -200,7 +200,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert (clip["start_ticks"], clip["offset_ticks"], clip["duration_ticks"]) == (480, 480, 960)
 
             # Splitting at the center preserves source-time continuity across the two clips.
-            page.mouse.click(box["x"] + 288, box["y"] + 75, button="right")
+            page.mouse.click(box["x"] + 288, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu button", has_text="Split at cursor").click()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -239,9 +239,9 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
 
             # Drag the second clip half a beat backward so it overlaps the first.
             # The overlap is automatically rendered as an equal-power crossfade.
-            page.mouse.move(box["x"] + 344, box["y"] + 73)
+            page.mouse.move(box["x"] + 320, box["y"] + 95)
             page.mouse.down()
-            page.mouse.move(box["x"] + 288, box["y"] + 73, steps=4)
+            page.mouse.move(box["x"] + 264, box["y"] + 95, steps=4)
             page.mouse.up()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -251,7 +251,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
                 """() => {
                   const canvas = document.querySelector('.arrangement-view canvas')
                   const ctx = canvas.getContext('2d')
-                  const data = ctx.getImageData(232, 64, 56, 26).data
+                  const data = ctx.getImageData(232, 116, 56, 26).data
                   let count = 0
                   for (let i = 0; i < data.length; i += 4) {
                     if (data[i] < 150 && data[i + 1] > 120 && data[i + 2] > 160) count++
@@ -279,9 +279,9 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert page.evaluate("() => window.__openaceRampCount") >= 10
 
             # Clip context operations copy/paste across empty space, duplicate, and delete.
-            page.mouse.click(box["x"] + 300, box["y"] + 75, button="right")
+            page.mouse.click(box["x"] + 300, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu button", has_text="Copy").click()
-            page.mouse.click(box["x"] + 620, box["y"] + 75, button="right")
+            page.mouse.click(box["x"] + 620, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu button", has_text="Paste copied part at cursor").click()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -291,7 +291,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert pasted["start_ticks"] == 2400
             assert (pasted["offset_ticks"], pasted["duration_ticks"]) == (960, 480)
 
-            page.mouse.click(box["x"] + 680, box["y"] + 75, button="right")
+            page.mouse.click(box["x"] + 680, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu button", has_text="Duplicate").click()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -299,7 +299,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert len(clips) == 4
             assert clips[-1]["start_ticks"] == 2880
 
-            page.mouse.click(box["x"] + 792, box["y"] + 75, button="right")
+            page.mouse.click(box["x"] + 792, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu").get_by_role("button", name="Delete", exact=True).click()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -347,7 +347,7 @@ def test_vocal_clip_creation_and_editor_membership_browser_slice(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
-            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".arrangement-view canvas", timeout=5000)
             page.wait_for_timeout(400)
             arrangement = page.locator(".arrangement-view canvas").first.bounding_box()
@@ -450,7 +450,7 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
-            page.locator(f'[data-track-id="{first_track["id"]}"]').click()
+            page.locator(f'[data-track-id="{first_track["id"]}"] .track-name').click()
             page.wait_for_selector(".arrangement-view canvas", timeout=5000)
             page.wait_for_timeout(400)
             arrangement = page.locator(".arrangement-view canvas").first.bounding_box()
@@ -495,7 +495,7 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             # the next vocal lane rather than copying or orphaning them.
             page.mouse.move(arrangement["x"] + 430, arrangement["y"] + 38)
             page.mouse.down()
-            page.mouse.move(arrangement["x"] + 430, arrangement["y"] + 72, steps=6)
+            page.mouse.move(arrangement["x"] + 430, arrangement["y"] + 110, steps=6)
             page.mouse.up()
             page.wait_for_timeout(800)
             lanes = state()["tracks"]
@@ -508,7 +508,7 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             assert lanes[1]["notes"][0]["start_ticks"] == moved_note["start_ticks"]
 
             # The clip context menu exposes real clip color state, not a dead swatch.
-            page.mouse.click(arrangement["x"] + 430, arrangement["y"] + 75, button="right")
+            page.mouse.click(arrangement["x"] + 430, arrangement["y"] + 117, button="right")
             page.wait_for_selector(".arrangement-context-menu", timeout=3000)
             assert page.locator(".arrangement-context-menu button", has_text="Open vocal editor").count() == 1
             page.locator(".clip-color-menu .track-color-swatch").first.click()
@@ -516,12 +516,12 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             assert state()["tracks"][1]["vocal_clips"][0]["color"] == "#7c5cff"
 
             # Deactivation is a real durable clip state, not only a gray paint job.
-            page.mouse.click(arrangement["x"] + 430, arrangement["y"] + 75, button="right")
+            page.mouse.click(arrangement["x"] + 430, arrangement["y"] + 117, button="right")
             page.wait_for_selector(".arrangement-context-menu", timeout=3000)
             page.locator(".arrangement-context-menu button", has_text="Deactivate clip").click()
             page.wait_for_timeout(600)
             assert state()["tracks"][1]["vocal_clips"][0]["disabled"] is True
-            page.mouse.click(arrangement["x"] + 430, arrangement["y"] + 75, button="right")
+            page.mouse.click(arrangement["x"] + 430, arrangement["y"] + 117, button="right")
             page.wait_for_selector(".arrangement-context-menu", timeout=3000)
             page.locator(".arrangement-context-menu button", has_text="Activate clip").click()
             page.wait_for_timeout(600)
@@ -624,7 +624,7 @@ def test_whole_vocal_clip_clipboard_browser_slice(tmp_path):
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(base, wait_until="networkidle")
-            page.locator(f'[data-track-id="{track_id}"]').click()
+            page.locator(f'[data-track-id="{track_id}"] .track-name').click()
             page.wait_for_selector(".arrangement-view canvas", timeout=5000)
             page.wait_for_timeout(500)
             arrangement = page.locator(".arrangement-view canvas").first.bounding_box()
