@@ -26,6 +26,7 @@ jobs:
         working-directory: frontend
         run: |
           npm install
+          npm test
           npx tsc --noEmit
           npm run build
       - name: Verify production frontend bundle
