@@ -1,0 +1,214 @@
+{
+  "gpu": "Tesla T4",
+  "driver": "596.86",
+  "torch": "2.7.1+cu128",
+  "fixture_used": false,
+  "stages": {
+    "acestep_bgm": {
+      "stage": "acestep_bgm",
+      "ok": true,
+      "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_real.wav",
+      "progress_events": [
+        {
+          "fraction": 0.16,
+          "message": "waiting for ACE-Step VRAM slot"
+        },
+        {
+          "fraction": 0.22,
+          "message": "running ACE-Step 1.5 inference"
+        },
+        {
+          "fraction": 0.78,
+          "message": "collecting ACE-Step output"
+        }
+      ],
+      "seconds": 245.8
+    },
+    "cover": {
+      "stage": "cover",
+      "ok": true,
+      "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_cover_real.wav",
+      "progress_events": [
+        {
+          "fraction": 0.16,
+          "message": "waiting for ACE-Step VRAM slot"
+        },
+        {
+          "fraction": 0.22,
+          "message": "running ACE-Step 1.5 inference"
+        },
+        {
+          "fraction": 0.78,
+          "message": "collecting ACE-Step output"
+        }
+      ],
+      "seconds": 242.3
+    },
+    "extract": {
+      "stage": "extract",
+      "ok": true,
+      "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_extracted_vocals_real.wav",
+      "progress_events": [
+        {
+          "fraction": 0.16,
+          "message": "waiting for ACE-Step VRAM slot"
+        },
+        {
+          "fraction": 0.22,
+          "message": "running ACE-Step 1.5 inference"
+        },
+        {
+          "fraction": 0.78,
+          "message": "collecting ACE-Step output"
+        }
+      ],
+      "seconds": 189.6
+    },
+    "instrument_layer": {
+      "stage": "instrument_layer",
+      "ok": true,
+      "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_instrument_layer_real.wav",
+      "progress_events": [
+        {
+          "fraction": 0.16,
+          "message": "waiting for ACE-Step VRAM slot"
+        },
+        {
+          "fraction": 0.22,
+          "message": "running ACE-Step 1.5 inference"
+        },
+        {
+          "fraction": 0.78,
+          "message": "collecting ACE-Step output"
+        }
+      ],
+      "seconds": 198.2
+    },
+    "repaint": {
+      "stage": "repaint",
+      "ok": true,
+      "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_repaint_real.wav",
+      "progress_events": [
+        {
+          "fraction": 0.16,
+          "message": "waiting for ACE-Step VRAM slot"
+        },
+        {
+          "fraction": 0.22,
+          "message": "running ACE-Step 1.5 inference"
+        },
+        {
+          "fraction": 0.78,
+          "message": "collecting ACE-Step output"
+        }
+      ],
+      "seconds": 191.8
+    },
+    "text2music": {
+      "stage": "text2music",
+      "ok": true,
+      "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_text2music_real.wav",
+      "progress_events": [
+        {
+          "fraction": 0.16,
+          "message": "waiting for ACE-Step VRAM slot"
+        },
+        {
+          "fraction": 0.22,
+          "message": "running ACE-Step 1.5 inference"
+        },
+        {
+          "fraction": 0.78,
+          "message": "collecting ACE-Step output"
+        }
+      ],
+      "seconds": 175.1
+    }
+  },
+  "chain_log": [
+    "acestep_bgm rc=1"
+  ],
+  "audio": {
+    "soulx": {
+      "seconds": 4.25,
+      "peak": 0.260986,
+      "integrated_lufs": -26.18,
+      "true_peak_dbtp_approx": -11.67
+    },
+    "soulx_svc": {
+      "seconds": 4.25,
+      "peak": 0.189392,
+      "integrated_lufs": -27.81,
+      "true_peak_dbtp_approx": -14.45
+    },
+    "acestep": {
+      "seconds": 4.25,
+      "peak": 0.891251,
+      "integrated_lufs": -9.14,
+      "true_peak_dbtp_approx": -1.0
+    },
+    "acestep_instrument_layer": {
+      "seconds": 4.25,
+      "peak": 0.891251,
+      "integrated_lufs": -16.36,
+      "true_peak_dbtp_approx": -1.0
+    },
+    "acestep_extract": {
+      "seconds": 4.25,
+      "peak": 0.891251,
+      "integrated_lufs": -12.7,
+      "true_peak_dbtp_approx": -1.0
+    },
+    "acestep_cover": {
+      "seconds": 4.25,
+      "peak": 0.891251,
+      "integrated_lufs": -16.17,
+      "true_peak_dbtp_approx": -1.0
+    },
+    "acestep_repaint": {
+      "seconds": 4.25,
+      "peak": 0.891251,
+      "integrated_lufs": -10.65,
+      "true_peak_dbtp_approx": -1.0
+    },
+    "acestep_text2music": {
+      "seconds": 3.0,
+      "peak": 0.872577,
+      "integrated_lufs": -18.58,
+      "true_peak_dbtp_approx": -1.18
+    }
+  },
+  "duration_validation": {
+    "acestep": {
+      "expected_s": 4.25,
+      "actual_s": 4.25,
+      "error_s": 0.0,
+      "within_tolerance": true
+    },
+    "acestep_instrument_layer": {
+      "expected_s": 4.25,
+      "actual_s": 4.25,
+      "error_s": 0.0,
+      "within_tolerance": true
+    },
+    "acestep_extract": {
+      "expected_s": 4.25,
+      "actual_s": 4.25,
+      "error_s": 0.0,
+      "within_tolerance": true
+    },
+    "acestep_cover": {
+      "expected_s": 4.25,
+      "actual_s": 4.25,
+      "error_s": 0.0,
+      "within_tolerance": true
+    },
+    "acestep_text2music": {
+      "expected_s": 3.0,
+      "actual_s": 3.0,
+      "error_s": 0.0,
+      "within_tolerance": true
+    }
+  },
+  "ok": true
+}

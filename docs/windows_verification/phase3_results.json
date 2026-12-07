@@ -1,0 +1,83 @@
+{
+  "create_project": {
+    "id": "project_599f9b1d8dd9",
+    "title": "星夜测试 'Windows'"
+  },
+  "batch_add_notes": {
+    "count": 4,
+    "first_lyric": "星"
+  },
+  "add_note": {
+    "lyric": "好"
+  },
+  "render_vocal": {
+    "rc": 0,
+    "tail": "\"music_track\": \"\",\r\n  \"cover_strength\": null,\r\n  \"repaint_strength\": null,\r\n  \"sound_pitch_shift\": 0.0,\r\n  \"sound_loudness\": 1.0,\r\n  \"speech_voice\": \"\",\r\n  \"speech_voices\": [],\r\n  \"speech_speed\": 1.0,\r\n  \"speech_pitch\": 0.0,\r\n  \"speech_loudness\": 1.0,\r\n  \"pitch_shift\": 0,\r\n  \"auto_shift\": false\r\n}\r\n"
+  },
+  "export_wav": {
+    "rc": 0,
+    "exists": true,
+    "size": 864044,
+    "seconds": 3.7,
+    "stderr_tail": ""
+  },
+  "export_mp3": {
+    "rc": 0,
+    "exists": true,
+    "size": 121964,
+    "seconds": 4.46,
+    "stderr_tail": ""
+  },
+  "export_mp4": {
+    "rc": 0,
+    "exists": true,
+    "size": 296668,
+    "seconds": 7.07,
+    "stderr_tail": ""
+  },
+  "export_mid": {
+    "rc": 0,
+    "exists": true,
+    "size": 160,
+    "seconds": 2.72,
+    "stderr_tail": ""
+  },
+  "export_lrc": {
+    "rc": 0,
+    "exists": true,
+    "size": 154,
+    "seconds": 2.75,
+    "stderr_tail": ""
+  },
+  "lrc_contains_star": true,
+  "lrc_head": "[ti:星夜测试 'Windows']\n[ar:OpenACE]\n[al:OpenACE Project]\n[by:OpenACE]\n[00:00.00]星\n[00:00.50]夜\n[00:01.00]测\n[00:01.50]试\n[00:02.00]好\n",
+  "frames": [
+    {
+      "ts": "0.5",
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\openace_win_verify\\extreme OpenACE Test 'O'Connor'\\测试工程\\exports\\frame_0.5.png",
+      "exists": true,
+      "size": 91850,
+      "rc": 0
+    },
+    {
+      "ts": "1.5",
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\openace_win_verify\\extreme OpenACE Test 'O'Connor'\\测试工程\\exports\\frame_1.5.png",
+      "exists": true,
+      "size": 73462,
+      "rc": 0
+    }
+  ],
+  "mcp": {
+    "rc": 0,
+    "init_ok": true,
+    "tool_count": 140,
+    "stderr_tail": "Processing request of type ListToolsRequest\r\n",
+    "first_tools": [
+      "create_project",
+      "list_projects",
+      "get_project",
+      "save_midi_sample",
+      "save_vocal_sample"
+    ]
+  }
+}

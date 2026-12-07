@@ -1,0 +1,20 @@
+{
+  "stage": "cover",
+  "ok": true,
+  "output": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\local_gpu\\acestep_cover_real.wav",
+  "progress_events": [
+    {
+      "fraction": 0.16,
+      "message": "waiting for ACE-Step VRAM slot"
+    },
+    {
+      "fraction": 0.22,
+      "message": "running ACE-Step 1.5 inference"
+    },
+    {
+      "fraction": 0.78,
+      "message": "collecting ACE-Step output"
+    }
+  ],
+  "seconds": 242.3
+}

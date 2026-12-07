@@ -1,0 +1,24 @@
+{
+ "files": {
+  "karaoke_zh_frame_0.5.png": 51287,
+  "karaoke_zh_frame_1.5.png": 39089,
+  "ui_zh.png": 120446,
+  "ui_en.png": 119483,
+  "phase3_results.json": 2284,
+  "phase4_results.json": 896,
+  "gpu_report.json": 5554,
+  "gpu_soulx_reference.json": 3628,
+  "gpu_soulx_reference.mp3": 86061,
+  "gpu_stage_acestep_bgm.json": 461,
+  "gpu_stage_cover.json": 461,
+  "gpu_stage_extract.json": 474,
+  "gpu_stage_instrument_layer.json": 483,
+  "gpu_stage_repaint.json": 465,
+  "gpu_stage_text2music.json": 471,
+  "gpu_soulx_real.mp3": 52172,
+  "gpu_soulx_svc_real.mp3": 52172,
+  "gpu_acestep_text2music_real.mp3": 36620
+ },
+ "total_bytes": 572507,
+ "within_5mb": true
+}

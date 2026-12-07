@@ -1,0 +1,31 @@
+{
+  "project_id": "project_de10837b5398",
+  "server_pid": 4988,
+  "health": "ok",
+  "api_project_title": "HTTP验证工程",
+  "job1": {
+    "status": "completed",
+    "engine": "explicit CI synthesis fixture",
+    "has_output": true
+  },
+  "job2_cancel": {
+    "cancel_resp": {
+      "queued": "canceled",
+      "running": "running",
+      "message": "cancellation requested; terminating engine process"
+    },
+    "final_status": "running",
+    "queued_final_status": "canceled",
+    "tree_pids_before": 1,
+    "tree_pids_after": 1
+  },
+  "ui_zh": {
+    "screenshot": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\openace_win_verify\\phase4\\ui_zh.png",
+    "size": 75054
+  },
+  "ui_en": {
+    "screenshot": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\openace_win_verify\\phase4\\ui_en.png",
+    "size": 76685
+  },
+  "leftover_children_after_shutdown": 0
+}
