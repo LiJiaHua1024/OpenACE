@@ -351,12 +351,14 @@ def test_project_save_is_atomic_for_concurrent_readers(tmp_path):
     threads = [threading.Thread(target=reader) for _ in range(4)]
     for thread in threads:
         thread.start()
-    for index in range(80):
-        project.title = f"Atomic persistence {index}"
-        project.save(path)
-    stop.set()
-    for thread in threads:
-        thread.join()
+    try:
+        for index in range(80):
+            project.title = f"Atomic persistence {index}"
+            project.save(path)
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join()
 
     assert failures == []
     assert Project.load(path).title == "Atomic persistence 79"

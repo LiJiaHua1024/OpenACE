@@ -86,17 +86,102 @@ def atomic_replace(
     retries: int = 8,
     delay_s: float = 0.03,
 ) -> None:
-    """Replace ``destination`` with ``source``, retrying transient Windows share/AV locks."""
+    """Replace ``destination`` with ``source``, retrying transient Windows share/AV locks.
+
+    Windows ``MoveFileExW`` cannot replace a destination that is open anywhere,
+    even when every reader grants ``FILE_SHARE_DELETE``. When the direct replace
+    is blocked, fall back to renaming the destination aside first (which only
+    requires delete sharing), moving the source into place, and deleting the
+    old file. Readers use ``read_text_shared`` so they never pin the file.
+    """
     src = Path(source)
     dst = Path(destination)
+    last_error: PermissionError | None = None
     for attempt in range(retries + 1):
         try:
             os.replace(src, dst)
             return
-        except PermissionError:
-            if attempt >= retries:
-                raise
-            time.sleep(delay_s * (attempt + 1))
+        except PermissionError as exc:
+            last_error = exc
+        if is_windows():
+            backup = dst.with_name(f".{dst.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.old")
+            moved_aside = False
+            try:
+                os.rename(dst, backup)
+                moved_aside = True
+            except FileNotFoundError:
+                try:
+                    os.rename(src, dst)
+                    return
+                except (PermissionError, OSError) as exc:
+                    if isinstance(exc, PermissionError):
+                        last_error = exc
+            except PermissionError as exc:
+                last_error = exc
+            if moved_aside:
+                try:
+                    os.rename(src, dst)
+                except OSError:
+                    try:
+                        os.replace(backup, dst)
+                    except OSError:
+                        pass
+                else:
+                    backup.unlink(missing_ok=True)
+                    return
+        if attempt >= retries:
+            break
+        time.sleep(delay_s * (attempt + 1))
+    if last_error is not None:
+        raise last_error
+
+
+def read_text_shared(path: Path | str, encoding: str = "utf-8") -> str:
+    """Read text while permitting concurrent atomic replacement on Windows.
+
+    CPython's ``open`` omits ``FILE_SHARE_DELETE`` on Windows, so any reader
+    holding the destination open blocks ``os.replace`` with Access Denied.
+    Opening with delete+write sharing lets atomic saves proceed; readers see
+    either the old or the new contents, never a partial write.
+    """
+    target = Path(path)
+    if not is_windows():
+        with target.open("r", encoding=encoding) as handle:
+            return handle.read()
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    generic_read = 0x80000000
+    share_read_write_delete = 0x1 | 0x2 | 0x4
+    open_existing = 3
+    invalid = ctypes.c_void_p(-1).value
+    handle = None
+    # During the Windows atomic-rename fallback the destination briefly does
+    # not exist; retry that window instead of failing the reader.
+    for attempt in range(20):
+        handle = kernel32.CreateFileW(
+            str(target), generic_read, share_read_write_delete, None, open_existing, 0, None
+        )
+        if handle and handle != invalid:
+            break
+        error = ctypes.get_last_error()
+        if error != 2 or attempt == 19:  # ERROR_FILE_NOT_FOUND
+            raise ctypes.WinError(error)
+        time.sleep(0.005)
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)
+    except Exception:
+        kernel32.CloseHandle(handle)
+        raise
+    with os.fdopen(fd, "rb") as stream:
+        return stream.read().decode(encoding)
 
 
 def atomic_write_text(

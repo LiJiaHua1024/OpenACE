@@ -35,7 +35,7 @@ from openace.core.models import (
     VocalClip,
     effective_note_language,
 )
-from openace.core.platform_utils import atomic_replace
+from openace.core.platform_utils import atomic_replace, read_text_shared
 from openace.core.render_fingerprint import canonical_json, fnv1a64, vocal_render_input_hash
 
 
@@ -387,7 +387,7 @@ def audio_cache_file_valid(path: Path) -> bool:
         info = sf.info(str(path))
         if info.frames <= 0 or info.samplerate <= 0:
             return False
-        return _file_sha256(path) == checksum_path.read_text(encoding="utf-8").strip()
+        return _file_sha256(path) == read_text_shared(checksum_path, encoding="utf-8").strip()
     except Exception:
         return False
 

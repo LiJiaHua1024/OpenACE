@@ -55,7 +55,7 @@ with VRAMManager().acquire(name, 1.0):
     for process in processes:
         assert process.wait(timeout=10) == 0
     events = []
-    for line in log.read_text().splitlines():
+    for line in log.read_text(encoding="utf-8").splitlines():
         kind, name, stamp = line.split()
         events.append((float(stamp), kind, name))
     events.sort()

@@ -16,7 +16,7 @@ from openace.core.midi_clips import clone_midi_clip_for_insert, find_midi_clip, 
 from openace.core.editing import validate_project
 from openace.core.models import MidiClip, Project, TrackType, new_id
 from openace.core.partial_clips import copy_vocal_clip, midi_clip_piece, paste_vocal_clip, split_vocal_clip_at
-from openace.core.platform_utils import atomic_replace
+from openace.core.platform_utils import atomic_replace, read_text_shared
 from openace.core.project_store import normalize_project_tags
 
 SAMPLE_SCHEMA_VERSION = 1
@@ -114,7 +114,7 @@ class LocalSampleLibrary:
         if not path.exists():
             raise KeyError(f"sample not found: {sample_id}")
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(read_text_shared(path, encoding="utf-8"))
         except Exception as exc:
             raise ValueError(f"sample payload is unreadable: {sample_id}") from exc
         if not isinstance(payload, dict):

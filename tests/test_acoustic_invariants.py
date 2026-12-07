@@ -5,7 +5,11 @@ import pytest
 
 from openace.core.models import Note, Phoneme, Project, Track
 from openace.core.phonemes import PhonemeError, ensure_note_phonemes
-from openace.core.pitch import correct_octave_errors, sanitize_f0, transpose_notes_preserve_intervals
+from openace.core.pitch import (
+    correct_octave_errors,
+    sanitize_f0,
+    transpose_notes_preserve_intervals,
+)
 from openace.core.timing import validate_absolute_beat_anchor
 
 
@@ -79,7 +83,7 @@ def test_pitch_automation_is_written_into_soulx_f0_metadata_curve():
 
 
 def test_soulx_adapter_uses_module_preprocess_entrypoint():
-    source = Path("openace/engines/soulx.py").read_text()
+    source = Path("openace/engines/soulx.py").read_text(encoding="utf-8")
     assert '"-m",\n            "preprocess.pipeline"' in source
     assert '"preprocess/pipeline.py"' not in source
 
@@ -176,6 +180,7 @@ def test_manual_phoneme_timing_rejects_gaps_and_unanchored_vowels():
 
 def test_cantonese_jyutping_phonemes_and_soulx_tokens_are_validated():
     import json
+
     from openace.core.phonemes import cantonese_jyutping_syllables, phonemes_for_text
     from openace.engines.soulx import lyric_to_soulx_tokens
 
@@ -201,7 +206,6 @@ def test_cantonese_unknown_or_non_cjk_lyrics_fail_loudly():
 
 
 def test_cantonese_soulx_metadata_uses_cantonese_language_and_yue_phones():
-    import json
     from openace.engines.soulx import build_soulx_target_metadata
 
     project = Project(bpm=120)
@@ -217,7 +221,6 @@ def test_cantonese_soulx_metadata_uses_cantonese_language_and_yue_phones():
 
 
 def test_soulx_metadata_melisma_continuation_uses_type3_and_source_syllable():
-    import json
     from openace.engines.soulx import build_soulx_target_metadata
 
     project = Project(bpm=120)
@@ -410,6 +413,7 @@ def test_beat_offsets_are_nan_until_rendered_onsets_are_measured():
 
 def test_mixed_mandarin_english_tokens_and_soulx_phones_are_script_segmented():
     import json
+
     from openace.core.phonemes import phonemes_for_text
     from openace.engines.soulx import lyric_to_soulx_tokens
 
@@ -454,6 +458,7 @@ def test_mixed_language_rejects_non_mandarin_cjk_or_japanese_scripts_loudly():
 
 def test_explicit_mixed_cantonese_english_tokens_and_metadata():
     import json
+
     from openace.core.phonemes import phonemes_for_text
     from openace.engines.soulx import build_soulx_target_metadata, lyric_to_soulx_tokens
 

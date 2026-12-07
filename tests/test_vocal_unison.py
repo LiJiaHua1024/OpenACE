@@ -272,9 +272,9 @@ def test_unison_preset_invalid_apply_rolls_back_and_frontend_contract(tmp_path):
     assert track.model_dump(mode='json')['unison_voices'] == before['unison_voices']
 
     root = Path(__file__).parents[1]
-    render_panel = (root / 'frontend/src/components/RenderPanel.tsx').read_text()
-    api_source = (root / 'frontend/src/api.ts').read_text()
+    render_panel = (root / 'frontend/src/components/RenderPanel.tsx').read_text(encoding="utf-8")
+    api_source = (root / 'frontend/src/api.ts').read_text(encoding="utf-8")
     assert 'Voice Library' in render_panel and '<strong>Unison</strong>' in render_panel
     assert 'unison-preset-library' in render_panel
     assert 'saveUnisonPreset' in api_source and 'applyUnisonPreset' in api_source
-    assert 'storage_scope' in (root / 'frontend/src/types.ts').read_text()
+    assert 'storage_scope' in (root / 'frontend/src/types.ts').read_text(encoding="utf-8")

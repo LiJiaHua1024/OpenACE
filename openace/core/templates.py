@@ -17,6 +17,7 @@ from openace.core.models import Project, new_id
 from openace.core.platform_utils import (
     atomic_replace,
     is_absolute_filesystem_path,
+    read_text_shared,
     sanitize_filename_component,
 )
 from openace.core.project_store import ProjectStore, normalize_project_tags
@@ -114,7 +115,7 @@ class LocalTemplateLibrary:
         if not path.exists():
             raise KeyError(f"template not found: {template_id}")
         try:
-            metadata = json.loads(path.read_text(encoding="utf-8"))
+            metadata = json.loads(read_text_shared(path, encoding="utf-8"))
         except Exception as exc:
             raise ValueError(f"template metadata is unreadable: {template_id}") from exc
         if metadata.get("schema_version") != TEMPLATE_SCHEMA_VERSION:

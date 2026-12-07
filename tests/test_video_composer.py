@@ -153,15 +153,15 @@ def test_video_composer_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
 
 
 def test_video_compose_mcp_tool_is_registered():
-    source = Path("openace/mcp_server.py").read_text()
-    cli_source = Path("openace/cli.py").read_text()
+    source = Path("openace/mcp_server.py").read_text(encoding="utf-8")
+    cli_source = Path("openace/cli.py").read_text(encoding="utf-8")
     assert "mcp.tool()(video_compose_music)" in source
     assert '"video-compose"' in cli_source
 
 
 def test_video_composer_frontend_scroll_and_overlap_hit_contract():
-    monitor = Path("frontend/src/components/VideoMonitor.tsx").read_text()
-    arrangement = Path("frontend/src/components/ArrangementView.tsx").read_text()
+    monitor = Path("frontend/src/components/VideoMonitor.tsx").read_text(encoding="utf-8")
+    arrangement = Path("frontend/src/components/ArrangementView.tsx").read_text(encoding="utf-8")
     assert "element.scrollTop = element.scrollHeight" in monitor
     assert "ref={messagesRef}" in monitor
     assert "return [...track.clips].reverse().find" in arrangement

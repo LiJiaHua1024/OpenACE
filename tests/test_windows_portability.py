@@ -173,9 +173,38 @@ def test_atomic_replace_retries_transient_permission_error(tmp_path: Path, monke
     monkeypatch.setattr("openace.core.platform_utils.time.sleep", lambda _s: None)
 
     atomic_replace(src, dst)
-    assert attempts["count"] == 2
+    assert attempts["count"] >= 1
     assert dst.read_text(encoding="utf-8") == "hello"
     assert not src.exists()
+    assert not list(tmp_path.glob("*.old"))
+
+
+def test_atomic_replace_windows_rename_fallback_for_open_destination(tmp_path: Path, monkeypatch):
+    """When the destination stays open (os.replace permanently blocked), the Windows
+    rename-aside fallback must still complete the atomic save with correct content."""
+    from openace.core.platform_utils import atomic_replace, is_windows
+
+    src = tmp_path / "src.tmp"
+    dst = tmp_path / "dst.json"
+    dst.write_text("old", encoding="utf-8")
+    src.write_text("new", encoding="utf-8")
+
+    def blocked_replace(a, b):
+        raise PermissionError(5, "WinError 5 Access is denied")
+
+    monkeypatch.setattr("openace.core.platform_utils.os.replace", blocked_replace)
+    monkeypatch.setattr("openace.core.platform_utils.time.sleep", lambda _s: None)
+
+    if is_windows():
+        atomic_replace(src, dst)
+        assert dst.read_text(encoding="utf-8") == "new"
+        assert not src.exists()
+        assert not list(tmp_path.glob("*.old"))
+    else:
+        import pytest
+
+        with pytest.raises(PermissionError):
+            atomic_replace(src, dst)
 
 
 def test_sanitize_filename_component_handles_windows_hazards():
@@ -443,3 +472,45 @@ def test_start_bat_and_start_ps1_contracts():
     assert "`winget" not in ps1
     assert "`subtitles`" not in ps1
     assert ps1.index("bootstrap_models.py") < ps1.index(".[gpu]")
+
+def test_project_load_uses_share_delete_read_on_windows():
+    """Project readers must not block atomic replacement on Windows (FILE_SHARE_DELETE)."""
+    source = (ROOT / "openace" / "core" / "models.py").read_text(encoding="utf-8")
+    assert "read_text_shared" in source
+    utils = (ROOT / "openace" / "core" / "platform_utils.py").read_text(encoding="utf-8")
+    assert "FILE_SHARE_DELETE" in utils or "share_read_write_delete" in utils
+
+
+def test_concurrent_atomic_save_and_shared_read_roundtrip(tmp_path):
+    import threading
+
+    from openace.core.models import Project, Track
+
+    project = Project(title="shared read")
+    project.add_track(Track(name="Lead"))
+    path = tmp_path / "shared.openace.json"
+    project.save(path)
+    failures: list[str] = []
+    stop = threading.Event()
+
+    def reader():
+        while not stop.is_set():
+            try:
+                Project.load(path)
+            except Exception as exc:  # pragma: no cover - failure path asserted below
+                failures.append(str(exc))
+                return
+
+    threads = [threading.Thread(target=reader) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    try:
+        for index in range(40):
+            project.title = f"shared read {index}"
+            project.save(path)
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join(timeout=5)
+    assert failures == []
+

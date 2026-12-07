@@ -4,10 +4,10 @@ ROOT = Path(__file__).parents[1]
 
 
 def test_audio_input_channel_routing_contract():
-    app = (ROOT / 'frontend/src/App.tsx').read_text()
-    transport = (ROOT / 'frontend/src/components/TransportBar.tsx').read_text()
-    mixer = (ROOT / 'frontend/src/components/MixerPanel.tsx').read_text()
-    styles = (ROOT / 'frontend/src/styles.css').read_text()
+    app = (ROOT / 'frontend/src/App.tsx').read_text(encoding="utf-8")
+    transport = (ROOT / 'frontend/src/components/TransportBar.tsx').read_text(encoding="utf-8")
+    mixer = (ROOT / 'frontend/src/components/MixerPanel.tsx').read_text(encoding="utf-8")
+    styles = (ROOT / 'frontend/src/styles.css').read_text(encoding="utf-8")
 
     assert 'audio_input_channels' in app
     assert 'audioInputChannelForTrack' in app

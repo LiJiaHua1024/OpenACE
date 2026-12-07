@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from .models import EffectInstance, Project, new_id
-from .platform_utils import atomic_write_text
+from .platform_utils import atomic_write_text, read_text_shared
 
 EFFECT_TYPES = ("eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter")
 BUILTIN_EFFECTS = [
@@ -143,7 +143,7 @@ def load_state(root: Path) -> dict[str, Any]:
     if not path.exists():
         return {"likes": [], "recent": []}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(read_text_shared(path, encoding="utf-8"))
     except Exception:
         return {"likes": [], "recent": []}
     likes = [validate_effect_key(item) for item in raw.get("likes", []) if item in EFFECT_TYPES]
@@ -197,7 +197,7 @@ def list_user_chains(root: Path) -> list[dict[str, Any]]:
     chains = []
     for path in sorted((Path(root) / "chains").glob("*.json")):
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(read_text_shared(path, encoding="utf-8"))
             effects = validate_chain_effects(raw.get("effects", []))
             chains.append({
                 "id": raw.get("id") or path.stem,

@@ -9,7 +9,7 @@ from typing import Any, Optional
 from .audio_editing import auto_analyze_long_clip_tempo
 from .audio_file_imports import delete_audio_source_and_orphaned_decode_cache, probe_audio_file
 from .models import AudioClip, Project, Track, TrackType, new_id
-from .platform_utils import atomic_write_text, sanitize_filename_component
+from .platform_utils import atomic_write_text, read_text_shared, sanitize_filename_component
 from .project_store import ProjectStore
 
 AUDIO_MEDIA_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
@@ -34,7 +34,7 @@ def load_media_metadata(root: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(read_text_shared(path, encoding="utf-8"))
         return raw if isinstance(raw, dict) else {}
     except Exception:
         return {}
@@ -62,7 +62,7 @@ def load_smart_collections(root: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(read_text_shared(path, encoding="utf-8"))
         return list(raw) if isinstance(raw, list) else []
     except Exception:
         return []

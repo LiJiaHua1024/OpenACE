@@ -15,7 +15,12 @@ def test_flash_attention_is_kept_on_ampere_and_newer(tmp_path: Path):
     requirements.write_text("torch\nflash-attn; sys_platform == 'linux'\nnumpy\n", encoding="utf-8")
 
     with patch.object(bootstrap, "_cuda_compute_capability", return_value=(8, 0)):
-        assert bootstrap._requirements_for_local_hardware(requirements) == requirements
+        filtered = bootstrap._requirements_for_local_hardware(requirements)
+    if bootstrap.is_windows():
+        # flash-attn has no Windows wheels; ACE-Step uses SDPA/eager there even on Ampere+.
+        assert "flash-attn" not in filtered.read_text(encoding="utf-8")
+    else:
+        assert filtered == requirements
 
 
 def test_flash_attention_is_removed_on_turing(tmp_path: Path):

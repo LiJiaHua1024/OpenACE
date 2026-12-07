@@ -12,7 +12,7 @@ import soundfile as sf
 from pydantic import BaseModel
 
 from openace.core.models import new_id
-from openace.core.platform_utils import atomic_write_text, sanitize_filename_component
+from openace.core.platform_utils import atomic_write_text, sanitize_filename_component, read_text_shared
 
 UNISON_PRESET_LANGUAGES = {"zh", "en", "mixed", "mixed-yue", "yue"}
 
@@ -228,7 +228,7 @@ class VoiceLibrary:
         if not self.metadata_path.exists():
             return []
         try:
-            payload = json.loads(self.metadata_path.read_text(encoding="utf-8"))
+            payload = json.loads(read_text_shared(self.metadata_path, encoding="utf-8"))
             return [VoiceProfile.model_validate(item) for item in payload]
         except Exception:
             return []
@@ -402,7 +402,7 @@ class VoiceLibrary:
         state = {"likes": [], "recent": []}
         if self.library_state_path.exists():
             try:
-                raw = json.loads(self.library_state_path.read_text(encoding="utf-8"))
+                raw = json.loads(read_text_shared(self.library_state_path, encoding="utf-8"))
                 if isinstance(raw, dict):
                     state = raw
             except Exception:
@@ -470,7 +470,7 @@ class VoiceLibrary:
         if not self.unison_presets_path.exists():
             return []
         try:
-            payload = json.loads(self.unison_presets_path.read_text(encoding="utf-8"))
+            payload = json.loads(read_text_shared(self.unison_presets_path, encoding="utf-8"))
             return [UnisonPreset.model_validate(item) for item in payload]
         except Exception:
             return []

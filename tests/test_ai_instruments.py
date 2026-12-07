@@ -114,10 +114,10 @@ def test_midi_ddsp_partitions_polyphonic_overlap_into_monophonic_voice_lanes(tmp
     audio, sr = read_audio(out)
     assert sr == 16000 and len(audio) == 16000
     assert float(np.max(np.abs(audio))) > 0.05
-    assert (tmp_path / "programs.log").read_text().strip().splitlines()[-1] == "40,40"
+    assert (tmp_path / "programs.log").read_text(encoding="utf-8").strip().splitlines()[-1] == "40,40"
     # One subprocess invocation carries two independent monophonic parts rather
     # than silently merging or dropping the overlapping user notes.
-    assert (tmp_path / "track_notes.log").read_text().strip().splitlines()[-1] == "2|1"
+    assert (tmp_path / "track_notes.log").read_text(encoding="utf-8").strip().splitlines()[-1] == "2|1"
 
     store = ProjectStore(tmp_path / "projects")
     store.save(project)
@@ -153,7 +153,7 @@ def test_instrument_unison_editing_validation_and_service_mixes_independent_laye
     assert audio.ndim == 2 and audio.shape[1] == 2
     assert float(np.max(np.abs(audio))) > 0.05
     assert len(list((Path(finished.output_path).parent).glob("instrument_unison_layer_*.wav"))) == 3
-    assert (tmp_path / "programs.log").read_text().strip().splitlines()[-3:] == ["40", "73", "73"]
+    assert (tmp_path / "programs.log").read_text(encoding="utf-8").strip().splitlines()[-3:] == ["40", "73", "73"]
     from openace.core.render_fingerprint import instrument_render_input_hash
     before = instrument_render_input_hash(project, track)
     configure_instrument_unison(project, track.id, spread=0.9)

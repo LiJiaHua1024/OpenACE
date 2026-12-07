@@ -47,7 +47,7 @@ from openace.core.musicxml_imports import place_imported_musicxml_project
 from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.audio_file_imports import copy_audio_imports_to_uploads, decoded_audio_cache, delete_audio_source_and_orphaned_decode_cache, place_imported_audio_file_batch, probe_audio_file, validate_audio_import_filename
 from openace.core.diagnostics import extract_f0, write_f0_json
-from openace.core.platform_utils import atomic_write_text, configure_utf8_stdio, sanitize_filename_component
+from openace.core.platform_utils import atomic_write_text, configure_utf8_stdio, sanitize_filename_component, read_text_shared
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -2495,7 +2495,7 @@ def rendered_f0(project_id: str, track_id: str):
         except RuntimeError as exc:
             raise HTTPException(422, str(exc)) from exc
     try:
-        payload = json.loads(f0_path.read_text(encoding="utf-8"))
+        payload = json.loads(read_text_shared(f0_path, encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(500, "rendered F0 cache is unreadable") from exc
     payload["source"] = source
@@ -2869,7 +2869,7 @@ def load_media_metadata() -> Dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(read_text_shared(path, encoding="utf-8"))
         return raw if isinstance(raw, dict) else {}
     except Exception:
         return {}

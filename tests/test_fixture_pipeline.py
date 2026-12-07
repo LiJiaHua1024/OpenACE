@@ -46,7 +46,7 @@ def test_explicit_ci_fixture_renders_wav_and_diagnostic(monkeypatch, tmp_path):
     assert Path(result.output_path).stat().st_size > 1000
     f0_path = Path(result.output_path).parent / "f0.json"
     assert f0_path.exists()
-    f0_payload = json.loads(f0_path.read_text())
+    f0_payload = json.loads(f0_path.read_text(encoding="utf-8"))
     assert len(f0_payload["times"]) == len(f0_payload["f0_hz"]) > 10
     assert result.acoustic_metrics_path is not None
     assert Path(result.acoustic_metrics_path).exists()
@@ -119,7 +119,7 @@ def test_dynamic_automation_postprocesses_fixture_render(monkeypatch, tmp_path):
 
 
 def test_acestep_vocal2bgm_uses_complete_task_not_cover():
-    source = Path("openace/engines/acestep.py").read_text()
+    source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
     vocal_fn = source.split("def vocal_to_bgm", 1)[1].split("def instrument_layer", 1)[0]
     assert '"task_type": "complete"' in vocal_fn
     assert '"task_type": "cover"' not in vocal_fn
@@ -152,7 +152,7 @@ def test_acestep_lego_instrument_layer_contract():
         normalize_instrument_track_name("kazoo")
     with pytest.raises(ValueError, match="vocal layer generation requires lyrics"):
         normalize_instrument_track_name("backing_vocals")
-    source = Path("openace/engines/acestep.py").read_text()
+    source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
     layer_fn = source.split("def instrument_layer", 1)[1].split("def repaint", 1)[0]
     assert '"task_type": "lego"' in layer_fn
     assert '"lego_track": track' in layer_fn
@@ -311,7 +311,7 @@ def test_breath_event_postprocesses_fixture_render_with_real_reference_donor(mon
     assert breath_rms < float(np.sqrt(np.mean(note_region**2)))
 
 def test_acestep_extract_stem_contract():
-    source = Path("openace/engines/acestep.py").read_text()
+    source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
     extract_fn = source.split("def extract_stem", 1)[1].split("def cover_generate", 1)[0]
     assert '"task_type": "extract"' in extract_fn
     assert '"extract_track": track' in extract_fn
@@ -380,7 +380,7 @@ def test_extracted_stem_inherits_rebased_bpm_beats_but_not_warp(tmp_path, monkey
 
 
 def test_acestep_repaint_conditioning_contract():
-    source = Path("openace/engines/acestep.py").read_text()
+    source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
     repaint_fn = source.split("def repaint", 1)[1].split("def text_to_music", 1)[0]
     assert '"task_type": "repaint"' in repaint_fn
     assert '"repaint_mode": "balanced"' in repaint_fn
@@ -389,7 +389,7 @@ def test_acestep_repaint_conditioning_contract():
     assert '"lyrics": lyric_text or "[Instrumental]"' in repaint_fn
 
 def test_acestep_cover_contract():
-    source = Path("openace/engines/acestep.py").read_text()
+    source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
     cover_fn = source.split("def cover_generate", 1)[1].split("def repaint", 1)[0]
     assert '"task_type": "cover"' in cover_fn
     assert '"audio_cover_strength": round(strength, 3)' in cover_fn
@@ -629,7 +629,7 @@ def test_acestep_bootstrap_syncs_checkpoint_model_code(tmp_path):
         (target / "modeling.py").write_text("correct = False\n")
     synced = sync_acestep_model_code(repo)
     assert sorted(synced) == ["acestep-v15-base/modeling.py", "acestep-v15-turbo/modeling.py"]
-    assert (repo / "checkpoints/acestep-v15-base/modeling.py").read_text() == "correct = True\n"
+    assert (repo / "checkpoints/acestep-v15-base/modeling.py").read_text(encoding="utf-8") == "correct = True\n"
     assert not (repo / "checkpoints/acestep-v15-base/__init__.py").exists()
 
 
@@ -1479,7 +1479,7 @@ def test_text2music_validation_and_recovery_contract(tmp_path, monkeypatch):
     coro.close()
 
 def test_acestep_text2music_uses_instrumental_text2music_task_and_cancellation_contract():
-    source = Path("openace/engines/acestep.py").read_text()
+    source = Path("openace/engines/acestep.py").read_text(encoding="utf-8")
     fn = source.split("def text_to_music", 1)[1]
     assert '"task_type": "text2music"' in fn
     assert '"instrumental": lyrics.strip().lower() == "[instrumental]"' in fn

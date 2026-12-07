@@ -15,7 +15,7 @@ from openace.server.render_service import RenderService
 def test_write_f0_json_serializes_unvoiced_frames_as_null(tmp_path):
     output = tmp_path / "f0.json"
     write_f0_json(output, np.array([0.0, 0.01, 0.02]), np.array([220.0, np.nan, 0.0]))
-    payload = json.loads(output.read_text())
+    payload = json.loads(output.read_text(encoding="utf-8"))
     assert payload["frame_ms"] == 10.0
     assert payload["times"] == [0.0, 0.01, 0.02]
     assert payload["f0_hz"] == [220.0, None, None]

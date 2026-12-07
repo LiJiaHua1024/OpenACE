@@ -26,7 +26,7 @@ def test_gpu_acceptance_prefers_nvml_before_torch_cuda_fallback():
 
 
 def test_gpu_acceptance_samples_stage_memory_without_parent_cuda():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert "class NvidiaMemoryTelemetry" in source
     assert "query_cuda_visible_nvidia_gpu(self.index)" in source
     assert '"max_used_gb"' in source
@@ -41,7 +41,7 @@ def test_gpu_acceptance_samples_stage_memory_without_parent_cuda():
 
 
 def test_gpu_acceptance_exercises_production_svc_adapter():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert "SoulXSingerEngine(device=\"cuda\").convert_voice" in source
     assert '"soulx_svc_real_render"' in source
     assert '"soulx_svc": svc_out' in source
@@ -50,7 +50,7 @@ def test_gpu_acceptance_exercises_production_svc_adapter():
 
 
 def test_gpu_acceptance_exercises_production_repaint_adapter():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert "ACEStepEngine(device=\"auto\").repaint" in source
     assert '"acestep_repaint_real_render"' in source
     assert '"task_type": "repaint"' in source
@@ -60,7 +60,7 @@ def test_gpu_acceptance_exercises_production_repaint_adapter():
 
 
 def test_gpu_acceptance_reports_rendered_vocal_alignment_measurement():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert "vocal_alignment_measurements(vocal_out, project, track.sorted_notes())" in source
     assert '"alignment": alignment' in source
     assert 'first_voiced_onset_s' in source
@@ -69,7 +69,7 @@ def test_gpu_acceptance_reports_rendered_vocal_alignment_measurement():
 
 
 def test_gpu_acceptance_repaint_range_is_derived_and_outputs_are_nonsilent():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert "bgm_seconds = bgm_info.frames / float(bgm_info.samplerate)" in source
     assert "start_s=repaint_start" in source
     assert "end_s=repaint_end" in source
@@ -80,7 +80,7 @@ def test_gpu_acceptance_repaint_range_is_derived_and_outputs_are_nonsilent():
 
 
 def test_gpu_acceptance_preflight_covers_real_preprocess_and_main_components():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     for marker in [
         "soulx_preprocess_rosvot_rmvpe",
         "soulx_preprocess_rosvot",
@@ -96,7 +96,7 @@ def test_gpu_acceptance_preflight_covers_real_preprocess_and_main_components():
 
 
 def test_gpu_acceptance_uses_cuda_visible_mapping_and_writes_failure_report():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert "query_cuda_visible_nvidia_gpu(0)" in source
     assert "query_cuda_visible_nvidia_gpu(self.index)" in source
     assert "sys.excepthook = write_unhandled_failure" in source
@@ -104,7 +104,7 @@ def test_gpu_acceptance_uses_cuda_visible_mapping_and_writes_failure_report():
 
 
 def test_gpu_acceptance_validates_timing_contracts_and_separation_stems():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert "duration_validation" in source
     assert "expected_vocal_seconds" in source
     assert '"acestep_repaint": (audio_report["acestep"]["seconds"], 0.20)' in source
@@ -112,13 +112,13 @@ def test_gpu_acceptance_validates_timing_contracts_and_separation_stems():
     assert "Demucs vocal stem is silent" in source or 'Demucs {stem_name} stem is silent' in source
 
 def test_gpu_acceptance_vocal2bgm_exercises_explicit_complete_tracks():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert 'track_classes=["drums", "bass", "strings"]' in source
     assert '"music_track_classes": ["drums", "bass", "strings"]' in source
 
 
 def test_gpu_acceptance_exercises_production_instrument_layer_adapter():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert "ACEStepEngine.instrument_layer" in source
     assert '"task_type": "lego"' in source
     assert '"music_track": "drums"' in source
@@ -126,7 +126,7 @@ def test_gpu_acceptance_exercises_production_instrument_layer_adapter():
 
 
 def test_gpu_acceptance_exercises_production_extract_adapter():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert "ACEStepEngine.extract_stem" in source
     assert '"task_type": "extract"' in source
     assert '"music_track": "vocals"' in source
@@ -134,7 +134,7 @@ def test_gpu_acceptance_exercises_production_extract_adapter():
 
 
 def test_gpu_acceptance_exercises_production_cover_adapter():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert "ACEStepEngine.cover_generate" in source
     assert '"task_type": "cover"' in source
     assert '"cover_strength": 0.4' in source
@@ -142,7 +142,7 @@ def test_gpu_acceptance_exercises_production_cover_adapter():
 
 
 def test_gpu_acceptance_exercises_production_text2music_adapter():
-    source = Path("scripts/verify_local_gpu.py").read_text()
+    source = Path("scripts/verify_local_gpu.py").read_text(encoding="utf-8")
     assert "ACEStepEngine(device=\"auto\").text_to_music" in source
     assert '"acestep_text2music_real_render"' in source
     assert '"task_type": "text2music"' in source

@@ -1175,7 +1175,9 @@ class Project(BaseModel):
 
     @classmethod
     def load(cls, path: Path) -> "Project":
-        return cls.load_json(path.read_text(encoding="utf-8"))
+        from openace.core.platform_utils import read_text_shared
+
+        return cls.load_json(read_text_shared(path, encoding="utf-8"))
 
 
 class RenderJobStatus(str, Enum):

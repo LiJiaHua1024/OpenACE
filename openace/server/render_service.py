@@ -23,7 +23,7 @@ from openace.core.expression import apply_air_envelope, apply_dynamic_envelope, 
 from openace.core.models import AudioClip, Project, RenderJob, RenderJobStatus, RenderMode, TimedLyric, Track, TrackType
 from openace.core.instrument_unison import validate_instrument_unison
 from openace.core.instruments import AI_INSTRUMENTS
-from openace.core.platform_utils import atomic_replace, atomic_write_text, ffmpeg_install_hint
+from openace.core.platform_utils import atomic_replace, atomic_write_text, ffmpeg_install_hint, read_text_shared
 from openace.core.project_store import ProjectStore
 from openace.core.speech import parse_speech_script
 from openace.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
@@ -407,7 +407,7 @@ class RenderService:
         if not self.jobs_path.exists():
             return {}
         try:
-            raw = json.loads(self.jobs_path.read_text(encoding="utf-8"))
+            raw = json.loads(read_text_shared(self.jobs_path, encoding="utf-8"))
             jobs = {item["id"]: RenderJob.model_validate(item) for item in raw}
         except Exception:
             return {}
@@ -1099,7 +1099,7 @@ class RenderService:
         metadata_path = cache_dir / f"vocal-clip-v2-{cache_key}.json"
         if cache_path.exists() and metadata_path.exists():
             try:
-                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                metadata = json.loads(read_text_shared(metadata_path, encoding="utf-8"))
                 breath_applied_count = int(metadata.get("breath_applied") or 0)
                 return (
                     cache_path,
@@ -1186,7 +1186,7 @@ class RenderService:
                     acoustic_metrics_path = outdir / "acoustic_metrics.json"
                     acoustic_metrics = None
                     if acoustic_metrics_path.exists():
-                        acoustic_metrics = json.loads(acoustic_metrics_path.read_text(encoding="utf-8"))
+                        acoustic_metrics = json.loads(read_text_shared(acoustic_metrics_path, encoding="utf-8"))
                     if not diagnostic.exists() or acoustic_metrics is None:
                         audio, sr = await asyncio.to_thread(read_audio, wav)
                         actual_f0 = None

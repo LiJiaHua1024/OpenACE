@@ -21,7 +21,7 @@ def run_cli(tmp_path, *args):
         [sys.executable, "-m", "openace.cli", *args],
         cwd=os.getcwd(),
         env=env,
-        text=True,
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )

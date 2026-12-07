@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from openace.core.instruments import validate_instrument_name
 from openace.core.models import new_id
-from openace.core.platform_utils import atomic_write_text
+from openace.core.platform_utils import atomic_write_text, read_text_shared
 
 MAX_LAYERS = 8
 
@@ -76,7 +76,7 @@ class InstrumentLibrary:
         if not self.presets_path.exists():
             return []
         try:
-            return [InstrumentUnisonPreset.model_validate(item) for item in json.loads(self.presets_path.read_text(encoding="utf-8"))]
+            return [InstrumentUnisonPreset.model_validate(item) for item in json.loads(read_text_shared(self.presets_path, encoding="utf-8"))]
         except Exception:
             return []
 
