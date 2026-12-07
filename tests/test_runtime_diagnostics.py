@@ -201,6 +201,7 @@ def test_faster_whisper_cuda_runtime_gap_is_reported(tmp_path: Path, monkeypatch
     monkeypatch.setattr(diag, "query_cuda_visible_nvidia_gpu", lambda: {"name": "Tesla T4", "total_gb": 16.0, "free_gb": 15.0})
     monkeypatch.setattr(diag.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(diag, "is_windows", lambda: False)
+    monkeypatch.setattr(diag.sys, "platform", "linux")
     monkeypatch.setattr(diag.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="ffmpeg 7.1\nrubberband\nsubtitles\n"))
     monkeypatch.setattr(diag.importlib.util, "find_spec", lambda name: None if name == "nvidia.cublas" else object())
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.15.0+cu132", version=SimpleNamespace(cuda="13.2")))
