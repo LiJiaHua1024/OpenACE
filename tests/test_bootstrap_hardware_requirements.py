@@ -99,3 +99,34 @@ def test_clone_or_update_pulls_clean_existing_repo(tmp_path: Path):
         ["git", "-C", str(repo), "status", "--porcelain"],
         ["git", "-C", str(repo), "pull", "--ff-only"],
     ]
+
+def test_torch_pins_stripped_and_numpy_relaxed_on_windows_py313(tmp_path: Path):
+    import sys
+
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        "torch==2.2.0\ntorchaudio==2.2.0\nnumpy<2.0.0\nlibrosa==0.11.0\n",
+        encoding="utf-8",
+    )
+    with patch.object(bootstrap, "_cuda_compute_capability", return_value=(7, 5)):
+        filtered = bootstrap._requirements_for_local_hardware(requirements)
+    text = filtered.read_text(encoding="utf-8")
+    if bootstrap.is_windows():
+        assert "torch==2.2.0" not in text
+        assert "torchaudio==2.2.0" not in text
+    if sys.version_info >= (3, 13):
+        assert "numpy<2.0.0" not in text
+        assert "numpy" in text
+    assert "librosa==0.11.0" in text
+
+
+def test_windows_msvc_env_sets_distutils_use_sdk_when_toolchain_present():
+    env = bootstrap._windows_msvc_env()
+    if bootstrap.is_windows():
+        # MSVC Build Tools are installed on the verification host; elsewhere None is fine.
+        if env is not None:
+            assert env.get("DISTUTILS_USE_SDK") == "1"
+            assert any(k.upper() == "INCLUDE" for k in env)
+    else:
+        assert env is None
+

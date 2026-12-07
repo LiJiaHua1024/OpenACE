@@ -57,7 +57,22 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
         filtered = [line for line in filtered if not _is_torch_pin(line)]
         if len(filtered) != before:
             print("Skipping upstream torch pins on Windows; CUDA torch is provisioned centrally")
-    if len(filtered) == len(lines):
+    if sys.version_info >= (3, 13):
+        # numpy 1.x never published cp313 wheels on any platform; upstream numpy<2 pins
+        # are unbuildable without a compiler and must relax to numpy 2.x.
+        relaxed = []
+        for line in filtered:
+            stripped = line.strip()
+            if stripped.startswith("numpy<"):
+                relaxed.append("numpy")
+                print("Relaxing numpy<2 pin on Python 3.13+ (numpy 1.x has no cp313 wheels)")
+            elif stripped.startswith("transformers=="):
+                relaxed.append("transformers")
+                print("Relaxing transformers pin on Python 3.13+ (pinned tokenizers chain has no cp313 wheels)")
+            else:
+                relaxed.append(line)
+        filtered = relaxed
+    if filtered == lines:
         return requirements
     target = Path(tempfile.gettempdir()) / f"{requirements.stem}.no-flash-attn.txt"
     target.write_text("\n".join(filtered) + "\n", encoding="utf-8")
@@ -68,11 +83,45 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
     return target
 
 
+def _windows_msvc_env() -> dict[str, str] | None:
+    """Return an environment with the MSVC x64 toolchain initialized, or None.
+
+    Several engine dependencies (editdistance, pyworld, webrtcvad) must compile
+    C/C++ extensions on Windows; setuptools cannot always discover Build Tools
+    on server SKUs, so initialize vcvarsall explicitly and use DISTUTILS_USE_SDK.
+    """
+    if not is_windows():
+        return None
+    candidates = [
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+        / "Microsoft Visual Studio/2022/BuildTools/VC/Auxiliary/Build/vcvarsall.bat",
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+        / "Microsoft Visual Studio/2022/Community/VC/Auxiliary/Build/vcvarsall.bat",
+    ]
+    vcvarsall = next((c for c in candidates if c.is_file()), None)
+    if vcvarsall is None:
+        return None
+    proc = subprocess.run(
+        f'cmd /u /c ""{vcvarsall}" x64 >nul 2>&1 && set"',
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        return None
+    env = {}
+    for line in proc.stdout.decode("utf-16le", errors="replace").splitlines():
+        if "=" in line:
+            key, _, value = line.partition("=")
+            env[key] = value
+    env["DISTUTILS_USE_SDK"] = "1"
+    return env
+
+
 def pip_install(requirements: Path, mirror: str = "") -> None:
     cmd = [sys.executable, "-m", "pip", "install", "-r", str(_requirements_for_local_hardware(requirements))]
     if mirror:
         cmd += ["-i", mirror]
-    run(cmd)
+    msvc_env = _windows_msvc_env()
+    run(cmd, env=msvc_env)
 
 
 def _ensure_windows_cuda_torch(torch_index_url: str) -> bool:
