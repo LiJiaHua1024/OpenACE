@@ -847,7 +847,7 @@
     ],
     "baseline_to_final_cleanup_growth_mib": 0,
     "growth_threshold_mib": 512,
-    "note": "OpenACE engine inference intentionally runs in child processes; torch.cuda counters are therefore host-process counters (usually zero), while nvidia-smi is the authoritative cross-process CUDA memory measurement."
+    "note": "Memory-audit rounds intentionally use a compact two-bar project so repeated engine lifecycle leakage is measured without tripling the longform runtime; every round still executes the complete HTTP SVS + ACE-Step + Demucs chain. OpenACE engine inference intentionally runs in child processes; torch.cuda counters are therefore host-process counters (usually zero), while nvidia-smi is the authoritative cross-process CUDA memory measurement."
   },
   "chain": {
     "project_id": "project_71c78d41dedd",
