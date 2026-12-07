@@ -6,6 +6,8 @@ import { barForTick, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import type { ArrangementScoreSelection, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
 import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
 import { DawCheckbox, DawSelect, DawSlider } from './daw'
+import type { StudioDrawerTab } from './StudioDock'
+import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
 
 interface Props {
   project: Project
@@ -23,8 +25,8 @@ interface Props {
   sourceAudio: string
   sourceClipId?: string
   onSourceAudioChange(path: string, clipId?: string): void
-  activeTab?: 'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export'
-  onTabChange?(tab: 'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export'): void
+  activeTab?: StudioDrawerTab
+  onTabChange?(tab: StudioDrawerTab): void
   onClose?(): void
 }
 
@@ -1144,9 +1146,9 @@ function RenderPanel(props: Props) {
     if (exportRangeMode === 'arrangement' && !arrangementScoreRange) setExportRangeMode('full')
   }, [exportRangeMode, playbackLoop?.start, playbackLoop?.end, arrangementScoreRange?.start, arrangementScoreRange?.end])
 
-  const [internalTab, setInternalTab] = useState<'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export'>('voice')
+  const [internalTab, setInternalTab] = useState<StudioDrawerTab>('voice')
   const currentTab = props.activeTab ?? internalTab
-  const setTab = (tab: 'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export') => {
+  const setTab = (tab: StudioDrawerTab) => {
     setInternalTab(tab)
     props.onTabChange?.(tab)
   }
@@ -1165,9 +1167,21 @@ function RenderPanel(props: Props) {
         )}
       </div>
       <nav className="inspector-nav v2-drawer-tabs" aria-label={t('Inspector sections')}>
-        {(['voice', 'lyrics', 'ai', 'library', 'jobs', 'export'] as const).map(tab => (
+        {(['voice', 'lyrics', 'ai', 'library', 'jobs', 'export', 'system'] as const).map(tab => (
           <button key={tab} type="button" className={currentTab === tab ? 'active' : ''} onClick={() => setTab(tab)}>
-            {tab === 'voice' ? t('Voice') : tab === 'lyrics' ? t('Lyrics') : tab === 'ai' ? t('AI') : tab === 'library' ? t('Library') : tab === 'jobs' ? t('Jobs') : t('Export')}
+            {tab === 'voice'
+              ? t('Voice')
+              : tab === 'lyrics'
+                ? t('Lyrics')
+                : tab === 'ai'
+                  ? t('AI')
+                  : tab === 'library'
+                    ? t('Library')
+                    : tab === 'jobs'
+                      ? t('Jobs')
+                      : tab === 'export'
+                        ? t('Export')
+                        : t('Setup')}
           </button>
         ))}
       </nav>
@@ -2306,6 +2320,7 @@ function RenderPanel(props: Props) {
         </div>
       </section>
       )}
+      {currentTab === 'system' && <SystemDiagnosticsPanel />}
       {error && <div className="error-banner">{error}</div>}
       </div>
     </aside>

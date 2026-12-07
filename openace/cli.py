@@ -10,6 +10,7 @@ from typing import Any
 
 from openace.core import editing
 from openace.core.platform_utils import configure_utf8_stdio
+from openace.core.runtime_diagnostics import collect_runtime_diagnostics
 from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
@@ -1707,6 +1708,10 @@ def cmd_import_ufdata(args) -> None:
     emit(project.model_dump(mode="json"))
 
 
+def cmd_system_diagnostics(_args) -> None:
+    emit(collect_runtime_diagnostics(data_dir=DATA))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="openace-tool", description="OpenACE atomic local CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -2432,6 +2437,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ufdata-exclude-phonemes", action="store_true")
     p.add_argument("--ufdata-merge-tracks", action="store_true")
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("system-diagnostics", help="inspect host GPU, memory, FFmpeg, and model readiness")
+    p.set_defaults(func=cmd_system_diagnostics)
     return parser
 
 

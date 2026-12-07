@@ -130,3 +130,51 @@ def test_windows_msvc_env_sets_distutils_use_sdk_when_toolchain_present():
     else:
         assert env is None
 
+
+def test_windows_prebuilt_wheel_substitutions_and_marker_preservation(tmp_path: Path):
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        "webrtcvad==2.0.10; sys_platform == 'win32'\n"
+        "pyworld>=0.3.4 # comment\n"
+        "editdistance==0.8.1\n"
+        "webrtcvad-wheels==2.0.14\n"
+        "numpy>=1.24\n",
+        encoding="utf-8",
+    )
+    with patch.object(bootstrap, "is_windows", return_value=True), patch.object(
+        bootstrap, "_cuda_compute_capability", return_value=(8, 0)
+    ):
+        filtered = bootstrap._requirements_for_local_hardware(requirements)
+
+    text = filtered.read_text(encoding="utf-8")
+    assert "webrtcvad-wheels; sys_platform == 'win32'" in text
+    assert "pyworld-prebuilt # comment" in text
+    assert "editdistance\n" in text
+    assert "editdistance==0.8.1" not in text
+    assert "webrtcvad-wheels==2.0.14" in text
+    assert "numpy>=1.24" in text
+
+
+def test_pip_install_prints_msvc_winget_hint_on_windows_failure_without_msvc(tmp_path: Path, capsys):
+    import subprocess
+
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text("numpy\n", encoding="utf-8")
+
+    err = subprocess.CalledProcessError(1, ["pip", "install"])
+    with patch.object(bootstrap, "is_windows", return_value=True), patch.object(
+        bootstrap, "_cuda_compute_capability", return_value=(7, 5)
+    ), patch.object(bootstrap, "_windows_msvc_env", return_value=None), patch.object(
+        bootstrap, "run", side_effect=err
+    ):
+        try:
+            bootstrap.pip_install(requirements)
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            raise AssertionError("expected CalledProcessError to be re-raised")
+
+    out = capsys.readouterr().out
+    assert "winget install Microsoft.VisualStudio.2022.BuildTools" in out
+
+

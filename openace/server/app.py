@@ -48,6 +48,7 @@ from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.audio_file_imports import copy_audio_imports_to_uploads, decoded_audio_cache, delete_audio_source_and_orphaned_decode_cache, place_imported_audio_file_batch, probe_audio_file, validate_audio_import_filename
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.platform_utils import atomic_write_text, configure_utf8_stdio, sanitize_filename_component, read_text_shared
+from openace.core.runtime_diagnostics import collect_runtime_diagnostics
 from openace.core.voice_library import VoiceLibrary
 from openace.core.instrument_library import InstrumentLibrary
 from openace.core.voice_operations import delete_voice_with_project_cleanup
@@ -570,6 +571,11 @@ def health() -> Dict[str, Any]:
         "fixture_mode": os.environ.get("OPENACE_CI_SYNTH_FIXTURE") == "1",
         "vram": vram_manager.status(),
     }
+
+
+@app.get("/api/system/diagnostics")
+def system_diagnostics() -> Dict[str, Any]:
+    return collect_runtime_diagnostics(data_dir=DATA)
 
 
 @app.get("/api/events")

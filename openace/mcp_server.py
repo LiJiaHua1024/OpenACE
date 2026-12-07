@@ -9,6 +9,7 @@ from typing import List, Optional
 
 from openace.core import editing
 from openace.core.platform_utils import configure_utf8_stdio
+from openace.core.runtime_diagnostics import collect_runtime_diagnostics
 from openace.core.consolidation import consolidate_track_clips
 from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
 from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
@@ -1692,6 +1693,11 @@ def delete_instrument_unison_preset(preset_id: str) -> str:
     return dumps({"ok": True, "deleted": preset.model_dump(mode="json")})
 
 
+def system_diagnostics() -> str:
+    """Return host GPU, memory/pagefile, FFmpeg filter, and open model readiness diagnostics."""
+    return dumps(collect_runtime_diagnostics(data_dir=DATA))
+
+
 def build_mcp_server():
     try:
         from mcp.server.fastmcp import FastMCP
@@ -1839,6 +1845,7 @@ def build_mcp_server():
     mcp.tool()(import_arrangement_files_into_project)
     mcp.tool()(import_musicxml_project)
     mcp.tool()(import_ufdata_project)
+    mcp.tool()(system_diagnostics)
     return mcp
 
 

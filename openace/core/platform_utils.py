@@ -340,3 +340,55 @@ def ffmpeg_install_hint(feature: str = "") -> str:
             "(e.g. `winget install Gyan.FFmpeg`) and restart your terminal so ffmpeg/ffprobe are in PATH."
         )
     return f"install ffmpeg{detail}"
+
+
+def query_windows_memory_commit(*, force: bool = False) -> dict[str, float] | None:
+    """Return Windows physical RAM, commit limit, and pagefile headroom in GiB."""
+    if not force and not is_windows():
+        return None
+    try:
+        import ctypes
+
+        class PerformanceInformation(ctypes.Structure):
+            _fields_ = [
+                ("cb", ctypes.c_ulong),
+                ("CommitTotal", ctypes.c_size_t),
+                ("CommitLimit", ctypes.c_size_t),
+                ("CommitPeak", ctypes.c_size_t),
+                ("PhysicalTotal", ctypes.c_size_t),
+                ("PhysicalAvailable", ctypes.c_size_t),
+                ("SystemCache", ctypes.c_size_t),
+                ("KernelTotal", ctypes.c_size_t),
+                ("KernelPaged", ctypes.c_size_t),
+                ("KernelNonpaged", ctypes.c_size_t),
+                ("PageSize", ctypes.c_size_t),
+                ("HandleCount", ctypes.c_ulong),
+                ("ProcessCount", ctypes.c_ulong),
+                ("ThreadCount", ctypes.c_ulong),
+            ]
+
+        info = PerformanceInformation()
+        info.cb = ctypes.sizeof(info)
+        if not ctypes.windll.psapi.GetPerformanceInfo(ctypes.byref(info), info.cb):
+            return None
+        page_size = int(info.PageSize) or 4096
+        gib = float(1024**3)
+        physical_total_gb = int(info.PhysicalTotal) * page_size / gib
+        commit_limit_gb = int(info.CommitLimit) * page_size / gib
+        headroom_gb = max(0.0, (int(info.CommitLimit) - int(info.PhysicalTotal)) * page_size / gib)
+        return {
+            "physical_total_gb": round(physical_total_gb, 2),
+            "commit_limit_gb": round(commit_limit_gb, 2),
+            "pagefile_headroom_gb": round(headroom_gb, 2),
+        }
+    except Exception:
+        return None
+
+
+def windows_msvc_install_hint() -> str:
+    """Return the winget command to install MSVC C++ Build Tools on Windows."""
+    return (
+        'winget install Microsoft.VisualStudio.2022.BuildTools --override '
+        '"--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"'
+    )
+

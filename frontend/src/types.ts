@@ -607,3 +607,66 @@ export interface ArrangementScoreSelection {
   trackIds: string[]
   coveredTrackIds?: string[]
 }
+
+export interface RuntimeModelStatus {
+  id: string
+  name: string
+  status: 'ready' | 'partial' | 'missing'
+  path: string
+  missing: string[]
+  detail: string
+  installed_voices?: string[]
+}
+
+export interface RuntimeDiagnostics {
+  overall_status: 'ready' | 'degraded' | 'missing_required'
+  fixture_mode: boolean
+  platform: {
+    os: string
+    system: string
+    release: string
+    machine: string
+    python_version: string
+    python_executable: string
+  }
+  gpu: {
+    status: 'ok' | 'warning' | 'unavailable'
+    nvidia_smi: string | null
+    name: string | null
+    total_gb: number | null
+    free_gb: number | null
+    vram_budget_gb: number
+    active_engine: string | null
+    torch_installed: boolean
+    torch_version: string | null
+    torch_cuda_version: string | null
+    detail: string
+  }
+  memory: {
+    status: 'ok' | 'warning' | 'unknown'
+    is_windows: boolean
+    physical_total_gb: number | null
+    commit_limit_gb: number | null
+    pagefile_headroom_gb: number | null
+    detail: string
+  }
+  ffmpeg: {
+    status: 'ok' | 'warning' | 'missing'
+    ffmpeg_path: string | null
+    ffprobe_path: string | null
+    version: string | null
+    has_rubberband: boolean
+    has_subtitles: boolean
+    install_hint: string
+    detail: string
+  }
+  models: RuntimeModelStatus[]
+  setup_commands: {
+    official: string
+    china_mirror: string
+    ffmpeg_install: string
+    windows_msvc: string
+  }
+  warnings: string[]
+}
+

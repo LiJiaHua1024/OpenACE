@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,7 +17,9 @@ from openace.core.platform_utils import (  # noqa: E402
     ffmpeg_install_hint,
     find_nvidia_smi,
     is_windows,
+    query_windows_memory_commit,
     utf8_subprocess_env,
+    windows_msvc_install_hint,
 )
 from openace.engines.downloader import download_hf, ensure_engine_sources, sync_acestep_model_code  # noqa: E402
 
@@ -35,6 +38,43 @@ def _cuda_compute_capability() -> tuple[int, int] | None:
     except Exception:
         pass
     return None
+
+
+_REQ_LINE_RE = re.compile(
+    r"^(?P<pkg>[A-Za-z0-9_.-]+)(?P<spec>[^;#]*?)(?P<marker>\s*;[^#]*)?(?P<comment>\s*#.*)?$"
+)
+
+
+def _rewrite_windows_prebuilt_wheels(lines: list[str]) -> tuple[list[str], list[str]]:
+    """Prefer Windows prebuilt binary forks/relaxed pins to avoid MSVC builds."""
+    rewritten: list[str] = []
+    notes: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("-"):
+            rewritten.append(line)
+            continue
+        match = _REQ_LINE_RE.match(stripped)
+        if not match:
+            rewritten.append(line)
+            continue
+        pkg = match.group("pkg")
+        spec = match.group("spec") or ""
+        marker = match.group("marker") or ""
+        comment = match.group("comment") or ""
+        pkg_norm = pkg.lower().replace("_", "-")
+        if pkg_norm == "webrtcvad":
+            rewritten.append(f"webrtcvad-wheels{marker}{comment}")
+            notes.append("webrtcvad -> webrtcvad-wheels")
+        elif pkg_norm == "pyworld":
+            rewritten.append(f"pyworld-prebuilt{marker}{comment}")
+            notes.append("pyworld -> pyworld-prebuilt")
+        elif pkg_norm == "editdistance" and "==" in spec:
+            rewritten.append(f"editdistance{marker}{comment}")
+            notes.append("editdistance pin relaxed for prebuilt Windows wheel")
+        else:
+            rewritten.append(line)
+    return rewritten, notes
 
 
 def _requirements_for_local_hardware(requirements: Path) -> Path:
@@ -61,6 +101,9 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
         filtered = [line for line in filtered if not _is_torch_pin(line)]
         if len(filtered) != before:
             print("Skipping upstream torch pins on Windows; CUDA torch is provisioned centrally")
+        filtered, wheel_notes = _rewrite_windows_prebuilt_wheels(filtered)
+        for note in wheel_notes:
+            print(f"Windows prebuilt wheel adjustment: {note}")
     if sys.version_info >= (3, 13):
         # numpy 1.x never published cp313 wheels on any platform; upstream numpy<2 pins
         # are unbuildable without a compiler and must relax to numpy 2.x.
@@ -128,7 +171,15 @@ def pip_install(requirements: Path, mirror: str = "") -> None:
     if mirror:
         cmd += ["-i", mirror]
     msvc_env = _windows_msvc_env()
-    run(cmd, env=msvc_env)
+    try:
+        run(cmd, env=msvc_env)
+    except subprocess.CalledProcessError:
+        if is_windows() and msvc_env is None:
+            print(
+                "Windows C/C++ build failed and MSVC Build Tools were not detected. "
+                f"Install them and retry: {windows_msvc_install_hint()}"
+            )
+        raise
 
 
 # Pinned to the torch build ACE-Step pins for win32; bleeding-edge torch has shipped
@@ -147,32 +198,16 @@ def _warn_if_windows_commit_limit_low() -> None:
     """
     if not is_windows():
         return
-    try:
-        import ctypes
-
-        class PerformanceInformation(ctypes.Structure):
-            _fields_ = [
-                ("cb", ctypes.c_ulong), ("CommitTotal", ctypes.c_size_t), ("CommitLimit", ctypes.c_size_t),
-                ("CommitPeak", ctypes.c_size_t), ("PhysicalTotal", ctypes.c_size_t), ("PhysicalAvailable", ctypes.c_size_t),
-                ("SystemCache", ctypes.c_size_t), ("KernelTotal", ctypes.c_size_t), ("KernelPaged", ctypes.c_size_t),
-                ("KernelNonpaged", ctypes.c_size_t), ("PageSize", ctypes.c_size_t), ("HandleCount", ctypes.c_ulong),
-                ("ProcessCount", ctypes.c_ulong), ("ThreadCount", ctypes.c_ulong),
-            ]
-
-        info = PerformanceInformation()
-        info.cb = ctypes.sizeof(info)
-        if not ctypes.windll.psapi.GetPerformanceInfo(ctypes.byref(info), info.cb):
-            return
-        page_size = int(info.PageSize) or 4096
-        headroom_gb = (int(info.CommitLimit) - int(info.PhysicalTotal)) * page_size / float(1024 ** 3)
-        if headroom_gb < 8.0:
-            print(
-                f"WARNING: Windows pagefile headroom is {max(0.0, headroom_gb):.1f}GB; large model loading needs pagefile-backed commit. "
-                "Enable a system-managed pagefile (System Properties > Performance > Virtual Memory) or expect "
-                "os error 1455 / spurious CUDA out-of-memory failures."
-            )
-    except Exception:
+    metrics = query_windows_memory_commit(force=True)
+    if metrics is None:
         return
+    headroom_gb = metrics["pagefile_headroom_gb"]
+    if headroom_gb < 8.0:
+        print(
+            f"WARNING: Windows pagefile headroom is {headroom_gb:.1f}GB; large model loading needs pagefile-backed commit. "
+            "Enable a system-managed pagefile (System Properties > Performance > Virtual Memory) or expect "
+            "os error 1455 / spurious CUDA out-of-memory failures."
+        )
 
 
 def _ensure_windows_cuda_torch(torch_index_url: str) -> bool:

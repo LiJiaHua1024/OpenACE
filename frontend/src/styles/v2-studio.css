@@ -409,8 +409,8 @@
   flex: none;
   display: flex;
   align-items: stretch;
-  gap: 2px;
-  padding: 0 10px;
+  gap: 1px;
+  padding: 0 6px;
   height: 34px;
   background: transparent;
   border-bottom: 1px solid var(--oa-border-subtle);
@@ -418,15 +418,17 @@
 
 .inspector-nav.v2-drawer-tabs button {
   flex: 1 1 0;
+  min-width: 0;
   height: 100%;
-  padding: 0 4px;
+  padding: 0 2px;
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: transparent;
   color: var(--oa-text-muted);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .inspector-nav.v2-drawer-tabs button:hover {
@@ -3064,4 +3066,257 @@
 .oa-modal-footer {
   background: #131417;
   border-color: rgba(255, 255, 255, 0.07);
+}
+
+/* === Studio Runtime Diagnostics & Setup Panel === */
+.sys-diag-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sys-diag-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sys-diag-refresh-btn,
+.sys-diag-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #1a1c22;
+  color: var(--oa-text-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sys-diag-refresh-btn:hover:not(:disabled),
+.sys-diag-copy-btn:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.sys-diag-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sys-diag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #181a20;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: var(--oa-text-primary);
+}
+
+.sys-diag-pill.is-ok {
+  border-color: rgba(52, 211, 153, 0.35);
+  color: #6ee7b7;
+}
+
+.sys-diag-pill.is-warn {
+  border-color: rgba(251, 191, 36, 0.35);
+  color: #fcd34d;
+}
+
+.sys-diag-pill.is-err {
+  border-color: rgba(248, 113, 113, 0.38);
+  color: #fca5a5;
+}
+
+.sys-diag-pill.is-info {
+  border-color: rgba(82, 116, 255, 0.40);
+  color: #9bb1ff;
+}
+
+.sys-diag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+  flex: none;
+  background: #6b7280;
+}
+
+.sys-diag-dot.is-ok,
+.sys-diag-pill.is-ok .sys-diag-dot {
+  background: #34d399;
+}
+
+.sys-diag-dot.is-warn,
+.sys-diag-pill.is-warn .sys-diag-dot {
+  background: #fbbf24;
+}
+
+.sys-diag-dot.is-err,
+.sys-diag-pill.is-err .sys-diag-dot {
+  background: #f87171;
+}
+
+.sys-diag-grid,
+.sys-diag-model-list,
+.sys-diag-cmd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sys-diag-card,
+.sys-diag-model-row,
+.sys-diag-cmd-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #17191e;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sys-diag-card-head,
+.sys-diag-model-top,
+.sys-diag-cmd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--oa-text-primary);
+}
+
+.sys-diag-card-head strong {
+  flex: 1 1 auto;
+  font-weight: 600;
+}
+
+.sys-diag-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--oa-text-secondary);
+}
+
+.sys-diag-sub,
+.sys-diag-muted {
+  font-size: 10.5px;
+  color: var(--oa-text-muted);
+  word-break: break-word;
+}
+
+.sys-diag-tags {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.sys-diag-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: #121316;
+}
+
+.sys-diag-tag.is-ok {
+  border-color: rgba(52, 211, 153, 0.32);
+  color: #6ee7b7;
+}
+
+.sys-diag-tag.is-err {
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fca5a5;
+}
+
+.sys-diag-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sys-diag-section-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--oa-text-secondary);
+}
+
+.sys-diag-model-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.sys-diag-status-chip {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.sys-diag-status-chip.is-ready {
+  background: rgba(52, 211, 153, 0.14);
+  color: #6ee7b7;
+}
+
+.sys-diag-status-chip.is-partial {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fcd34d;
+}
+
+.sys-diag-status-chip.is-missing {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--oa-text-muted);
+}
+
+.sys-diag-warnings {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10.5px;
+  color: #fcd34d;
+}
+
+.sys-diag-cmd-code {
+  display: block;
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: #111215;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: #cdd5e4;
+  font-size: 10.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.sys-diag-refresh-btn .spin {
+  animation: sysDiagSpin 0.9s linear infinite;
+}
+
+@keyframes sysDiagSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }

@@ -34,6 +34,7 @@ import {
 import { api, importAudioClip } from '../api'
 import { tr, useI18n } from '../i18n'
 import type { Project } from '../types'
+import type { StudioDrawerTab } from './StudioDock'
 import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { DawCheckbox, DawSelect, MetronomeIcon } from './daw'
 
@@ -91,7 +92,7 @@ interface Props {
   onUpdateProjectOrganization(projectId: string, patch: { pinned?: boolean; tags?: string[]; folders?: string[] }): void
   onInstantiateTemplate(templateId: string): void
   studioDrawerOpen?: boolean
-  studioDrawerTab?: 'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export' | null
+  studioDrawerTab?: StudioDrawerTab | null
   onOpenExport?(): void
   onToggleStudioDrawer?(): void
 }

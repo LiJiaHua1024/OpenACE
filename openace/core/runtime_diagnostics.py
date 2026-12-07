@@ -1,0 +1,453 @@
+"""Runtime hardware, FFmpeg, and open-source model readiness diagnostics."""
+from __future__ import annotations
+
+import importlib.metadata
+import importlib.util
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from openace.core.platform_utils import (
+    ffmpeg_install_hint,
+    find_nvidia_smi,
+    is_windows,
+    query_windows_memory_commit,
+    utf8_subprocess_env,
+    windows_msvc_install_hint,
+)
+from openace.engines.vram import query_cuda_visible_nvidia_gpu, vram_manager
+
+_ROOT = Path(__file__).resolve().parents[2]
+_DATA = Path(os.environ.get("OPENACE_DATA_DIR", _ROOT / "data"))
+
+
+def _has_nonempty_dir(path: Path) -> bool:
+    try:
+        return path.is_dir() and any(path.iterdir())
+    except OSError:
+        return False
+
+
+def _inspect_torch_metadata() -> dict[str, Any]:
+    """Inspect installed PyTorch metadata without importing torch or initializing CUDA."""
+    loaded = sys.modules.get("torch")
+    if loaded is not None:
+        version = getattr(loaded, "__version__", None)
+        cuda_ver = getattr(getattr(loaded, "version", None), "cuda", None)
+        return {
+            "torch_installed": True,
+            "torch_version": str(version) if version else None,
+            "torch_cuda_version": str(cuda_ver) if cuda_ver else None,
+        }
+
+    if importlib.util.find_spec("torch") is None:
+        return {
+            "torch_installed": False,
+            "torch_version": None,
+            "torch_cuda_version": None,
+        }
+
+    try:
+        version = importlib.metadata.version("torch")
+    except importlib.metadata.PackageNotFoundError:
+        version = None
+    cuda_ver: str | None = None
+    if version:
+        match = re.search(r"\+cu(\d+)", version)
+        if match:
+            digits = match.group(1)
+            cuda_ver = f"{digits[:-1]}.{digits[-1]}" if len(digits) >= 2 else digits
+    return {
+        "torch_installed": True,
+        "torch_version": version,
+        "torch_cuda_version": cuda_ver,
+    }
+
+
+def _collect_gpu_status() -> dict[str, Any]:
+    nvidia_smi = find_nvidia_smi()
+    gpu = query_cuda_visible_nvidia_gpu()
+    vram_status = vram_manager.status()
+    torch_info = _inspect_torch_metadata()
+
+    if gpu is not None:
+        if torch_info["torch_installed"] and torch_info["torch_cuda_version"]:
+            status = "ok"
+            detail = (
+                f"{gpu['name']} ({gpu['free_gb']:.1f}/{gpu['total_gb']:.1f} GB free, "
+                f"CUDA {torch_info['torch_cuda_version']})"
+            )
+        elif not torch_info["torch_installed"]:
+            status = "warning"
+            detail = f"{gpu['name']} detected, but PyTorch is not installed."
+        else:
+            status = "warning"
+            detail = (
+                f"{gpu['name']} detected, but PyTorch ({torch_info['torch_version'] or 'CPU'}) "
+                "has no CUDA build."
+            )
+    elif nvidia_smi:
+        status = "unavailable"
+        detail = "NVIDIA driver found, but no CUDA-visible GPU is exposed."
+    else:
+        status = "unavailable"
+        detail = "No NVIDIA GPU detected; CPU authoring and local preview work normally."
+
+    return {
+        "status": status,
+        "nvidia_smi": nvidia_smi,
+        "name": str(gpu["name"]) if gpu is not None else None,
+        "total_gb": round(float(gpu["total_gb"]), 2) if gpu is not None else None,
+        "free_gb": round(float(gpu["free_gb"]), 2) if gpu is not None else None,
+        "vram_budget_gb": float(vram_status["budget_gb"]),
+        "active_engine": vram_status["active"],
+        "torch_installed": torch_info["torch_installed"],
+        "torch_version": torch_info["torch_version"],
+        "torch_cuda_version": torch_info["torch_cuda_version"],
+        "detail": detail,
+    }
+
+
+def _collect_memory_status() -> dict[str, Any]:
+    win = is_windows()
+    if win:
+        metrics = query_windows_memory_commit(force=True)
+        if metrics is None:
+            return {
+                "status": "unknown",
+                "is_windows": True,
+                "physical_total_gb": None,
+                "commit_limit_gb": None,
+                "pagefile_headroom_gb": None,
+                "detail": "Unable to query Windows memory commit limit.",
+            }
+        headroom = metrics["pagefile_headroom_gb"]
+        status = "warning" if headroom < 8.0 else "ok"
+        detail = (
+            f"Physical RAM {metrics['physical_total_gb']:.1f} GB, "
+            f"commit limit {metrics['commit_limit_gb']:.1f} GB "
+            f"(pagefile headroom {headroom:.1f} GB)."
+        )
+        return {
+            "status": status,
+            "is_windows": True,
+            "physical_total_gb": metrics["physical_total_gb"],
+            "commit_limit_gb": metrics["commit_limit_gb"],
+            "pagefile_headroom_gb": headroom,
+            "detail": detail,
+        }
+
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        try:
+            values_kb: dict[str, int] = {}
+            for line in meminfo.read_text(encoding="utf-8", errors="replace").splitlines():
+                if ":" in line:
+                    key, _, rest = line.partition(":")
+                    parts = rest.strip().split()
+                    if parts and parts[0].isdigit():
+                        values_kb[key] = int(parts[0])
+            if "MemTotal" in values_kb:
+                total_gb = round(values_kb["MemTotal"] / (1024 * 1024), 2)
+                avail_kb = values_kb.get("MemAvailable", values_kb.get("MemFree"))
+                avail_str = (
+                    f", {avail_kb / (1024 * 1024):.1f} GB available"
+                    if avail_kb is not None
+                    else ""
+                )
+                return {
+                    "status": "ok",
+                    "is_windows": False,
+                    "physical_total_gb": total_gb,
+                    "commit_limit_gb": None,
+                    "pagefile_headroom_gb": None,
+                    "detail": f"Physical RAM {total_gb:.1f} GB{avail_str}.",
+                }
+        except OSError:
+            pass
+    return {
+        "status": "unknown",
+        "is_windows": False,
+        "physical_total_gb": None,
+        "commit_limit_gb": None,
+        "pagefile_headroom_gb": None,
+        "detail": "Host RAM query unavailable.",
+    }
+
+
+def _collect_ffmpeg_status() -> dict[str, Any]:
+    ffmpeg_path = shutil.which("ffmpeg")
+    ffprobe_path = shutil.which("ffprobe")
+    install_hint = ffmpeg_install_hint("librubberband & libass")
+    if not ffmpeg_path or not ffprobe_path:
+        missing = "ffmpeg" if not ffmpeg_path else "ffprobe"
+        return {
+            "status": "missing",
+            "ffmpeg_path": ffmpeg_path,
+            "ffprobe_path": ffprobe_path,
+            "version": None,
+            "has_rubberband": False,
+            "has_subtitles": False,
+            "install_hint": install_hint,
+            "detail": f"Required {missing} executable was not found in PATH.",
+        }
+
+    version_line: str | None = None
+    has_rubberband = False
+    has_subtitles = False
+    env = utf8_subprocess_env()
+    try:
+        ver_proc = subprocess.run(
+            [ffmpeg_path, "-version"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3,
+            check=False,
+        )
+        if ver_proc.returncode == 0 and ver_proc.stdout.strip():
+            version_line = ver_proc.stdout.splitlines()[0].strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    try:
+        filt_proc = subprocess.run(
+            [ffmpeg_path, "-hide_banner", "-filters"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=4,
+            check=False,
+        )
+        filters_out = filt_proc.stdout or ""
+        has_rubberband = bool(re.search(r"\brubberband\b", filters_out))
+        has_subtitles = bool(re.search(r"\bsubtitles\b", filters_out))
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    if has_rubberband and has_subtitles:
+        status = "ok"
+        detail = "FFmpeg & ffprobe ready (librubberband + libass subtitles enabled)."
+    else:
+        missing_filters = [
+            name
+            for name, ok in (("librubberband", has_rubberband), ("libass subtitles", has_subtitles))
+            if not ok
+        ]
+        status = "warning"
+        detail = f"FFmpeg found, but missing {', '.join(missing_filters)} filter support."
+
+    return {
+        "status": status,
+        "ffmpeg_path": ffmpeg_path,
+        "ffprobe_path": ffprobe_path,
+        "version": version_line,
+        "has_rubberband": has_rubberband,
+        "has_subtitles": has_subtitles,
+        "install_hint": install_hint,
+        "detail": detail,
+    }
+
+
+def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
+    external = root / "external"
+    soulx_dir = external / "SoulX-Singer"
+    soulx_ckpt = soulx_dir / "pretrained_models/SoulX-Singer"
+    soulx_missing = [
+        str(p.relative_to(root))
+        for p in (
+            soulx_dir / "cli/inference.py",
+            soulx_ckpt / "model.pt",
+            soulx_ckpt / "model-svc.pt",
+        )
+        if not p.is_file()
+    ]
+    soulx_status = "ready" if not soulx_missing else ("partial" if soulx_dir.exists() else "missing")
+
+    preprocess_dir = soulx_ckpt.parent / "SoulX-Singer-Preprocess"
+    preprocess_ready = _has_nonempty_dir(preprocess_dir)
+    preprocess_status = (
+        "ready" if preprocess_ready else ("partial" if preprocess_dir.exists() else "missing")
+    )
+
+    acestep_dir = external / "ACE-Step-1.5"
+    acestep_ckpts = acestep_dir / "checkpoints"
+    acestep_missing: list[str] = []
+    for req_file in (acestep_dir / "cli.py", acestep_dir / "acestep/inference.py"):
+        if not req_file.is_file():
+            acestep_missing.append(str(req_file.relative_to(root)))
+    for req_dir in (acestep_ckpts / "acestep-v15-turbo", acestep_ckpts / "acestep-v15-base"):
+        if not _has_nonempty_dir(req_dir):
+            acestep_missing.append(str(req_dir.relative_to(root)))
+    acestep_status = (
+        "ready" if not acestep_missing else ("partial" if acestep_dir.exists() else "missing")
+    )
+
+    piper_available = importlib.util.find_spec("piper_tts") is not None
+    voices_dir = data / "speech_voices"
+    installed_voices = (
+        sorted(p.stem for p in voices_dir.glob("*.onnx") if p.is_file())
+        if voices_dir.is_dir()
+        else []
+    )
+    if piper_available:
+        piper_detail = (
+            f"piper-tts installed; {len(installed_voices)} cached voice(s)"
+            if installed_voices
+            else "piper-tts installed; voices download on first Speech synthesis."
+        )
+    else:
+        piper_detail = "piper-tts package is missing from the Python environment."
+
+    demucs_available = importlib.util.find_spec("demucs") is not None
+
+    return [
+        {
+            "id": "soulx_singer",
+            "name": "SoulX-Singer (SVS & SVC)",
+            "status": soulx_status,
+            "path": str(soulx_dir),
+            "missing": soulx_missing,
+            "detail": (
+                "Source and SVS/SVC checkpoints present."
+                if soulx_status == "ready"
+                else "Run scripts/bootstrap_models.py to install SoulX-Singer weights."
+            ),
+        },
+        {
+            "id": "soulx_preprocess",
+            "name": "SoulX Reference Preprocess",
+            "status": preprocess_status,
+            "path": str(preprocess_dir),
+            "missing": [] if preprocess_ready else [str(preprocess_dir.relative_to(root))],
+            "detail": (
+                "Reference voice preprocessing weights ready."
+                if preprocess_ready
+                else "Missing SoulX-Singer-Preprocess checkpoint directory."
+            ),
+        },
+        {
+            "id": "acestep_15",
+            "name": "ACE-Step 1.5 (BGM / Stem / Cover)",
+            "status": acestep_status,
+            "path": str(acestep_dir),
+            "missing": acestep_missing,
+            "detail": (
+                "Turbo & Base checkpoints ready."
+                if acestep_status == "ready"
+                else "Run scripts/bootstrap_models.py to install ACE-Step 1.5 weights."
+            ),
+        },
+        {
+            "id": "piper_tts",
+            "name": "Piper Neural Speech",
+            "status": "ready" if piper_available else "missing",
+            "path": str(voices_dir),
+            "installed_voices": installed_voices,
+            "missing": [] if piper_available else ["piper_tts"],
+            "detail": piper_detail,
+        },
+        {
+            "id": "demucs",
+            "name": "Demucs Stem Separation",
+            "status": "ready" if demucs_available else "missing",
+            "path": "",
+            "missing": [] if demucs_available else ["demucs"],
+            "detail": (
+                "demucs package installed."
+                if demucs_available
+                else "Optional stem separation backend; install with `pip install -e .[gpu]`."
+            ),
+        },
+    ]
+
+
+def collect_runtime_diagnostics(
+    repo_root: Path | None = None,
+    data_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Collect host, GPU, FFmpeg, memory, and model readiness diagnostics safely."""
+    root = Path(repo_root) if repo_root is not None else _ROOT
+    data = Path(data_dir) if data_dir is not None else _DATA
+
+    gpu = _collect_gpu_status()
+    memory = _collect_memory_status()
+    ffmpeg = _collect_ffmpeg_status()
+    models = _collect_models_status(root, data)
+    fixture_mode = os.environ.get("OPENACE_CI_SYNTH_FIXTURE") == "1"
+
+    win = is_windows()
+    py_exe = sys.executable or "python"
+    setup_commands = {
+        "official": f'"{py_exe}" scripts/bootstrap_models.py --install-deps',
+        "china_mirror": (
+            f'"{py_exe}" scripts/bootstrap_models.py --install-deps '
+            "--hf-endpoint https://hf-mirror.com "
+            "--pypi-mirror https://pypi.tuna.tsinghua.edu.cn/simple"
+        ),
+        "ffmpeg_install": (
+            "winget install Gyan.FFmpeg" if win else "sudo apt-get install -y ffmpeg fonts-noto-cjk"
+        ),
+        "windows_msvc": windows_msvc_install_hint() if win else "",
+    }
+
+    warnings: list[str] = []
+    if ffmpeg["status"] != "ok":
+        warnings.append(str(ffmpeg["detail"]))
+    if memory["status"] == "warning":
+        warnings.append(
+            f"Windows pagefile headroom is {memory['pagefile_headroom_gb']:.1f} GB (< 8 GB); "
+            "enable a system-managed pagefile to prevent os error 1455 / CUDA commit OOM."
+        )
+    if gpu["status"] == "warning":
+        warnings.append(str(gpu["detail"]))
+    missing_core = [m["name"] for m in models[:3] if m["status"] != "ready"]
+    if missing_core:
+        warnings.append(
+            f"Model checkpoints not ready for: {', '.join(missing_core)}. "
+            "Local authoring works, but real neural synthesis requires running bootstrap_models.py."
+        )
+    if fixture_mode:
+        warnings.append("OPENACE_CI_SYNTH_FIXTURE=1 is active (deterministic test fixtures enabled).")
+
+    model_by_id = {m["id"]: m for m in models}
+    if ffmpeg["status"] == "missing":
+        overall_status = "missing_required"
+    elif (
+        ffmpeg["status"] == "ok"
+        and model_by_id["soulx_singer"]["status"] == "ready"
+        and model_by_id["acestep_15"]["status"] == "ready"
+        and memory["status"] != "warning"
+        and gpu["status"] != "warning"
+    ):
+        overall_status = "ready"
+    else:
+        overall_status = "degraded"
+
+    return {
+        "overall_status": overall_status,
+        "fixture_mode": fixture_mode,
+        "platform": {
+            "os": "windows" if win else sys.platform,
+            "system": platform.system(),
+            "release": platform.release(),
+            "machine": platform.machine(),
+            "python_version": platform.python_version(),
+            "python_executable": py_exe,
+        },
+        "gpu": gpu,
+        "memory": memory,
+        "ffmpeg": ffmpeg,
+        "models": models,
+        "setup_commands": setup_commands,
+        "warnings": warnings,
+    }

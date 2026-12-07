@@ -1,4 +1,4 @@
-import type { AudioClip, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -33,6 +33,7 @@ function json(init?: object) {
 export const api = {
   recentLocalProjectMutation,
   health: () => request<any>('/api/health'),
+  systemDiagnostics: () => request<RuntimeDiagnostics>('/api/system/diagnostics'),
   listProjects: () => request<any[]>('/api/projects'),
   createProject: (title: string) => request<Project>('/api/projects', json({ method: 'POST', body: JSON.stringify({ title }) })),
   getProject: (id: string) => request<Project>(`/api/projects/${id}`),
