@@ -17,7 +17,7 @@ def test_audio_input_channel_routing_contract():
     assert 'extractAudioBufferChannel' in transport
     assert 'channelCount: { ideal: Math.max(2, requestedChannel) }' in transport
     assert 'echoCancellation: false' in transport
-    assert 'Input channel ${requestedChannel} is unavailable' in transport
+    assert "Input channel {channel} is unavailable" in transport
     assert 'mixer-audio-channel' in mixer
     assert 'audio input channel' in mixer
     assert '.mixer-input-row.audio-input' in styles

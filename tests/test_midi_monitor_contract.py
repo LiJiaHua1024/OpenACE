@@ -13,12 +13,12 @@ def test_vocal_midi_monitor_contract_is_explicit_and_persistent():
     assert 'midi_monitor_enabled: bool = True' in models
     assert '"midi_input_mode", "midi_monitor_enabled"' in editing
     assert 'midi_input_mode must be monophonic or polyphonic' in editing
-    assert 'aria-label={`${track.name} MIDI input mode`}' in mixer
-    assert 'aria-label={`${track.name} MIDI monitor`}' in mixer
-    assert 'simple synthesized audition tone' in mixer
+    assert "ariaLabel={t('{name} MIDI input mode', { name: track.name })}" in mixer
+    assert "aria-label={t('{name} MIDI monitor', { name: track.name })}" in mixer
+    assert "MIDI monitor switch" in mixer
     assert 'function monitorMidiNoteOn' in app
     assert 'function midiMonitorTargetTrack' in app
-    assert 'last-note-priority' in mixer
+    assert 'selectClassName="mixer-midi-mode"' in mixer
     assert "track.midi_monitor_enabled === false" in app
     assert "track.midi_input_mode || 'monophonic'" in app
     assert 'midiMonitorAudible(project, track) ? track.volume * projectMasterVolume(project) : 0' in app
