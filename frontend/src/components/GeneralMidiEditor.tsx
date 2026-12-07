@@ -323,6 +323,7 @@ export default function GeneralMidiEditor(props: Props) {
   const controllerLayoutMetadataKey = props.track.type === 'ai_instrument' ? 'ai_instrument_controller_lane_layout' : GM_CONTROLLER_LAYOUT_METADATA_KEY
   const controllerLayoutStorageKey = props.track.type === 'ai_instrument' ? 'openace_instrument_controller_lanes' : 'openace_midi_controller_lanes'
   const [controlLanes, setControlLanes] = useState<ControllerLaneState[]>(() => projectControllerLanes(props.project, controllerLayoutMetadataKey) || loadControllerLanes(controllerLayoutStorageKey))
+  const controllerLayoutDirtyRef = useRef(false)
   const [activeControlLaneId, setActiveControlLaneId] = useState('lane_1')
   const ppq = props.project.ppq
   const clip = props.clip
@@ -384,13 +385,17 @@ export default function GeneralMidiEditor(props: Props) {
 
   function updateActiveLaneKey(key: string) {
     if (!activeLane) return
-    if (activeLane.key !== key) setSelectedControlIds([])
+    if (activeLane.key !== key) {
+      controllerLayoutDirtyRef.current = true
+      setSelectedControlIds([])
+    }
     setControlLanes(lanes => lanes.map((lane, index) => index === activeLaneIndex ? { ...lane, key } : lane))
   }
 
   function moveActiveLane(direction: -1 | 1) {
     const target = activeLaneIndex + direction
     if (target < 0 || target >= controlLanes.length) return
+    controllerLayoutDirtyRef.current = true
     setControlLanes(lanes => {
       const next = [...lanes]
       const [lane] = next.splice(activeLaneIndex, 1)
@@ -400,11 +405,16 @@ export default function GeneralMidiEditor(props: Props) {
   }
 
   function resizeActiveLane(delta: number) {
+    controllerLayoutDirtyRef.current = true
     setControlLanes(lanes => lanes.map((lane, index) => index === activeLaneIndex ? { ...lane, height: controllerLaneHeight(controllerLaneHeight(lane.height) + delta) } : lane))
   }
 
   function ensureControllerLanesVisible(keys: string[]) {
-    setControlLanes(current => lanesWithControllerKeysVisible(current, keys, activeControlLaneId, () => `lane_${crypto.randomUUID().slice(0, 8)}`))
+    setControlLanes(current => {
+      const next = lanesWithControllerKeysVisible(current, keys, activeControlLaneId, () => `lane_${crypto.randomUUID().slice(0, 8)}`)
+      if (serializedControllerLanes(next) !== serializedControllerLanes(current)) controllerLayoutDirtyRef.current = true
+      return next
+    })
   }
 
   function laneHeight(index: number) {
@@ -449,6 +459,11 @@ export default function GeneralMidiEditor(props: Props) {
     const normalized = controlLanes.map(lane => ({ id: lane.id, key: lane.key, height: controllerLaneHeight(lane.height) }))
     window.localStorage.setItem(controllerLayoutStorageKey, JSON.stringify(normalized))
     const existing = projectControllerLanes(props.project, controllerLayoutMetadataKey)
+    // Persisting layout is project state, so it must never be caused merely by
+    // opening an editor. Legacy projects may contain score data that cannot pass
+    // current whole-project validation; passive viewer mounts therefore remain
+    // read-only until the user explicitly changes the lane layout.
+    if (!controllerLayoutDirtyRef.current) return
     if (existing && serializedControllerLanes(existing) === serializedControllerLanes(normalized)) return
     props.updateProject(project => {
       project.metadata ||= {}
@@ -1916,12 +1931,14 @@ export default function GeneralMidiEditor(props: Props) {
                     <button title={t('Add another simultaneous controller lane (maximum three)')} disabled={controlLanes.length >= 3} onClick={() => {
                       const preferred = ['pitch_bend', 'cc1', 'cc7', 'cc64'].find(key => !controlLanes.some(lane => lane.key === key)) || `cc${controlLanes.length + 1}`
                       const id = `lane_${crypto.randomUUID().slice(0, 8)}`
+                      controllerLayoutDirtyRef.current = true
                       setControlLanes(lanes => [...lanes, { id, key: preferred }])
                       setActiveControlLaneId(id)
                       setActionsMenuOpen(false)
                     }}>{t('Add lane')}</button>
                     <button title={t('Remove the active controller lane')} disabled={controlLanes.length <= 1} onClick={() => {
                       const remaining = controlLanes.filter((_, index) => index !== activeLaneIndex)
+                      controllerLayoutDirtyRef.current = true
                       setControlLanes(remaining)
                       setSelectedControlIds([])
                       setActiveControlLaneId((remaining[Math.max(0, activeLaneIndex - 1)] || remaining[0])?.id || '')
