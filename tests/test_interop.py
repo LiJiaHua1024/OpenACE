@@ -801,6 +801,7 @@ def _mp4_frame_rgb(path: Path, seconds: float) -> np.ndarray:
     return np.frombuffer(result.stdout, dtype=np.uint8).reshape((1080, 1920, 3))
 
 
+@pytest.mark.timeout(900)  # 1080p x264 encode is minutes-slow on contended/weak CPUs
 def test_karaoke_audio_visualizer_is_real_and_reactive(tmp_path):
     from openace.core.audio import write_wav
     from openace.exporters.master import karaoke_style_settings
@@ -843,6 +844,7 @@ def test_karaoke_audio_visualizer_is_real_and_reactive(tmp_path):
     assert style["visualizer_opacity"] == pytest.approx(0.85)
 
 
+@pytest.mark.timeout(900)
 def test_karaoke_spectrum_visualizer_exports_successfully(tmp_path):
     from openace.core.audio import write_wav
 

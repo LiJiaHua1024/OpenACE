@@ -130,6 +130,43 @@ WINDOWS_TORCH_PIN = os.environ.get("OPENACE_WINDOWS_TORCH_PIN", "torch==2.7.1+cu
 WINDOWS_TORCHAUDIO_PIN = os.environ.get("OPENACE_WINDOWS_TORCHAUDIO_PIN", "torchaudio==2.7.1+cu128")
 
 
+def _warn_if_windows_commit_limit_low() -> None:
+    """Warn when Windows runs with little/no pagefile, which breaks large-model loading.
+
+    Without paging space the commit limit equals physical RAM, so multi-GB safetensors
+    mmap loads fail with os error 1455, CUDA allocations fail despite free VRAM, and
+    native code crashes silently. Real Windows 10/11 default to a system-managed
+    pagefile, but stripped-down server images sometimes disable it entirely.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        class PerformanceInformation(ctypes.Structure):
+            _fields_ = [
+                ("cb", ctypes.c_ulong), ("CommitTotal", ctypes.c_size_t), ("CommitLimit", ctypes.c_size_t),
+                ("CommitPeak", ctypes.c_size_t), ("PhysicalTotal", ctypes.c_size_t), ("PhysicalAvailable", ctypes.c_size_t),
+                ("SystemCache", ctypes.c_size_t), ("KernelTotal", ctypes.c_size_t), ("KernelPaged", ctypes.c_size_t),
+                ("KernelNonpaged", ctypes.c_size_t), ("PageSize", ctypes.c_size_t), ("HandleCount", ctypes.c_ulong),
+                ("ProcessCount", ctypes.c_ulong), ("ThreadCount", ctypes.c_ulong),
+            ]
+
+        info = PerformanceInformation()
+        info.cb = ctypes.sizeof(info)
+        if not ctypes.windll.psapi.GetPerformanceInfo(ctypes.byref(info), info.cb):
+            return
+        headroom_gb = (info.CommitLimit - info.PhysicalTotal) / float(1024 ** 3)
+        if headroom_gb < 8.0:
+            print(
+                "WARNING: Windows pagefile headroom is %.1fGB; large model loading needs pagefile-backed commit. "
+                "Enable a system-managed pagefile (System Properties > Performance > Virtual Memory) or expect "
+                "os error 1455 / spurious CUDA out-of-memory failures." % max(0.0, headroom_gb)
+            )
+    except Exception:
+        return
+
+
 def _ensure_windows_cuda_torch(torch_index_url: str) -> bool:
     """Install CUDA-enabled PyTorch wheels on Windows NVIDIA machines, replacing CPU-only wheels."""
     if not is_windows() or find_nvidia_smi() is None:
@@ -207,6 +244,7 @@ def ensure_nltk_g2p_data() -> None:
 
 
 def main() -> int:
+    _warn_if_windows_commit_limit_low()
     parser = argparse.ArgumentParser(description="Clone/download the real open-source OpenACE engines")
     parser.add_argument("--install-deps", action="store_true", help="install upstream Python requirements")
     parser.add_argument("--hf-endpoint", default=os.environ.get("HF_ENDPOINT", ""), help="Hugging Face endpoint/mirror")

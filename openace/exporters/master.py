@@ -988,7 +988,10 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
     try:
         subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
-        raise RuntimeError(f"ffmpeg MP4 export failed; {ffmpeg_install_hint('libx264/libass')}") from exc
+        detail = ""
+        if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+            detail = " ffmpeg stderr tail:\n" + str(exc.stderr)[-2000:]
+        raise RuntimeError(f"ffmpeg MP4 export failed; {ffmpeg_install_hint('libx264/libass')}{detail}") from exc
     return output_path
 
 
