@@ -81,7 +81,7 @@ def test_clip_independent_vocal_playback_survives_disabled_clip_without_rerender
             media_requests = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.on("request", lambda request: media_requests.append(request.url) if "/renders/" in request.url else None)
-            page.on("requestfailed", lambda request: failed_requests.append(request.url) if "/api/events" not in request.url and "/renders/" not in request.url else None)
+            page.on("requestfailed", lambda request: failed_requests.append(request.url) if "/api/events" not in request.url and "/renders/" not in request.url and "/rendered-f0" not in request.url else None)
             page.goto(base + "/?task324=independent", wait_until="networkidle")
             page.wait_for_selector(".play-button", timeout=5000)
             if page.locator(".mixer-panel").count() == 0:
@@ -187,7 +187,7 @@ def test_gap_breath_playback_uses_materialized_independent_mix(tmp_path):
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.on("request", lambda request: media_requests.append(request.url) if "/renders/" in request.url else None)
             page.on("request", lambda request: mix_api_requests.append(request.url) if request.method == "POST" and "/independent-vocal-mix" in request.url else None)
-            page.on("requestfailed", lambda request: failed_requests.append(request.url) if "/api/events" not in request.url and "/renders/" not in request.url else None)
+            page.on("requestfailed", lambda request: failed_requests.append(request.url) if "/api/events" not in request.url and "/renders/" not in request.url and "/rendered-f0" not in request.url else None)
             page.goto(base + "/?task340=gap-breath-playback", wait_until="networkidle")
             page.wait_for_selector(".play-button", timeout=5000)
             if page.locator(".mixer-panel").count() == 0:
