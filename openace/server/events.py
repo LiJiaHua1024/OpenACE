@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import time
-from typing import Any, Dict, List
+from typing import Any
 
 
 class EventBus:
     def __init__(self):
-        self._subscribers: List[asyncio.Queue] = []
+        self._subscribers: list[asyncio.Queue] = []
 
     def subscribe(self) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue(maxsize=256)
@@ -19,7 +18,7 @@ class EventBus:
         if queue in self._subscribers:
             self._subscribers.remove(queue)
 
-    def publish(self, event_type: str, payload: Dict[str, Any]) -> None:
+    def publish(self, event_type: str, payload: dict[str, Any]) -> None:
         event = {"type": event_type, "time": time.time(), "payload": payload}
         dead = []
         for queue in list(self._subscribers):

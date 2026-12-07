@@ -3,13 +3,13 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
-import tempfile
-from pathlib import Path
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Dict, Iterator, Optional
+from pathlib import Path
 
 from openace.core.platform_utils import (
     acquire_file_lock,
@@ -26,7 +26,7 @@ def _release_file_lock(handle) -> None:
     release_file_lock(handle)
 
 
-def query_nvidia_gpu(index: int | str = 0) -> Optional[Dict[str, object]]:
+def query_nvidia_gpu(index: int | str = 0) -> dict[str, object] | None:
     """Query GPU name/memory without initializing a CUDA context in this process."""
     executable = shutil.which("nvidia-smi") or find_nvidia_smi()
     if not executable:
@@ -63,7 +63,7 @@ def query_nvidia_gpu(index: int | str = 0) -> Optional[Dict[str, object]]:
         return None
 
 
-def nvidia_selector_for_cuda_visible(index: int = 0) -> Optional[str]:
+def nvidia_selector_for_cuda_visible(index: int = 0) -> str | None:
     """Map a CUDA-visible device ordinal to an nvidia-smi selector.
 
     CUDA_VISIBLE_DEVICES may contain numeric physical indexes or GPU/MIG UUIDs. An
@@ -80,7 +80,7 @@ def nvidia_selector_for_cuda_visible(index: int = 0) -> Optional[str]:
     return tokens[index]
 
 
-def query_cuda_visible_nvidia_gpu(index: int = 0) -> Optional[Dict[str, object]]:
+def query_cuda_visible_nvidia_gpu(index: int = 0) -> dict[str, object] | None:
     """Query memory for the physical GPU backing a CUDA-visible device ordinal."""
     selector = nvidia_selector_for_cuda_visible(index)
     if selector is None:
@@ -108,8 +108,8 @@ class VRAMManager:
     def __init__(self, budget_gb: float = 12.0):
         self.budget_gb = float(os.environ.get("OPENACE_VRAM_BUDGET_GB", budget_gb))
         self._lock = threading.Lock()
-        self._active: Optional[VRAMReservation] = None
-        self._last_engine: Optional[str] = None
+        self._active: VRAMReservation | None = None
+        self._last_engine: str | None = None
 
     def available_gb(self) -> float:
         gpu = query_cuda_visible_nvidia_gpu()
@@ -186,7 +186,7 @@ class VRAMManager:
         except Exception:
             pass
 
-    def status(self) -> Dict[str, object]:
+    def status(self) -> dict[str, object]:
         return {
             "budget_gb": self.budget_gb,
             "available_gb": self.available_gb(),

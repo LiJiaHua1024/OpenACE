@@ -1,22 +1,26 @@
 from __future__ import annotations
 
-from pathlib import Path
 import json
 import math
 import re
 import subprocess
 import tempfile
 import zipfile
-from typing import List, Optional, Tuple
+from pathlib import Path
 
 import numpy as np
 
-from openace.core.audio import export_video_with_lyrics, mix_tracks, read_audio, resample_linear, write_wav
-from openace.core.crossfade import apply_automatic_crossfades
-from openace.core.midi_clips import control_value_at, midi_crossfade_intervals
-from openace.core.expression import _seconds_to_ticks_array
-from openace.core.effects import apply_effect_chain, apply_room_effect
+from openace.core.audio import (
+    mix_tracks,
+    read_audio,
+    resample_linear,
+    write_wav,
+)
 from openace.core.chords import render_chord_track_audio
+from openace.core.crossfade import apply_automatic_crossfades
+from openace.core.effects import apply_effect_chain, apply_room_effect
+from openace.core.expression import _seconds_to_ticks_array
+from openace.core.midi_clips import control_value_at, midi_crossfade_intervals
 from openace.core.models import AudioClip, EnvelopePoint, Project, project_master_volume
 from openace.core.platform_utils import (
     default_karaoke_font_family,
@@ -24,7 +28,10 @@ from openace.core.platform_utils import (
     ffmpeg_install_hint,
     sanitize_filename_component,
 )
-from openace.core.vocal_rendering import independent_vocal_clip_render_sources, independent_vocal_mix_audio
+from openace.core.vocal_rendering import (
+    independent_vocal_clip_render_sources,
+    independent_vocal_mix_audio,
+)
 
 
 def _resolve(path_value: str) -> Path:
@@ -69,7 +76,7 @@ def _ffmpeg_loudness_measurement(path: Path) -> dict[str, float]:
         "-af", f"loudnorm=I={LOUDNESS_TARGET_LUFS}:TP={LOUDNESS_TRUE_PEAK_TARGET_DBTP}:LRA={LOUDNESS_LRA_TARGET}:print_format=json", "-f", "null", "-",
     ]
     try:
-        result = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        result = subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
     except FileNotFoundError as exc:
         raise RuntimeError(f"ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export ({ffmpeg_install_hint()})") from exc
     except subprocess.CalledProcessError as exc:
@@ -121,7 +128,7 @@ def _run_two_pass_loudnorm(input_path: Path, output_path: Path, sample_rate: int
         "-af", loudnorm, "-ar", str(sample_rate), "-c:a", "pcm_s24le", str(output_path),
     ]
     try:
-        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
     except FileNotFoundError as exc:
         raise RuntimeError(f"ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export ({ffmpeg_install_hint()})") from exc
     except subprocess.CalledProcessError as exc:
@@ -158,7 +165,7 @@ def _run_adaptive_peak_limited_master(input_path: Path, output_path: Path, sampl
             "-af", chain, "-ar", str(sample_rate), "-c:a", "pcm_s24le", str(output_path),
         ]
         try:
-            subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+            subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
         except FileNotFoundError as exc:
             raise RuntimeError(f"ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export ({ffmpeg_install_hint()})") from exc
         except subprocess.CalledProcessError as exc:
@@ -194,8 +201,8 @@ def write_standards_compliant_master(samples: np.ndarray, output_path: Path, sam
         except RuntimeError as loudnorm_error:
             try:
                 _run_adaptive_peak_limited_master(temporary, output_path, sample_rate)
-            except RuntimeError:
-                raise loudnorm_error
+            except RuntimeError as adaptive_error:
+                raise loudnorm_error from adaptive_error
     finally:
         if temporary_name:
             Path(temporary_name).unlink(missing_ok=True)
@@ -229,14 +236,14 @@ def _decode_embedded_video_audio(path: Path, sample_rate: int) -> np.ndarray:
             "-i", str(path), "-vn", "-ac", "2", "-ar", str(sample_rate),
             "-c:a", "pcm_s16le", str(wav),
         ]
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if result.returncode != 0 or not wav.exists():
             raise RuntimeError(f"ffmpeg embedded-video audio decode failed: {(result.stderr or result.stdout)[-500:]}")
         data, _ = read_audio(wav)
         return data
 
 
-def _embedded_video_audio_buffer(project: Project, sample_rate: int) -> Optional[Tuple[np.ndarray, int]]:
+def _embedded_video_audio_buffer(project: Project, sample_rate: int) -> tuple[np.ndarray, int] | None:
     """Decode and position embedded video audio with the same audible state as transport."""
     if not embedded_video_audio_audible(project):
         return None
@@ -401,7 +408,7 @@ def _midi_track_buffer(
     sample_rate: int,
     apply_track_mixdown: bool = True,
     preserve_tail: bool = True,
-) -> Optional[Tuple[np.ndarray, int]]:
+) -> tuple[np.ndarray, int] | None:
     """Render non-source MIDI clips through FluidSynth when available.
 
     FluidSynth uses the installed freely redistributable GM SF2 and OpenACE's exact
@@ -412,7 +419,7 @@ def _midi_track_buffer(
     """
     if getattr(track, "type", None) is None or track.type.value != "midi":
         return None
-    clip_renderings: List[Tuple[float, np.ndarray]] = []
+    clip_renderings: list[tuple[float, np.ndarray]] = []
     latest_end = 0.0
     for clip in sorted(track.midi_clips, key=lambda item: (item.start_ticks, item.id)):
         if clip.disabled:
@@ -512,7 +519,7 @@ def _midi_track_buffer(
         return None
     length = max(1, int(math.ceil(latest_end * sample_rate)) + 1)
     stereo_source = np.zeros((length, 1), dtype=np.float32)
-    combined: Optional[np.ndarray] = None
+    combined: np.ndarray | None = None
     for clip_start_seconds, stereo in clip_renderings:
         start_sample = max(0, int(round(clip_start_seconds * sample_rate)))
         combined = _accumulate_timeline_buffer(combined, stereo, start_sample)
@@ -552,7 +559,7 @@ def _apply_disabled_vocal_clip_mutes(data: np.ndarray, project: Project, track, 
     return (data * gain).astype(data.dtype, copy=False)
 
 
-def _independent_vocal_clip_sources(project: Project, track) -> Optional[List[Tuple[Path, int]]]:
+def _independent_vocal_clip_sources(project: Project, track) -> list[tuple[Path, int]] | None:
     """Return fresh independently rendered vocal clips, or None when any input is stale/unsupported."""
     sources = independent_vocal_clip_render_sources(project, track)
     if sources is None:
@@ -570,7 +577,7 @@ def _widen_audio_channels(data: np.ndarray, target_channels: int) -> np.ndarray:
     return widened
 
 
-def _accumulate_timeline_buffer(combined: Optional[np.ndarray], chunk: np.ndarray, offset_samples: int) -> np.ndarray:
+def _accumulate_timeline_buffer(combined: np.ndarray | None, chunk: np.ndarray, offset_samples: int) -> np.ndarray:
     if chunk.ndim == 1:
         chunk = chunk[:, None]
     offset = max(0, int(offset_samples))
@@ -593,21 +600,21 @@ def _track_audio_buffers(
     track,
     sample_rate: int,
     apply_track_mixdown: bool = True,
-    clip_ids: Optional[set[str]] = None,
+    clip_ids: set[str] | None = None,
     preserve_tail: bool = True,
-) -> List[Tuple[np.ndarray, int]]:
+) -> list[tuple[np.ndarray, int]]:
     """Decode one track's render/clips into unified timeline-positioned export buffers."""
-    buffers: List[Tuple[np.ndarray, int]] = []
+    buffers: list[tuple[np.ndarray, int]] = []
     midi_buffer = _midi_track_buffer(project, track, sample_rate, apply_track_mixdown, preserve_tail=preserve_tail) if clip_ids is None else None
     if midi_buffer is not None:
         buffers.append(midi_buffer)
     clip_paths = {str(_resolve(clip.path)) for clip in track.clips}
-    sources: List[Tuple[Path, AudioClip | None, int | None]] = []
+    sources: list[tuple[Path, AudioClip | None, int | None]] = []
     independent_vocal_sources = _independent_vocal_clip_sources(project, track) if clip_ids is None else None
     independent_overlay_mix = None
     if independent_vocal_sources is None and clip_ids is None and track.type == "vocal":
         independent_overlay_mix = independent_vocal_mix_audio(project, track)
-    combined: Optional[np.ndarray] = None
+    combined: np.ndarray | None = None
     if independent_vocal_sources is not None:
         for path, start_ticks in independent_vocal_sources:
             data, sr = read_audio(path)
@@ -668,7 +675,7 @@ def _track_audio_buffers(
         buffers.append((processed, sample_rate))
     return buffers
 
-def _validated_export_range_seconds(project: Project, start_ticks: Optional[int], end_ticks: Optional[int]) -> Optional[Tuple[float, float, int, int]]:
+def _validated_export_range_seconds(project: Project, start_ticks: int | None, end_ticks: int | None) -> tuple[float, float, int, int] | None:
     """Validate a musical export range and convert it through the project tempo map."""
     if start_ticks is None and end_ticks is None:
         return None
@@ -683,7 +690,7 @@ def _validated_export_range_seconds(project: Project, start_ticks: Optional[int]
     return project.ticks_to_seconds(start), project.ticks_to_seconds(end), start, end
 
 
-def _slice_timeline_mix(samples: np.ndarray, sample_rate: int, range_seconds: Optional[Tuple[float, float, int, int]]) -> np.ndarray:
+def _slice_timeline_mix(samples: np.ndarray, sample_rate: int, range_seconds: tuple[float, float, int, int] | None) -> np.ndarray:
     """Slice an absolute-timeline mix, preserving trailing silence inside the requested range."""
     if range_seconds is None:
         return samples
@@ -701,7 +708,7 @@ def _slice_timeline_mix(samples: np.ndarray, sample_rate: int, range_seconds: Op
 
 def _project_master_mix(project: Project, sample_rate: int) -> np.ndarray:
     """Render the pre-mastering project mix including master effects."""
-    buffers: List[Tuple[np.ndarray, int]] = []
+    buffers: list[tuple[np.ndarray, int]] = []
     for track in audible_tracks(project):
         buffers.extend(_track_audio_buffers(project, track, sample_rate))
     video_buffer = _embedded_video_audio_buffer(project, sample_rate)
@@ -729,7 +736,7 @@ def render_master_range_input(project: Project, output_path: Path, start_ticks: 
 
 
 
-def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48000, start_ticks: Optional[int] = None, end_ticks: Optional[int] = None) -> Path:
+def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48000, start_ticks: int | None = None, end_ticks: int | None = None) -> Path:
     mixed = _project_master_mix(project, sample_rate)
     mixed = _slice_timeline_mix(mixed, sample_rate, _validated_export_range_seconds(project, start_ticks, end_ticks))
     write_standards_compliant_master(mixed, output_path, sample_rate)
@@ -741,7 +748,7 @@ def export_master_wav(project: Project, output_path: Path, sample_rate: int = 48
 
 
 
-def export_compressed_master(project: Project, output_path: Path, fmt: str, sample_rate: int = 48000, start_ticks: Optional[int] = None, end_ticks: Optional[int] = None) -> Path:
+def export_compressed_master(project: Project, output_path: Path, fmt: str, sample_rate: int = 48000, start_ticks: int | None = None, end_ticks: int | None = None) -> Path:
     """Encode the same standards-compliant master as a distribution audio file."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     codec_args = {
@@ -755,14 +762,14 @@ def export_compressed_master(project: Project, output_path: Path, fmt: str, samp
         wav = Path(temporary) / "master.wav"
         export_master_wav(project, wav, sample_rate=sample_rate, start_ticks=start_ticks, end_ticks=end_ticks)
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav), *codec_args[fmt], str(output_path)]
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if result.returncode != 0:
             raise RuntimeError(f"ffmpeg {fmt.upper()} encode failed:\n{(result.stderr or result.stdout)[-4000:]}")
     if not output_path.exists() or output_path.stat().st_size < 100:
         raise RuntimeError(f"ffmpeg produced no valid {fmt.upper()} output at {output_path}")
     return output_path
 
-def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 48000, start_ticks: Optional[int] = None, end_ticks: Optional[int] = None) -> Path:
+def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 48000, start_ticks: int | None = None, end_ticks: int | None = None) -> Path:
     """Export audible tracks as individual post-volume WAV stems plus a truthful manifest."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = tempfile.TemporaryDirectory(prefix="openace-stems-", dir=output_path.parent)
@@ -1083,7 +1090,7 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
         str(output_path),
     ]
     try:
-        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
         detail = ""
         if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:

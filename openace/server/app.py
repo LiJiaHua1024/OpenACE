@@ -12,7 +12,7 @@ import time
 import webbrowser
 import zipfile
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, List, Optional, Union
+from typing import Annotated, Any
 
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -21,52 +21,206 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
-from openace.core.models import AudioClip, Note, Project, RenderMode, Track, TrackType, WarpMarker, effective_note_language, new_id, set_project_master_volume, set_project_room_size
-from openace.core.phonemes import PhonemeError, ensure_note_phonemes, ensure_ordered_note_phonemes, timed_phonemes, tokens_from_symbols
+from openace.core.audio_editing import (
+    auto_analyze_long_clip_tempo,
+    process_audio_clip,
+    reset_clip_warp_markers,
+    retarget_warp_markers_for_tempo_change,
+    set_clip_start_at_warp_position,
+    set_clip_warp_enabled,
+    set_clip_warp_mode,
+    slide_clip_warp,
+    sync_clip_warp_to_project,
+    update_clip_warp_markers,
+    vocal_midi_track_from_clip,
+)
+from openace.core.audio_file_imports import (
+    copy_audio_imports_to_uploads,
+    decoded_audio_cache,
+    delete_audio_source_and_orphaned_decode_cache,
+    place_imported_audio_file_batch,
+    probe_audio_file,
+    validate_audio_import_filename,
+)
+from openace.core.chords import (
+    configure_chord_track,
+    create_default_chord_clip,
+    delete_chord_clip,
+    duplicate_chord_clip,
+    insert_chord_after,
+    move_chord_clip,
+    resize_chord_clip,
+    resize_chord_event,
+    set_chord_clip_loops,
+    update_chord_event,
+    validate_chord_track,
+)
 from openace.core.consolidation import consolidate_project_clips, consolidate_track_clips
-from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip, validate_video_track
-from openace.core.video_composer import create_video_composer_session, get_video_composer_session, prepare_video_music_scoring, record_video_composer_generation, video_composer_sessions
-from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
-from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event, validate_chord_track
-from openace.core.editing import add_effect as add_effect_operation, create_vocal_doubles, delete_effect as delete_effect_operation, insert_melismatic_note, merge_notes as merge_notes_operation, ripple_delete_time_range, set_clip_color as set_clip_color_operation, split_note as split_note_operation, update_effect as update_effect_operation, update_track as update_track_operation
-from openace.core.audio_editing import auto_analyze_long_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
-from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_arrangement_time_range, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, resize_vocal_clip, split_vocal_clip_at, set_vocal_clip_disabled, copy_vocal_clip, paste_vocal_clip, duplicate_vocal_clip, delete_vocal_clip, split_vocal_note_range
-from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
-from openace.core.templates import LocalTemplateLibrary
-from openace.core.sample_library import LocalSampleLibrary
-from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
-from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_controller_curve, replace_midi_clip_notes, split_midi_clip, update_midi_clip
-from openace.core.media_library import delete_smart_collection, load_smart_collections, upsert_smart_collection
-from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
-from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.core.vocal_rendering import build_independent_vocal_mix
-from openace.core.vocal_imports import place_imported_vocal_midi_project
-from openace.core.mixed_file_imports import place_imported_mixed_file_batch
-from openace.core.musicxml_imports import place_imported_musicxml_project
-from openace.core.score_batch_imports import place_imported_score_file_batch
-from openace.core.audio_file_imports import copy_audio_imports_to_uploads, decoded_audio_cache, delete_audio_source_and_orphaned_decode_cache, place_imported_audio_file_batch, probe_audio_file, validate_audio_import_filename
 from openace.core.diagnostics import extract_f0, write_f0_json
-from openace.core.platform_utils import atomic_write_text, configure_utf8_stdio, sanitize_filename_component, read_text_shared
-from openace.core.runtime_diagnostics import collect_runtime_diagnostics
-from openace.core.voice_library import VoiceLibrary
+from openace.core.editing import add_effect as add_effect_operation
+from openace.core.editing import (
+    create_vocal_doubles,
+    insert_melismatic_note,
+    ripple_delete_time_range,
+)
+from openace.core.editing import delete_effect as delete_effect_operation
+from openace.core.editing import merge_notes as merge_notes_operation
+from openace.core.editing import set_clip_color as set_clip_color_operation
+from openace.core.editing import split_note as split_note_operation
+from openace.core.editing import update_effect as update_effect_operation
+from openace.core.editing import update_track as update_track_operation
+from openace.core.fx_library import (
+    apply_chain_to_project,
+    delete_user_chain,
+    library_payload,
+    library_root,
+    record_effect_use,
+    rename_user_chain,
+    save_user_chain,
+    set_effect_like,
+)
 from openace.core.instrument_library import InstrumentLibrary
-from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.core.instrument_unison import (
+    add_instrument_unison_layer,
+    apply_instrument_unison_preset,
+    configure_instrument_unison,
+    delete_instrument_unison_layer,
+    duplicate_instrument_unison_layer,
+    instrument_unison_preset_snapshot,
+    reorder_instrument_unison_layer,
+    update_instrument_unison_layer,
+)
+from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
+from openace.core.media_library import (
+    delete_smart_collection,
+    load_smart_collections,
+    upsert_smart_collection,
+)
+from openace.core.midi_clips import (
+    create_midi_clip,
+    create_midi_track,
+    delete_midi_clip,
+    duplicate_midi_clip,
+    move_midi_clip,
+    paste_midi_clip,
+    place_imported_midi_project,
+    replace_midi_clip_controller_curve,
+    replace_midi_clip_notes,
+    split_midi_clip,
+    update_midi_clip,
+)
+from openace.core.mixed_file_imports import place_imported_mixed_file_batch
+from openace.core.models import (
+    AudioClip,
+    Note,
+    Project,
+    RenderMode,
+    Track,
+    TrackType,
+    WarpMarker,
+    effective_note_language,
+    new_id,
+    set_project_master_volume,
+    set_project_room_size,
+)
+from openace.core.musicxml_imports import place_imported_musicxml_project
+from openace.core.partial_clips import (
+    copy_vocal_clip,
+    copy_vocal_note_range,
+    delete_vocal_clip,
+    delete_vocal_note_range,
+    duplicate_arrangement_time_range,
+    duplicate_vocal_clip,
+    move_arrangement_time_range,
+    move_vocal_note_range,
+    move_vocal_note_ranges,
+    paste_arrangement_time_range,
+    paste_vocal_clip,
+    paste_vocal_note_ranges,
+    paste_vocal_notes,
+    resize_vocal_clip,
+    set_vocal_clip_disabled,
+    split_vocal_clip_at,
+    split_vocal_note_range,
+)
+from openace.core.partial_clips import delete_clip_time_range as delete_clip_time_range_operation
+from openace.core.partial_clips import move_clip_time_range as move_clip_time_range_operation
+from openace.core.partial_clips import (
+    set_clip_time_range_disabled as set_clip_time_range_disabled_operation,
+)
+from openace.core.partial_clips import split_clip_time_range as split_clip_time_range_operation
+from openace.core.phonemes import (
+    PhonemeError,
+    ensure_ordered_note_phonemes,
+    timed_phonemes,
+    tokens_from_symbols,
+)
+from openace.core.platform_utils import (
+    atomic_write_text,
+    configure_utf8_stdio,
+    read_text_shared,
+    sanitize_filename_component,
+)
+from openace.core.project_store import (
+    ProjectStore,
+    normalize_project_folders,
+    normalize_project_tags,
+)
+from openace.core.render_fingerprint import vocal_render_input_hash
+from openace.core.runtime_diagnostics import collect_runtime_diagnostics
+from openace.core.sample_library import LocalSampleLibrary
+from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.score_range import slice_project_score_range
+from openace.core.templates import LocalTemplateLibrary
 from openace.core.timing import validate_absolute_beat_anchor
-from openace.exporters.master import export_compressed_master, export_lyrics_video, export_master_wav, export_stems_zip
-from openace.exporters.video import VideoExportSettings, export_project_video
+from openace.core.unison import (
+    add_unison_voice,
+    apply_unison_preset,
+    configure_unison,
+    delete_unison_voice,
+    duplicate_unison_voice,
+    reorder_unison_voice,
+    unison_preset_snapshot,
+    update_unison_voice,
+)
+from openace.core.video import (
+    configure_video_track,
+    detach_video_audio,
+    import_video_clip,
+    reattach_video_audio,
+    replace_video_clip,
+    update_video_clip,
+    validate_video_track,
+)
+from openace.core.video_composer import (
+    create_video_composer_session,
+    get_video_composer_session,
+    prepare_video_music_scoring,
+    record_video_composer_generation,
+    video_composer_sessions,
+)
+from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.vocal_rendering import build_independent_vocal_mix
+from openace.core.voice_library import VoiceLibrary
+from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.engines.vram import vram_manager
+from openace.exporters.master import (
+    export_compressed_master,
+    export_lyrics_video,
+    export_master_wav,
+    export_stems_zip,
+)
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
 from openace.exporters.ufdata import export_ufdata
 from openace.exporters.ustx import export_ustx
+from openace.exporters.video import VideoExportSettings, export_project_video
 from openace.exporters.vpr import export_vpr
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import UnsupportedMidiLyricLanguageError, import_midi
 from openace.importers.musicxml import import_musicxml
 from openace.importers.ufdata import import_ufdata
 from openace.importers.ustx import import_ustx
-from openace.engines.vram import vram_manager
 
 from .events import event_bus
 from .render_service import RenderService
@@ -122,13 +276,13 @@ class TemplateSaveRequest(BaseModel):
 
     name: str
     description: str = ""
-    tags: List[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
 
 
 class TemplateInstantiateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    title: Optional[str] = None
+    title: str | None = None
 
 
 class MidiSampleSaveRequest(BaseModel):
@@ -137,7 +291,7 @@ class MidiSampleSaveRequest(BaseModel):
     clip_id: str
     name: str
     description: str = ""
-    tags: List[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
 
 
 class VocalSampleSaveRequest(BaseModel):
@@ -147,7 +301,7 @@ class VocalSampleSaveRequest(BaseModel):
     clip_id: str
     name: str
     description: str = ""
-    tags: List[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
 
 
 class SampleInsertRequest(BaseModel):
@@ -165,13 +319,13 @@ class ArrangementSampleSaveRequest(BaseModel):
     end_ticks: StrictInt = Field(gt=0)
     name: str
     description: str = ""
-    tags: List[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
 
 
 class ProjectOrganizationRequest(BaseModel):
-    pinned: Optional[bool] = None
-    tags: Optional[List[str]] = None
-    folders: Optional[Union[List[str], str]] = None
+    pinned: bool | None = None
+    tags: list[str] | None = None
+    folders: list[str] | str | None = None
 
 
 class CreateTrackRequest(BaseModel):
@@ -186,7 +340,7 @@ class SplitNoteRequest(BaseModel):
 
 
 class MergeNotesRequest(BaseModel):
-    note_ids: List[str]
+    note_ids: list[str]
 
 
 class MelismaticNoteRequest(BaseModel):
@@ -203,11 +357,11 @@ class RippleDeleteRangeRequest(BaseModel):
 class PlaceMediaClipRequest(BaseModel):
     media_name: str
     start_ticks: int = 0
-    track_id: Optional[str] = None
+    track_id: str | None = None
 
 
 class ConsolidateClipsRequest(BaseModel):
-    clip_ids: List[str]
+    clip_ids: list[str]
 
 
 class EffectAddRequest(BaseModel):
@@ -220,7 +374,7 @@ class FxLikeRequest(BaseModel):
 
 class FxChainSaveRequest(BaseModel):
     name: str
-    effects: List[Dict[str, Any]]
+    effects: list[dict[str, Any]]
 
 
 class FxChainRenameRequest(BaseModel):
@@ -239,32 +393,32 @@ class AudioClipProcessRequest(BaseModel):
     operation: str
     pitch_semitones: float = 0.0
     formant_semitones: float = 0.0
-    tempo_factor: Optional[float] = None
+    tempo_factor: float | None = None
 
 
 class AudioClipWarpRequest(BaseModel):
-    enabled: Optional[bool] = None
-    markers: Optional[List[WarpMarker]] = None
+    enabled: bool | None = None
+    markers: list[WarpMarker] | None = None
     reset: bool = False
     sync_project: bool = False
-    mode: Optional[str] = None
-    set_clip_start: Optional[float] = None
-    slide: Optional[float] = None
+    mode: str | None = None
+    set_clip_start: float | None = None
+    slide: float | None = None
 
 
 class VideoTrackConfigRequest(BaseModel):
-    visible: Optional[bool] = None
-    mute: Optional[bool] = None
-    solo: Optional[bool] = None
-    volume: Optional[float] = None
+    visible: bool | None = None
+    mute: bool | None = None
+    solo: bool | None = None
+    volume: float | None = None
 
 
 class VideoClipPatchRequest(BaseModel):
-    start_ticks: Optional[float] = None
-    fade_in_ticks: Optional[float] = None
-    fade_out_ticks: Optional[float] = None
-    gain_db: Optional[float] = None
-    label: Optional[str] = None
+    start_ticks: float | None = None
+    fade_in_ticks: float | None = None
+    fade_out_ticks: float | None = None
+    gain_db: float | None = None
+    label: str | None = None
 
 
 class VideoComposerSessionRequest(BaseModel):
@@ -277,21 +431,21 @@ class VideoComposerGenerateRequest(BaseModel):
 
 
 class UnisonConfigureRequest(BaseModel):
-    enabled: Optional[bool] = None
-    offset_ms: Optional[float] = None
-    spread: Optional[float] = None
+    enabled: bool | None = None
+    offset_ms: float | None = None
+    spread: float | None = None
 
 
 class UnisonVoiceAddRequest(BaseModel):
     voice_id: str
-    reference_voice_path: Optional[str] = None
+    reference_voice_path: str | None = None
     gain: float = 1.0
 
 
 class UnisonVoicePatchRequest(BaseModel):
-    voice_id: Optional[str] = None
-    reference_voice_path: Optional[str] = None
-    gain: Optional[float] = None
+    voice_id: str | None = None
+    reference_voice_path: str | None = None
+    gain: float | None = None
 
 
 class UnisonReorderRequest(BaseModel):
@@ -300,14 +454,14 @@ class UnisonReorderRequest(BaseModel):
 
 class UnisonPresetSaveRequest(BaseModel):
     name: str
-    tags: List[str] = []
+    tags: list[str] = []
     language: str = "zh"
 
 
 class UnisonPresetPatchRequest(BaseModel):
-    name: Optional[str] = None
-    tags: Optional[List[str]] = None
-    language: Optional[str] = None
+    name: str | None = None
+    tags: list[str] | None = None
+    language: str | None = None
 
 
 class UnisonPresetApplyRequest(BaseModel):
@@ -316,12 +470,12 @@ class UnisonPresetApplyRequest(BaseModel):
 
 class InstrumentUnisonPresetSaveRequest(BaseModel):
     name: str
-    tags: List[str] = []
+    tags: list[str] = []
 
 
 class InstrumentUnisonPresetPatchRequest(BaseModel):
-    name: Optional[str] = None
-    tags: Optional[List[str]] = None
+    name: str | None = None
+    tags: list[str] | None = None
 
 
 class InstrumentUnisonPresetApplyRequest(BaseModel):
@@ -332,7 +486,7 @@ class VocalDoublesRequest(BaseModel):
     count: int = 2
     similarity: float = 87.5
     randomize_user_pitch: bool = False
-    seed: Optional[int] = None
+    seed: int | None = None
 
 
 class MidiClipCreateRequest(BaseModel):
@@ -343,13 +497,13 @@ class MidiClipCreateRequest(BaseModel):
 
 
 class MidiClipNotesRequest(BaseModel):
-    notes: List[Dict[str, Any]] = Field(default_factory=list)
+    notes: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ChordTrackConfigRequest(BaseModel):
-    visible: Optional[bool] = None
-    mute: Optional[bool] = None
-    volume: Optional[float] = None
+    visible: bool | None = None
+    mute: bool | None = None
+    volume: float | None = None
 
 
 class ChordClipCreateRequest(BaseModel):
@@ -357,9 +511,9 @@ class ChordClipCreateRequest(BaseModel):
 
 
 class ChordEventUpdateRequest(BaseModel):
-    root: Optional[int] = None
-    quality: Optional[str] = None
-    bass_pc: Optional[int] = None
+    root: int | None = None
+    quality: str | None = None
+    bass_pc: int | None = None
 
 
 class ChordResizeRequest(BaseModel):
@@ -371,7 +525,7 @@ class ChordLoopRequest(BaseModel):
 
 
 class PhonemeTimingRequest(BaseModel):
-    symbols: List[str]
+    symbols: list[str]
     duration_ms: float
 
 
@@ -382,28 +536,28 @@ class NoteRequest(BaseModel):
     pitch: int
     lyric: str = ""
     velocity: int = 90
-    clip_id: Optional[str] = None
+    clip_id: str | None = None
 
 
 class RenderRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    track_id: Optional[str] = None
-    source_audio: Optional[str] = None
-    reference_voice: Optional[str] = None
+    track_id: str | None = None
+    source_audio: str | None = None
+    reference_voice: str | None = None
     caption: str = ""
     lyrics: str = ""
-    start_s: Optional[float] = None
-    end_s: Optional[float] = None
-    clip_id: Optional[str] = None
+    start_s: float | None = None
+    end_s: float | None = None
+    clip_id: str | None = None
     pitch_shift: int = 0
     auto_shift: bool = False
-    duration_seconds: Optional[float] = None
-    arrangement_start_ticks: Optional[int] = None
-    music_track_classes: Optional[List[str]] = None
-    music_track: Optional[str] = None
-    cover_strength: Optional[float] = None
-    repaint_strength: Optional[float] = None
+    duration_seconds: float | None = None
+    arrangement_start_ticks: int | None = None
+    music_track_classes: list[str] | None = None
+    music_track: str | None = None
+    cover_strength: float | None = None
+    repaint_strength: float | None = None
     sound_pitch_shift: float = 0.0
     sound_loudness: float = 1.0
     speech_voice: str = "en_US-lessac-medium"
@@ -431,12 +585,12 @@ def validate_project_editing_invariants(project: Project) -> None:
                         raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
         for track in project.vocal_tracks():
             ordered = sorted(track.notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
-            for previous, following in zip(ordered, ordered[1:]):
+            for previous, following in zip(ordered, ordered[1:], strict=False):
                 if following.start_ticks < previous.start_ticks + previous.duration_ticks:
                     raise ValueError("vocal notes may not overlap on a monophonic track; trim or move the conflicting note")
             ensure_ordered_note_phonemes(
                 track.notes,
-                lambda note: effective_note_language(note, track),
+                lambda note, track=track: effective_note_language(note, track),
                 lambda note: project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0,
             )
             validate_absolute_beat_anchor(track.notes, project.ppq, project.bpm, project=project)
@@ -445,7 +599,7 @@ def validate_project_editing_invariants(project: Project) -> None:
 
 
 
-def _render_job_id_for_path(raw_path: str, project_id: str) -> Optional[str]:
+def _render_job_id_for_path(raw_path: str, project_id: str) -> str | None:
     parts = Path(raw_path).parts
     try:
         index = parts.index(project_id)
@@ -456,7 +610,7 @@ def _render_job_id_for_path(raw_path: str, project_id: str) -> Optional[str]:
     return None
 
 
-def _unacknowledged_render_job(job_id: Optional[str], awareness_timestamp: float, acknowledged_jobs: Optional[set[str]] = None) -> bool:
+def _unacknowledged_render_job(job_id: str | None, awareness_timestamp: float, acknowledged_jobs: set[str] | None = None) -> bool:
     if not job_id:
         return False
     if acknowledged_jobs and job_id in acknowledged_jobs:
@@ -524,7 +678,7 @@ def publish_project(project: Project) -> None:
 
 
 @app.post("/api/internal/project-updated")
-def internal_project_updated(payload: Dict[str, Any]):
+def internal_project_updated(payload: dict[str, Any]):
     # Local first-party processes (CLI/MCP) use this loopback notification so external
     # edits arrive on the same SSE channel as workstation edits. The server binds local
     # loopback by default; exposing it publicly is an operator-level network decision.
@@ -534,7 +688,7 @@ def internal_project_updated(payload: Dict[str, Any]):
 
 
 @app.post("/api/internal/media-updated")
-def internal_media_updated(payload: Dict[str, Any]):
+def internal_media_updated(payload: dict[str, Any]):
     action = str(payload.get("action") or "updated")
     media = payload.get("media") or {}
     event_bus.publish("media_library", {"action": action, "media": media})
@@ -542,21 +696,21 @@ def internal_media_updated(payload: Dict[str, Any]):
 
 
 @app.post("/api/internal/voice-library-updated")
-def internal_voice_library_updated(payload: Dict[str, Any]):
+def internal_voice_library_updated(payload: dict[str, Any]):
     action = str(payload.get("action") or "updated")
     event_bus.publish("voice_library", dict(payload, action=action))
     return {"ok": True}
 
 
 @app.post("/api/internal/instrument-library-updated")
-def internal_instrument_library_updated(payload: Dict[str, Any]):
+def internal_instrument_library_updated(payload: dict[str, Any]):
     action = str(payload.get("action") or "updated")
     event_bus.publish("instrument_library", dict(payload, action=action))
     return {"ok": True}
 
 
 @app.post("/api/internal/project-deleted")
-def internal_project_deleted(payload: Dict[str, Any]):
+def internal_project_deleted(payload: dict[str, Any]):
     project_id = str(payload.get("project_id") or "")
     if not project_id:
         raise HTTPException(400, "project_id is required")
@@ -565,7 +719,7 @@ def internal_project_deleted(payload: Dict[str, Any]):
 
 
 @app.get("/api/health")
-def health() -> Dict[str, Any]:
+def health() -> dict[str, Any]:
     return {
         "ok": True,
         "fixture_mode": os.environ.get("OPENACE_CI_SYNTH_FIXTURE") == "1",
@@ -574,7 +728,7 @@ def health() -> Dict[str, Any]:
 
 
 @app.get("/api/system/diagnostics")
-def system_diagnostics() -> Dict[str, Any]:
+def system_diagnostics() -> dict[str, Any]:
     return collect_runtime_diagnostics(data_dir=DATA)
 
 
@@ -659,7 +813,7 @@ def add_track_effect(project_id: str, track_id: str, request: EffectAddRequest):
 
 
 @app.patch("/api/projects/{project_id}/tracks/{track_id}/effects/{effect_id}")
-def patch_track_effect(project_id: str, track_id: str, effect_id: str, payload: Dict[str, Any]):
+def patch_track_effect(project_id: str, track_id: str, effect_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         effect = update_effect_operation(project, effect_id, payload, track_id)
@@ -761,7 +915,7 @@ def add_master_effect(project_id: str, request: EffectAddRequest):
 
 
 @app.patch("/api/projects/{project_id}/master-effects/{effect_id}")
-def patch_master_effect(project_id: str, effect_id: str, payload: Dict[str, Any]):
+def patch_master_effect(project_id: str, effect_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         effect = update_effect_operation(project, effect_id, payload, None)
@@ -864,7 +1018,7 @@ def merge_atomic_video_composer_state(current: Project, incoming: Project) -> Pr
 
 
 @app.put("/api/projects/{project_id}")
-def update_project(project_id: str, payload: Dict[str, Any]):
+def update_project(project_id: str, payload: dict[str, Any]):
     # Validate the complete project graph before saving. This endpoint is used by the
     # workstation for undoable high-level operations; atomic note endpoints below are
     # preferred for editing.
@@ -1060,7 +1214,7 @@ def create_track(project_id: str, request: CreateTrackRequest):
 
 
 @app.patch("/api/projects/{project_id}/tracks/{track_id}")
-def patch_track(project_id: str, track_id: str, payload: Dict[str, Any]):
+def patch_track(project_id: str, track_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         track = update_track_operation(project, track_id, payload)
@@ -1104,7 +1258,7 @@ def patch_video_track(project_id: str, request: VideoTrackConfigRequest):
 
 
 @app.post("/api/projects/{project_id}/video-track/import")
-async def import_video_track_clip(project_id: str, file: UploadFile = File(...), start_ticks: int = Form(0)):
+async def import_video_track_clip(project_id: str, file: Annotated[UploadFile, File(...)], start_ticks: int = Form(0)):
     project = get_project(project_id)
     temporary = _uploaded_video_temp(file)
     try:
@@ -1119,7 +1273,7 @@ async def import_video_track_clip(project_id: str, file: UploadFile = File(...),
 
 
 @app.post("/api/projects/{project_id}/video-track/replace")
-async def replace_video_track_clip(project_id: str, file: UploadFile = File(...)):
+async def replace_video_track_clip(project_id: str, file: Annotated[UploadFile, File(...)]):
     project = get_project(project_id)
     temporary = _uploaded_video_temp(file)
     try:
@@ -1423,7 +1577,7 @@ def read_instrument_catalog():
 
 
 @app.post("/api/projects/{project_id}/ai-instrument-tracks")
-def create_ai_instrument_track_endpoint(project_id: str, payload: Dict[str, Any]):
+def create_ai_instrument_track_endpoint(project_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         track = create_ai_instrument_track(project, str(payload.get("instrument_name") or ""), payload.get("name"))
@@ -1435,7 +1589,7 @@ def create_ai_instrument_track_endpoint(project_id: str, payload: Dict[str, Any]
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/instrument-unison")
-def configure_instrument_unison_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+def configure_instrument_unison_endpoint(project_id: str, track_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         track = configure_instrument_unison(project, track_id, payload.get("enabled"), payload.get("offset_ms"), payload.get("spread"))
@@ -1447,7 +1601,7 @@ def configure_instrument_unison_endpoint(project_id: str, track_id: str, payload
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/instrument-unison/layers")
-def add_instrument_unison_layer_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+def add_instrument_unison_layer_endpoint(project_id: str, track_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         layer = add_instrument_unison_layer(project, track_id, payload.get("instrument_name"), float(payload.get("gain", 1.0)))
@@ -1459,7 +1613,7 @@ def add_instrument_unison_layer_endpoint(project_id: str, track_id: str, payload
 
 
 @app.patch("/api/projects/{project_id}/tracks/{track_id}/instrument-unison/layers/{layer_id}")
-def update_instrument_unison_layer_endpoint(project_id: str, track_id: str, layer_id: str, payload: Dict[str, Any]):
+def update_instrument_unison_layer_endpoint(project_id: str, track_id: str, layer_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         layer = update_instrument_unison_layer(project, track_id, layer_id, payload)
@@ -1483,7 +1637,7 @@ def duplicate_instrument_unison_layer_endpoint(project_id: str, track_id: str, l
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/instrument-unison/layers/{layer_id}/move")
-def move_instrument_unison_layer_endpoint(project_id: str, track_id: str, layer_id: str, payload: Dict[str, Any]):
+def move_instrument_unison_layer_endpoint(project_id: str, track_id: str, layer_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         reorder_instrument_unison_layer(project, track_id, layer_id, int(payload.get("direction", 1)))
@@ -1507,7 +1661,7 @@ def delete_instrument_unison_layer_endpoint(project_id: str, track_id: str, laye
 
 
 @app.post("/api/projects/{project_id}/midi-tracks")
-def create_midi_track_endpoint(project_id: str, payload: Dict[str, Any]):
+def create_midi_track_endpoint(project_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         track = create_midi_track(project, str(payload.get("name") or "MIDI Track"))
@@ -1531,7 +1685,7 @@ def create_midi_clip_endpoint(project_id: str, request: MidiClipCreateRequest):
 
 
 @app.patch("/api/projects/{project_id}/midi-clips/{clip_id}")
-def patch_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+def patch_midi_clip_endpoint(project_id: str, clip_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         clip = update_midi_clip(project, clip_id, payload)
@@ -1543,7 +1697,7 @@ def patch_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, A
 
 
 @app.put("/api/projects/{project_id}/midi-clips/{clip_id}/controllers/{controller_key}")
-def replace_midi_clip_controller_curve_endpoint(project_id: str, clip_id: str, controller_key: str, payload: Dict[str, Any]):
+def replace_midi_clip_controller_curve_endpoint(project_id: str, clip_id: str, controller_key: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         clip = replace_midi_clip_controller_curve(project, clip_id, controller_key, payload.get("points", []))
@@ -1567,7 +1721,7 @@ def replace_midi_clip_notes_endpoint(project_id: str, clip_id: str, request: Mid
 
 
 @app.post("/api/projects/{project_id}/midi-clips/{clip_id}/split")
-def split_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+def split_midi_clip_endpoint(project_id: str, clip_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         first, second = split_midi_clip(project, clip_id, int(payload.get("split_ticks")))
@@ -1591,7 +1745,7 @@ def duplicate_midi_clip_endpoint(project_id: str, clip_id: str):
 
 
 @app.post("/api/projects/{project_id}/midi-clips/{clip_id}/paste")
-def paste_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+def paste_midi_clip_endpoint(project_id: str, clip_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         clip, type_conversion = paste_midi_clip(
@@ -1608,7 +1762,7 @@ def paste_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, A
 
 
 @app.post("/api/projects/{project_id}/midi-clips/{clip_id}/move")
-def move_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+def move_midi_clip_endpoint(project_id: str, clip_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         clip, type_conversion = move_midi_clip(
@@ -1627,7 +1781,7 @@ def move_midi_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, An
 @app.post("/api/projects/{project_id}/import-midi-clips")
 async def import_midi_clips_endpoint(
     project_id: str,
-    file: UploadFile = File(...),
+    file: Annotated[UploadFile, File(...)],
     track_id: str = Form(""),
     start_ticks: int = Form(0),
 ):
@@ -1657,7 +1811,7 @@ async def import_midi_clips_endpoint(
 @app.post("/api/projects/{project_id}/import-vocal-midi")
 async def import_vocal_midi_endpoint(
     project_id: str,
-    file: UploadFile = File(...),
+    file: Annotated[UploadFile, File(...)],
     track_id: str = Form(""),
     start_ticks: int = Form(0),
     split_polyphony: bool = Form(False),
@@ -1703,7 +1857,7 @@ async def import_vocal_midi_endpoint(
 @app.post("/api/projects/{project_id}/import-vocal-musicxml", include_in_schema=False)
 async def import_musicxml_arrangement_endpoint(
     project_id: str,
-    file: UploadFile = File(...),
+    file: Annotated[UploadFile, File(...)],
     track_id: str = Form(""),
     start_ticks: int = Form(0),
 ):
@@ -1760,7 +1914,7 @@ def parse_arrangement_score_file(path: Path, filename: str, split_polyphony: boo
 @app.post("/api/projects/{project_id}/import-score-files")
 async def import_score_files_endpoint(
     project_id: str,
-    files: List[UploadFile] = File(...),
+    files: Annotated[list[UploadFile], File(...)],
     track_id: str = Form(""),
     start_ticks: int = Form(0),
     split_polyphony: bool = Form(False),
@@ -1781,7 +1935,7 @@ async def import_score_files_endpoint(
                     temp_paths.append(Path(tmp.name))
             imported_items = [
                 parse_arrangement_score_file(path, upload.filename or "input.mid", split_polyphony)
-                for path, upload in zip(temp_paths, files)
+                for path, upload in zip(temp_paths, files, strict=False)
             ]
             result = place_imported_score_file_batch(project, imported_items, track_id or None, start_ticks)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -1809,7 +1963,7 @@ async def import_score_files_endpoint(
 @app.post("/api/projects/{project_id}/import-vocal-ufdata")
 async def import_vocal_ufdata_endpoint(
     project_id: str,
-    file: UploadFile = File(...),
+    file: Annotated[UploadFile, File(...)],
     track_id: str = Form(""),
     start_ticks: int = Form(0),
 ):
@@ -1849,7 +2003,7 @@ async def import_vocal_ufdata_endpoint(
 
 
 @app.post("/api/projects/{project_id}/clips/range/delete")
-def delete_clip_time_range_endpoint(project_id: str, payload: Dict[str, Any]):
+def delete_clip_time_range_endpoint(project_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         result = delete_clip_time_range_operation(project, int(payload.get("start_ticks")), int(payload.get("end_ticks")))
@@ -1861,7 +2015,7 @@ def delete_clip_time_range_endpoint(project_id: str, payload: Dict[str, Any]):
 
 
 @app.post("/api/projects/{project_id}/clips/range/disabled")
-def set_clip_time_range_disabled_endpoint(project_id: str, payload: Dict[str, Any]):
+def set_clip_time_range_disabled_endpoint(project_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         result = set_clip_time_range_disabled_operation(project, int(payload.get("start_ticks")), int(payload.get("end_ticks")), bool(payload.get("disabled", True)))
@@ -1873,7 +2027,7 @@ def set_clip_time_range_disabled_endpoint(project_id: str, payload: Dict[str, An
 
 
 @app.post("/api/projects/{project_id}/clips/range/move")
-def move_clip_time_range_endpoint(project_id: str, payload: Dict[str, Any]):
+def move_clip_time_range_endpoint(project_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         result = move_clip_time_range_operation(project, int(payload.get("start_ticks")), int(payload.get("end_ticks")), int(payload.get("delta_ticks")))
@@ -1885,7 +2039,7 @@ def move_clip_time_range_endpoint(project_id: str, payload: Dict[str, Any]):
 
 
 @app.post("/api/projects/{project_id}/arrangement-range/move")
-def move_arrangement_range_endpoint(project_id: str, payload: Dict[str, Any]):
+def move_arrangement_range_endpoint(project_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         media_ids_raw = payload.get("media_track_ids") or []
@@ -1912,7 +2066,7 @@ def move_arrangement_range_endpoint(project_id: str, payload: Dict[str, Any]):
 
 
 @app.post("/api/projects/{project_id}/arrangement-range/duplicate")
-def duplicate_arrangement_range_endpoint(project_id: str, payload: Dict[str, Any]):
+def duplicate_arrangement_range_endpoint(project_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         media_ids_raw = payload.get("media_track_ids") or []
@@ -1936,7 +2090,7 @@ def duplicate_arrangement_range_endpoint(project_id: str, payload: Dict[str, Any
 
 
 @app.post("/api/projects/{project_id}/arrangement-range/paste")
-def paste_arrangement_range_endpoint(project_id: str, payload: Dict[str, Any]):
+def paste_arrangement_range_endpoint(project_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         audio_items = payload.get("audio_items") or []
@@ -1955,7 +2109,7 @@ def paste_arrangement_range_endpoint(project_id: str, payload: Dict[str, Any]):
 
 
 @app.post("/api/projects/{project_id}/clips/range/split")
-def split_clip_time_range_endpoint(project_id: str, payload: Dict[str, Any]):
+def split_clip_time_range_endpoint(project_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         result = split_clip_time_range_operation(project, int(payload.get("start_ticks")), int(payload.get("end_ticks")))
@@ -1967,7 +2121,7 @@ def split_clip_time_range_endpoint(project_id: str, payload: Dict[str, Any]):
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-range/copy")
-def copy_vocal_range_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+def copy_vocal_range_endpoint(project_id: str, track_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         notes = copy_vocal_note_range(project, track_id, int(payload.get("start_ticks")), int(payload.get("end_ticks")), zero_based=True)
@@ -1979,7 +2133,7 @@ def copy_vocal_range_endpoint(project_id: str, track_id: str, payload: Dict[str,
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-range/split")
-def split_vocal_range_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+def split_vocal_range_endpoint(project_id: str, track_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         result = split_vocal_note_range(project, track_id, int(payload.get("start_ticks")), int(payload.get("end_ticks")))
@@ -1993,7 +2147,7 @@ def split_vocal_range_endpoint(project_id: str, track_id: str, payload: Dict[str
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-clips/{clip_id}/disabled")
-def set_vocal_clip_disabled_endpoint(project_id: str, track_id: str, clip_id: str, payload: Dict[str, Any]):
+def set_vocal_clip_disabled_endpoint(project_id: str, track_id: str, clip_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         result = set_vocal_clip_disabled(project, track_id, clip_id, bool(payload.get("disabled")))
@@ -2018,7 +2172,7 @@ def copy_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str):
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-clips/paste")
-def paste_vocal_clip_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+def paste_vocal_clip_endpoint(project_id: str, track_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         result = paste_vocal_clip(project, track_id, payload.get("clipboard"), int(payload.get("start_ticks")))
@@ -2032,7 +2186,7 @@ def paste_vocal_clip_endpoint(project_id: str, track_id: str, payload: Dict[str,
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-clips/{clip_id}/duplicate")
-def duplicate_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str, payload: Dict[str, Any] | None = None):
+def duplicate_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str, payload: dict[str, Any] | None = None):
     project = get_project(project_id)
     payload = payload or {}
     try:
@@ -2061,7 +2215,7 @@ def delete_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str):
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-clips/{clip_id}/resize")
-def resize_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str, payload: Dict[str, Any]):
+def resize_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         result = resize_vocal_clip(project, track_id, clip_id, int(payload.get("start_ticks")), int(payload.get("end_ticks")))
@@ -2075,7 +2229,7 @@ def resize_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str, pay
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-clips/{clip_id}/split")
-def split_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str, payload: Dict[str, Any]):
+def split_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         result = split_vocal_clip_at(project, track_id, clip_id, int(payload.get("split_ticks")))
@@ -2089,7 +2243,7 @@ def split_vocal_clip_endpoint(project_id: str, track_id: str, clip_id: str, payl
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-range/delete")
-def delete_vocal_range_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+def delete_vocal_range_endpoint(project_id: str, track_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         result = delete_vocal_note_range(project, track_id, int(payload.get("start_ticks")), int(payload.get("end_ticks")))
@@ -2103,7 +2257,7 @@ def delete_vocal_range_endpoint(project_id: str, track_id: str, payload: Dict[st
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-range/move")
-def move_vocal_range_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+def move_vocal_range_endpoint(project_id: str, track_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         result = move_vocal_note_range(project, track_id, int(payload.get("start_ticks")), int(payload.get("end_ticks")), int(payload.get("delta_ticks")))
@@ -2117,7 +2271,7 @@ def move_vocal_range_endpoint(project_id: str, track_id: str, payload: Dict[str,
 
 
 @app.post("/api/projects/{project_id}/vocal-ranges/move")
-def move_vocal_ranges_endpoint(project_id: str, payload: Dict[str, Any]):
+def move_vocal_ranges_endpoint(project_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         track_ids = [str(item) for item in payload.get("track_ids") or []]
@@ -2132,7 +2286,7 @@ def move_vocal_ranges_endpoint(project_id: str, payload: Dict[str, Any]):
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/vocal-notes/paste")
-def paste_vocal_notes_endpoint(project_id: str, track_id: str, payload: Dict[str, Any]):
+def paste_vocal_notes_endpoint(project_id: str, track_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         notes = [Note.model_validate(item) for item in payload.get("notes") or []]
@@ -2147,7 +2301,7 @@ def paste_vocal_notes_endpoint(project_id: str, track_id: str, payload: Dict[str
 
 
 @app.post("/api/projects/{project_id}/vocal-notes/paste-multi")
-def paste_vocal_note_ranges_endpoint(project_id: str, payload: Dict[str, Any]):
+def paste_vocal_note_ranges_endpoint(project_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         raw_operations = payload.get("operations")
@@ -2173,7 +2327,7 @@ def paste_vocal_note_ranges_endpoint(project_id: str, payload: Dict[str, Any]):
 
 
 @app.post("/api/projects/{project_id}/clips/{clip_id}/color")
-def set_clip_color_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+def set_clip_color_endpoint(project_id: str, clip_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         kind, clip = set_clip_color_operation(project, clip_id, payload.get("color"))
@@ -2229,7 +2383,7 @@ def create_chord_clip_endpoint(project_id: str, request: ChordClipCreateRequest)
 
 
 @app.patch("/api/projects/{project_id}/chord-track/clips/{clip_id}")
-def patch_chord_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+def patch_chord_clip_endpoint(project_id: str, clip_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         if "duration_ticks" in payload:
@@ -2246,7 +2400,7 @@ def patch_chord_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, 
 
 
 @app.post("/api/projects/{project_id}/chord-track/clips/{clip_id}/move")
-def move_chord_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+def move_chord_clip_endpoint(project_id: str, clip_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         clip = move_chord_clip(project, clip_id, int(payload.get("start_ticks")))
@@ -2258,7 +2412,7 @@ def move_chord_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, A
 
 
 @app.post("/api/projects/{project_id}/chord-track/clips/{clip_id}/duplicate")
-def duplicate_chord_clip_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+def duplicate_chord_clip_endpoint(project_id: str, clip_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         raw_start = payload.get("start_ticks")
@@ -2283,7 +2437,7 @@ def delete_chord_clip_endpoint(project_id: str, clip_id: str):
 
 
 @app.post("/api/projects/{project_id}/chord-track/clips/{clip_id}/chords")
-def insert_chord_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]):
+def insert_chord_endpoint(project_id: str, clip_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         chord = insert_chord_after(project, clip_id, payload.get("after_chord_id"))
@@ -2295,7 +2449,7 @@ def insert_chord_endpoint(project_id: str, clip_id: str, payload: Dict[str, Any]
 
 
 @app.patch("/api/projects/{project_id}/chord-track/clips/{clip_id}/chords/{chord_id}")
-def patch_chord_endpoint(project_id: str, clip_id: str, chord_id: str, payload: Dict[str, Any]):
+def patch_chord_endpoint(project_id: str, clip_id: str, chord_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         if "duration_ticks" in payload:
@@ -2338,7 +2492,7 @@ def create_note(project_id: str, track_id: str, request: NoteRequest):
 
 
 @app.patch("/api/projects/{project_id}/tracks/{track_id}/notes/{note_id}")
-def update_note(project_id: str, track_id: str, note_id: str, payload: Dict[str, Any]):
+def update_note(project_id: str, track_id: str, note_id: str, payload: dict[str, Any]):
     project = get_project(project_id)
     try:
         note = project.track(track_id).note(note_id)
@@ -2434,7 +2588,7 @@ def time_manual_phonemes(request: PhonemeTimingRequest):
 
 
 @app.post("/api/projects/{project_id}/tracks/{track_id}/independent-vocal-mix")
-def materialize_independent_vocal_mix(project_id: str, track_id: str, payload: Optional[Project] = None):
+def materialize_independent_vocal_mix(project_id: str, track_id: str, payload: Project | None = None):
     """Materialize the exact clip-independent vocal arrangement mix for playback/export.
 
     The browser may pass its current project snapshot so a just-edited breath does not
@@ -2730,15 +2884,15 @@ class VoiceLikeRequest(BaseModel):
 
 
 class MediaOrganizationRequest(BaseModel):
-    tags: Optional[List[str]] = None
-    folders: Optional[List[str]] = None
-    display_name: Optional[str] = None
+    tags: list[str] | None = None
+    folders: list[str] | None = None
+    display_name: str | None = None
 
 
 class SmartCollectionRequest(BaseModel):
     name: str
     match: str = "all"
-    rules: List[Dict[str, str]]
+    rules: list[dict[str, str]]
 
 
 @app.get("/api/voices")
@@ -2774,7 +2928,7 @@ def update_voice_recent(voice_id: str):
 
 
 @app.post("/api/voices")
-async def create_voice(file: UploadFile = File(...)):
+async def create_voice(file: Annotated[UploadFile, File(...)]):
     try:
         voice = voice_library.create(file.filename or "reference.wav", file.file)
     except ValueError as exc:
@@ -2844,7 +2998,7 @@ def decoded_uploaded_audio(media_name: str):
 
 
 @app.post("/api/upload")
-async def upload_file(file: UploadFile = File(...)):
+async def upload_file(file: Annotated[UploadFile, File(...)]):
     safe = sanitize_filename_component(file.filename or "upload.bin", fallback="upload.bin", preserve_spaces=True)
     destination = UPLOADS / f"{new_id('upload')}_{safe}"
     with destination.open("wb") as handle:
@@ -2870,7 +3024,7 @@ def media_metadata_path() -> Path:
     return UPLOADS / "media_metadata.json"
 
 
-def load_media_metadata() -> Dict[str, Any]:
+def load_media_metadata() -> dict[str, Any]:
     path = media_metadata_path()
     if not path.exists():
         return {}
@@ -2881,11 +3035,11 @@ def load_media_metadata() -> Dict[str, Any]:
         return {}
 
 
-def save_media_metadata(metadata: Dict[str, Any]) -> None:
+def save_media_metadata(metadata: dict[str, Any]) -> None:
     atomic_write_text(media_metadata_path(), json.dumps(metadata, ensure_ascii=False, indent=2))
 
 
-def clean_media_labels(values: Optional[List[str]], field: str) -> List[str]:
+def clean_media_labels(values: list[str] | None, field: str) -> list[str]:
     if values is None:
         return []
     cleaned = []
@@ -2900,10 +3054,10 @@ def clean_media_labels(values: Optional[List[str]], field: str) -> List[str]:
     return cleaned[:24]
 
 
-def media_entry(path: Path) -> Dict[str, Any]:
+def media_entry(path: Path) -> dict[str, Any]:
     parts = path.name.split("_", 2)
     display_name = parts[2] if len(parts) == 3 else path.name
-    entry: Dict[str, Any] = {
+    entry: dict[str, Any] = {
         "id": path.name,
         "name": display_name,
         "file_name": path.name,
@@ -2931,7 +3085,7 @@ def media_entry(path: Path) -> Dict[str, Any]:
     return entry
 
 
-def media_file_in_use(path: Path) -> List[str]:
+def media_file_in_use(path: Path) -> list[str]:
     target = str(path.resolve())
     users = []
     for summary in store.list():
@@ -2944,7 +3098,7 @@ def media_file_in_use(path: Path) -> List[str]:
     return users
 
 
-def publish_media_library(action: str, media: Dict[str, Any]) -> None:
+def publish_media_library(action: str, media: dict[str, Any]) -> None:
     event_bus.publish("media_library", {"action": action, "media": media})
 
 
@@ -3225,7 +3379,7 @@ async def vocal_clip_to_midi(project_id: str, track_id: str, clip_id: str):
 @app.post("/api/projects/{project_id}/import-arrangement-files")
 async def import_mixed_arrangement_files_endpoint(
     project_id: str,
-    files: List[UploadFile] = File(...),
+    files: Annotated[list[UploadFile], File(...)],
     start_ticks: int = Form(0),
     split_polyphony: bool = Form(False),
 ):
@@ -3247,7 +3401,7 @@ async def import_mixed_arrangement_files_endpoint(
             parsed_items: list[tuple[str, Any, str] | None] = []
             audio_sources: list[tuple[Path, str]] = []
             audio_positions: list[int] = []
-            for index, (upload, filename, suffix) in enumerate(zip(files, names, suffixes)):
+            for index, (upload, filename, suffix) in enumerate(zip(files, names, suffixes, strict=False)):
                 tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
                 with tmp:
                     shutil.copyfileobj(upload.file, tmp)
@@ -3261,7 +3415,7 @@ async def import_mixed_arrangement_files_endpoint(
                     audio_positions.append(index)
                     parsed_items.append(None)
             copied = copy_audio_imports_to_uploads(audio_sources, UPLOADS)
-            for position, audio_item in zip(audio_positions, copied):
+            for position, audio_item in zip(audio_positions, copied, strict=False):
                 parsed_items[position] = ("audio", audio_item, audio_item[1])
             items = [item for item in parsed_items if item is not None]
             result = place_imported_mixed_file_batch(project, items, start_ticks)
@@ -3297,7 +3451,7 @@ async def import_mixed_arrangement_files_endpoint(
 @app.post("/api/projects/{project_id}/import-audio-files")
 async def import_audio_files_endpoint(
     project_id: str,
-    files: List[UploadFile] = File(...),
+    files: Annotated[list[UploadFile], File(...)],
     track_id: str = Form(""),
     start_ticks: int = Form(0),
 ):
@@ -3342,7 +3496,7 @@ async def import_audio_files_endpoint(
 
 
 @app.post("/api/projects/{project_id}/clips/import")
-async def import_audio_clip(project_id: str, file: UploadFile = File(...), start_ticks: int = Form(0), track_id: Optional[str] = Form(None)):
+async def import_audio_clip(project_id: str, file: Annotated[UploadFile, File(...)], start_ticks: int = Form(0), track_id: str | None = Form(None)):
     project = get_project(project_id)
     safe = sanitize_filename_component(file.filename or "clip.wav", fallback="clip.wav", preserve_spaces=True)
     if track_id:
@@ -3374,7 +3528,7 @@ async def import_audio_clip(project_id: str, file: UploadFile = File(...), start
 
 
 @app.post("/api/import/midi")
-async def import_midi_file(file: UploadFile = File(...), general_midi: bool = Form(False)):
+async def import_midi_file(file: Annotated[UploadFile, File(...)], general_midi: bool = Form(False)):
     suffix = Path(file.filename or "input.mid").suffix or ".mid"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         shutil.copyfileobj(file.file, tmp)
@@ -3389,7 +3543,7 @@ async def import_midi_file(file: UploadFile = File(...), general_midi: bool = Fo
 
 
 @app.post("/api/import/musicxml")
-async def import_musicxml_file(file: UploadFile = File(...), mode: str = Form("auto")):
+async def import_musicxml_file(file: Annotated[UploadFile, File(...)], mode: str = Form("auto")):
     suffix = Path(file.filename or "input.musicxml").suffix.lower() or ".musicxml"
     if suffix not in {".musicxml", ".xml", ".mxl"}:
         raise HTTPException(status_code=400, detail="MusicXML import requires .musicxml, .xml, or .mxl")
@@ -3406,7 +3560,7 @@ async def import_musicxml_file(file: UploadFile = File(...), mode: str = Form("a
 
 
 @app.post("/api/import/ustx")
-async def import_ustx_file(file: UploadFile = File(...)):
+async def import_ustx_file(file: Annotated[UploadFile, File(...)]):
     suffix = Path(file.filename or "input.ustx").suffix or ".ustx"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         shutil.copyfileobj(file.file, tmp)
@@ -3459,7 +3613,7 @@ async def import_ustx_file(file: UploadFile = File(...)):
 
 
 @app.post("/api/import/ufdata")
-async def import_ufdata_file(file: UploadFile = File(...)):
+async def import_ufdata_file(file: Annotated[UploadFile, File(...)]):
     suffix = Path(file.filename or "input.ufdata").suffix.lower() or ".ufdata"
     if suffix != ".ufdata":
         raise HTTPException(status_code=400, detail="Ufdata import requires .ufdata")
@@ -3477,7 +3631,7 @@ async def import_ufdata_file(file: UploadFile = File(...)):
         tmp_path.unlink(missing_ok=True)
 
 @app.post("/api/import/audio")
-async def import_audio_file(file: UploadFile = File(...)):
+async def import_audio_file(file: Annotated[UploadFile, File(...)]):
     suffix = Path(file.filename or "input.wav").suffix or ".wav"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         shutil.copyfileobj(file.file, tmp)
@@ -3597,7 +3751,7 @@ def mount_frontend() -> None:
 mount_frontend()
 
 
-def run(argv: Optional[List[str]] = None) -> None:
+def run(argv: list[str] | None = None) -> None:
     configure_utf8_stdio()
     parser = argparse.ArgumentParser(prog="openace-server")
     parser.add_argument("--host", default=os.environ.get("OPENACE_HOST", "127.0.0.1"))

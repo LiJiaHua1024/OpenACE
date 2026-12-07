@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """Honest post-render breath-event processing.
 
 SoulX-Singer exposes no neural breath-event conditioning input. OpenACE therefore does
@@ -10,9 +8,11 @@ time-fitted copy at the requested timeline positions. If no suitable real donor 
 present, it explicitly reports that no breath was applied instead of fabricating one.
 """
 
+
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 
@@ -45,7 +45,7 @@ def _spectral_highpass(samples: np.ndarray, sample_rate: int, low_hz: float = 55
     return np.asarray(filtered, dtype=np.float32)
 
 
-def extract_breath_donor(audio: np.ndarray, sample_rate: int, max_seconds: float = 0.8) -> Optional[np.ndarray]:
+def extract_breath_donor(audio: np.ndarray, sample_rate: int, max_seconds: float = 0.8) -> np.ndarray | None:
     """Extract the strongest broad-band aperiodic aspiration segment from real audio."""
     mono = _mono(audio)
     frame = min(1024, max(256, int(round(sample_rate * 0.04))))
@@ -192,8 +192,8 @@ def apply_breath_events(
     sample_rate: int,
     project: Project,
     track: Track,
-    reference_audio: Optional[np.ndarray] = None,
-    reference_sample_rate: Optional[int] = None,
+    reference_audio: np.ndarray | None = None,
+    reference_sample_rate: int | None = None,
 ) -> tuple[np.ndarray, BreathProcessingResult]:
     """Overlay real donor aspiration noise at user-authored breath markers."""
     events = sorted(track.breaths, key=lambda breath: breath.start_ticks)
@@ -259,7 +259,7 @@ def apply_breath_events(
     return processed, BreathProcessingResult(applied=applied, donor_source=donor_source, detail=detail, skipped=skipped)
 
 
-def load_reference_audio(path: str | None) -> tuple[Optional[np.ndarray], Optional[int]]:
+def load_reference_audio(path: str | None) -> tuple[np.ndarray | None, int | None]:
     if not path:
         return None, None
     reference = Path(path)

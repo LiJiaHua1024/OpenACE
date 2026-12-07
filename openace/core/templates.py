@@ -10,8 +10,9 @@ import hashlib
 import json
 import shutil
 import time
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 
 from openace.core.models import Project, new_id
 from openace.core.platform_utils import (
@@ -55,7 +56,7 @@ def _walk_strings(value: Any) -> Iterable[str]:
             yield from _walk_strings(item)
 
 
-def _rewrite_strings(value: Any, mapping: Dict[str, str]) -> Any:
+def _rewrite_strings(value: Any, mapping: dict[str, str]) -> Any:
     if isinstance(value, str):
         return mapping.get(value, value)
     if isinstance(value, list):
@@ -65,8 +66,8 @@ def _rewrite_strings(value: Any, mapping: Dict[str, str]) -> Any:
     return value
 
 
-def _required_project_media_paths(project: Project) -> List[str]:
-    paths: List[str] = []
+def _required_project_media_paths(project: Project) -> list[str]:
+    paths: list[str] = []
     if project.video_track.clip is not None:
         paths.append(project.video_track.clip.path)
     for track in project.tracks:
@@ -110,7 +111,7 @@ class LocalTemplateLibrary:
     def _project_path(self, template_id: str) -> Path:
         return self._template_dir(template_id) / "project.openace.json"
 
-    def _metadata(self, template_id: str) -> Dict[str, Any]:
+    def _metadata(self, template_id: str) -> dict[str, Any]:
         path = self._metadata_path(template_id)
         if not path.exists():
             raise KeyError(f"template not found: {template_id}")
@@ -122,8 +123,8 @@ class LocalTemplateLibrary:
             raise ValueError(f"unsupported template schema version: {metadata.get('schema_version')}")
         return metadata
 
-    def list_templates(self, query: str = "") -> List[Dict[str, Any]]:
-        templates: List[Dict[str, Any]] = []
+    def list_templates(self, query: str = "") -> list[dict[str, Any]]:
+        templates: list[dict[str, Any]] = []
         for directory in sorted(self.root.iterdir(), key=lambda item: item.name):
             if not directory.is_dir() or directory.name.startswith("."):
                 continue
@@ -146,7 +147,7 @@ class LocalTemplateLibrary:
         templates.sort(key=lambda item: (-(float(item.get("updated_at") or 0)), str(item.get("name", "")).lower()))
         return templates
 
-    def save_template(self, project: Project, name: str, description: str = "", tags: Optional[List[str]] = None) -> Dict[str, Any]:
+    def save_template(self, project: Project, name: str, description: str = "", tags: list[str] | None = None) -> dict[str, Any]:
         template_name = _clean_text(name, "name", 80)
         if not template_name:
             raise ValueError("template name must be non-empty")
@@ -167,7 +168,7 @@ class LocalTemplateLibrary:
         assets_dir.mkdir(parents=True, exist_ok=False)
         try:
             payload = project.model_dump(mode="json")
-            source_paths: List[str] = []
+            source_paths: list[str] = []
             for raw in _walk_strings(payload):
                 if not is_absolute_filesystem_path(raw):
                     continue
@@ -178,8 +179,8 @@ class LocalTemplateLibrary:
                 except OSError:
                     continue
             source_paths = list(dict.fromkeys(source_paths))
-            entries: List[Dict[str, Any]] = []
-            mapping: Dict[str, str] = {}
+            entries: list[dict[str, Any]] = []
+            mapping: dict[str, str] = {}
             for index, source_text in enumerate(source_paths):
                 source = Path(source_text)
                 asset_name = f"{index:03d}-{_sha256(source)[:12]}-{_safe_filename(source.name)}"
@@ -231,7 +232,7 @@ class LocalTemplateLibrary:
             shutil.rmtree(temporary, ignore_errors=True)
             raise
 
-    def _verified_assets(self, template_id: str) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    def _verified_assets(self, template_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         metadata = self._metadata(template_id)
         assets = list(metadata.get("assets") or [])
         directory = self._template_dir(template_id)
@@ -246,7 +247,7 @@ class LocalTemplateLibrary:
                 raise ValueError(f"template asset failed integrity validation: {item.get('asset')}")
         return metadata, assets
 
-    def instantiate(self, template_id: str, store: ProjectStore, title: Optional[str] = None) -> Project:
+    def instantiate(self, template_id: str, store: ProjectStore, title: str | None = None) -> Project:
         metadata, assets = self._verified_assets(template_id)
         template_project_path = self._project_path(template_id)
         if not template_project_path.exists():
@@ -265,7 +266,7 @@ class LocalTemplateLibrary:
         instance_assets = self.instances_root / project.id / "assets"
         instance_assets.mkdir(parents=True, exist_ok=False)
         try:
-            mapping: Dict[str, str] = {}
+            mapping: dict[str, str] = {}
             payload = project.model_dump(mode="json")
             for item in assets:
                 source = self._template_dir(template_id) / "assets" / item["asset"]

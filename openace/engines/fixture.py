@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """Explicit CI-only deterministic synthesis fixtures.
 
 This module is never a production engine. `EngineFactory` refuses to construct it unless
@@ -8,19 +6,19 @@ it as a fixture. It exists only so CPU sandboxes can verify orchestration, invar
 API plumbing, and UI behavior without pretending to be SoulX-Singer or ACE-Step.
 """
 
+
+from __future__ import annotations
+
 import os
 import time
-import wave
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 import soundfile as sf
 
-from openace.engines.acestep import ACESTEP_INSTRUMENT_TRACK_NAMES, ACESTEP_TRACK_NAMES
-
 from openace.core.models import Project, Track
-from openace.core.pitch import midi_to_hz, vibrato_envelope, pitch_envelope_state
+from openace.core.pitch import midi_to_hz, pitch_envelope_state, vibrato_envelope
+from openace.engines.acestep import ACESTEP_INSTRUMENT_TRACK_NAMES, ACESTEP_TRACK_NAMES
 from openace.engines.processes import JobCancelled
 
 FIXTURE_ENV = "OPENACE_CI_SYNTH_FIXTURE"
@@ -46,7 +44,8 @@ class FixtureVocalEngine:
     def render_score(self, project: Project, track: Track, output_path: Path, reference_voice=None, cancellation=None, progress=None, continuation_seed=None) -> Path:
         require_fixture_enabled()
         delay = float(os.environ.get("OPENACE_CI_FIXTURE_DELAY_SECONDS", "0") or 0)
-        if progress: progress(0.12, "fixture vocal synthesis stage")
+        if progress:
+            progress(0.12, "fixture vocal synthesis stage")
         failure_file = os.environ.get("OPENACE_CI_FIXTURE_FAIL_VOCAL_FILE", "")
         if failure_file and Path(failure_file).exists():
             raise RuntimeError("explicit CI vocal render failure requested")
@@ -97,7 +96,8 @@ class FixtureVocalEngine:
                 + 0.06 * np.sin(3.0 * phase)
             ) * env * voiced_mask
             out[start:end] += signal.astype(np.float32)
-        if progress: progress(0.82, "writing fixture vocal output")
+        if progress:
+            progress(0.82, "writing fixture vocal output")
         return write_fixture_wav(output_path, out, sr)
 
     def convert_voice(self, source_audio: Path, reference_voice: Path, output_path: Path, cancellation=None, progress=None, pitch_shift: int = 0, auto_shift: bool = False) -> Path:
@@ -139,7 +139,8 @@ class FixtureVocalEngine:
                 fixture = mono
         t = np.arange(len(fixture)) / sr
         fixture = fixture * (0.8 + 0.2 * np.sin(2 * np.pi * 5 * t))
-        if progress: progress(0.82, "writing fixture conversion output")
+        if progress:
+            progress(0.82, "writing fixture conversion output")
         return write_fixture_wav(output_path, fixture, sr)
 
 
@@ -153,7 +154,8 @@ class FixtureMusicEngine:
         # Sparse rhythm/chord fixture; deliberately not a substitute for ACE-Step.
         chord = 0.08 * np.sin(2 * np.pi * 110 * t) + 0.06 * np.sin(2 * np.pi * 165 * t)
         gate = (np.sin(2 * np.pi * beat_hz * t) > -0.2).astype(np.float32)
-        if progress: progress(0.82, "writing fixture accompaniment output")
+        if progress:
+            progress(0.82, "writing fixture accompaniment output")
         return write_fixture_wav(output_path, chord * gate, sr)
 
     def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", cancellation=None, progress=None) -> Path:
@@ -175,7 +177,8 @@ class FixtureMusicEngine:
             semitone = (ACESTEP_INSTRUMENT_TRACK_NAMES.index(name) if name in ACESTEP_INSTRUMENT_TRACK_NAMES else 0) * 2
             freq = 220.0 * (2 ** (semitone / 12.0))
             audio = 0.08 * np.sin(2 * np.pi * freq * t) * (np.sin(2 * np.pi * beat_hz * 0.5 * t) > -0.55)
-        if progress: progress(0.82, "writing fixture instrument layer output")
+        if progress:
+            progress(0.82, "writing fixture instrument layer output")
         return write_fixture_wav(output_path, np.asarray(audio, dtype=np.float32), sr)
 
     def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]", cancellation=None, progress=None) -> Path:
@@ -194,7 +197,8 @@ class FixtureMusicEngine:
         bass = 0.09 * np.sin(2 * np.pi * 82.5 * t)
         harmony = 0.06 * np.sin(2 * np.pi * 220 * t) + 0.035 * np.sin(2 * np.pi * 330 * t)
         gate = (np.sin(2 * np.pi * beat_hz * t) > -0.35).astype(np.float32)
-        if progress: progress(0.82, "writing fixture instrumental output")
+        if progress:
+            progress(0.82, "writing fixture instrumental output")
         return write_fixture_wav(output_path, (bass + harmony) * gate, sr)
 
 
@@ -208,7 +212,8 @@ class FixtureMusicEngine:
         index = ACESTEP_TRACK_NAMES.index(name) if name in ACESTEP_TRACK_NAMES else 0
         freq = (160.0 if name in {"vocals", "backing_vocals"} else 90.0 + index * 35.0)
         audio = 0.09 * np.sin(2 * np.pi * freq * t) * (np.sin(2 * np.pi * 2 * t) > -0.6)
-        if progress: progress(0.82, "writing fixture extracted stem output")
+        if progress:
+            progress(0.82, "writing fixture extracted stem output")
         return write_fixture_wav(output_path, np.asarray(audio, dtype=np.float32), sr)
 
 
@@ -222,7 +227,8 @@ class FixtureMusicEngine:
         texture = 0.035 * np.sign(np.sin(2 * np.pi * (330 + lyric_shift) * t)) * (1.0 - float(cover_strength) * 0.5) * (1.0 - noise_strength)
         retention = min(1.0, 0.35 + 0.55 * float(cover_strength) + 0.1 * noise_strength)
         audio = mono * retention + texture.astype(np.float32)
-        if progress: progress(0.82, "writing fixture cover output")
+        if progress:
+            progress(0.82, "writing fixture cover output")
         return write_fixture_wav(output_path, np.asarray(audio, dtype=np.float32), sr)
 
     def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation=None, progress=None) -> Path:
@@ -239,7 +245,8 @@ class FixtureMusicEngine:
             t = np.arange(end - start) / sr
             replacement = 0.12 * np.sin(2 * np.pi * (220 + lyric_shift) * t)
             audio[start:end] = audio[start:end] * strength + replacement * (1.0 - strength)
-        if progress: progress(0.82, "writing fixture repaint output")
+        if progress:
+            progress(0.82, "writing fixture repaint output")
         return write_fixture_wav(output_path, audio, sr)
 
 def fixture_separate_stems(source_audio: Path, vocal_output: Path, accompaniment_output: Path, progress=None) -> tuple[Path, Path]:
@@ -255,7 +262,8 @@ def fixture_separate_stems(source_audio: Path, vocal_output: Path, accompaniment
     frequencies = np.fft.rfftfreq(len(mono), 1.0 / sr)
     vocal = np.fft.irfft(spectrum * (frequencies >= 500.0), n=len(mono)).astype(np.float32)
     accompaniment = np.fft.irfft(spectrum * (frequencies < 500.0), n=len(mono)).astype(np.float32)
-    if progress: progress(0.82, "writing fixture separated stems")
+    if progress:
+        progress(0.82, "writing fixture separated stems")
     write_fixture_wav(vocal_output, vocal, sr)
     write_fixture_wav(accompaniment_output, accompaniment, sr)
     return vocal_output, accompaniment_output

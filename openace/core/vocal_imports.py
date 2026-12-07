@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from openace.core.editing import validate_project
-from openace.core.models import EnvelopePoint, Note, Project, Track, TrackType, VocalClip
+from openace.core.models import EnvelopePoint, Note, Project, Track, TrackType
 from openace.core.partial_clips import paste_vocal_notes
 
 

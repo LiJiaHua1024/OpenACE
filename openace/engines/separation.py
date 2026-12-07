@@ -48,9 +48,11 @@ class DemucsStemSeparator:
             str(output_dir),
             str(source_audio),
         ]
-        if progress: progress(0.16, "waiting for Demucs VRAM slot")
+        if progress:
+            progress(0.16, "waiting for Demucs VRAM slot")
         with self.vram.acquire("demucs-htdemucs", estimated_gb=2.0):
-            if progress: progress(0.22, "running Demucs htdemucs separation")
+            if progress:
+                progress(0.22, "running Demucs htdemucs separation")
             result = run_cancellable(
                 command,
                 cancellation,
@@ -61,7 +63,8 @@ class DemucsStemSeparator:
                 encoding="utf-8",
                 errors="replace",
             )
-        if progress: progress(0.78, "collecting Demucs stems")
+        if progress:
+            progress(0.78, "collecting Demucs stems")
         if result.returncode != 0:
             raise RuntimeError("Demucs separation failed:\n" + result.stdout[-3000:])
         stem_dir = output_dir / self.model / Path(source_audio).stem

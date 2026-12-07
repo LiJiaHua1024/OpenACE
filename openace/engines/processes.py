@@ -5,7 +5,6 @@ import os
 import signal
 import subprocess
 import threading
-from typing import Optional
 
 from openace.core.platform_utils import is_windows
 
@@ -89,7 +88,7 @@ def popen_kwargs() -> dict:
     return {"start_new_session": True}
 
 
-def run_cancellable(command, token: Optional[CancellationToken] = None, **kwargs) -> subprocess.CompletedProcess:
+def run_cancellable(command, token: CancellationToken | None = None, **kwargs) -> subprocess.CompletedProcess:
     if token and token.cancelled:
         raise JobCancelled("render job cancelled")
     process = subprocess.Popen(command, **kwargs, **popen_kwargs())

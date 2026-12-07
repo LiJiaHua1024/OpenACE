@@ -50,7 +50,7 @@ def envelope_value(points: list[EnvelopePoint], ticks: float, default: float = _
         return float(ordered[0].value)
     if ticks >= ordered[-1].ticks:
         return float(ordered[-1].value)
-    for left, right in zip(ordered, ordered[1:]):
+    for left, right in zip(ordered, ordered[1:], strict=False):
         if left.ticks <= ticks <= right.ticks:
             if left.curve == "step":
                 return float(right.value if ticks >= right.ticks else left.value)
@@ -90,7 +90,7 @@ def apply_note_velocity(audio: np.ndarray, sample_rate: int, project: Project, t
     if audio.ndim == 1:
         audio = audio[:, None]
     envelope = np.ones(len(audio), dtype=np.float32)
-    for note, db in zip(notes, gain_db):
+    for note, db in zip(notes, gain_db, strict=False):
         start_seconds = project.ticks_to_seconds(note.start_ticks)
         end_seconds = project.ticks_to_seconds(note.start_ticks + note.duration_ticks)
         start = max(0, min(len(audio), int(round(start_seconds * sample_rate))))

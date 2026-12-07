@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable, List
 
 import mido
 from mido.midifiles.meta import meta_charset
 
 from openace.core.expression import envelope_value
-from openace.core.models import Project, Track, TrackType
 from openace.core.instruments import ai_instrument_performance_segments
 from openace.core.midi_clips import visible_midi_notes
+from openace.core.models import Project, Track, TrackType
 from openace.core.pitch import note_expression_cents
 from openace.core.timing import stepped_tempo_events
 

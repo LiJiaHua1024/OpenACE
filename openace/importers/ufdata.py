@@ -3,7 +3,16 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from openace.core.models import EnvelopePoint, Note, Phoneme, Project, TempoPoint, TimeSignature, TimeSignaturePoint, Track
+from openace.core.models import (
+    EnvelopePoint,
+    Note,
+    Phoneme,
+    Project,
+    TempoPoint,
+    TimeSignature,
+    TimeSignaturePoint,
+    Track,
+)
 from openace.core.phonemes import PhonemeError, timed_phonemes, tokens_from_symbols
 
 
@@ -56,7 +65,7 @@ def _pitch_points(raw_pitch) -> list[EnvelopePoint]:
         raise RuntimeError("invalid Ufdata pitch: ticks/values length mismatch")
     absolute = bool(raw_pitch.get("isAbsolute", False))
     points: list[EnvelopePoint] = []
-    for tick, value in zip(ticks, values):
+    for tick, value in zip(ticks, values, strict=False):
         tick = int(tick)
         if tick < 0:
             raise RuntimeError("invalid Ufdata pitch: negative tick")

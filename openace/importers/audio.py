@@ -3,18 +3,16 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
 from openace.core.audio import read_audio, resample_linear
 from openace.core.models import Note, PitchPoint, Project, Track
-from openace.core.pitch import correct_octave_errors, hz_to_midi, sanitize_f0
+from openace.core.pitch import correct_octave_errors, hz_to_midi
 from openace.core.platform_utils import is_windows
 
 
-
-def pitch_points_from_midi(midi_values, base_pitch: int, frame_ms: float = 10.0) -> List[PitchPoint]:
+def pitch_points_from_midi(midi_values, base_pitch: int, frame_ms: float = 10.0) -> list[PitchPoint]:
     """Convert measured unwrapped MIDI frames into editable cent offsets.
 
     NaN/unvoiced frames are ignored. A small median window suppresses isolated octave or
@@ -32,7 +30,7 @@ def pitch_points_from_midi(midi_values, base_pitch: int, frame_ms: float = 10.0)
         window = window[np.isfinite(window)]
         if len(window):
             smoothed[index] = float(np.median(window))
-    points: List[PitchPoint] = []
+    points: list[PitchPoint] = []
     last_index = -10**9
     last_cents = 0.0
     finite_indices = list(np.where(np.isfinite(smoothed))[0])
@@ -47,7 +45,7 @@ def pitch_points_from_midi(midi_values, base_pitch: int, frame_ms: float = 10.0)
             last_cents = value
     return points
 
-def audio_to_midi_notes(audio_path: Path, project: Optional[Project] = None, frame_ms: float = 10.0) -> List[Note]:
+def audio_to_midi_notes(audio_path: Path, project: Project | None = None, frame_ms: float = 10.0) -> list[Note]:
     """Real audio-to-MIDI monophonic transcription using librosa pyin.
 
     0Hz/unvoiced frames are masked, octave artifacts are corrected, and note boundaries
@@ -75,7 +73,7 @@ def audio_to_midi_notes(audio_path: Path, project: Optional[Project] = None, fra
     finite = np.isfinite(f0)
     midi[finite] = [hz_to_midi(x) for x in f0[finite]]
     rounded = np.round(midi).astype(float)
-    notes: List[Note] = []
+    notes: list[Note] = []
     start = None
     current = None
     min_frames = max(2, int(round(60 / frame_ms)))
@@ -99,7 +97,7 @@ def audio_to_midi_notes(audio_path: Path, project: Optional[Project] = None, fra
     return notes
 
 
-_WINDOWS_DLL_DIR_HANDLES: List[object] = []
+_WINDOWS_DLL_DIR_HANDLES: list[object] = []
 
 
 def preload_ctranslate2_cuda_libraries() -> None:
@@ -165,7 +163,7 @@ def whisper_audio_input(audio_path: Path) -> np.ndarray:
     return np.ascontiguousarray(mono, dtype=np.float32)
 
 
-def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> Tuple[List[Dict[str, float | str]], str]:
+def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> tuple[list[dict[str, float | str]], str]:
     """Transcribe lyrics with local faster-whisper word timestamps.
 
     The returned words are evidence from the uploaded vocal itself. No lyric is invented
@@ -180,7 +178,7 @@ def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> Tuple[Li
         language=None if language == "auto" else language,
         word_timestamps=True,
     )
-    words: List[Dict[str, float | str]] = []
+    words: list[dict[str, float | str]] = []
     rejected_low_confidence = 0
     max_no_speech = float(os.environ.get("OPENACE_ASR_MAX_NO_SPEECH", "0.6"))
     min_word_probability = float(os.environ.get("OPENACE_ASR_MIN_WORD_PROBABILITY", "0.2"))
@@ -212,13 +210,13 @@ def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> Tuple[Li
     return words, str(getattr(info, "language", language) or language)
 
 
-def _joined_lyric(tokens: List[str], language: str) -> str:
+def _joined_lyric(tokens: list[str], language: str) -> str:
     if language in {"zh", "yue", "ja"}:
         return "".join(token.strip() for token in tokens)
     return " ".join(token.strip() for token in tokens if token.strip())
 
 
-def assign_lyrics_to_notes(notes: List[Note], words: List[Dict[str, float | str]], project: Project, language: str) -> int:
+def assign_lyrics_to_notes(notes: list[Note], words: list[dict[str, float | str]], project: Project, language: str) -> int:
     """Assign each ASR word once to the note with maximum temporal overlap.
 
     Stable pitch onset/offset often misses the exact vocal onset by a small amount, so a
@@ -227,7 +225,7 @@ def assign_lyrics_to_notes(notes: List[Note], words: List[Dict[str, float | str]
     """
     if not notes or not words:
         return 0
-    assignments: List[List[str]] = [[] for _ in notes]
+    assignments: list[list[str]] = [[] for _ in notes]
     note_times = []
     for note in notes:
         start = project.ticks_to_seconds(note.start_ticks)
@@ -252,7 +250,7 @@ def assign_lyrics_to_notes(notes: List[Note], words: List[Dict[str, float | str]
                 continue
         assignments[index].append(str(word["text"]))
         assigned += 1
-    for note, tokens in zip(notes, assignments):
+    for note, tokens in zip(notes, assignments, strict=False):
         note.lyric = _joined_lyric(tokens, language)
     return assigned
 
@@ -262,7 +260,7 @@ def transcribe_lyrics(audio_path: Path, language: str = "auto") -> str:
     words, detected_language = transcribe_lyric_words(audio_path, language)
     return _joined_lyric([str(word["text"]) for word in words], detected_language)
 
-def project_from_audio(audio_path: Path, title: Optional[str] = None) -> Project:
+def project_from_audio(audio_path: Path, title: str | None = None) -> Project:
     """Build a vocal project from real monophonic audio and local ASR evidence.
 
     Both pitch transcription and lyric alignment must succeed. Missing or unaligned

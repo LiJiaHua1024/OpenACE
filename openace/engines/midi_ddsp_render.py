@@ -37,7 +37,7 @@ def apply_expression_overrides(conditioning_df: Any, note_specs: list[dict[str, 
     """
     rows = [index for index, row in conditioning_df.iterrows() if int(row["pitch"]) != 0]
     applied = 0
-    for row_index, spec in zip(rows, note_specs):
+    for row_index, spec in zip(rows, note_specs, strict=False):
         changed = False
         for key in EXPRESSION_OVERRIDE_KEYS:
             if key in spec:
@@ -86,7 +86,7 @@ def apply_continuous_pitch_overrides(q_pitch: Any, conditioning_df: Any, note_sp
     rows = [(index, row) for index, row in conditioning_df.iterrows() if int(row["pitch"]) != 0]
     output = np.array(q_pitch, copy=True)
     contours = []
-    for row_number, ((row_index, row), spec) in enumerate(zip(rows, note_specs)):
+    for row_number, ((row_index, row), spec) in enumerate(zip(rows, note_specs, strict=False)):
         contour_spec = spec.get("continuous_pitch")
         if not isinstance(contour_spec, dict):
             continue

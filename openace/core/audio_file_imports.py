@@ -7,15 +7,20 @@ import os
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import soundfile as sf
 
 from openace.core.audio_editing import auto_analyze_long_clip_tempo
 from openace.core.editing import validate_project
 from openace.core.models import AudioClip, Project, Track, TrackType, new_id
-from openace.core.platform_utils import atomic_replace, exclusive_file_lock, sanitize_filename_component
+from openace.core.platform_utils import (
+    atomic_replace,
+    exclusive_file_lock,
+    sanitize_filename_component,
+)
 
 AUDIO_DRAG_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
 

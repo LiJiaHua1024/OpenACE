@@ -8,11 +8,9 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Tuple
 
 from openace.core.models import Project
 from openace.exporters.master import export_master_wav
-
 
 VIDEO_EXPORT_CONTAINERS = {"mp4", "mov", "webm"}
 VIDEO_EXPORT_VIDEO_CODECS = {"h264", "hevc", "vp8", "vp9"}
@@ -39,9 +37,9 @@ class VideoExportSettings:
     file_type: str = "mp4"
     video_codec: str = "h264"
     audio_codec: str = "aac"
-    width: Optional[int] = None
-    height: Optional[int] = None
-    frame_rate: Optional[float] = None
+    width: int | None = None
+    height: int | None = None
+    frame_rate: float | None = None
     video_bitrate: str = "8M"
     audio_bitrate: str = "320k"
     use_source_codecs: bool = False
@@ -54,7 +52,7 @@ def _resolve(path_value: str) -> Path:
 
 def probe_video_export_source(path: Path) -> dict:
     cmd = ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)]
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         raise RuntimeError(f"ffprobe failed for export video source: {(result.stderr or result.stdout)[-500:]}")
     payload = json.loads(result.stdout or "{}")
@@ -117,7 +115,7 @@ def validate_video_export_settings(settings: VideoExportSettings) -> VideoExport
     )
 
 
-def video_export_range_ticks(project: Project, range_mode: str = "video", start_ticks: Optional[int] = None, end_ticks: Optional[int] = None) -> Tuple[int, int]:
+def video_export_range_ticks(project: Project, range_mode: str = "video", start_ticks: int | None = None, end_ticks: int | None = None) -> tuple[int, int]:
     """Resolve documented export ranges, with explicit OpenACE interpretations where undocumented."""
     clip = project.video_track.clip
     if clip is None:
@@ -174,8 +172,8 @@ def export_project_video(
     output_path: Path,
     range_mode: str = "video",
     settings: VideoExportSettings | None = None,
-    start_ticks: Optional[int] = None,
-    end_ticks: Optional[int] = None,
+    start_ticks: int | None = None,
+    end_ticks: int | None = None,
     sample_rate: int = 48000,
 ) -> Path:
     """Mux the project master mix with the imported video for a documented ACE Export Video slice.
@@ -262,7 +260,7 @@ def export_project_video(
         if settings.file_type in {"mp4", "mov"}:
             cmd.extend(["-movflags", "+faststart"])
         cmd.append(str(output_path))
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if result.returncode != 0:
             raise RuntimeError(f"ffmpeg Export Video failed:\n{(result.stderr or result.stdout)[-1600:]}")
     if not output_path.exists() or output_path.stat().st_size < 100:

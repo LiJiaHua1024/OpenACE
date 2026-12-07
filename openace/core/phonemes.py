@@ -3,11 +3,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import List
 
 from pypinyin import Style, lazy_pinyin
 
-from .models import Note, Phoneme, effective_note_language
+from .models import Note, Phoneme
 
 
 class PhonemeError(ValueError):
@@ -91,7 +90,7 @@ def _is_cjk(char: str) -> bool:
     return "\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff"
 
 
-def _split_pinyin(syllable: str) -> List[str]:
+def _split_pinyin(syllable: str) -> list[str]:
     syllable = syllable.lower().replace("u:", "v").replace("ü", "v")
     if syllable in APICAL_SYLLABLES:
         if syllable.startswith(("zh", "ch", "sh")):
@@ -135,8 +134,8 @@ def _split_pinyin(syllable: str) -> List[str]:
     return pieces
 
 
-def mandarin_tokens(text: str) -> List[PhonemeToken]:
-    tokens: List[PhonemeToken] = []
+def mandarin_tokens(text: str) -> list[PhonemeToken]:
+    tokens: list[PhonemeToken] = []
     for char in text:
         if char.isspace() or char in "，。！？、,.!?":
             continue
@@ -162,37 +161,47 @@ def _cmudict():
         return None
 
 
-def _rule_based_english(word: str) -> List[str]:
+def _rule_based_english(word: str) -> list[str]:
     """Small deterministic fallback for English when CMUdict is unavailable.
 
     It is intentionally conservative and deterministic. Production installations should
     install `cmudict` or espeak-ng; the fallback still never substitutes unknown lyrics
     with a canonical placeholder syllable.
     """
-    out: List[str] = []
+    out: list[str] = []
     i = 0
     while i < len(word):
         rest = word[i:]
         if rest.startswith("tion"):
-            out.extend(["ʃ", "ən"]); i += 4
+            out.extend(["ʃ", "ən"])
+            i += 4
         elif rest.startswith("th"):
-            out.extend(["θ"]); i += 2
+            out.extend(["θ"])
+            i += 2
         elif rest.startswith("sh"):
-            out.extend(["ʃ"]); i += 2
+            out.extend(["ʃ"])
+            i += 2
         elif rest.startswith("ch"):
-            out.extend(["tʃ"]); i += 2
+            out.extend(["tʃ"])
+            i += 2
         elif rest.startswith("ph"):
-            out.extend(["f"]); i += 2
+            out.extend(["f"])
+            i += 2
         elif rest.startswith("ee") or rest.startswith("ea"):
-            out.extend(["i"]); i += 2
+            out.extend(["i"])
+            i += 2
         elif rest.startswith("oo"):
-            out.extend(["u"]); i += 2
+            out.extend(["u"])
+            i += 2
         elif rest.startswith("ai") or rest.startswith("ay"):
-            out.extend(["eɪ"]); i += 2
+            out.extend(["eɪ"])
+            i += 2
         elif rest.startswith("ow") or rest.startswith("ou"):
-            out.extend(["aʊ"]); i += 2
+            out.extend(["aʊ"])
+            i += 2
         elif rest.startswith("oy") or rest.startswith("oi"):
-            out.extend(["ɔɪ"]); i += 2
+            out.extend(["ɔɪ"])
+            i += 2
         else:
             ch = word[i]
             simple = {
@@ -208,11 +217,11 @@ def _rule_based_english(word: str) -> List[str]:
     return out
 
 
-def english_tokens(text: str) -> List[PhonemeToken]:
+def english_tokens(text: str) -> list[PhonemeToken]:
     words = re.findall(r"[A-Za-z']+", text.lower())
     if not words:
         raise PhonemeError(f"no English words found in '{text}'")
-    result: List[str] = []
+    result: list[str] = []
     cmu = _cmudict()
     for word in words:
         if word in EN_LEXICON:
@@ -226,14 +235,14 @@ def english_tokens(text: str) -> List[PhonemeToken]:
     return [PhonemeToken(symbol=s, is_vowel=_is_vowel(s) or s in {"aa", "ae", "ah", "ao", "aw", "ay", "eh", "er", "ey", "ih", "iy", "ow", "oy", "uh", "uw"}) for s in result]
 
 
-def japanese_tokens(text: str) -> List[PhonemeToken]:
+def japanese_tokens(text: str) -> list[PhonemeToken]:
     normalized = text.lower().strip()
     if not normalized:
         raise PhonemeError("empty Japanese lyric")
     pieces = re.findall(r"shi|chi|tsu|ka|ki|ku|ke|ko|sa|su|se|so|ta|te|to|na|ni|nu|ne|no|ha|hi|fu|he|ho|ma|mi|mu|me|mo|ya|yu|yo|ra|ri|ru|re|ro|wa|wo|[aiueon]", normalized)
     if not pieces or "".join(pieces) != normalized.replace(" ", ""):
         raise PhonemeError(f"unsupported Japanese romaji lyric '{text}'")
-    symbols: List[str] = []
+    symbols: list[str] = []
     for piece in pieces:
         if piece not in KANA_ROMAJI:
             raise PhonemeError(f"unsupported Japanese mora '{piece}'")
@@ -258,13 +267,13 @@ YUE_CODAS = {
 }
 
 
-def cantonese_jyutping_syllables(text: str) -> List[str]:
+def cantonese_jyutping_syllables(text: str) -> list[str]:
     """Return validated tone-bearing Jyutping syllables for Cantonese Han lyrics."""
     try:
         import pycantonese  # type: ignore
     except ImportError as exc:
         raise PhonemeError("Cantonese lyrics require the pycantonese package") from exc
-    syllables: List[str] = []
+    syllables: list[str] = []
     for char in text:
         if char.isspace() or char in "，。！？、,.!?":
             continue
@@ -285,13 +294,13 @@ def cantonese_jyutping_syllables(text: str) -> List[str]:
     return syllables
 
 
-def cantonese_tokens(text: str) -> List[PhonemeToken]:
+def cantonese_tokens(text: str) -> list[PhonemeToken]:
     """Decompose validated Jyutping syllables into explicit Cantonese phoneme tokens."""
     try:
         import pycantonese  # type: ignore
     except ImportError as exc:
         raise PhonemeError("Cantonese lyrics require the pycantonese package") from exc
-    tokens: List[PhonemeToken] = []
+    tokens: list[PhonemeToken] = []
     for syllable in cantonese_jyutping_syllables(text):
         parsed = pycantonese.parse_jyutping(syllable)
         if not parsed:
@@ -311,7 +320,7 @@ def cantonese_tokens(text: str) -> List[PhonemeToken]:
     return tokens
 
 
-def mixed_mandarin_english_tokens(text: str) -> List[PhonemeToken]:
+def mixed_mandarin_english_tokens(text: str) -> list[PhonemeToken]:
     """Tokenize one lyric containing Mandarin Han characters and/or English words.
 
     Cantonese shares Han orthography with Mandarin, so automatic mixed mode is
@@ -326,7 +335,7 @@ def mixed_mandarin_english_tokens(text: str) -> List[PhonemeToken]:
     remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?|[\s，。！？、,.!?]+", "", text)
     if remainder:
         raise PhonemeError(f"mixed Mandarin/English lyrics contain unsupported character '{remainder[0]}'")
-    tokens: List[PhonemeToken] = []
+    tokens: list[PhonemeToken] = []
     for piece in pieces:
         if _is_cjk(piece[0]):
             tokens.extend(mandarin_tokens(piece))
@@ -337,7 +346,7 @@ def mixed_mandarin_english_tokens(text: str) -> List[PhonemeToken]:
     return tokens
 
 
-def mixed_cantonese_english_tokens(text: str) -> List[PhonemeToken]:
+def mixed_cantonese_english_tokens(text: str) -> list[PhonemeToken]:
     """Tokenize explicit Cantonese Han units mixed with English words."""
     pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?", text)
     if not pieces:
@@ -347,13 +356,13 @@ def mixed_cantonese_english_tokens(text: str) -> List[PhonemeToken]:
     remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?|[\s，。！？、,.!?]+", "", text)
     if remainder:
         raise PhonemeError(f"mixed Cantonese/English lyrics contain unsupported character '{remainder[0]}'")
-    tokens: List[PhonemeToken] = []
+    tokens: list[PhonemeToken] = []
     for piece in pieces:
         tokens.extend(cantonese_tokens(piece) if _is_cjk(piece[0]) else english_tokens(piece))
     return tokens
 
 
-def phonemes_for_text(text: str, language: str) -> List[PhonemeToken]:
+def phonemes_for_text(text: str, language: str) -> list[PhonemeToken]:
     language = language.lower()
     if not text.strip():
         raise PhonemeError("lyric is empty; OpenACE never silently substitutes 'la'")
@@ -372,7 +381,7 @@ def phonemes_for_text(text: str, language: str) -> List[PhonemeToken]:
     raise PhonemeError(f"unsupported lyric language: {language}")
 
 
-def tokens_from_symbols(symbols: List[str]) -> List[PhonemeToken]:
+def tokens_from_symbols(symbols: list[str]) -> list[PhonemeToken]:
     """Build validated manual phoneme tokens from user-supplied symbols."""
     cleaned = [symbol.strip() for symbol in symbols if symbol.strip()]
     if not cleaned:
@@ -385,7 +394,7 @@ def tokens_from_symbols(symbols: List[str]) -> List[PhonemeToken]:
     return tokens
 
 
-def timed_phonemes(tokens: List[PhonemeToken], duration_ms: float) -> List[Phoneme]:
+def timed_phonemes(tokens: list[PhonemeToken], duration_ms: float) -> list[Phoneme]:
     """Place a phoneme sequence relative to a beat-anchored first vowel.
 
     Only pre-vowel consonants receive negative onset times. Post-vowel consonants
@@ -399,7 +408,7 @@ def timed_phonemes(tokens: List[PhonemeToken], duration_ms: float) -> List[Phone
     post_tokens = tokens[first_vowel:]
     pre_ms = min(90.0, max(40.0, 45.0 + 7.5 * max(0, len(pre_tokens) - 1))) if pre_tokens else 0.0
     step = pre_ms / max(1, len(pre_tokens))
-    phonemes: List[Phoneme] = []
+    phonemes: list[Phoneme] = []
     cursor = -pre_ms
     for token in pre_tokens:
         phonemes.append(Phoneme(symbol=token.symbol, start_ms=cursor, duration_ms=step, is_vowel=False))
@@ -426,7 +435,7 @@ def timed_phonemes(tokens: List[PhonemeToken], duration_ms: float) -> List[Phone
     return phonemes
 
 
-def ensure_note_phonemes(note: Note, language: str, duration_ms: float | None = None) -> List[Phoneme]:
+def ensure_note_phonemes(note: Note, language: str, duration_ms: float | None = None) -> list[Phoneme]:
     """Populate or validate strict phonemes for a note.
 
     Note onset is defined as the first vowel onset. Pre-vowel consonants receive
@@ -455,7 +464,7 @@ def ensure_note_phonemes(note: Note, language: str, duration_ms: float | None = 
     return note.phonemes
 
 
-def ensure_ordered_note_phonemes(notes: List[Note], language, duration_ms_for_note) -> None:
+def ensure_ordered_note_phonemes(notes: list[Note], language, duration_ms_for_note) -> None:
     """Validate a monophonic note sequence, deriving melisma continuations truthfully.
 
     A '-' continuation has no new onset or coda. It sustains the final vowel of the
@@ -486,7 +495,7 @@ def validate_phoneme_timing(phonemes) -> None:
         raise PhonemeError("phoneme inventory has no vowel phoneme")
     if abs(first_vowel.start_ms) > 0.75:
         raise PhonemeError("first vowel must start at 0ms to preserve the beat anchor")
-    for left, right in zip(phonemes, phonemes[1:]):
+    for left, right in zip(phonemes, phonemes[1:], strict=False):
         if left.duration_ms <= 0 or right.duration_ms <= 0:
             raise PhonemeError("phoneme durations must be positive")
         boundary = left.start_ms + left.duration_ms

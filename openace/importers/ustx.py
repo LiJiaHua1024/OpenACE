@@ -102,7 +102,7 @@ def _import_curves(raw_curves, part_position: int) -> dict[str, list[EnvelopePoi
     for curve in raw_curves or []:
         xs = curve.get("xs") or []
         ys = curve.get("ys") or []
-        for x, y in zip(xs, ys):
+        for x, y in zip(xs, ys, strict=False):
             ticks = part_position + int(x)
             if curve.get("abbr") == "dyn":
                 dynamic.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + float(y) / 120.0, 0.0, 1.0)))

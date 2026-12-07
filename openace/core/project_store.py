@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import json
+import builtins
 from pathlib import Path
-from typing import Dict, List, Optional
 
 from .models import Project, Track
 
@@ -59,7 +58,7 @@ class ProjectStore:
             raise KeyError(f"project not found: {project_id}")
         return Project.load(path)
 
-    def list(self) -> List[dict]:
+    def list(self) -> builtins.list[dict]:
         projects = []
         for path in sorted(self.root.glob("*.openace.json"), key=lambda p: p.stat().st_mtime, reverse=True):
             try:

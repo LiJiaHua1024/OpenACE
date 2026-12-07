@@ -1,8 +1,9 @@
 """Atomic mixed score/audio arrangement batch placement."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from openace.core.audio_file_imports import place_imported_audio_file_batch
 from openace.core.editing import validate_project

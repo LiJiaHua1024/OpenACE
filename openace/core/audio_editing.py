@@ -4,7 +4,6 @@ import math
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 import soundfile as sf
@@ -76,7 +75,7 @@ def _rubberband(segment: np.ndarray, sample_rate: int, *, tempo: float = 1.0, pi
             "-af", af, "-ar", str(sample_rate), "-c:a", "pcm_s24le", str(output),
         ]
         try:
-            subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            subprocess.run(cmd, check=True, capture_output=True)
         except (subprocess.CalledProcessError, FileNotFoundError) as exc:
             detail = ""
             if isinstance(exc, subprocess.CalledProcessError):
@@ -108,7 +107,7 @@ def _warp_input_seconds(project: Project, clip: AudioClip) -> float:
     return project.tick_duration_seconds(clip.start_ticks, duration_ticks)
 
 
-def default_warp_markers(input_seconds: float, target_seconds: Optional[float] = None) -> list[WarpMarker]:
+def default_warp_markers(input_seconds: float, target_seconds: float | None = None) -> list[WarpMarker]:
     output_seconds = input_seconds if target_seconds is None else target_seconds
     return [
         WarpMarker(source_seconds=0.0, target_seconds=0.0),
@@ -134,10 +133,10 @@ def _validate_warp_markers(markers: list[WarpMarker], input_seconds: float) -> l
         raise ValueError("warp requires start and end markers")
     ordered = sorted(markers, key=lambda item: item.source_seconds)
     active = _active_warp_chain(ordered, input_seconds)
-    first, last = active[0], active[-1]
+    last = active[-1]
     if last.target_seconds < 0.02:
         raise ValueError("the warped clip end must be at least 20ms after the clip start")
-    for left, right in zip(active, active[1:]):
+    for left, right in zip(active, active[1:], strict=False):
         if right.source_seconds - left.source_seconds < 0.02 or right.target_seconds - left.target_seconds < 0.02:
             raise ValueError("warp markers cannot cross or create segments shorter than 20ms")
     return ordered
@@ -242,7 +241,7 @@ def _unwarped_input(project: Project, clip: AudioClip) -> tuple[np.ndarray, int,
 
 def _warp_map_time(relative_seconds: float, markers: list[WarpMarker]) -> float:
     value = min(max(0.0, float(relative_seconds)), markers[-1].source_seconds)
-    for left, right in zip(markers, markers[1:]):
+    for left, right in zip(markers, markers[1:], strict=False):
         if value <= right.source_seconds + 1e-9:
             span = right.source_seconds - left.source_seconds
             ratio = 0.0 if span <= 0 else (value - left.source_seconds) / span
@@ -253,7 +252,7 @@ def _warp_map_time(relative_seconds: float, markers: list[WarpMarker]) -> float:
 def _render_piecewise_warp(segment: np.ndarray, sample_rate: int, markers: list[WarpMarker], transients: str = "crisp") -> np.ndarray:
     pieces: list[np.ndarray] = []
     channels = segment.shape[1]
-    for left, right in zip(markers, markers[1:]):
+    for left, right in zip(markers, markers[1:], strict=False):
         source_len = right.source_seconds - left.source_seconds
         target_len = right.target_seconds - left.target_seconds
         tempo = source_len / target_len
@@ -313,7 +312,7 @@ def stamp_warp_marker_ticks(project: Project, clip: AudioClip, markers: list[War
     return [item.model_copy(update={"target_ticks": round(warp_target_ticks(project, clip, item.target_seconds), 6)}) for item in markers]
 
 
-def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[WarpMarker], uploads_dir: Path, previous_markers: Optional[list[WarpMarker]] = None) -> tuple[AudioClip, Path]:
+def update_clip_warp_markers(project: Project, clip: AudioClip, markers: list[WarpMarker], uploads_dir: Path, previous_markers: list[WarpMarker] | None = None) -> tuple[AudioClip, Path]:
     """Render a non-destructive piecewise warp proxy from editable markers.
 
     Marker source positions are relative to the unwarped input span; target positions
@@ -432,7 +431,7 @@ def _unwarped_timing_reference(project: Project, clip: AudioClip) -> tuple[dict,
 
 def _inverse_warp_map_time(target_seconds: float, markers: list[WarpMarker]) -> float:
     value = min(max(0.0, float(target_seconds)), markers[-1].target_seconds)
-    for left, right in zip(markers, markers[1:]):
+    for left, right in zip(markers, markers[1:], strict=False):
         if value <= right.target_seconds + 1e-9:
             span = right.target_seconds - left.target_seconds
             ratio = 0.0 if span <= 0 else (value - left.target_seconds) / span
@@ -567,7 +566,7 @@ def sync_clip_warp_to_project(project: Project, clip: AudioClip, uploads_dir: Pa
     markers = project_sync_warp_markers(project, clip)
     return update_clip_warp_markers(project, clip, markers, uploads_dir)
 
-def set_clip_warp_enabled(project: Project, clip: AudioClip, enabled: bool, uploads_dir: Path) -> tuple[AudioClip, Optional[Path]]:
+def set_clip_warp_enabled(project: Project, clip: AudioClip, enabled: bool, uploads_dir: Path) -> tuple[AudioClip, Path | None]:
     visible_seconds = _warp_visible_seconds(project, clip)
     if enabled:
         if not clip.warp_markers:
@@ -621,7 +620,7 @@ def set_clip_warp_enabled(project: Project, clip: AudioClip, enabled: bool, uplo
     return clip, None
 
 
-def set_clip_warp_mode(project: Project, clip: AudioClip, mode: str, uploads_dir: Path) -> tuple[AudioClip, Optional[Path]]:
+def set_clip_warp_mode(project: Project, clip: AudioClip, mode: str, uploads_dir: Path) -> tuple[AudioClip, Path | None]:
     """Select truthful Rubber Band transient handling and re-render active warp."""
     normalized = str(mode or "").strip().lower()
     if normalized not in {"crisp", "mixed", "smooth"}:
@@ -632,7 +631,7 @@ def set_clip_warp_mode(project: Project, clip: AudioClip, mode: str, uploads_dir
     return clip, None
 
 
-def reset_clip_warp_markers(project: Project, clip: AudioClip, uploads_dir: Path) -> tuple[AudioClip, Optional[Path]]:
+def reset_clip_warp_markers(project: Project, clip: AudioClip, uploads_dir: Path) -> tuple[AudioClip, Path | None]:
     previous_markers = [item.model_copy(deep=True) for item in clip.warp_markers]
     markers = default_warp_markers(_warp_input_seconds(project, clip))
     clip.warp_markers = markers
@@ -760,7 +759,7 @@ def _formant_shift(segment: np.ndarray, sample_rate: int, semitones: float) -> n
     return output
 
 
-def reverse_warped_clip(project: Project, clip: AudioClip, uploads_dir: Path) -> tuple[AudioClip, Optional[Path], float | None]:
+def reverse_warped_clip(project: Project, clip: AudioClip, uploads_dir: Path) -> tuple[AudioClip, Path | None, float | None]:
     """Reverse an active-warp clip while keeping the warp editable.
 
     ACE reverses the complete clip object rather than silently disabling warp: the
@@ -868,8 +867,8 @@ def process_audio_clip(
     *,
     pitch_semitones: float = 0.0,
     formant_semitones: float = 0.0,
-    tempo_factor: Optional[float] = None,
-) -> tuple[AudioClip, Optional[Path], float | None]:
+    tempo_factor: float | None = None,
+) -> tuple[AudioClip, Path | None, float | None]:
     """Analyze or bake a truthful visible-segment audio transform into a new media file.
 
     Processing is intentionally segment-exact rather than a fake live effect. Undo restores
@@ -1011,7 +1010,7 @@ def auto_analyze_long_clip_tempo(project: Project, clip: AudioClip) -> None:
     """Backward-compatible internal alias for placement-time clip analysis."""
     auto_analyze_clip_on_placement(project, clip)
 
-def set_clip_analyzed_bpm(clip: AudioClip, bpm: Optional[float]) -> None:
+def set_clip_analyzed_bpm(clip: AudioClip, bpm: float | None) -> None:
     """Set or clear the clip's reference-only analyzed BPM.
 
     The value is documented as analysis metadata: it must never alter playback or
@@ -1037,7 +1036,11 @@ def vocal_midi_track_from_clip(project: Project, clip: AudioClip) -> tuple[Track
     segment, sample_rate, source_offset_seconds, visible_seconds = visible_clip_audio(project, clip)
     if not len(segment) or not np.max(np.abs(segment)) > 1e-7:
         raise ValueError("cannot convert a silent or empty visible clip segment to MIDI")
-    from openace.importers.audio import assign_lyrics_to_notes, audio_to_midi_notes, transcribe_lyric_words
+    from openace.importers.audio import (
+        assign_lyrics_to_notes,
+        audio_to_midi_notes,
+        transcribe_lyric_words,
+    )
 
     with tempfile.TemporaryDirectory(prefix="openace-vocal-midi-") as raw:
         excerpt = Path(raw) / "visible-vocal.wav"

@@ -1,15 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from .models import Note, Project
-from .pitch import correct_octave_errors, midi_to_hz, hz_to_midi, pitch_curve_for_notes
+from .pitch import correct_octave_errors, midi_to_hz, pitch_curve_for_notes
 
 
-def extract_f0(path: Path, frame_ms: float = 10.0) -> Tuple[np.ndarray, np.ndarray]:
+def extract_f0(path: Path, frame_ms: float = 10.0) -> tuple[np.ndarray, np.ndarray]:
     """Extract F0 with librosa/pyin when available.
 
     0Hz/unvoiced frames are represented as NaN, never as zero, so downstream smoothing
@@ -57,7 +57,7 @@ def write_f0_json(output_path: Path, times, f0_hz, frame_ms: float = 10.0) -> Pa
     atomic_write_text(output_path, json.dumps(payload, separators=(",", ":")))
     return output_path
 
-def beat_offsets_ms(project: Project, notes: Sequence[Note], actual_onsets_s: Optional[Sequence[float]] = None) -> np.ndarray:
+def beat_offsets_ms(project: Project, notes: Sequence[Note], actual_onsets_s: Sequence[float] | None = None) -> np.ndarray:
     """Return per-note onset deviations in milliseconds.
 
     If measured onsets are unavailable, deviations are NaN. Returning zero here would
@@ -97,12 +97,12 @@ def write_diagnostic(
     output_path: Path,
     project: Project,
     notes: Sequence[Note],
-    rendered_audio: Optional[np.ndarray] = None,
+    rendered_audio: np.ndarray | None = None,
     sample_rate: int = 48000,
-    actual_f0_hz: Optional[Tuple[np.ndarray, np.ndarray]] = None,
+    actual_f0_hz: tuple[np.ndarray, np.ndarray] | None = None,
     provenance: str = "OpenACE render",
     pitch_automation=None,
-    actual_onsets_s: Optional[Sequence[float]] = None,
+    actual_onsets_s: Sequence[float] | None = None,
 ) -> Path:
     """Write the acoustic X-ray diagnostic PNG required by every render."""
     import matplotlib
@@ -209,7 +209,6 @@ def measure_note_onsets_from_f0(
     for index, note in enumerate(ordered):
         expected_s = project.ticks_to_seconds(note.start_ticks)
         end_s = project.ticks_to_seconds(note.end_ticks)
-        target_hz = midi_to_hz(note.pitch)
         measurable = True
         reason = ""
         if index > 0:
@@ -342,9 +341,9 @@ def write_acoustic_metrics(output_path: Path, metrics: dict) -> Path:
     return output_path
 
 
-def sustained_voiced_onsets(times: np.ndarray, f0: np.ndarray, min_frames: int = 3) -> List[float]:
+def sustained_voiced_onsets(times: np.ndarray, f0: np.ndarray, min_frames: int = 3) -> list[float]:
     """Return start times of contiguous voiced regions without treating isolated noise as onsets."""
-    starts: List[float] = []
+    starts: list[float] = []
     finite = np.isfinite(f0)
     index = 0
     while index < len(f0):
@@ -359,10 +358,9 @@ def sustained_voiced_onsets(times: np.ndarray, f0: np.ndarray, min_frames: int =
     return starts
 
 
-def measured_pitch_transition(times: np.ndarray, f0: np.ndarray, boundary_s: float, low_hz: float, high_hz: float) -> Optional[float]:
+def measured_pitch_transition(times: np.ndarray, f0: np.ndarray, boundary_s: float, low_hz: float, high_hz: float) -> float | None:
     """Estimate a low-to-high pitch transition time requiring three sustained frames."""
     threshold = float(np.sqrt(low_hz * high_hz))
-    finite = np.isfinite(f0)
     for index in range(len(f0) - 2):
         if times[index] < boundary_s - 0.12 or times[index] > boundary_s + 0.2:
             continue

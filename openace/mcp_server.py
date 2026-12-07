@@ -5,50 +5,177 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from typing import List, Optional
 
 from openace.core import editing
-from openace.core.platform_utils import configure_utf8_stdio
-from openace.core.runtime_diagnostics import collect_runtime_diagnostics
+from openace.core.audio_editing import (
+    process_audio_clip,
+    reset_clip_warp_markers,
+    retarget_warp_markers_for_tempo_change,
+    set_clip_analyzed_bpm,
+    set_clip_start_at_warp_position,
+    set_clip_warp_enabled,
+    set_clip_warp_mode,
+    slide_clip_warp,
+    sync_clip_warp_to_project,
+    update_clip_warp_markers,
+    vocal_midi_track_from_clip,
+)
+from openace.core.audio_file_imports import (
+    copy_audio_imports_to_uploads,
+    place_imported_audio_file_batch,
+)
+from openace.core.chords import (
+    configure_chord_track,
+    create_default_chord_clip,
+    delete_chord_clip,
+    duplicate_chord_clip,
+    insert_chord_after,
+    move_chord_clip,
+    resize_chord_clip,
+    resize_chord_event,
+    set_chord_clip_loops,
+    update_chord_event,
+)
 from openace.core.consolidation import consolidate_project_clips
-from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
-from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
-from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
-from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
+from openace.core.fx_library import (
+    apply_chain_to_project,
+    chain_for_target,
+    delete_user_chain,
+    library_payload,
+    library_root,
+    rename_user_chain,
+    save_user_chain,
+    set_effect_like,
+)
+from openace.core.instrument_library import InstrumentLibrary
+from openace.core.instrument_unison import (
+    add_instrument_unison_layer,
+    apply_instrument_unison_preset,
+    configure_instrument_unison,
+    delete_instrument_unison_layer,
+    duplicate_instrument_unison_layer,
+    instrument_unison_preset_snapshot,
+    reorder_instrument_unison_layer,
+    update_instrument_unison_layer,
+)
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_controller_curve, replace_midi_clip_notes, split_midi_clip, update_midi_clip
-from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
-from openace.core.models import Note, RenderMode, Track, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
+from openace.core.media_library import (
+    delete_media_file,
+    delete_smart_collection,
+    filter_media_smart_collection,
+    list_media,
+    load_smart_collections,
+    place_media_clip,
+    upsert_smart_collection,
+)
+from openace.core.media_library import media_entry as core_media_entry
+from openace.core.media_library import rename_media as rename_media_entry
+from openace.core.midi_clips import (
+    create_midi_clip,
+    create_midi_track,
+    delete_midi_clip,
+    duplicate_midi_clip,
+    move_midi_clip,
+    paste_midi_clip,
+    place_imported_midi_project,
+    replace_midi_clip_controller_curve,
+    replace_midi_clip_notes,
+    split_midi_clip,
+    update_midi_clip,
+)
+from openace.core.mixed_file_imports import place_imported_mixed_file_batch
+from openace.core.models import (
+    Note,
+    RenderMode,
+    Track,
+    WarpMarker,
+    effective_note_language,
+    new_id,
+    set_project_master_volume,
+    set_project_room_size,
+)
+from openace.core.musicxml_imports import place_imported_musicxml_project
+from openace.core.partial_clips import (
+    copy_vocal_clip,
+    copy_vocal_note_range,
+    delete_vocal_clip,
+    delete_vocal_note_range,
+    duplicate_arrangement_time_range,
+    duplicate_vocal_clip,
+    move_arrangement_time_range,
+    move_vocal_note_range,
+    move_vocal_note_ranges,
+    paste_arrangement_time_range,
+    paste_vocal_clip,
+    paste_vocal_note_ranges,
+    paste_vocal_notes,
+    resize_vocal_clip,
+    set_vocal_clip_disabled,
+    split_vocal_clip_at,
+    split_vocal_note_range,
+)
+from openace.core.partial_clips import delete_clip_time_range as delete_clip_time_range_operation
+from openace.core.partial_clips import move_clip_time_range as move_clip_time_range_operation
+from openace.core.partial_clips import (
+    set_clip_time_range_disabled as set_clip_time_range_disabled_operation,
+)
+from openace.core.partial_clips import split_clip_time_range as split_clip_time_range_operation
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
-from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media as rename_media_entry, upsert_smart_collection
-from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, rename_user_chain, save_user_chain, set_effect_like
-from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
-from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, paste_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, resize_vocal_clip, set_vocal_clip_disabled, split_vocal_clip_at, copy_vocal_clip, paste_vocal_clip, duplicate_vocal_clip, delete_vocal_clip, split_vocal_note_range
-from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
-from openace.core.templates import LocalTemplateLibrary
+from openace.core.platform_utils import configure_utf8_stdio
+from openace.core.project_store import (
+    ProjectStore,
+    normalize_project_folders,
+    normalize_project_tags,
+)
+from openace.core.runtime_diagnostics import collect_runtime_diagnostics
 from openace.core.sample_library import LocalSampleLibrary
-from openace.core.voice_library import VoiceLibrary
-from openace.core.instrument_library import InstrumentLibrary
-from openace.core.voice_operations import delete_voice_with_project_cleanup
-from openace.core.score_range import slice_project_score_range
-from openace.core.vocal_imports import place_imported_vocal_midi_project
-from openace.core.mixed_file_imports import place_imported_mixed_file_batch
-from openace.core.musicxml_imports import place_imported_musicxml_project
 from openace.core.score_batch_imports import place_imported_score_file_batch
-from openace.core.audio_file_imports import copy_audio_imports_to_uploads, place_imported_audio_file_batch
+from openace.core.score_range import slice_project_score_range
+from openace.core.templates import LocalTemplateLibrary
 from openace.core.timing import validate_absolute_beat_anchor
+from openace.core.unison import (
+    add_unison_voice,
+    apply_unison_preset,
+    configure_unison,
+    delete_unison_voice,
+    duplicate_unison_voice,
+    reorder_unison_voice,
+    unison_preset_snapshot,
+    update_unison_voice,
+)
+from openace.core.video import (
+    configure_video_track,
+    detach_video_audio,
+    import_video_clip,
+    reattach_video_audio,
+    replace_video_clip,
+    update_video_clip,
+)
+from openace.core.video_composer import (
+    create_video_composer_session,
+    prepare_video_music_scoring,
+    record_video_composer_generation,
+)
+from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.voice_library import VoiceLibrary
+from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.exporters.master import (
+    export_compressed_master,
+    export_lyrics_video_master,
+    export_master_wav,
+    export_stems_zip,
+)
 from openace.exporters.midi_lrc import export_lrc, export_midi
+from openace.exporters.svp import export_svp
+from openace.exporters.ufdata import export_ufdata
+from openace.exporters.ustx import export_ustx
+from openace.exporters.video import VideoExportSettings, export_project_video
+from openace.exporters.vpr import export_vpr
 from openace.importers.audio import project_from_audio
 from openace.importers.midi import import_midi
 from openace.importers.musicxml import import_musicxml
 from openace.importers.ufdata import import_ufdata
-from openace.exporters.svp import export_svp
-from openace.exporters.master import export_compressed_master, export_lyrics_video_master, export_master_wav, export_stems_zip
-from openace.exporters.video import VideoExportSettings, export_project_video
-from openace.exporters.ufdata import export_ufdata
-from openace.exporters.ustx import export_ustx
-from openace.exporters.vpr import export_vpr
 from openace.server.render_service import RenderService
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -187,7 +314,7 @@ def list_project_templates(query: str = "") -> str:
     return json.dumps(template_library.list_templates(query), ensure_ascii=False)
 
 
-def instantiate_project_template(template_id: str, title: Optional[str] = None) -> str:
+def instantiate_project_template(template_id: str, title: str | None = None) -> str:
     """Instantiate a local template as a new independent project with copied/remapped assets."""
     project = template_library.instantiate(template_id, store, title)
     notify_web(project)
@@ -199,7 +326,7 @@ def delete_project_template(template_id: str) -> str:
     return json.dumps({"ok": template_library.delete_template(template_id)})
 
 
-def duplicate_project(project_id: str, title: Optional[str] = None) -> str:
+def duplicate_project(project_id: str, title: str | None = None) -> str:
     source = store.get(project_id)
     duplicate = type(source).model_validate(source.model_dump())
     duplicate.id = new_id("project")
@@ -211,7 +338,7 @@ def duplicate_project(project_id: str, title: Optional[str] = None) -> str:
     return dumps(duplicate.model_dump(mode="json"))
 
 
-def organize_project(project_id: str, pinned: Optional[bool] = None, tags: Optional[List[str]] = None, folders: Optional[List[str]] = None) -> str:
+def organize_project(project_id: str, pinned: bool | None = None, tags: list[str] | None = None, folders: list[str] | None = None) -> str:
     project = store.get(project_id)
     metadata = dict(project.metadata or {})
     if pinned is not None:
@@ -243,7 +370,7 @@ def list_smart_collections() -> str:
     return dumps(load_smart_collections(DATA / "uploads"))
 
 
-def save_smart_collection(name: str, rules: list[dict], match: str = "all", collection_id: Optional[str] = None) -> str:
+def save_smart_collection(name: str, rules: list[dict], match: str = "all", collection_id: str | None = None) -> str:
     """Create or update a smart media collection over real media metadata rules."""
     collection = upsert_smart_collection(DATA / "uploads", {"name": name, "match": match, "rules": rules}, collection_id)
     notify_media(collection, "smart_collection_updated")
@@ -263,7 +390,7 @@ def filter_media_by_smart_collection(collection_id: str) -> str:
     return dumps(filter_media_smart_collection(list_media(DATA / "uploads"), collection))
 
 
-def import_arrangement_files_into_project(project_id: str, paths: List[str], start_ticks: int = 0, split_polyphony: bool = False) -> str:
+def import_arrangement_files_into_project(project_id: str, paths: list[str], start_ticks: int = 0, split_polyphony: bool = False) -> str:
     """Atomically import a mixed score+audio batch onto empty arrangement canvas in order.
 
     Paths must include at least one supported score file (.mid/.midi/.musicxml/.xml/.mxl/.ufdata)
@@ -284,7 +411,7 @@ def import_arrangement_files_into_project(project_id: str, paths: List[str], sta
     items = []
     audio_sources = []
     audio_positions = []
-    for index, (path, suffix) in enumerate(zip(local_paths, suffixes)):
+    for index, (path, suffix) in enumerate(zip(local_paths, suffixes, strict=False)):
         if suffix in score_suffixes:
             if suffix in {".mid", ".midi"}:
                 parsed = ("midi", import_midi(path, title=path.stem, split_polyphony=split_polyphony))
@@ -300,14 +427,15 @@ def import_arrangement_files_into_project(project_id: str, paths: List[str], sta
     copied = []
     try:
         copied = copy_audio_imports_to_uploads(audio_sources, DATA / "uploads")
-        for position, audio_item in zip(audio_positions, copied):
+        for position, audio_item in zip(audio_positions, copied, strict=False):
             items[position] = ("audio", audio_item, audio_item[1])
         result = place_imported_mixed_file_batch(project, [item for item in items if item is not None], start_ticks)
     except Exception:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
         raise
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     for destination, _ in copied:
         notify_media(core_media_entry(destination), "created")
     return dumps({
@@ -326,7 +454,7 @@ def import_arrangement_files_into_project(project_id: str, paths: List[str], sta
     })
 
 
-def import_audio_files_into_project(project_id: str, paths: List[str], start_ticks: int = 0, track_id: str = "") -> str:
+def import_audio_files_into_project(project_id: str, paths: list[str], start_ticks: int = 0, track_id: str = "") -> str:
     """Import one or more external audio files into a project arrangement.
     A single file may target an audio/accompaniment lane; multi-file batches require an
     empty-canvas drop and create one new audio track per file in order at the same
@@ -361,7 +489,7 @@ def import_audio_files_into_project(project_id: str, paths: List[str], start_tic
     })
 
 
-def place_media(project_id: str, media_name: str, start_ticks: int = 0, track_id: Optional[str] = None) -> str:
+def place_media(project_id: str, media_name: str, start_ticks: int = 0, track_id: str | None = None) -> str:
     project = store.get(project_id)
     track, clip = place_media_clip(store, project, DATA / "uploads", media_name, start_ticks, track_id)
     notify_web(project)
@@ -450,7 +578,7 @@ def like_fx(effect_type: str, liked: bool = True) -> str:
     return dumps(library_payload(library_root(DATA)))
 
 
-def save_fx_chain(project_id: str, target: str, name: str, effect_ids: Optional[list[str]] = None) -> str:
+def save_fx_chain(project_id: str, target: str, name: str, effect_ids: list[str] | None = None) -> str:
     """Save selected ordered effects (or the whole target chain when effect_ids is omitted) as a local user FX-chain preset shared across projects."""
     project = store.get(project_id)
     chain = chain_for_target(project, None if target == "master" else target)
@@ -480,11 +608,12 @@ def delete_fx_chain(chain_id: str) -> str:
     return dumps({"deleted": True, "chain": chain_id})
 
 
-def configure_chord_track_tool(project_id: str, visible: Optional[bool] = None, mute: Optional[bool] = None, volume: Optional[float] = None) -> str:
+def configure_chord_track_tool(project_id: str, visible: bool | None = None, mute: bool | None = None, volume: float | None = None) -> str:
     """Configure the global Chord Track visibility, mute state, and volume."""
     project = store.get(project_id)
     state = configure_chord_track(project, visible, mute, volume)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(state.model_dump(mode="json"))
 
 
@@ -492,11 +621,12 @@ def create_chord_clip(project_id: str, start_ticks: int = 0) -> str:
     """Create an ACE-style chord clip prefilled with four bounded default progression chords."""
     project = store.get(project_id)
     clip = create_default_chord_clip(project, start_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(clip.model_dump(mode="json"))
 
 
-def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: str = "", after_chord_id: str = "", root: Optional[int] = None, quality: Optional[str] = None, bass_pc: Optional[int] = None, duration_ticks: int = 0, loop_count: int = 0, start_ticks: int = 0) -> str:
+def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: str = "", after_chord_id: str = "", root: int | None = None, quality: str | None = None, bass_pc: int | None = None, duration_ticks: int = 0, loop_count: int = 0, start_ticks: int = 0) -> str:
     """Atomically insert/update/resize/loop a chord or chord clip.
 
     operation is one of insert, update, resize-chord, resize-clip, loops, move, duplicate, or delete-clip.
@@ -518,11 +648,13 @@ def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: st
         result = duplicate_chord_clip(project, clip_id, start_ticks or None)
     elif operation == "delete-clip":
         deleted = delete_chord_clip(project, clip_id)
-        store.save(project); notify_web(project)
+        store.save(project)
+        notify_web(project)
         return dumps({"deleted": deleted})
     else:
         raise ValueError(f"unsupported chord operation: {operation}")
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result.model_dump(mode="json"))
 
 
@@ -530,7 +662,8 @@ def create_midi_track_tool(project_id: str, name: str = "MIDI Track") -> str:
     """Create a non-source General MIDI track for clip-based polyphonic MIDI editing."""
     project = store.get(project_id)
     track = create_midi_track(project, name)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(track.model_dump(mode="json"))
 
 
@@ -538,11 +671,12 @@ def create_midi_clip_tool(project_id: str, track_id: str, start_ticks: int = 0, 
     """Create a General MIDI clip on a non-source MIDI track."""
     project = store.get(project_id)
     clip = create_midi_clip(project, track_id, start_ticks, duration_ticks or None, name)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(clip.model_dump(mode="json"))
 
 
-def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optional[dict] = None, notes: Optional[List[dict]] = None, target_track_id: str = "", start_ticks: int = 0, controller: str = "pitch_bend", points: Optional[List[dict]] = None) -> str:
+def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: dict | None = None, notes: list[dict] | None = None, target_track_id: str = "", start_ticks: int = 0, controller: str = "pitch_bend", points: list[dict] | None = None) -> str:
     """Atomically update, replace notes in, or delete a General MIDI clip.
 
     operation is one of update, notes, controllers, split, duplicate, paste, move, or delete. Notes are clip-local and may overlap
@@ -558,25 +692,30 @@ def edit_midi_clip(project_id: str, operation: str, clip_id: str, patch: Optiona
     elif operation == "split":
         split_ticks = int((patch or {}).get("split_ticks", 0))
         first, second = split_midi_clip(project, clip_id, split_ticks)
-        store.save(project); notify_web(project)
+        store.save(project)
+        notify_web(project)
         return dumps({"first": first.model_dump(mode="json"), "second": second.model_dump(mode="json")})
     elif operation == "duplicate":
         result = duplicate_midi_clip(project, clip_id)
     elif operation == "paste":
         clip, type_conversion = paste_midi_clip(project, clip_id, target_track_id, start_ticks)
-        store.save(project); notify_web(project)
+        store.save(project)
+        notify_web(project)
         return dumps({"clip": clip.model_dump(mode="json"), "type_conversion": type_conversion})
     elif operation == "move":
         clip, type_conversion = move_midi_clip(project, clip_id, target_track_id, start_ticks)
-        store.save(project); notify_web(project)
+        store.save(project)
+        notify_web(project)
         return dumps({"clip": clip.model_dump(mode="json"), "type_conversion": type_conversion})
     elif operation == "delete":
         deleted = delete_midi_clip(project, clip_id)
-        store.save(project); notify_web(project)
+        store.save(project)
+        notify_web(project)
         return dumps({"deleted": deleted})
     else:
         raise ValueError(f"unsupported MIDI clip operation: {operation}")
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result.model_dump(mode="json"))
 
 
@@ -589,7 +728,8 @@ def import_midi_clips_tool(project_id: str, path: str, track_id: str = "", start
     project = store.get(project_id)
     imported = import_midi(Path(path), title=Path(path).stem, general_midi=True)
     result = place_imported_midi_project(project, imported, track_id or None, start_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps({
         "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
@@ -608,7 +748,8 @@ def import_vocal_midi_into_project(project_id: str, path: str, track_id: str = "
     project = store.get(project_id)
     imported = import_midi(Path(path), title=Path(path).stem, split_polyphony=split_polyphony)
     result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps({
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
         "track_results": result["track_results"],
@@ -635,7 +776,8 @@ def import_musicxml_into_project(project_id: str, path: str, track_id: str = "",
     project = store.get(project_id)
     imported = import_musicxml(Path(path), title=Path(path).stem)
     result = place_imported_musicxml_project(project, imported, track_id or None, start_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps({
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
         "track_results": result["track_results"],
@@ -654,7 +796,7 @@ def import_vocal_musicxml_into_project(project_id: str, path: str, track_id: str
     return import_musicxml_into_project(project_id, path, track_id, start_ticks)
 
 
-def edit_instrument_unison(project_id: str, operation: str, track_id: str, enabled: Optional[bool] = None, offset_ms: Optional[float] = None, spread: Optional[float] = None, instrument_name: str = "", layer_id: str = "", gain: float = 1.0, patch: Optional[dict] = None, direction: int = 1) -> str:
+def edit_instrument_unison(project_id: str, operation: str, track_id: str, enabled: bool | None = None, offset_ms: float | None = None, spread: float | None = None, instrument_name: str = "", layer_id: str = "", gain: float = 1.0, patch: dict | None = None, direction: int = 1) -> str:
     """Atomically edit truthful AI-instrument Unison settings/layers.
 
     operation is configure, add, update, duplicate, delete, or reorder. Layers are
@@ -678,11 +820,12 @@ def edit_instrument_unison(project_id: str, operation: str, track_id: str, enabl
         result = {"reordered": True, "layer_id": layer_id}
     else:
         raise ValueError(f"unsupported instrument unison operation: {operation}")
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result if isinstance(result, dict) else result.model_dump(mode="json"))
 
 
-def edit_video_track(project_id: str, operation: str, visible: Optional[bool] = None, mute: Optional[bool] = None, solo: Optional[bool] = None, volume: Optional[float] = None, path: str = "", start_ticks: int = 0, patch_json: str = "{}") -> str:
+def edit_video_track(project_id: str, operation: str, visible: bool | None = None, mute: bool | None = None, solo: bool | None = None, volume: float | None = None, path: str = "", start_ticks: int = 0, patch_json: str = "{}") -> str:
     """Atomically configure/import/replace/update/detach/reattach the single documented global Video Track segment."""
     project = store.get(project_id)
     uploads = DATA / "uploads"
@@ -704,7 +847,7 @@ def edit_video_track(project_id: str, operation: str, visible: Optional[bool] = 
     return dumps(result)
 
 
-def configure_vocal_unison(project_id: str, track_id: str, enabled: Optional[bool] = None, offset_ms: Optional[float] = None, spread: Optional[float] = None) -> str:
+def configure_vocal_unison(project_id: str, track_id: str, enabled: bool | None = None, offset_ms: float | None = None, spread: float | None = None) -> str:
     """Configure documented vocal Unison state; Offset/Spread are OpenACE bounded approximations because ACE exact internals are undocumented."""
     project = store.get(project_id)
     track = configure_unison(project, track_id, enabled, offset_ms, spread)
@@ -712,7 +855,7 @@ def configure_vocal_unison(project_id: str, track_id: str, enabled: Optional[boo
     return dumps(track.model_dump(mode="json"))
 
 
-def edit_vocal_unison(project_id: str, track_id: str, operation: str, unison_voice_id: str = "", voice_id: str = "zero-shot-reference", reference_voice_path: Optional[str] = None, gain: float = 1.0, patch_json: str = "{}", direction: int = 1) -> str:
+def edit_vocal_unison(project_id: str, track_id: str, operation: str, unison_voice_id: str = "", voice_id: str = "zero-shot-reference", reference_voice_path: str | None = None, gain: float = 1.0, patch_json: str = "{}", direction: int = 1) -> str:
     """Atomically add/update/delete/reorder vocal Unison voice layers."""
     project = store.get(project_id)
     if operation == "add":
@@ -733,7 +876,7 @@ def edit_vocal_unison(project_id: str, track_id: str, operation: str, unison_voi
     return dumps(result)
 
 
-def create_vocal_doubles(project_id: str, track_id: str, count: int = 2, similarity: float = 87.5, randomize_user_pitch: bool = False, seed: Optional[int] = None) -> str:
+def create_vocal_doubles(project_id: str, track_id: str, count: int = 2, similarity: float = 87.5, randomize_user_pitch: bool = False, seed: int | None = None) -> str:
     """Create deterministic editable vocal-double tracks with documented similarity/pitch humanization; exact ACE count/pan/random distribution is undocumented, so this is a bounded OpenACE interpretation."""
     project = store.get(project_id)
     tracks = editing.create_vocal_doubles(project, track_id, count, similarity, randomize_user_pitch, seed)
@@ -741,7 +884,7 @@ def create_vocal_doubles(project_id: str, track_id: str, count: int = 2, similar
     return dumps({"tracks": [track.model_dump(mode="json") for track in tracks]})
 
 
-def duplicate_track(project_id: str, track_id: str, name: Optional[str] = None) -> str:
+def duplicate_track(project_id: str, track_id: str, name: str | None = None) -> str:
     """Duplicate a track with fresh note/clip/breath ids; source media paths are shared but render provenance is not faked."""
     project = store.get(project_id)
     track = editing.duplicate_track(project, track_id, name)
@@ -795,14 +938,14 @@ async def render_vocal(project_id: str, track_id: str) -> str:
     return dumps(result.model_dump(mode="json"))
 
 
-async def vocal2bgm(project_id: str, source_audio: str = "", caption: str = "professional instrumental accompaniment", track_id: str = "", clip_id: str = "", music_track_classes: Optional[List[str]] = None) -> str:
+async def vocal2bgm(project_id: str, source_audio: str = "", caption: str = "professional instrumental accompaniment", track_id: str = "", clip_id: str = "", music_track_classes: list[str] | None = None) -> str:
     job = render_service.create_job(project_id, RenderMode.VOCAL2BGM, track_id or None, source_audio=source_audio or None, caption=caption, clip_id=clip_id or None, music_track_classes=music_track_classes)
     result = await render_service.run_music_generation(job.id, source_audio, caption)
     notify_web(store.get(project_id))
     return dumps(result.model_dump(mode="json"))
 
 
-async def instrument_layer(project_id: str, music_track: str, source_audio: str = "", caption: str = "musically coherent instrument layer", track_id: str = "", clip_id: str = "", start_s: Optional[float] = None, end_s: Optional[float] = None, lyrics: str = "") -> str:
+async def instrument_layer(project_id: str, music_track: str, source_audio: str = "", caption: str = "musically coherent instrument layer", track_id: str = "", clip_id: str = "", start_s: float | None = None, end_s: float | None = None, lyrics: str = "") -> str:
     """Generate one isolated ACE-Step lego layer, optionally anchored to an arrangement time selection; vocals/backing_vocals require lyrics."""
     job = render_service.create_job(project_id, RenderMode.INSTRUMENT_LAYER, track_id or None, source_audio=source_audio or None, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, music_track=music_track)
     result = await render_service.run_music_generation(job.id, source_audio, caption)
@@ -905,7 +1048,7 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
     return dumps({"session": session, "job": result.model_dump(mode="json"), "analysis": prepared["analysis"], "caption": prepared["caption"]})
 
 
-async def music_enhance(project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: Optional[float] = None) -> str:
+async def music_enhance(project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None) -> str:
     """Enhance the exact audible master inside an arrangement selection with ACE-Step cover conditioning."""
     job = await render_service.create_music_enhancement_job_async(project_id, start_s, end_s, caption, lyrics, consistency)
     result = await render_service.run_music_generation(job.id, job.source_audio, caption, start_s, end_s)
@@ -913,7 +1056,7 @@ async def music_enhance(project_id: str, start_s: float, end_s: float, caption: 
     return dumps(result.model_dump(mode="json"))
 
 
-async def repaint(project_id: str, source_audio: str, start_s: float, end_s: float, caption: str = "", clip_id: str = "", lyrics: str = "", repaint_strength: Optional[float] = None) -> str:
+async def repaint(project_id: str, source_audio: str, start_s: float, end_s: float, caption: str = "", clip_id: str = "", lyrics: str = "", repaint_strength: float | None = None) -> str:
     """Repaint an arrangement-selected source region with optional target lyrics and consistency strength."""
     job = render_service.create_job(project_id, RenderMode.REPAINT, source_audio=source_audio, caption=caption, lyrics=lyrics, start_s=start_s, end_s=end_s, clip_id=clip_id or None, repaint_strength=repaint_strength)
     result = await render_service.run_music_generation(job.id, source_audio, caption, start_s, end_s)
@@ -1102,7 +1245,7 @@ def set_expression_lane(project_id: str, track_id: str, lane: str, points: list[
     return dumps([point.model_dump(mode="json") for point in parsed])
 
 
-def upsert_breath(project_id: str, track_id: str, breath: dict, breath_id: Optional[str] = None) -> str:
+def upsert_breath(project_id: str, track_id: str, breath: dict, breath_id: str | None = None) -> str:
     project = store.get(project_id)
     item = editing.upsert_breath(project, track_id, breath, breath_id)
     save_and_notify(project)
@@ -1126,7 +1269,7 @@ def set_clip_color_tool(project_id: str, clip_id: str, color: str = "") -> str:
     return dumps({"kind": kind, "clip": clip.model_dump(mode="json")})
 
 
-def upsert_audio_clip(project_id: str, track_id: str, clip: dict, clip_id: Optional[str] = None) -> str:
+def upsert_audio_clip(project_id: str, track_id: str, clip: dict, clip_id: str | None = None) -> str:
     project = store.get(project_id)
     item = editing.upsert_audio_clip(project, track_id, clip, clip_id)
     save_and_notify(project)
@@ -1147,7 +1290,7 @@ def consolidate_clips(project_id: str, track_id: str, clip_ids: list[str]) -> st
     return dumps({"results": rows, "track": rows[0]["track"], "clip": rows[0]["clip"], "media": rows[0]["media"]})
 
 
-def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, pitch_semitones: float = 0.0, formant_semitones: float = 0.0, tempo_factor: Optional[float] = None) -> str:
+def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, pitch_semitones: float = 0.0, formant_semitones: float = 0.0, tempo_factor: float | None = None) -> str:
     """Analyze, normalize, reverse, pitch-shift, time-stretch, or tempo-align the exact visible segment of an arrangement audio clip."""
     project = store.get(project_id)
     track = project.track(track_id)
@@ -1171,7 +1314,7 @@ def process_clip(project_id: str, track_id: str, clip_id: str, operation: str, p
     return dumps({"clip": updated.model_dump(mode="json"), "media": media, "analyzed_bpm": analyzed_bpm})
 
 
-def warp_clip(project_id: str, track_id: str, clip_id: str, enabled: bool | None = None, markers: Optional[list[dict]] = None, reset: bool = False, sync_project: bool = False, mode: Optional[str] = None, set_clip_start: float | None = None, slide: float | None = None) -> str:
+def warp_clip(project_id: str, track_id: str, clip_id: str, enabled: bool | None = None, markers: list[dict] | None = None, reset: bool = False, sync_project: bool = False, mode: str | None = None, set_clip_start: float | None = None, slide: float | None = None) -> str:
     """Edit non-destructive warp markers, toggle warp, or reset markers; playback/export use the truthfully rendered proxy, the end marker may change output duration, and set_clip_start rebases the unwarped crop while preserving out-of-range markers; slide translates the whole unwarped source inside fixed clip bounds without stretching."""
     project = store.get(project_id)
     track = project.track(track_id)
@@ -1235,7 +1378,8 @@ def delete_clip_time_range_tool(project_id: str, start_ticks: int, end_ticks: in
     """Delete a half-open arrangement time range from intersecting audio and MIDI clips."""
     project = store.get(project_id)
     result = delete_clip_time_range_operation(project, start_ticks, end_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1243,7 +1387,8 @@ def set_clip_time_range_disabled_tool(project_id: str, start_ticks: int, end_tic
     """Split out a half-open arrangement range and activate/deactivate only the covered audio/MIDI pieces."""
     project = store.get(project_id)
     result = set_clip_time_range_disabled_operation(project, start_ticks, end_ticks, disabled)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1251,7 +1396,8 @@ def move_clip_time_range_tool(project_id: str, start_ticks: int, end_ticks: int,
     """Split out a half-open arrangement range and move the covered audio/MIDI portions horizontally as one group."""
     project = store.get(project_id)
     result = move_clip_time_range_operation(project, start_ticks, end_ticks, delta_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1261,7 +1407,8 @@ def move_arrangement_range_tool(project_id: str, media_track_ids: str, vocal_tra
     media_ids = [item.strip() for item in media_track_ids.split(",") if item.strip()]
     vocal_ids = [item.strip() for item in vocal_track_ids.split(",") if item.strip()]
     result = move_arrangement_time_range(project, media_ids, vocal_ids, start_ticks, end_ticks, delta_ticks, track_delta)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1272,7 +1419,8 @@ def duplicate_arrangement_range_tool(project_id: str, media_track_ids: str, voca
     media_ids = [item.strip() for item in media_track_ids.split(",") if item.strip()]
     vocal_ids = [item.strip() for item in vocal_track_ids.split(",") if item.strip()]
     result = duplicate_arrangement_time_range(project, media_ids, vocal_ids, start_ticks, end_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1289,7 +1437,8 @@ def paste_arrangement_range_tool(project_id: str, clipboard_json: str, cursor_ti
         payload.get("vocal_items") or [],
         cursor_ticks,
     )
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1297,7 +1446,8 @@ def split_clip_time_range_tool(project_id: str, start_ticks: int, end_ticks: int
     """Split out the covered part of intersecting audio and MIDI clips into contiguous pieces."""
     project = store.get(project_id)
     result = split_clip_time_range_operation(project, start_ticks, end_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1315,7 +1465,8 @@ def vocal_range(project_id: str, track_id: str, operation: str, start_ticks: int
         result = move_vocal_note_range(project, track_id, start_ticks, end_ticks, delta_ticks)
     else:
         raise ValueError("operation must be copy, split, delete, or move")
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1323,7 +1474,8 @@ def set_vocal_clip_disabled_tool(project_id: str, track_id: str, clip_id: str, d
     """Activate/deactivate one durable vocal clip without deleting notes; disabled clips are excluded from vocal render input."""
     project = store.get(project_id)
     result = set_vocal_clip_disabled(project, track_id, clip_id, disabled)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1331,7 +1483,8 @@ def resize_vocal_clip_tool(project_id: str, track_id: str, clip_id: str, start_t
     """Resize one durable vocal clip, explicitly destructively trimming member notes at shrunken edges and rejecting durable-shell overlap."""
     project = store.get(project_id)
     result = resize_vocal_clip(project, track_id, clip_id, start_ticks, end_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1339,7 +1492,8 @@ def split_vocal_clip_tool(project_id: str, track_id: str, clip_id: str, split_ti
     """Split one durable vocal clip and any note crossing the position using truthful lyric/phoneme continuation and shell-only clip splitting."""
     project = store.get(project_id)
     result = split_vocal_clip_at(project, track_id, clip_id, split_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1353,15 +1507,17 @@ def paste_vocal_clip_tool(project_id: str, track_id: str, clipboard: dict, start
     """Atomically paste a copied durable vocal clip at an explicit arrangement tick, rejecting shell/note overlap before mutation."""
     project = store.get(project_id)
     result = paste_vocal_clip(project, track_id, clipboard, start_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
-def duplicate_vocal_clip_tool(project_id: str, track_id: str, clip_id: str, start_ticks: Optional[int] = None) -> str:
+def duplicate_vocal_clip_tool(project_id: str, track_id: str, clip_id: str, start_ticks: int | None = None) -> str:
     """Duplicate one durable vocal clip at an explicit position or immediately after its shell."""
     project = store.get(project_id)
     result = duplicate_vocal_clip(project, track_id, clip_id, start_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1369,7 +1525,8 @@ def delete_vocal_clip_tool(project_id: str, track_id: str, clip_id: str) -> str:
     """Delete one durable vocal clip plus member notes, in-shell breaths, and in-shell legacy performance automation."""
     project = store.get(project_id)
     result = delete_vocal_clip(project, track_id, clip_id)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1389,7 +1546,8 @@ def paste_vocal_notes_tool(project_id: str, track_id: str, notes_json: str, star
     project = store.get(project_id)
     notes = [Note.model_validate(item) for item in json.loads(notes_json)]
     pasted = paste_vocal_notes(project, track_id, notes, start_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps({"notes": [note.model_dump(mode="json") for note in pasted], "count": len(pasted)})
 
 
@@ -1397,7 +1555,8 @@ def paste_vocal_note_ranges_tool(project_id: str, operations_json: str) -> str:
     """Atomically paste serialized relative/zero-based vocal notes into multiple vocal tracks, validating every lane before mutating any."""
     project = store.get(project_id)
     result = paste_vocal_note_ranges(project, json.loads(operations_json))
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps(result)
 
 
@@ -1426,7 +1585,7 @@ def set_room_size(project_id: str, room_size: str) -> str:
     return dumps({"room_size": value})
 
 
-def set_tempo_map(project_id: str, bpm: Optional[float] = None, points: Optional[list[dict]] = None) -> str:
+def set_tempo_map(project_id: str, bpm: float | None = None, points: list[dict] | None = None) -> str:
     project = store.get(project_id)
     before = project.model_copy(deep=True)
     tempo_map = editing.set_tempo_map(project, bpm, points or [])
@@ -1435,7 +1594,7 @@ def set_tempo_map(project_id: str, bpm: Optional[float] = None, points: Optional
     return dumps({"bpm": project.bpm, "tempo_map": [point.model_dump(mode="json") for point in tempo_map]})
 
 
-def set_signature_map(project_id: str, numerator: Optional[int] = None, denominator: Optional[int] = None, points: Optional[list[dict]] = None) -> str:
+def set_signature_map(project_id: str, numerator: int | None = None, denominator: int | None = None, points: list[dict] | None = None) -> str:
     """Set the initial time signature and positive-bar measure-addressed section signature markers."""
     project = store.get(project_id)
     initial = None
@@ -1526,7 +1685,7 @@ def list_unison_presets() -> str:
     return dumps([preset.model_dump(mode="json") for preset in voice_library().list_unison_presets()])
 
 
-def save_unison_preset(project_id: str, track_id: str, name: str, tags: Optional[List[str]] = None, language: str = "") -> str:
+def save_unison_preset(project_id: str, track_id: str, name: str, tags: list[str] | None = None, language: str = "") -> str:
     """Save the track's current vocal Unison layer configuration as a local preset."""
     project = store.get(project_id)
     snapshot = unison_preset_snapshot(project, track_id)
@@ -1544,7 +1703,7 @@ def apply_unison_preset_to_track(project_id: str, track_id: str, preset_id: str)
     return dumps({"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")})
 
 
-def update_unison_preset(preset_id: str, name: Optional[str] = None, tags: Optional[List[str]] = None, language: Optional[str] = None) -> str:
+def update_unison_preset(preset_id: str, name: str | None = None, tags: list[str] | None = None, language: str | None = None) -> str:
     """Rename or edit local preset tags/language metadata."""
     preset = voice_library().update_unison_preset(preset_id, name, tags, language)
     notify_voice_library({"action": "unison_preset_updated", "preset": preset.model_dump(mode="json")})
@@ -1558,14 +1717,14 @@ def delete_unison_preset(preset_id: str) -> str:
     return dumps({"ok": True, "deleted": preset.model_dump(mode="json")})
 
 
-def assign_voice(project_id: str, track_id: str, voice_id: str, reference_voice_path: Optional[str] = None) -> str:
+def assign_voice(project_id: str, track_id: str, voice_id: str, reference_voice_path: str | None = None) -> str:
     project = store.get(project_id)
     result = editing.assign_voice(project, track_id, voice_id, reference_voice_path)
     save_and_notify(project)
     return dumps(result)
 
 
-async def import_audio_project(path: str, title: Optional[str] = None) -> str:
+async def import_audio_project(path: str, title: str | None = None) -> str:
     source = Path(path)
     if not source.exists():
         raise ValueError(f"audio file does not exist: {source}")
@@ -1575,14 +1734,14 @@ async def import_audio_project(path: str, title: Optional[str] = None) -> str:
     return dumps(project.model_dump(mode="json"))
 
 
-def import_midi_project(path: str, title: Optional[str] = None) -> str:
+def import_midi_project(path: str, title: str | None = None) -> str:
     project = import_midi(Path(path), title=title)
     store.save(project)
     notify_web(project)
     return dumps(project.model_dump(mode="json"))
 
 
-def import_musicxml_project(path: str, title: Optional[str] = None, mode: str = "auto") -> str:
+def import_musicxml_project(path: str, title: str | None = None, mode: str = "auto") -> str:
     """Import score-partwise MusicXML/.mxl as vocal lyric parts plus General MIDI instrumental parts."""
     project = import_musicxml(Path(path), title=title, mode=mode)
     store.save(project)
@@ -1601,7 +1760,8 @@ def import_vocal_ufdata_into_project(project_id: str, path: str, track_id: str =
     project = store.get(project_id)
     imported = import_ufdata(Path(path), title=Path(path).stem)
     result = place_imported_vocal_midi_project(project, imported, track_id or None, start_ticks, source_format="Ufdata")
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps({
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
         "track_results": result["track_results"],
@@ -1612,7 +1772,7 @@ def import_vocal_ufdata_into_project(project_id: str, path: str, track_id: str =
     })
 
 
-def import_score_files_into_project(project_id: str, paths: List[str], start_ticks: int = 0, split_polyphony: bool = False) -> str:
+def import_score_files_into_project(project_id: str, paths: list[str], start_ticks: int = 0, split_polyphony: bool = False) -> str:
     """Atomically import multiple score files onto empty arrangement canvas in order.
 
     Paths may mix .mid/.midi/.musicxml/.xml/.mxl/.ufdata. Each file's content is placed
@@ -1636,7 +1796,8 @@ def import_score_files_into_project(project_id: str, paths: List[str], start_tic
         else:
             raise ValueError("score file batch supports only .mid/.midi/.musicxml/.xml/.mxl/.ufdata files")
     result = place_imported_score_file_batch(project, items, None, start_ticks)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps({
         "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
         "file_results": result["file_results"],
@@ -1651,7 +1812,7 @@ def import_score_files_into_project(project_id: str, paths: List[str], start_tic
     })
 
 
-def import_ufdata_project(path: str, title: Optional[str] = None) -> str:
+def import_ufdata_project(path: str, title: str | None = None) -> str:
     """Import a UtaFormatix .ufdata vocal project with notes, phonemes, tempo/signature maps, and stepped pitch where representable."""
     project = import_ufdata(Path(path), title=title)
     store.save(project)
@@ -1664,7 +1825,7 @@ def list_instrument_unison_presets() -> str:
     return dumps([preset.model_dump(mode="json") for preset in instrument_library().list_presets()])
 
 
-def save_instrument_unison_preset(project_id: str, track_id: str, name: str, tags: Optional[List[str]] = None) -> str:
+def save_instrument_unison_preset(project_id: str, track_id: str, name: str, tags: list[str] | None = None) -> str:
     """Save an enabled AI-instrument Unison configuration as a local preset."""
     project = store.get(project_id)
     snapshot = instrument_unison_preset_snapshot(project, track_id)
@@ -1678,11 +1839,12 @@ def apply_instrument_unison_preset_to_track(project_id: str, track_id: str, pres
     project = store.get(project_id)
     preset = instrument_library().get_preset(preset_id)
     track = apply_instrument_unison_preset(project, track_id, preset)
-    store.save(project); notify_web(project)
+    store.save(project)
+    notify_web(project)
     return dumps({"track": track.model_dump(mode="json"), "preset": preset.model_dump(mode="json")})
 
 
-def update_instrument_unison_preset(preset_id: str, name: Optional[str] = None, tags: Optional[List[str]] = None) -> str:
+def update_instrument_unison_preset(preset_id: str, name: str | None = None, tags: list[str] | None = None) -> str:
     """Rename or retag a local AI-instrument Unison preset."""
     preset = instrument_library().update_preset(preset_id, name, tags)
     notify_instrument_library({"action": "instrument_unison_preset_updated", "preset": preset.model_dump(mode="json")})

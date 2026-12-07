@@ -1,16 +1,16 @@
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-import zipfile
-import xml.etree.ElementTree as ET
 
 from openace.core.models import (
+    PPQ,
     MidiClip,
     MidiNote,
     Note,
     Project,
-    PPQ,
     TempoPoint,
     TimeSignature,
     TimeSignaturePoint,

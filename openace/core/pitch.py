@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import Iterable, List, Sequence, Tuple
+from collections.abc import Iterable, Sequence
 
 import numpy as np
 
@@ -18,7 +18,7 @@ def hz_to_midi(hz: float) -> float:
     return 69.0 + 12.0 * math.log2(hz / 440.0)
 
 
-def transpose_notes_preserve_intervals(notes: Sequence[Note], semitones: int) -> List[Tuple[int, int]]:
+def transpose_notes_preserve_intervals(notes: Sequence[Note], semitones: int) -> list[tuple[int, int]]:
     """Return (note id, new pitch) while requiring exact interval conservation.
 
     This deliberately never folds, clamps, or octave-corrects an individual note. If any
@@ -31,11 +31,11 @@ def transpose_notes_preserve_intervals(notes: Sequence[Note], semitones: int) ->
     shifted = [pitch + semitones for pitch in original]
     if min(shifted) < 0 or max(shifted) > 127:
         raise ValueError("transposition rejected: would require clamping or octave folding")
-    before = [b - a for a, b in zip(original, original[1:])]
-    after = [b - a for a, b in zip(shifted, shifted[1:])]
+    before = [b - a for a, b in zip(original, original[1:], strict=False)]
+    after = [b - a for a, b in zip(shifted, shifted[1:], strict=False)]
     if before != after:
         raise AssertionError("internal error: semitone interval conservation violated")
-    return [(note.id, pitch) for note, pitch in zip(notes, shifted)]
+    return [(note.id, pitch) for note, pitch in zip(notes, shifted, strict=False)]
 
 
 def validate_no_octave_folding(original: Sequence[int], rendered: Sequence[float], tolerance_cents: float = 60.0) -> None:
@@ -46,7 +46,7 @@ def validate_no_octave_folding(original: Sequence[int], rendered: Sequence[float
     """
     if len(original) != len(rendered):
         raise ValueError("target/rendered pitch lengths differ")
-    for index, (target, actual) in enumerate(zip(original, rendered)):
+    for index, (target, actual) in enumerate(zip(original, rendered, strict=False)):
         cents = abs((actual - target) * 100.0)
         octave_distance = abs(cents - 1200.0)
         if octave_distance < tolerance_cents:
@@ -73,7 +73,7 @@ def sanitize_f0(f0_hz: Iterable[float], max_gap_frames: int = 8) -> np.ndarray:
     # Re-open gaps longer than the permitted short dropout.
     isnan = ~np.isfinite(arr[first:last + 1])
     if np.any(isnan):
-        groups: List[Tuple[int, int]] = []
+        groups: list[tuple[int, int]] = []
         start = None
         for i, missing in enumerate(isnan):
             if missing and start is None:
@@ -128,7 +128,7 @@ def interpolated_pitch_cents(points: Sequence, offset_ms: float) -> float:
         return float(ordered[0].cents)
     if offset_ms >= ordered[-1].offset_ms:
         return float(ordered[-1].cents)
-    for left, right in zip(ordered, ordered[1:]):
+    for left, right in zip(ordered, ordered[1:], strict=False):
         if left.offset_ms <= offset_ms <= right.offset_ms:
             span = max(1e-9, right.offset_ms - left.offset_ms)
             ratio = (offset_ms - left.offset_ms) / span
@@ -164,7 +164,7 @@ def note_expression_cents(note: Note, offset_ms: float, duration_ms: float) -> f
     return float(cents)
 
 
-def pitch_envelope_state(points: Sequence, tick: float, reference_pitch: float | None = None) -> Tuple[float, bool]:
+def pitch_envelope_state(points: Sequence, tick: float, reference_pitch: float | None = None) -> tuple[float, bool]:
     """Return interpolated pitch cents plus the forward-held user voicing state.
 
     Points with `absolute_pitch` are authored in MIDI space so blank-area strokes do not
@@ -183,7 +183,7 @@ def pitch_envelope_state(points: Sequence, tick: float, reference_pitch: float |
             return float(ordered[0].value)
         if tick >= ordered[-1].ticks:
             return float(ordered[-1].value)
-        for left, right in zip(ordered, ordered[1:]):
+        for left, right in zip(ordered, ordered[1:], strict=False):
             if left.ticks <= tick <= right.ticks:
                 if getattr(left, "curve", "linear") == "step":
                     return float(right.value if tick >= right.ticks else left.value)
@@ -207,7 +207,7 @@ def pitch_envelope_state(points: Sequence, tick: float, reference_pitch: float |
             absolute = absolute_value(ordered[-1])
         else:
             absolute = None
-            for left, right in zip(ordered, ordered[1:]):
+            for left, right in zip(ordered, ordered[1:], strict=False):
                 if left.ticks <= tick <= right.ticks:
                     if getattr(left, "curve", "linear") == "step":
                         absolute = absolute_value(right if tick >= right.ticks else left)
@@ -227,7 +227,7 @@ def pitch_envelope_state(points: Sequence, tick: float, reference_pitch: float |
         voiced = True if point.voiced is None else bool(point.voiced)
     return cents, voiced
 
-def pitch_curve_for_notes(project: Project, notes: Sequence[Note], frame_ms: float = 10.0, pitch_automation: Sequence | None = None) -> Tuple[np.ndarray, np.ndarray]:
+def pitch_curve_for_notes(project: Project, notes: Sequence[Note], frame_ms: float = 10.0, pitch_automation: Sequence | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Build target time/F0 curve in seconds/Hz through the piecewise tempo map."""
     if not notes:
         return np.zeros(0), np.zeros(0)

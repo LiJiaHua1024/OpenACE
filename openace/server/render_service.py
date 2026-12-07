@@ -9,36 +9,79 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import numpy as np
 import soundfile as sf
 
 from openace.core.audio import read_audio
-from openace.core.audio_file_imports import probe_audio_file
 from openace.core.audio_editing import auto_analyze_clip_on_placement
+from openace.core.audio_file_imports import probe_audio_file
 from openace.core.breath import BreathProcessingResult, apply_breath_events, load_reference_audio
-from openace.core.diagnostics import extract_f0, rendered_vocal_acoustic_metrics, write_acoustic_metrics, write_diagnostic, write_f0_json
-from openace.core.expression import apply_air_envelope, apply_dynamic_envelope, apply_energy_envelope, apply_falsetto_envelope, apply_note_velocity, apply_tension_envelope
-from openace.core.models import AudioClip, Project, RenderJob, RenderJobStatus, RenderMode, TimedLyric, Track, TrackType
+from openace.core.diagnostics import (
+    extract_f0,
+    rendered_vocal_acoustic_metrics,
+    write_acoustic_metrics,
+    write_diagnostic,
+    write_f0_json,
+)
+from openace.core.expression import (
+    apply_air_envelope,
+    apply_dynamic_envelope,
+    apply_energy_envelope,
+    apply_falsetto_envelope,
+    apply_note_velocity,
+    apply_tension_envelope,
+)
 from openace.core.instrument_unison import validate_instrument_unison
 from openace.core.instruments import AI_INSTRUMENTS
-from openace.core.platform_utils import atomic_replace, atomic_write_text, ffmpeg_install_hint, read_text_shared
+from openace.core.models import (
+    AudioClip,
+    Project,
+    RenderJob,
+    RenderJobStatus,
+    RenderMode,
+    TimedLyric,
+    Track,
+    TrackType,
+)
+from openace.core.platform_utils import (
+    atomic_replace,
+    atomic_write_text,
+    ffmpeg_install_hint,
+    read_text_shared,
+)
 from openace.core.project_store import ProjectStore
-from openace.core.speech import parse_speech_script
 from openace.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
+from openace.core.speech import parse_speech_script
 from openace.core.unison import mix_unison_layers, validate_unison
-from openace.core.vocal_rendering import ClipLocalRenderUnsupported, VocalClipRenderSpec, breaths_outside_clip_render_spans, build_independent_vocal_mix, build_vocal_clip_render_plan, audio_cache_file_valid
-from openace.engines.acestep import ACEStepEngine, normalize_complete_track_classes, normalize_extract_track_name, normalize_instrument_track_name
-from openace.engines.base import EngineUnavailable
-from openace.engines.fixture import FixtureMusicEngine, FixtureSpeechEngine, FixtureVocalEngine, fixture_enabled, fixture_separate_stems
+from openace.core.vocal_rendering import (
+    ClipLocalRenderUnsupported,
+    VocalClipRenderSpec,
+    audio_cache_file_valid,
+    breaths_outside_clip_render_spans,
+    build_independent_vocal_mix,
+    build_vocal_clip_render_plan,
+)
+from openace.engines.acestep import (
+    ACEStepEngine,
+    normalize_complete_track_classes,
+    normalize_extract_track_name,
+    normalize_instrument_track_name,
+)
+from openace.engines.fixture import (
+    FixtureMusicEngine,
+    FixtureSpeechEngine,
+    FixtureVocalEngine,
+    fixture_enabled,
+    fixture_separate_stems,
+)
 from openace.engines.midi_ddsp import MidiDDSPEngine
-from openace.exporters.master import render_master_range_input
-from openace.engines.speech import PiperSpeechEngine
 from openace.engines.processes import CancellationToken, JobCancelled
 from openace.engines.separation import DemucsStemSeparator
 from openace.engines.soulx import SoulXSingerEngine
+from openace.engines.speech import PiperSpeechEngine
 from openace.engines.vram import vram_manager
+from openace.exporters.master import render_master_range_input
 
 from .events import event_bus
 
@@ -60,7 +103,7 @@ def _path_identity(path: str) -> str:
         return str(path)
 
 
-def postprocess_generated_sound(path: Path, pitch_semitones: float, loudness: float, target_duration_seconds: Optional[float] = None) -> None:
+def postprocess_generated_sound(path: Path, pitch_semitones: float, loudness: float, target_duration_seconds: float | None = None) -> None:
     """Apply real pitch/gain postprocessing and fit the exact requested duration."""
     filters = []
     pitch = float(pitch_semitones)
@@ -179,7 +222,7 @@ def clip_timeline_span_seconds(project: Project, clip: AudioClip) -> tuple[float
     return start_s, start_s + duration_s
 
 
-def inherit_extracted_stem_timing(project: Project, source_clip: Optional[AudioClip], generated_clip: AudioClip, source_start_s: Optional[float], source_end_s: Optional[float]) -> None:
+def inherit_extracted_stem_timing(project: Project, source_clip: AudioClip | None, generated_clip: AudioClip, source_start_s: float | None, source_end_s: float | None) -> None:
     """Rebase source tempo/beat evidence into an extracted stem without copying warp state."""
     if source_clip is None:
         return
@@ -222,7 +265,7 @@ def job_created_clips(project: Project, job_id: str) -> list[tuple[Track, AudioC
     ]
 
 
-def resolve_vocal2bgm_source(project: Project, source_audio: Optional[str], track_id: Optional[str], clip_id: Optional[str], independent_cache_dir: Optional[Path] = None) -> tuple[str, int, Optional[float], Optional[float], Optional[str]]:
+def resolve_vocal2bgm_source(project: Project, source_audio: str | None, track_id: str | None, clip_id: str | None, independent_cache_dir: Path | None = None) -> tuple[str, int, float | None, float | None, str | None]:
     """Resolve Vocal2BGM input and arrangement anchoring without inventing timeline context."""
     if track_id:
         try:
@@ -266,7 +309,7 @@ def resolve_vocal2bgm_source(project: Project, source_audio: Optional[str], trac
     return source_audio, 0, None, None, None
 
 
-def resolve_project_audio_source(project: Project, source_audio: Optional[str], clip_id: Optional[str], operation: str) -> tuple[str, int, Optional[float], Optional[float], Optional[str]]:
+def resolve_project_audio_source(project: Project, source_audio: str | None, clip_id: str | None, operation: str) -> tuple[str, int, float | None, float | None, str | None]:
     """Resolve a project audio input clip without inventing arrangement context."""
     def anchored_clip(clip: AudioClip) -> tuple[str, int, float, float, str]:
         clip_start, clip_end = clip_timeline_span_seconds(project, clip)
@@ -292,15 +335,15 @@ def resolve_project_audio_source(project: Project, source_audio: Optional[str], 
     return source_audio, 0, None, None, None
 
 
-def resolve_svc_source(project: Project, source_audio: Optional[str], clip_id: Optional[str]) -> tuple[str, int, Optional[float], Optional[float], Optional[str]]:
+def resolve_svc_source(project: Project, source_audio: str | None, clip_id: str | None) -> tuple[str, int, float | None, float | None, str | None]:
     return resolve_project_audio_source(project, source_audio, clip_id, "SVC")
 
 
-def resolve_separation_source(project: Project, source_audio: Optional[str], clip_id: Optional[str]) -> tuple[str, int, Optional[float], Optional[float], Optional[str]]:
+def resolve_separation_source(project: Project, source_audio: str | None, clip_id: str | None) -> tuple[str, int, float | None, float | None, str | None]:
     return resolve_project_audio_source(project, source_audio, clip_id, "stem separation")
 
 
-def prepare_source_segment_input(source_audio: Path, workdir: Path, source_start_s: Optional[float], source_end_s: Optional[float]) -> tuple[Path, float]:
+def prepare_source_segment_input(source_audio: Path, workdir: Path, source_start_s: float | None, source_end_s: float | None) -> tuple[Path, float]:
     """Materialize the exact visible source segment and return its truthful duration."""
     if source_start_s is None and source_end_s is None:
         info = sf.info(str(source_audio))
@@ -318,7 +361,7 @@ def prepare_source_segment_input(source_audio: Path, workdir: Path, source_start
     return excerpt, len(segment) / float(sample_rate)
 
 
-def resolve_repaint_target(project: Project, source_audio: Optional[str], clip_id: Optional[str], start_s: float, end_s: float) -> tuple[Track, AudioClip, float, float, float, float]:
+def resolve_repaint_target(project: Project, source_audio: str | None, clip_id: str | None, start_s: float, end_s: float) -> tuple[Track, AudioClip, float, float, float, float]:
     """Resolve arrangement repaint selection into source-audio seconds.
 
     ACE-Step expects times in the source file, while the workstation selection is in
@@ -374,13 +417,13 @@ class RenderService:
         self.render_root.mkdir(parents=True, exist_ok=True)
         self.jobs_path = self.render_root / "jobs.json"
         self.instrument_engine = MidiDDSPEngine()
-        self.jobs: Dict[str, RenderJob] = self._load_jobs()
+        self.jobs: dict[str, RenderJob] = self._load_jobs()
         self.recovery_pending: set[str] = set()
-        self._job_queue: Optional[asyncio.Queue[str]] = None
-        self._job_queue_loop: Optional[asyncio.AbstractEventLoop] = None
-        self._queue_worker: Optional[asyncio.Task] = None
+        self._job_queue: asyncio.Queue[str] | None = None
+        self._job_queue_loop: asyncio.AbstractEventLoop | None = None
+        self._queue_worker: asyncio.Task | None = None
         self._enqueued_jobs: set[str] = set()
-        self._cancel_tokens: Dict[str, CancellationToken] = {}
+        self._cancel_tokens: dict[str, CancellationToken] = {}
         if fixture_enabled():
             self.vocal_engine = FixtureVocalEngine()
             self.music_engine = FixtureMusicEngine()
@@ -403,7 +446,7 @@ class RenderService:
     def output_dir(self, project_id: str, job_id: str) -> Path:
         return self.render_root / project_id / job_id
 
-    def _load_jobs(self) -> Dict[str, RenderJob]:
+    def _load_jobs(self) -> dict[str, RenderJob]:
         if not self.jobs_path.exists():
             return {}
         try:
@@ -438,9 +481,9 @@ class RenderService:
             return bool(job.project_id and job.track_id)
         return False
 
-    def recover_interrupted_jobs(self) -> List[RenderJob]:
+    def recover_interrupted_jobs(self) -> list[RenderJob]:
         """Requeue durable interrupted jobs whose original inputs are recoverable."""
-        recovered: List[RenderJob] = []
+        recovered: list[RenderJob] = []
         changed = False
         for job in self.jobs.values():
             if job.status not in {RenderJobStatus.QUEUED, RenderJobStatus.RUNNING}:
@@ -643,22 +686,22 @@ class RenderService:
         self,
         project_id: str,
         mode: RenderMode,
-        track_id: Optional[str] = None,
-        source_audio: Optional[str] = None,
-        reference_voice: Optional[str] = None,
+        track_id: str | None = None,
+        source_audio: str | None = None,
+        reference_voice: str | None = None,
         caption: str = "",
         lyrics: str = "",
-        start_s: Optional[float] = None,
-        end_s: Optional[float] = None,
-        clip_id: Optional[str] = None,
+        start_s: float | None = None,
+        end_s: float | None = None,
+        clip_id: str | None = None,
         pitch_shift: int = 0,
         auto_shift: bool = False,
-        duration_seconds: Optional[float] = None,
-        arrangement_start_ticks: Optional[int] = None,
-        music_track_classes: Optional[List[str]] = None,
-        music_track: Optional[str] = None,
-        cover_strength: Optional[float] = None,
-        repaint_strength: Optional[float] = None,
+        duration_seconds: float | None = None,
+        arrangement_start_ticks: int | None = None,
+        music_track_classes: list[str] | None = None,
+        music_track: str | None = None,
+        cover_strength: float | None = None,
+        repaint_strength: float | None = None,
         sound_pitch_shift: float = 0.0,
         sound_loudness: float = 1.0,
         speech_voice: str = "",
@@ -714,7 +757,7 @@ class RenderService:
                 raise ValueError("ACE-Step cover strength must be between 0.0 and 1.0")
             if len(lyrics or "") > 4096:
                 raise ValueError("ACE-Step cover lyrics must be at most 4096 characters")
-        normalized_music_tracks: List[str] = []
+        normalized_music_tracks: list[str] = []
         if mode == RenderMode.REPAINT:
             normalized_repaint_strength = 0.5 if repaint_strength is None else float(repaint_strength)
             if not math.isfinite(normalized_repaint_strength) or not 0.0 <= normalized_repaint_strength <= 1.0:
@@ -1102,7 +1145,7 @@ class RenderService:
         """Render one clip-local input or reuse its content-addressed postprocessed cache."""
         cache_dir.mkdir(parents=True, exist_ok=True)
         reference_token = self._vocal_reference_cache_token(spec.track)
-        cache_key = hashlib.sha256(f"vocal-clip-v2:{self.vocal_engine_name}:{spec.fingerprint}:{reference_token}".encode("utf-8")).hexdigest()[:32]
+        cache_key = hashlib.sha256(f"vocal-clip-v2:{self.vocal_engine_name}:{spec.fingerprint}:{reference_token}".encode()).hexdigest()[:32]
         cache_path = cache_dir / f"vocal-clip-v2-{cache_key}.wav"
         metadata_path = cache_dir / f"vocal-clip-v2-{cache_key}.json"
         if cache_path.exists() and metadata_path.exists():
@@ -1539,7 +1582,7 @@ class RenderService:
         event_bus.publish("project_updated", {"project_id": job.project_id})
         return job
 
-    def _validate_music_enhancement_request(self, start_s: float, end_s: float, caption: str, lyrics: str, consistency: Optional[float]) -> None:
+    def _validate_music_enhancement_request(self, start_s: float, end_s: float, caption: str, lyrics: str, consistency: float | None) -> None:
         """Validate enhancement inputs before writing any durable mixture."""
         if not math.isfinite(float(start_s)) or not math.isfinite(float(end_s)):
             raise ValueError("music enhancement selection start and end must be finite seconds")
@@ -1554,7 +1597,7 @@ class RenderService:
         if len(lyrics or "") > 4096:
             raise ValueError("music enhancement lyrics must be at most 4096 characters")
 
-    def prepare_music_enhancement_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: Optional[float] = None) -> tuple[Path, int]:
+    def prepare_music_enhancement_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None) -> tuple[Path, int]:
         """Render and validate an exact immutable master-selection mixture."""
         self._validate_music_enhancement_request(start_s, end_s, caption, lyrics, consistency)
         project = self.store.get(project_id)
@@ -1565,7 +1608,7 @@ class RenderService:
         render_master_range_input(project, mixture, start_ticks, end_ticks)
         return mixture, start_ticks
 
-    def _create_music_enhancement_job_from_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str, consistency: Optional[float], mixture: Path, start_ticks: int) -> RenderJob:
+    def _create_music_enhancement_job_from_input(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str, consistency: float | None, mixture: Path, start_ticks: int) -> RenderJob:
         """Create a durable enhancement job for an already rendered mixture."""
         try:
             return self.create_job(
@@ -1583,17 +1626,17 @@ class RenderService:
             mixture.unlink(missing_ok=True)
             raise
 
-    def create_music_enhancement_job(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: Optional[float] = None) -> RenderJob:
+    def create_music_enhancement_job(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None) -> RenderJob:
         """Prepare an exact master-selection mixture and create its durable enhancement job."""
         mixture, start_ticks = self.prepare_music_enhancement_input(project_id, start_s, end_s, caption, lyrics, consistency)
         return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks)
 
-    async def create_music_enhancement_job_async(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: Optional[float] = None) -> RenderJob:
+    async def create_music_enhancement_job_async(self, project_id: str, start_s: float, end_s: float, caption: str, lyrics: str = "", consistency: float | None = None) -> RenderJob:
         """Prepare mixture off the event loop, then create its durable enhancement job."""
         mixture, start_ticks = await asyncio.to_thread(self.prepare_music_enhancement_input, project_id, start_s, end_s, caption, lyrics, consistency)
         return self._create_music_enhancement_job_from_input(project_id, start_s, end_s, caption, lyrics, consistency, mixture, start_ticks)
 
-    async def run_music_generation(self, job_id: str, source_audio: Optional[str], caption: str, start_s: float = 0.0, end_s: float = -1.0) -> RenderJob:
+    async def run_music_generation(self, job_id: str, source_audio: str | None, caption: str, start_s: float = 0.0, end_s: float = -1.0) -> RenderJob:
         job = self.jobs[job_id]
         job.status = RenderJobStatus.RUNNING
         job.message = f"running {self.speech_engine_name if job.mode == RenderMode.SPEECH_GENERATE else self.music_engine_name}"
@@ -1992,7 +2035,7 @@ class RenderService:
             # alternatives without accidentally doubling the score-rendered vocal track.
             source_name = Path(source_audio).stem or "source"
             self.raise_if_cancelled(job_id)
-            transcribed_lyrics: List[TimedLyric] = []
+            transcribed_lyrics: list[TimedLyric] = []
             lyric_language = None
             lyric_error = None
             try:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable, List
 
 from .models import Note, Project
 
@@ -27,13 +27,13 @@ def beat_phase_ms(ticks: int, ppq: int, bpm: float) -> float:
     return ticks_to_ms(beat_ticks, bpm, ppq)
 
 
-def validate_absolute_beat_anchor(notes: Iterable[Note], ppq: int, bpm: float, tolerance_ms: float = 1.0, project: Project | None = None) -> List[BeatAnchor]:
+def validate_absolute_beat_anchor(notes: Iterable[Note], ppq: int, bpm: float, tolerance_ms: float = 1.0, project: Project | None = None) -> list[BeatAnchor]:
     """Validate that vowel onset stays on the symbolic note onset.
 
     Consonants may precede the onset by 40-90ms, but they must never move the vowel or
     accumulate duration drift. The note position itself is the absolute musical anchor.
     """
-    anchors: List[BeatAnchor] = []
+    anchors: list[BeatAnchor] = []
     for note in sorted(notes, key=lambda n: n.start_ticks):
         vowels = [p for p in note.phonemes if p.is_vowel]
         if vowels:
@@ -74,7 +74,7 @@ def stepped_tempo_events(project: Project, resolution_ticks: int = 120) -> list[
     """
     points = project.normalized_tempo_map()
     events: dict[int, float] = {0: float(points[0].bpm)}
-    for previous, point in zip(points, points[1:]):
+    for previous, point in zip(points, points[1:], strict=False):
         if point.curve == "linear" and point.ticks > previous.ticks:
             step = max(1, min(int(resolution_ticks), point.ticks - previous.ticks))
             positions = list(range(previous.ticks + step, point.ticks, step)) + [point.ticks]
