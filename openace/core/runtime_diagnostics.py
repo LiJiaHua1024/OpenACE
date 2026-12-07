@@ -276,6 +276,19 @@ def _collect_ffmpeg_status() -> dict[str, Any]:
     }
 
 
+def _missing_python_modules(modules: list[str]) -> list[str]:
+    """Return importable module names absent from the active Python environment."""
+    missing: list[str] = []
+    for module in modules:
+        try:
+            present = importlib.util.find_spec(module) is not None
+        except (ImportError, AttributeError, ValueError):
+            present = False
+        if not present:
+            missing.append(module)
+    return missing
+
+
 def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
     external = root / "external"
     soulx_dir = external / "SoulX-Singer"
@@ -290,12 +303,40 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
         if not p.is_file()
     ]
     soulx_status = "ready" if not soulx_missing else ("partial" if soulx_dir.exists() else "missing")
+    soulx_dependency_missing = _missing_python_modules([
+        "librosa",
+        "beartype",
+        "rotary_embedding_torch",
+        "loralib",
+        "ml_collections",
+        "omegaconf",
+        "transformers",
+    ])
+    if soulx_status == "ready" and soulx_dependency_missing:
+        soulx_status = "partial"
+    soulx_missing.extend(f"python module {module}" for module in soulx_dependency_missing)
 
     preprocess_dir = soulx_ckpt.parent / "SoulX-Singer-Preprocess"
     preprocess_ready = _has_nonempty_dir(preprocess_dir)
     preprocess_status = (
         "ready" if preprocess_ready else ("partial" if preprocess_dir.exists() else "missing")
     )
+    preprocess_dependency_missing = _missing_python_modules([
+        "ToJyutping",
+        "g2pM",
+        "g2p_en",
+        "funasr",
+        "nemo",
+        "pyworld",
+        "parselmouth",
+        "pretty_midi",
+        "mido",
+        "webrtcvad",
+    ])
+    if preprocess_status == "ready" and preprocess_dependency_missing:
+        preprocess_status = "partial"
+    preprocess_missing = [] if preprocess_ready else [str(preprocess_dir.relative_to(root))]
+    preprocess_missing.extend(f"python module {module}" for module in preprocess_dependency_missing)
 
     acestep_dir = external / "ACE-Step-1.5"
     acestep_ckpts = acestep_dir / "checkpoints"
@@ -309,6 +350,27 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
     acestep_status = (
         "ready" if not acestep_missing else ("partial" if acestep_dir.exists() else "missing")
     )
+    # OpenACE launches ACE-Step with the PyTorch LM backend, so nano-vllm,
+    # FlashAttention and training-only packages are intentionally not readiness
+    # requirements here. The modules below are needed by the real inference CLI.
+    acestep_dependency_missing = _missing_python_modules([
+        "toml",
+        "transformers",
+        "diffusers",
+        "loguru",
+        "accelerate",
+        "diskcache",
+        "vector_quantize_pytorch",
+        "torchao",
+        "torchcodec",
+        "typer",
+        "pytorch_wavelets",
+        "pywt",
+        "safetensors",
+    ])
+    if acestep_status == "ready" and acestep_dependency_missing:
+        acestep_status = "partial"
+    acestep_missing.extend(f"python module {module}" for module in acestep_dependency_missing)
 
     piper_available = importlib.util.find_spec("piper_tts") is not None
     voices_dir = data / "speech_voices"
@@ -352,9 +414,9 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
             "path": str(soulx_dir),
             "missing": soulx_missing,
             "detail": (
-                "Source and SVS/SVC checkpoints present."
+                "Source, SVS/SVC checkpoints and Python dependencies present."
                 if soulx_status == "ready"
-                else "Run scripts/bootstrap_models.py to install SoulX-Singer weights."
+                else "Run scripts/bootstrap_models.py --install-deps to install SoulX-Singer weights and dependencies."
             ),
         },
         {
@@ -362,11 +424,11 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
             "name": "SoulX Reference Preprocess",
             "status": preprocess_status,
             "path": str(preprocess_dir),
-            "missing": [] if preprocess_ready else [str(preprocess_dir.relative_to(root))],
+            "missing": preprocess_missing,
             "detail": (
-                "Reference voice preprocessing weights ready."
-                if preprocess_ready
-                else "Missing SoulX-Singer-Preprocess checkpoint directory."
+                "Reference voice preprocessing weights and Python dependencies ready."
+                if preprocess_status == "ready"
+                else "Missing SoulX-Singer-Preprocess checkpoints or Python dependencies."
             ),
         },
         {
@@ -376,9 +438,9 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
             "path": str(acestep_dir),
             "missing": acestep_missing,
             "detail": (
-                "Turbo & Base checkpoints ready."
+                "Turbo & Base checkpoints and Python inference dependencies ready."
                 if acestep_status == "ready"
-                else "Run scripts/bootstrap_models.py to install ACE-Step 1.5 weights."
+                else "Run scripts/bootstrap_models.py --install-deps to install ACE-Step 1.5 weights and dependencies."
             ),
         },
         {
