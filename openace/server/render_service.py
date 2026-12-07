@@ -1847,7 +1847,8 @@ class RenderService:
                         label=clip_label,
                         created_by_job_id=job.id,
                     )
-                    auto_analyze_clip_on_placement(completion_project, generated_clip)
+                    # First-use tempo analysis can JIT-compile librosa/numba; never block the HTTP loop.
+                    await asyncio.to_thread(auto_analyze_clip_on_placement, completion_project, generated_clip)
                     if job.mode == RenderMode.EXTRACT_STEM and job.clip_id:
                         _, source_clip = find_clip(completion_project, job.clip_id)
                         inherit_extracted_stem_timing(completion_project, source_clip, generated_clip, job.source_start_s, job.source_end_s)
@@ -1939,7 +1940,7 @@ class RenderService:
             else:
                 vocal_track = completion_project.add_track(Track(name=f"Separated vocal — {source_name}", type=TrackType.AUDIO, color="#ff7b9c", created_by_job_id=job.id))
                 separated_vocal_clip = AudioClip(path=str(vocals), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks(len(vocal_audio) / vocal_sr), label="Separated vocal", created_by_job_id=job.id)
-                auto_analyze_clip_on_placement(completion_project, separated_vocal_clip)
+                await asyncio.to_thread(auto_analyze_clip_on_placement, completion_project, separated_vocal_clip)
                 vocal_track.clips.append(separated_vocal_clip)
             vocal_track.render_path = str(vocals)
             vocal_track.render_revision += 1
@@ -1948,7 +1949,7 @@ class RenderService:
             else:
                 accompaniment_track = completion_project.add_track(Track(name=f"Separated instrumental — {source_name}", type=TrackType.AUDIO, color="#42c6a8", created_by_job_id=job.id))
                 separated_accompaniment_clip = AudioClip(path=str(accompaniment), start_ticks=arrangement_start_ticks, duration_ticks=completion_project.seconds_to_ticks(len(accompaniment_audio) / accompaniment_sr), label="Separated instrumental", created_by_job_id=job.id)
-                auto_analyze_clip_on_placement(completion_project, separated_accompaniment_clip)
+                await asyncio.to_thread(auto_analyze_clip_on_placement, completion_project, separated_accompaniment_clip)
                 accompaniment_track.clips.append(separated_accompaniment_clip)
             accompaniment_track.render_path = str(accompaniment)
             accompaniment_track.render_revision += 1
@@ -2114,7 +2115,7 @@ class RenderService:
                     transcribed_lyrics=transcribed_lyrics,
                     created_by_job_id=job.id,
                 )
-                auto_analyze_clip_on_placement(completion_project, conversion_clip)
+                await asyncio.to_thread(auto_analyze_clip_on_placement, completion_project, conversion_clip)
                 conversion_track.clips.append(conversion_clip)
             conversion_track.render_path = str(wav)
             conversion_track.render_revision += 1
