@@ -147,7 +147,7 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1 -WithGpu -OpenBrowser
 # Optional HF mirror: add -HfEndpoint https://hf-mirror.com
 ```
 
-Persistent SoulX reference preprocessing and SVC F0 caches are stored atomically in `external/.cache/soulx` (override with `OPENACE_SOULX_CACHE`). Real NVIDIA T4 GPU verification artifacts (`docs/gpu_verification_t4/`) are tracked in the repository.
+Persistent SoulX reference preprocessing and SVC F0 caches are stored atomically in `external/.cache/soulx` (override with `OPENACE_SOULX_CACHE`). Real NVIDIA T4 GPU verification artifacts (`docs/gpu_verification_t4/`) and real Windows Server 2022 + T4 GPU verification artifacts (`docs/windows_verification/REPORT.md`) are tracked in the repository.
 
 ---
 

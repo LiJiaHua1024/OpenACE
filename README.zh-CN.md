@@ -147,7 +147,7 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1 -WithGpu -OpenBrowser
 # 如需 HuggingFace 国内镜像，追加：-HfEndpoint https://hf-mirror.com
 ```
 
-参考干声预处理结果与 SVC F0 提取会基于内容哈希原子缓存在 `external/.cache/soulx`（可通过 `OPENACE_SOULX_CACHE` 环境变量自定义路径），同一音色二次渲染无需重复分析。真实 NVIDIA T4 显卡全流程验收音频、X-ray 诊断图与报告已归档在 `docs/gpu_verification_t4/`。
+参考干声预处理结果与 SVC F0 提取会基于内容哈希原子缓存在 `external/.cache/soulx`（可通过 `OPENACE_SOULX_CACHE` 环境变量自定义路径），同一音色二次渲染无需重复分析。真实 Linux NVIDIA T4 全流程验收证据（`docs/gpu_verification_t4/`）与 Windows + T4 真机全链路验收证据（`docs/windows_verification/REPORT.md`）均已归档在仓库中。
 
 ---
 

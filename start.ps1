@@ -25,17 +25,23 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
 function Resolve-Python310 {
-    if (Get-Command py -ErrorAction SilentlyContinue) {
-        & py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" *> $null
-        if ($LASTEXITCODE -eq 0) {
-            return @("py", "-3")
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        if (Get-Command py -ErrorAction SilentlyContinue) {
+            & py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" *> $null
+            if ($LASTEXITCODE -eq 0) {
+                return @("py", "-3")
+            }
         }
-    }
-    if (Get-Command python -ErrorAction SilentlyContinue) {
-        & python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" *> $null
-        if ($LASTEXITCODE -eq 0) {
-            return @("python")
+        if (Get-Command python -ErrorAction SilentlyContinue) {
+            & python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" *> $null
+            if ($LASTEXITCODE -eq 0) {
+                return @("python")
+            }
         }
+    } finally {
+        $ErrorActionPreference = $previousPreference
     }
     throw "Python 3.10+ is required on PATH (or install via python.org / winget install Python.Python.3.12)."
 }
@@ -125,7 +131,13 @@ $Ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
 if (-not $Ffmpeg) {
     Write-Warning "ffmpeg not found on PATH. Install full FFmpeg (e.g. 'winget install Gyan.FFmpeg') and restart your terminal."
 } else {
-    $FilterOutput = (& ffmpeg -hide_banner -filters 2>&1) -join "`n"
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $FilterOutput = (& ffmpeg -hide_banner -filters 2>&1) -join "`n"
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
     if ($FilterOutput -notmatch "\brubberband\b" -or $FilterOutput -notmatch "\bsubtitles\b") {
         Write-Warning "Installed ffmpeg appears to lack librubberband or libass ('subtitles'). Install full FFmpeg: winget install Gyan.FFmpeg"
     }

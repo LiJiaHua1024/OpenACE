@@ -522,3 +522,88 @@ def test_concurrent_atomic_save_and_shared_read_roundtrip(tmp_path):
             thread.join(timeout=5)
     assert failures == []
 
+
+def test_atomic_replace_windows_rename_fallback_ignores_backup_unlink_error(tmp_path: Path, monkeypatch):
+    from openace.core.platform_utils import atomic_replace
+
+    src = tmp_path / "src.tmp"
+    dst = tmp_path / "dst.json"
+    dst.write_text("old", encoding="utf-8")
+    src.write_text("new", encoding="utf-8")
+
+    def blocked_replace(_a, _b):
+        raise PermissionError(5, "WinError 5 Access is denied")
+
+    real_unlink = Path.unlink
+
+    def protected_unlink(self: Path, *args, **kwargs):
+        if self.name.endswith(".old"):
+            raise PermissionError(32, "AV holds backup file")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr("openace.core.platform_utils.is_windows", lambda: True)
+    monkeypatch.setattr("openace.core.platform_utils.os.replace", blocked_replace)
+    monkeypatch.setattr("openace.core.platform_utils.time.sleep", lambda _s: None)
+    monkeypatch.setattr(Path, "unlink", protected_unlink)
+
+    atomic_replace(src, dst)
+    assert dst.read_text(encoding="utf-8") == "new"
+    assert not src.exists()
+
+
+def test_bootstrap_windows_pagefile_warning_uses_page_size(monkeypatch, capsys):
+    import ctypes
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("bootstrap_models_pagefile", ROOT / "scripts" / "bootstrap_models.py")
+    assert spec is not None and spec.loader is not None
+    bootstrap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bootstrap)
+
+    monkeypatch.setattr(bootstrap, "is_windows", lambda: True)
+    state = {"extra_gib": 24}
+
+    def fake_get_perf(info_ptr, _cb):
+        struct = info_ptr._obj
+        struct.PageSize = 4096
+        struct.PhysicalTotal = 16 * 262144  # 16 GiB in 4 KiB pages
+        struct.CommitLimit = struct.PhysicalTotal + state["extra_gib"] * 262144
+        return 1
+
+    fake_windll = SimpleNamespace(psapi=SimpleNamespace(GetPerformanceInfo=fake_get_perf))
+    monkeypatch.setattr(ctypes, "windll", fake_windll, raising=False)
+
+    bootstrap._warn_if_windows_commit_limit_low()
+    assert "WARNING:" not in capsys.readouterr().out
+
+    state["extra_gib"] = 2
+    bootstrap._warn_if_windows_commit_limit_low()
+    out = capsys.readouterr().out
+    assert "WARNING:" in out
+    assert "2.0GB" in out
+
+
+def test_bootstrap_py313_relaxes_pins_even_on_linux_ampere(tmp_path: Path, monkeypatch):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("bootstrap_models_py313", ROOT / "scripts" / "bootstrap_models.py")
+    assert spec is not None and spec.loader is not None
+    bootstrap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bootstrap)
+
+    req = tmp_path / "requirements.txt"
+    req.write_text("torch\nflash-attn>=2.5\nnumpy<2.0\ntransformers==4.41.2\n", encoding="utf-8")
+
+    monkeypatch.setattr(bootstrap, "is_windows", lambda: False)
+    monkeypatch.setattr(bootstrap, "sys", SimpleNamespace(version_info=(3, 13, 0)))
+    monkeypatch.setattr(bootstrap.tempfile, "gettempdir", lambda: str(tmp_path))
+    with patch.object(bootstrap, "_cuda_compute_capability", return_value=(8, 9)):
+        filtered = bootstrap._requirements_for_local_hardware(req)
+
+    text = filtered.read_text(encoding="utf-8")
+    assert "flash-attn>=2.5" in text
+    assert "numpy<2.0" not in text
+    assert "transformers==4.41.2" not in text
+    assert "numpy\n" in text
+    assert "transformers\n" in text
+

@@ -38,12 +38,16 @@ def _cuda_compute_capability() -> tuple[int, int] | None:
 
 
 def _requirements_for_local_hardware(requirements: Path) -> Path:
-    """Drop optional FlashAttention on Windows or pre-Ampere GPUs where ACE-Step uses SDPA/eager."""
+    """Drop optional FlashAttention on Windows or pre-Ampere GPUs and relax py3.13/Windows pins."""
     capability = _cuda_compute_capability()
-    if not is_windows() and capability is not None and capability[0] >= 8:
-        return requirements
+    drop_flash_attn = is_windows() or capability is None or capability[0] < 8
     lines = requirements.read_text(encoding="utf-8").splitlines()
-    filtered = [line for line in lines if not line.strip().startswith("flash-attn")]
+    if drop_flash_attn:
+        filtered = [line for line in lines if not line.strip().startswith("flash-attn")]
+        dropped_flash_attn = len(filtered) != len(lines)
+    else:
+        filtered = list(lines)
+        dropped_flash_attn = False
     if is_windows():
         def _is_torch_pin(line: str) -> bool:
             stripped = line.strip()
@@ -76,10 +80,11 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
         return requirements
     target = Path(tempfile.gettempdir()) / f"{requirements.stem}.no-flash-attn.txt"
     target.write_text("\n".join(filtered) + "\n", encoding="utf-8")
-    if is_windows():
-        print("Skipping optional flash-attn on Windows; ACE-Step uses SDPA/eager there")
-    else:
-        print(f"Skipping optional flash-attn on CUDA capability {capability or 'unavailable'}; ACE-Step uses SDPA/eager there")
+    if dropped_flash_attn:
+        if is_windows():
+            print("Skipping optional flash-attn on Windows; ACE-Step uses SDPA/eager there")
+        else:
+            print(f"Skipping optional flash-attn on CUDA capability {capability or 'unavailable'}; ACE-Step uses SDPA/eager there")
     return target
 
 
@@ -92,11 +97,12 @@ def _windows_msvc_env() -> dict[str, str] | None:
     """
     if not is_windows():
         return None
+    pf86 = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+    pf = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
     candidates = [
-        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
-        / "Microsoft Visual Studio/2022/BuildTools/VC/Auxiliary/Build/vcvarsall.bat",
-        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
-        / "Microsoft Visual Studio/2022/Community/VC/Auxiliary/Build/vcvarsall.bat",
+        base / f"Microsoft Visual Studio/2022/{edition}/VC/Auxiliary/Build/vcvarsall.bat"
+        for base in (pf86, pf)
+        for edition in ("BuildTools", "Community", "Professional", "Enterprise")
     ]
     vcvarsall = next((c for c in candidates if c.is_file()), None)
     if vcvarsall is None:
@@ -104,6 +110,7 @@ def _windows_msvc_env() -> dict[str, str] | None:
     proc = subprocess.run(
         f'cmd /u /c ""{vcvarsall}" x64 >nul 2>&1 && set"',
         capture_output=True,
+        timeout=30,
     )
     if proc.returncode != 0:
         return None
@@ -138,7 +145,7 @@ def _warn_if_windows_commit_limit_low() -> None:
     native code crashes silently. Real Windows 10/11 default to a system-managed
     pagefile, but stripped-down server images sometimes disable it entirely.
     """
-    if sys.platform != "win32":
+    if not is_windows():
         return
     try:
         import ctypes
@@ -156,12 +163,13 @@ def _warn_if_windows_commit_limit_low() -> None:
         info.cb = ctypes.sizeof(info)
         if not ctypes.windll.psapi.GetPerformanceInfo(ctypes.byref(info), info.cb):
             return
-        headroom_gb = (info.CommitLimit - info.PhysicalTotal) / float(1024 ** 3)
+        page_size = int(info.PageSize) or 4096
+        headroom_gb = (int(info.CommitLimit) - int(info.PhysicalTotal)) * page_size / float(1024 ** 3)
         if headroom_gb < 8.0:
             print(
-                "WARNING: Windows pagefile headroom is %.1fGB; large model loading needs pagefile-backed commit. "
+                f"WARNING: Windows pagefile headroom is {max(0.0, headroom_gb):.1f}GB; large model loading needs pagefile-backed commit. "
                 "Enable a system-managed pagefile (System Properties > Performance > Virtual Memory) or expect "
-                "os error 1455 / spurious CUDA out-of-memory failures." % max(0.0, headroom_gb)
+                "os error 1455 / spurious CUDA out-of-memory failures."
             )
     except Exception:
         return

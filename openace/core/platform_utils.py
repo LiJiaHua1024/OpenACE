@@ -127,7 +127,10 @@ def atomic_replace(
                     except OSError:
                         pass
                 else:
-                    backup.unlink(missing_ok=True)
+                    try:
+                        backup.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                     return
         if attempt >= retries:
             break

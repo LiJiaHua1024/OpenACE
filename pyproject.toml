@@ -46,6 +46,9 @@ packages = ["openace"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+  "timeout: optional per-test timeout hint (used when pytest-timeout is installed)",
+]
 
 [tool.ruff]
 line-length = 100
