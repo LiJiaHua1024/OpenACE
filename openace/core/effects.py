@@ -2,20 +2,27 @@
 from __future__ import annotations
 
 import math
-from typing import Iterable, Tuple
+from collections.abc import Iterable
+from functools import lru_cache
 
 import numpy as np
-from scipy.signal import fftconvolve, lfilter
 from numba import njit
+from scipy.signal import fftconvolve, lfilter
 
-from openace.core.models import CompressorSettings, DeEsserSettings, EQ3Band, EffectInstance, ReverbSettings, TrackType
+from openace.core.models import (
+    CompressorSettings,
+    EffectInstance,
+    EQ3Band,
+    ReverbSettings,
+    TrackType,
+)
 
 
 def effect_is_processing(effect: EffectInstance) -> bool:
     return bool(effect.active and not effect.bypassed)
 
 
-def _rbj_peaking(sample_rate: int, band: EQ3Band) -> Tuple[np.ndarray, np.ndarray]:
+def _rbj_peaking(sample_rate: int, band: EQ3Band) -> tuple[np.ndarray, np.ndarray]:
     frequency = min(float(band.frequency_hz), sample_rate * 0.45)
     gain = float(band.gain_db)
     q = float(band.q)
@@ -33,7 +40,7 @@ def _rbj_peaking(sample_rate: int, band: EQ3Band) -> Tuple[np.ndarray, np.ndarra
     return np.array([b0 / a0, b1 / a0, b2 / a0], dtype=np.float64), np.array([1.0, a1 / a0, a2 / a0], dtype=np.float64)
 
 
-def _rbj_shelf(sample_rate: int, band: EQ3Band, high: bool) -> Tuple[np.ndarray, np.ndarray]:
+def _rbj_shelf(sample_rate: int, band: EQ3Band, high: bool) -> tuple[np.ndarray, np.ndarray]:
     frequency = min(float(band.frequency_hz), sample_rate * 0.45)
     gain = float(band.gain_db)
     amplitude = 10.0 ** (gain / 40.0)
@@ -201,7 +208,7 @@ def apply_vocal_eq(data: np.ndarray, sample_rate: int, effect: EffectInstance) -
     return np.asarray(processed, dtype=np.float32)
 
 
-def _rbj_crossover(sample_rate: int, frequency_hz: float, high: bool) -> Tuple[np.ndarray, np.ndarray]:
+def _rbj_crossover(sample_rate: int, frequency_hz: float, high: bool) -> tuple[np.ndarray, np.ndarray]:
     frequency = min(float(frequency_hz), sample_rate * 0.45)
     omega = 2.0 * math.pi * frequency / sample_rate
     sine = math.sin(omega)
@@ -256,20 +263,24 @@ _REVERB_PRESETS = {
     "cinematic": (4.2, 1.45, 0.66),
 }
 
+_TAIL_SILENCE_FLOOR = 1e-6
 
-def reverb_impulse_response(settings: ReverbSettings, sample_rate: int) -> np.ndarray:
-    duration, decay, damping = _REVERB_PRESETS[settings.preset]
+
+@lru_cache(maxsize=32)
+def _cached_reverb_impulse(preset: str, sample_rate: int) -> np.ndarray:
+    duration, decay, damping = _REVERB_PRESETS[preset]
     length = max(32, int(round(duration * sample_rate)))
     t = np.arange(length, dtype=np.float64) / sample_rate
-    rng = np.random.default_rng({"room": 7101, "hall": 7102, "church": 7103, "cinematic": 7104}[settings.preset])
+    rng = np.random.default_rng({"room": 7101, "hall": 7102, "church": 7103, "cinematic": 7104}[preset])
     impulse = rng.standard_normal((length, 2)) * np.exp(-decay * t)[:, None]
     # Exponential noise alone is unnaturally bright; a deterministic one-pole
     # damping filter gives each space a stable darker/brighter tail without
     # pretending to reproduce ACE's proprietary impulse responses.
     alpha = float(np.clip(damping, 0.05, 0.95))
-    for channel in range(2):
-        for index in range(1, length):
-            impulse[index, channel] = alpha * impulse[index - 1, channel] + (1.0 - alpha) * impulse[index, channel]
+    if length > 1:
+        b = np.array([1.0 - alpha], dtype=np.float64)
+        a = np.array([1.0, -alpha], dtype=np.float64)
+        impulse[1:], _ = lfilter(b, a, impulse[1:], axis=0, zi=alpha * impulse[0:1])
     # Sparse early reflections provide spatial onset before the diffuse tail.
     for delay, gain in ((0.011, 0.42), (0.023, 0.28), (0.037, 0.18)):
         pos = int(delay * sample_rate)
@@ -281,7 +292,65 @@ def reverb_impulse_response(settings: ReverbSettings, sample_rate: int) -> np.nd
     return impulse.astype(np.float32)
 
 
-def apply_little_reverb(data: np.ndarray, sample_rate: int, effect: EffectInstance) -> np.ndarray:
+def reverb_impulse_response(settings: ReverbSettings, sample_rate: int) -> np.ndarray:
+    return _cached_reverb_impulse(settings.preset, int(sample_rate)).copy()
+
+
+def little_reverb_tail_samples(effect: EffectInstance, sample_rate: int) -> int:
+    """Maximum non-zero decay extension added by an active little_reverb instance."""
+    if not effect_is_processing(effect) or effect.type != "little_reverb" or effect.little_reverb is None:
+        return 0
+    if float(effect.little_reverb.wet_percent) <= 1e-9:
+        return 0
+    duration, _decay, _damping = _REVERB_PRESETS[effect.little_reverb.preset]
+    return max(32, int(round(duration * sample_rate))) - 1
+
+
+def effect_chain_tail_samples(effects: Iterable[EffectInstance], sample_rate: int) -> int:
+    """Maximum convolution tail extension contributed by active reverb inserts in a chain."""
+    return sum(little_reverb_tail_samples(effect, sample_rate) for effect in effects)
+
+
+def room_effect_tail_samples(room_size: str, room_distance: float, track_type, sample_rate: int) -> int:
+    """Maximum convolution + pre-delay tail extension contributed by vocal room placement."""
+    if track_type != TrackType.VOCAL and track_type != "vocal":
+        return 0
+    distance = float(np.clip(room_distance, 0.0, 1.0))
+    if 0.30 * distance <= 1e-9:
+        return 0
+    preset, meters = _ROOM_SIZE_PRESETS.get(str(room_size), _ROOM_SIZE_PRESETS["studio_8"])
+    duration, _decay, _damping = _REVERB_PRESETS[preset]
+    ir_length = max(32, int(round(duration * sample_rate)))
+    delay = int(round((distance * meters / 343.0) * sample_rate))
+    return delay + ir_length - 1
+
+
+def _finalize_reverb_tail(output: np.ndarray, dry_length: int, sample_rate: int) -> np.ndarray:
+    """Trim sub-floor reverb tail padding and apply a short click-free fade-out if needed."""
+    if len(output) <= dry_length:
+        return output
+    tail = output[dry_length:]
+    peak_per_sample = np.max(np.abs(tail), axis=1)
+    audible = np.flatnonzero(peak_per_sample > _TAIL_SILENCE_FLOOR)
+    if not len(audible):
+        return output[:dry_length]
+    keep_tail = int(audible[-1]) + 1
+    trimmed = output[: dry_length + keep_tail]
+    if float(np.max(np.abs(trimmed[-1]))) > 1e-5:
+        fade_samples = min(keep_tail, max(1, int(round(0.005 * sample_rate))))
+        if fade_samples > 1:
+            trimmed = trimmed.copy()
+            trimmed[-fade_samples:] *= np.linspace(1.0, 0.0, fade_samples, dtype=trimmed.dtype)[:, None]
+    return trimmed
+
+
+def apply_little_reverb(
+    data: np.ndarray,
+    sample_rate: int,
+    effect: EffectInstance,
+    *,
+    preserve_tail: bool = False,
+) -> np.ndarray:
     if data.ndim == 1:
         data = data[:, None]
     if not len(data):
@@ -293,18 +362,34 @@ def apply_little_reverb(data: np.ndarray, sample_rate: int, effect: EffectInstan
         return data.astype(np.float32, copy=False)
     impulse = reverb_impulse_response(settings, sample_rate)
     source = data.astype(np.float64, copy=False)
+    dry_length = len(source)
     if source.shape[1] == 1:
-        wet_left = fftconvolve(source[:, 0], impulse[:, 0])[:len(source)]
-        wet_right = fftconvolve(source[:, 0], impulse[:, 1])[:len(source)]
+        wet_left = fftconvolve(source[:, 0], impulse[:, 0], mode="full")
+        wet_right = fftconvolve(source[:, 0], impulse[:, 1], mode="full")
+        if not preserve_tail:
+            wet_left = wet_left[:dry_length]
+            wet_right = wet_right[:dry_length]
         wet = np.column_stack([wet_left, wet_right])
     else:
-        wet = np.column_stack([
-            fftconvolve(source[:, channel], impulse[:, min(channel, impulse.shape[1] - 1)])[:len(source)]
+        channels = [
+            fftconvolve(source[:, channel], impulse[:, min(channel, impulse.shape[1] - 1)], mode="full")
             for channel in range(source.shape[1])
-        ])
-    mixed = source[:, :wet.shape[1]] * (1.0 - wet_amount) + wet * wet_amount
-    if source.shape[1] > wet.shape[1]:
-        mixed = np.column_stack([mixed, source[:, wet.shape[1]:] * (1.0 - wet_amount)])
+        ]
+        if not preserve_tail:
+            channels = [channel_data[:dry_length] for channel_data in channels]
+        wet = np.column_stack(channels)
+    if preserve_tail:
+        mixed = wet * wet_amount
+        mixed[:dry_length] += source[:, :wet.shape[1]] * (1.0 - wet_amount)
+        if source.shape[1] > wet.shape[1]:
+            extra = np.zeros((len(mixed), source.shape[1] - wet.shape[1]), dtype=mixed.dtype)
+            extra[:dry_length] = source[:, wet.shape[1]:] * (1.0 - wet_amount)
+            mixed = np.column_stack([mixed, extra])
+        mixed = _finalize_reverb_tail(mixed, dry_length, sample_rate)
+    else:
+        mixed = source[:, :wet.shape[1]] * (1.0 - wet_amount) + wet * wet_amount
+        if source.shape[1] > wet.shape[1]:
+            mixed = np.column_stack([mixed, source[:, wet.shape[1]:] * (1.0 - wet_amount)])
     return np.asarray(mixed, dtype=np.float32)
 
 
@@ -333,7 +418,16 @@ def _stereo_pan(data: np.ndarray, pan_value: float) -> np.ndarray:
     return np.stack([left * gain_left, right + left * gain_right], axis=1).astype(np.float32)
 
 
-def apply_room_effect(data: np.ndarray, sample_rate: int, room_size: str, room_x: float, room_distance: float, track_type) -> np.ndarray:
+def apply_room_effect(
+    data: np.ndarray,
+    sample_rate: int,
+    room_size: str,
+    room_x: float,
+    room_distance: float,
+    track_type,
+    *,
+    preserve_tail: bool = False,
+) -> np.ndarray:
     """Position a vocal in the shared room with explicit OpenACE approximations.
 
     ACE documents the marker/room-size interaction but not its proprietary DSP.
@@ -356,24 +450,39 @@ def apply_room_effect(data: np.ndarray, sample_rate: int, room_size: str, room_x
         source = np.column_stack([source[:, 0], source[:, 0]])
     else:
         source = source[:, :2]
+    dry_length = len(source)
     wet_amount = 0.30 * distance
-    wet = np.zeros_like(source)
     if wet_amount > 1e-9:
         impulse = reverb_impulse_response(ReverbSettings(preset=preset), sample_rate)
         delay = int(round((distance * meters / 343.0) * sample_rate))
         if delay:
             impulse = np.concatenate([np.zeros((delay, impulse.shape[1]), dtype=impulse.dtype), impulse], axis=0)
-        wet = np.column_stack([
-            fftconvolve(source[:, channel], impulse[:, channel])[:len(source)]
+        channels = [
+            fftconvolve(source[:, channel], impulse[:, channel], mode="full")
             for channel in range(2)
-        ])
-    mixed = source * (1.0 - wet_amount) + wet * wet_amount
+        ]
+        if not preserve_tail:
+            channels = [channel_data[:dry_length] for channel_data in channels]
+        wet = np.column_stack(channels)
+        mixed = wet * wet_amount
+        mixed[:dry_length] += source * (1.0 - wet_amount)
+    else:
+        mixed = source.copy()
     mixed *= 10.0 ** ((-8.0 * distance) / 20.0)
     width_scale = 1.0 - 0.35 * distance
-    return _stereo_pan(mixed, float(np.clip(room_x, -1.0, 1.0)) * width_scale)
+    panned = _stereo_pan(mixed, float(np.clip(room_x, -1.0, 1.0)) * width_scale)
+    if preserve_tail and wet_amount > 1e-9:
+        return _finalize_reverb_tail(panned, dry_length, sample_rate)
+    return panned
 
 
-def apply_effect_chain(data: np.ndarray, sample_rate: int, effects: Iterable[EffectInstance]) -> np.ndarray:
+def apply_effect_chain(
+    data: np.ndarray,
+    sample_rate: int,
+    effects: Iterable[EffectInstance],
+    *,
+    preserve_tail: bool = False,
+) -> np.ndarray:
     processed = data
     for effect in effects:
         if not effect_is_processing(effect):
@@ -383,7 +492,7 @@ def apply_effect_chain(data: np.ndarray, sample_rate: int, effects: Iterable[Eff
         elif effect.type == "little_compressor":
             processed = apply_little_compressor(processed, sample_rate, effect)
         elif effect.type == "little_reverb":
-            processed = apply_little_reverb(processed, sample_rate, effect)
+            processed = apply_little_reverb(processed, sample_rate, effect, preserve_tail=preserve_tail)
         elif effect.type == "little_deesser":
             processed = apply_little_deesser(processed, sample_rate, effect)
         elif effect.type == "vocal_eq":

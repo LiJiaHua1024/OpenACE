@@ -43,7 +43,7 @@ jobs:
         run: pip install ruff
       - name: Run ruff checks
         run: |
-          ruff check openace/core/platform_utils.py openace/core/runtime_diagnostics.py scripts/bootstrap_models.py tests/test_windows_portability.py tests/test_bootstrap_hardware_requirements.py tests/test_runtime_diagnostics.py tests/browser_utils.py tests/test_acestep_hardware_adapter.py
+          ruff check openace/core/platform_utils.py openace/core/runtime_diagnostics.py openace/core/effects.py scripts/bootstrap_models.py tests/test_windows_portability.py tests/test_bootstrap_hardware_requirements.py tests/test_runtime_diagnostics.py tests/test_reverb_tails.py tests/browser_utils.py tests/test_acestep_hardware_adapter.py
       - name: Bytecode compile check
         run: python -m compileall -q openace scripts
 

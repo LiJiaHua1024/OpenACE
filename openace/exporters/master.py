@@ -350,7 +350,13 @@ def _apply_midi_automatic_crossfades(data: np.ndarray, project: Project, track, 
     return processed
 
 
-def _midi_track_buffer(project: Project, track, sample_rate: int, apply_track_mixdown: bool = True) -> Optional[Tuple[np.ndarray, int]]:
+def _midi_track_buffer(
+    project: Project,
+    track,
+    sample_rate: int,
+    apply_track_mixdown: bool = True,
+    preserve_tail: bool = True,
+) -> Optional[Tuple[np.ndarray, int]]:
     """Render non-source MIDI clips with the same transparent approximation used by browser playback.
 
     This is deliberately not represented as ACE's proprietary piano library: it is a deterministic
@@ -448,7 +454,7 @@ def _midi_track_buffer(project: Project, track, sample_rate: int, apply_track_mi
         end_sample = min(length, start_sample + len(stereo))
         if end_sample > start_sample:
             stereo_source[start_sample:end_sample] += stereo[:end_sample - start_sample]
-    effected = apply_effect_chain(stereo_source, sample_rate, track.effects)
+    effected = apply_effect_chain(stereo_source, sample_rate, track.effects, preserve_tail=preserve_tail)
     processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
     return processed.astype(np.float32), sample_rate
 
@@ -489,10 +495,46 @@ def _independent_vocal_clip_sources(project: Project, track) -> Optional[List[Tu
         return None
     return [(path, int(clip.start_ticks)) for clip, path in sources]
 
-def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_mixdown: bool = True, clip_ids: Optional[set[str]] = None) -> List[Tuple[np.ndarray, int]]:
-    """Decode one track's render/clips into timeline-positioned export buffers."""
+def _widen_audio_channels(data: np.ndarray, target_channels: int) -> np.ndarray:
+    if data.shape[1] == target_channels:
+        return data
+    widened = np.zeros((len(data), target_channels), dtype=data.dtype)
+    if data.shape[1] == 1 and target_channels >= 2:
+        widened[:, :2] = np.repeat(data[:, :1], 2, axis=1)
+        return widened
+    widened[:, :data.shape[1]] = data
+    return widened
+
+
+def _accumulate_timeline_buffer(combined: Optional[np.ndarray], chunk: np.ndarray, offset_samples: int) -> np.ndarray:
+    if chunk.ndim == 1:
+        chunk = chunk[:, None]
+    offset = max(0, int(offset_samples))
+    end = offset + len(chunk)
+    target_channels = max(chunk.shape[1], combined.shape[1] if combined is not None else 0)
+    target_length = max(end, len(combined) if combined is not None else 0)
+    if combined is None:
+        combined = np.zeros((target_length, target_channels), dtype=np.float32)
+    elif len(combined) < target_length or combined.shape[1] < target_channels:
+        next_combined = np.zeros((target_length, target_channels), dtype=np.float32)
+        next_combined[:len(combined)] = _widen_audio_channels(combined, target_channels)
+        combined = next_combined
+    prepared = _widen_audio_channels(chunk, target_channels)
+    combined[offset:end] += prepared.astype(np.float32, copy=False)
+    return combined
+
+
+def _track_audio_buffers(
+    project: Project,
+    track,
+    sample_rate: int,
+    apply_track_mixdown: bool = True,
+    clip_ids: Optional[set[str]] = None,
+    preserve_tail: bool = True,
+) -> List[Tuple[np.ndarray, int]]:
+    """Decode one track's render/clips into unified timeline-positioned export buffers."""
     buffers: List[Tuple[np.ndarray, int]] = []
-    midi_buffer = _midi_track_buffer(project, track, sample_rate, apply_track_mixdown) if clip_ids is None else None
+    midi_buffer = _midi_track_buffer(project, track, sample_rate, apply_track_mixdown, preserve_tail=preserve_tail) if clip_ids is None else None
     if midi_buffer is not None:
         buffers.append(midi_buffer)
     clip_paths = {str(_resolve(clip.path)) for clip in track.clips}
@@ -501,43 +543,19 @@ def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_
     independent_overlay_mix = None
     if independent_vocal_sources is None and clip_ids is None and track.type == "vocal":
         independent_overlay_mix = independent_vocal_mix_audio(project, track)
+    combined: Optional[np.ndarray] = None
     if independent_vocal_sources is not None:
-        combined: Optional[np.ndarray] = None
         for path, start_ticks in independent_vocal_sources:
             data, sr = read_audio(path)
             if sr != sample_rate:
                 data = resample_linear(data, sr, sample_rate)
-                sr = sample_rate
-            if data.ndim == 1:
-                data = data[:, None]
             timeline_offset = int(round(project.ticks_to_seconds(start_ticks) * sample_rate))
-            end = timeline_offset + len(data)
-            channels = max(data.shape[1], combined.shape[1] if combined is not None else 0)
-            if combined is None or len(combined) < end or combined.shape[1] < channels:
-                next_combined = np.zeros((max(end, len(combined) if combined is not None else 0), channels), dtype=np.float32)
-                if combined is not None:
-                    next_combined[:len(combined), :combined.shape[1]] = combined
-                combined = next_combined
-            if data.shape[1] < channels:
-                widened = np.zeros((len(data), channels), dtype=data.dtype)
-                widened[:, :data.shape[1]] = data
-                data = widened
-            combined[timeline_offset:end] += data.astype(np.float32, copy=False)
-        if combined is not None and len(combined):
-            roomed = apply_room_effect(combined, sample_rate, project.room_size, track.room_x, track.room_distance, track.type)
-            effected = apply_effect_chain(roomed, sample_rate, track.effects)
-            processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
-            buffers.append((processed, sample_rate))
+            combined = _accumulate_timeline_buffer(combined, data, timeline_offset)
     elif independent_overlay_mix is not None:
         data, source_rate = independent_overlay_mix
         if source_rate != sample_rate:
             data = resample_linear(data, source_rate, sample_rate)
-        if data.ndim == 1:
-            data = data[:, None]
-        roomed = apply_room_effect(data, sample_rate, project.room_size, track.room_x, track.room_distance, track.type)
-        effected = apply_effect_chain(roomed, sample_rate, track.effects)
-        processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
-        buffers.append((processed, sample_rate))
+        combined = _accumulate_timeline_buffer(combined, data, 0)
     elif track.render_path and clip_ids is None:
         render_path = _resolve(track.render_path)
         if str(render_path) not in clip_paths:
@@ -549,7 +567,6 @@ def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_
         data, sr = read_audio(path)
         if sr != sample_rate:
             data = resample_linear(data, sr, sample_rate)
-            sr = sample_rate
         if data.ndim == 1:
             data = data[:, None]
         start_ticks = getattr(clip, "start_ticks", 0) if clip is not None else (vocal_source_start_ticks or 0)
@@ -570,14 +587,21 @@ def _track_audio_buffers(project: Project, track, sample_rate: int, apply_track_
         elif track.type == "vocal" and vocal_source_start_ticks is None:
             data = _apply_disabled_vocal_clip_mutes(data, project, track, sample_rate)
         timeline_offset = int(round(project.ticks_to_seconds(start_ticks) * sample_rate))
-        if timeline_offset:
-            padding = np.zeros((timeline_offset, data.shape[1]), dtype=data.dtype)
-            data = np.concatenate([padding, data], axis=0)
         clip_gain = 10.0 ** ((getattr(clip, "gain_db", 0.0) if clip is not None else 0.0) / 20.0)
-        roomed = apply_room_effect(data * clip_gain, sample_rate, project.room_size, track.room_x, track.room_distance, track.type)
-        effected = apply_effect_chain(roomed, sample_rate, track.effects)
+        combined = _accumulate_timeline_buffer(combined, data * clip_gain, timeline_offset)
+    if combined is not None and len(combined):
+        roomed = apply_room_effect(
+            combined,
+            sample_rate,
+            project.room_size,
+            track.room_x,
+            track.room_distance,
+            track.type,
+            preserve_tail=preserve_tail,
+        )
+        effected = apply_effect_chain(roomed, sample_rate, track.effects, preserve_tail=preserve_tail)
         processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
-        buffers.append((processed, sr))
+        buffers.append((processed, sample_rate))
     return buffers
 
 def _validated_export_range_seconds(project: Project, start_ticks: Optional[int], end_ticks: Optional[int]) -> Optional[Tuple[float, float, int, int]]:
@@ -624,7 +648,7 @@ def _project_master_mix(project: Project, sample_rate: int) -> np.ndarray:
         if len(chord_audio):
             buffers.append((chord_audio * project.chord_track.volume, sample_rate))
     mixed = mix_tracks(buffers, sample_rate=sample_rate)
-    return apply_effect_chain(mixed, sample_rate, project.master_effects)
+    return apply_effect_chain(mixed, sample_rate, project.master_effects, preserve_tail=True)
 
 
 
@@ -680,7 +704,7 @@ def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 480
     temporary = tempfile.TemporaryDirectory(prefix="openace-stems-", dir=output_path.parent)
     stem_dir = Path(temporary.name)
     range_seconds = _validated_export_range_seconds(project, start_ticks, end_ticks)
-    manifest = {"sample_rate": sample_rate, "format": "pcm_s24le wav", "processing": "active track insert effects, clip gain, clip fades, automatic same-track crossfades, static/automated track volume/pan; no master effects or per-stem loudness normalization", "range_ticks": {"start": start_ticks, "end": end_ticks} if range_seconds is not None else None, "tracks": [], "skipped": []}
+    manifest = {"sample_rate": sample_rate, "format": "pcm_s24le wav", "processing": "active track insert effects and room effect with preserved decay tails, clip gain, clip fades, automatic same-track crossfades, static/automated track volume/pan; no master effects or per-stem loudness normalization", "range_ticks": {"start": start_ticks, "end": end_ticks} if range_seconds is not None else None, "tracks": [], "skipped": []}
     used_names: set[str] = set()
     for index, track in enumerate(audible_tracks(project), 1):
         buffers = _track_audio_buffers(project, track, sample_rate)

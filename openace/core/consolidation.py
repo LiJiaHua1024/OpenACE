@@ -76,7 +76,7 @@ def consolidate_track_clips(project: Project, track: Track, clip_ids: list[str],
     selected_ids = {clip.id for clip in selected}
     isolated = track.model_copy(deep=True)
     isolated.clips = [clip.model_copy(deep=True) for clip in selected]
-    buffers = _track_audio_buffers(project, isolated, sample_rate, apply_track_mixdown=False, clip_ids=selected_ids)
+    buffers = _track_audio_buffers(project, isolated, sample_rate, apply_track_mixdown=False, clip_ids=selected_ids, preserve_tail=False)
     if not buffers:
         raise ValueError("selected clips contain no decodable audible audio")
     max_len = max((len(data) for data, _rate in buffers), default=0)

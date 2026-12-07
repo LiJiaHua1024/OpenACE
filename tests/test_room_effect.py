@@ -95,4 +95,6 @@ def test_room_effect_is_integrated_in_export_track_buffers(tmp_path):
     track.room_x = 0.0
     track.room_distance = 0.0
     transparent = _track_audio_buffers(project, track, 48000, apply_track_mixdown=False)[0][0]
-    assert not np.allclose(positioned, transparent)
+    assert len(positioned) > len(transparent)
+    assert float(np.max(np.abs(positioned[len(transparent):]))) > 1e-5
+    assert not np.allclose(positioned[:len(transparent)], transparent)
