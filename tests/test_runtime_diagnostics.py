@@ -73,6 +73,7 @@ def test_collect_runtime_diagnostics_reports_missing_ffmpeg_and_models(tmp_path:
     assert models["acestep_15"]["status"] == "missing"
     assert models["piper_tts"]["status"] == "missing"
     assert models["demucs"]["status"] == "missing"
+    assert models["faster_whisper"]["status"] == "missing"
     assert models["fluidsynth_gm"]["status"] == "missing"
     assert "GM SF2 SoundFont" in models["fluidsynth_gm"]["missing"]
     assert "official" in result["setup_commands"]
@@ -120,6 +121,7 @@ def test_collect_runtime_diagnostics_reports_ready_when_all_present(tmp_path: Pa
     assert all(m["status"] == "ready" for m in models.values())
     assert models["piper_tts"]["installed_voices"] == ["en_US-lessac-medium"]
     assert models["fluidsynth_gm"]["status"] == "ready"
+    assert models["faster_whisper"]["status"] == "ready"
     assert result["warnings"] == []
 
 
@@ -168,6 +170,19 @@ def test_collect_runtime_diagnostics_flags_low_windows_pagefile_and_cpu_torch(
     joined = "\n".join(result["warnings"])
     assert "pagefile" in joined.lower()
     assert "CUDA" in joined
+
+
+def test_torch_cuda_version_read_from_package_metadata_file(tmp_path: Path, monkeypatch):
+    package = tmp_path / "torch"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "version.py").write_text("__version__ = '2.15.0+cu132'\ncuda = '13.2'\n", encoding="utf-8")
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    monkeypatch.setattr(diag.importlib.util, "find_spec", lambda name: SimpleNamespace(origin=str(package / "__init__.py")) if name == "torch" else None)
+    monkeypatch.setattr(diag.importlib.metadata, "version", lambda _pkg: "2.15.0")
+    result = diag._inspect_torch_metadata()
+    assert result["torch_version"] == "2.15.0+cu132"
+    assert result["torch_cuda_version"] == "13.2"
 
 
 def test_runtime_diagnostics_http_cli_and_mcp_roundtrip(tmp_path: Path, monkeypatch, capsys):

@@ -57,7 +57,25 @@ def _inspect_torch_metadata() -> dict[str, Any]:
     except importlib.metadata.PackageNotFoundError:
         version = None
     cuda_ver: str | None = None
-    if version:
+    # PyTorch wheels may strip the local +cuXY tag from distribution metadata even
+    # though torch/version.py inside the package retains both the full version and
+    # CUDA runtime. Read that small metadata file directly; do not import torch or
+    # initialize CUDA merely to render a diagnostics panel.
+    spec = importlib.util.find_spec("torch")
+    origin = getattr(spec, "origin", None)
+    if origin:
+        version_py = Path(origin).with_name("version.py")
+        try:
+            version_text = version_py.read_text(encoding="utf-8")
+        except OSError:
+            version_text = ""
+        package_version = re.search(r"^__version__\s*=\s*['\"]([^'\"]+)", version_text, re.M)
+        package_cuda = re.search(r"^cuda(?::[^=]+)?=\s*['\"]([^'\"]+)", version_text, re.M)
+        if package_version:
+            version = package_version.group(1)
+        if package_cuda:
+            cuda_ver = package_cuda.group(1)
+    if version and not cuda_ver:
         match = re.search(r"\+cu(\d+)", version)
         if match:
             digits = match.group(1)
@@ -309,6 +327,7 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
         piper_detail = "piper-tts package is missing from the Python environment."
 
     demucs_available = importlib.util.find_spec("demucs") is not None
+    faster_whisper_available = importlib.util.find_spec("faster_whisper") is not None
 
     from openace.engines.fluidsynth import fluidsynth_status
 
@@ -389,6 +408,18 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
                 "demucs package installed."
                 if demucs_available
                 else "Optional stem separation backend; install with `pip install -e .[gpu]`."
+            ),
+        },
+        {
+            "id": "faster_whisper",
+            "name": "faster-whisper Lyric Transcription",
+            "status": "ready" if faster_whisper_available else "missing",
+            "path": "",
+            "missing": [] if faster_whisper_available else ["faster_whisper"],
+            "detail": (
+                "faster-whisper package installed; transcription weights download/cache on first use."
+                if faster_whisper_available
+                else "Optional lyric transcription backend; install with `pip install -e .[audio]`."
             ),
         },
     ]
