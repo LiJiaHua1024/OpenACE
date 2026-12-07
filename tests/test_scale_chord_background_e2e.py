@@ -7,6 +7,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from tests.browser_utils import default_browser_executable
+
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/scale_chord_background_qa"
 
@@ -25,7 +27,7 @@ def wait_health(base: str):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_scale_and_chord_backgrounds_are_real_and_persistent(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     env = os.environ.copy()
@@ -134,7 +136,7 @@ def test_scale_and_chord_backgrounds_are_real_and_persistent(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_instrument_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     env = os.environ.copy()
@@ -244,7 +246,7 @@ def test_instrument_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     env = os.environ.copy()
@@ -370,7 +372,7 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     env = os.environ.copy()

@@ -7,6 +7,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from tests.browser_utils import default_browser_executable
+
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/transport_semantics_qa"
 
@@ -31,7 +33,7 @@ def read_position(page):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_ace_transport_return_continue_back_to_start_semantics(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 

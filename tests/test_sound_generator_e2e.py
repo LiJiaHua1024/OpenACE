@@ -13,6 +13,7 @@ import soundfile as sf
 from openace.core.audio import read_audio
 from openace.core.models import Project
 from openace.core.project_store import ProjectStore
+from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "sound_generator_qa"
@@ -55,7 +56,7 @@ def wait_generated_clip(base: str, project_id: str, mode: str):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_sound_generator_time_selection_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 

@@ -10,13 +10,18 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
-import soundfile as sf
-
 from openace.core.audio import read_audio, write_wav
-from openace.core.instruments import AI_INSTRUMENTS, ai_instrument_note_lanes, ai_instrument_performance_segments, ai_instrument_expression_override_parts, validate_instrument_name
+from openace.core.instruments import (
+    AI_INSTRUMENTS,
+    ai_instrument_expression_override_parts,
+    ai_instrument_note_lanes,
+    ai_instrument_performance_segments,
+    validate_instrument_name,
+)
 from openace.core.models import Project, Track, TrackType
 from openace.core.platform_utils import is_windows, utf8_subprocess_env
 from openace.engines.base import EngineUnavailable
@@ -26,6 +31,17 @@ from openace.exporters.midi_lrc import export_midi
 
 def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
+
+
+def _executable_command(executable: str | Path) -> list[str]:
+    """Build a CreateProcess/POSIX-safe command for script-style executables."""
+    path = Path(str(executable))
+    suffix = path.suffix.lower()
+    if suffix == ".py":
+        return [sys.executable, str(path)]
+    if is_windows() and suffix in {".bat", ".cmd"}:
+        return [os.environ.get("COMSPEC", "cmd.exe"), "/c", str(path)]
+    return [str(executable)]
 
 
 class MidiDDSPEngine:
@@ -100,7 +116,14 @@ class MidiDDSPEngine:
             render_dir = work / "rendered"
             driver_path = Path(__file__).with_name("midi_ddsp_render.py")
             executable_path = Path(str(self.executable))
-            sibling_python = executable_path.with_name("python.exe") if executable_path.with_name("python.exe").exists() else executable_path.with_name("python")
+            sibling_python_candidates = (
+                executable_path.with_name("python.exe"),
+                executable_path.with_name("python.bat"),
+                executable_path.with_name("python.cmd"),
+                executable_path.with_name("python.py"),
+                executable_path.with_name("python"),
+            )
+            sibling_python = next((candidate for candidate in sibling_python_candidates if candidate.exists()), sibling_python_candidates[-1])
             use_expression_driver = (
                 executable_path.stem.lower() == "midi_ddsp_synthesize"
                 and sibling_python.exists()
@@ -113,7 +136,7 @@ class MidiDDSPEngine:
             )
             if use_expression_driver:
                 command = [
-                    str(sibling_python),
+                    *_executable_command(sibling_python),
                     str(driver_path),
                     "--midi_path", str(midi_path),
                     "--output_dir", str(render_dir),
@@ -128,7 +151,7 @@ class MidiDDSPEngine:
                 )
             else:
                 command = [
-                    str(self.executable),
+                    *_executable_command(self.executable),
                     "--midi_path", str(midi_path),
                     "--output_dir", str(render_dir),
                 ]

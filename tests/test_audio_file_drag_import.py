@@ -17,6 +17,8 @@ from openace.core.audio_file_imports import place_imported_audio_file_batch, pro
 from openace.core.models import Project, TempoPoint, Track, TrackType
 from openace.core.project_store import ProjectStore
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def write_wav(path: Path, seconds: float = 1.0, frequency: float = 220.0) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -257,12 +259,12 @@ def test_import_audio_files_cli_and_mcp(tmp_path, monkeypatch):
     cli_data = tmp_path / "cli-data"
     env = dict(os.environ, OPENACE_DATA_DIR=str(cli_data), OPENACE_CI_SYNTH_FIXTURE="1")
     cmd = [sys.executable, "-m", "openace.cli"]
-    created = subprocess.run(cmd + ["create-project", "--title", "CLI audio batch"], cwd="/home/ubuntu/repos/OpenACE", env=env, text=True, capture_output=True)
+    created = subprocess.run(cmd + ["create-project", "--title", "CLI audio batch"], cwd=ROOT, env=env, text=True, capture_output=True)
     assert created.returncode == 0, created.stderr
     project_id = json.loads(created.stdout)["id"]
     imported = subprocess.run(
         cmd + ["import-audio-files", project_id, str(second), str(first), "--start-ticks", "240"],
-        cwd="/home/ubuntu/repos/OpenACE",
+        cwd=ROOT,
         env=env,
         text=True,
         capture_output=True,

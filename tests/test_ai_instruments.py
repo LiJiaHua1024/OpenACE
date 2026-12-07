@@ -1,14 +1,23 @@
 import asyncio
-import os
-import stat
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from openace.core.audio import read_audio
-from openace.core.instrument_unison import add_instrument_unison_layer, configure_instrument_unison, duplicate_instrument_unison_layer, reorder_instrument_unison_layer, update_instrument_unison_layer
-from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track, has_overlapping_ai_instrument_notes, validate_instrument_name
+from openace.core.instrument_unison import (
+    add_instrument_unison_layer,
+    configure_instrument_unison,
+    duplicate_instrument_unison_layer,
+    reorder_instrument_unison_layer,
+    update_instrument_unison_layer,
+)
+from openace.core.instruments import (
+    AI_INSTRUMENTS,
+    create_ai_instrument_track,
+    has_overlapping_ai_instrument_notes,
+    validate_instrument_name,
+)
 from openace.core.midi_clips import create_midi_clip, replace_midi_clip_notes
 from openace.core.models import Project, RenderMode, TrackType
 from openace.core.project_store import ProjectStore
@@ -19,11 +28,10 @@ from openace.server.render_service import RenderService
 
 
 def _fake_midi_ddsp(tmp_path):
-    script = tmp_path / "midi_ddsp_synthesize"
+    script = tmp_path / "midi_ddsp_synthesize.py"
     log_path = tmp_path / "programs.log"
     notes_log_path = tmp_path / "track_notes.log"
-    script.write_text(f"""#!/home/ubuntu/repos/OpenACE/.venv/bin/python
-import sys
+    script.write_text(f"""import sys
 from pathlib import Path
 import numpy as np
 import soundfile as sf
@@ -41,7 +49,6 @@ t=np.arange(16000,dtype=np.float32)/16000.0
 audio=(np.sin(2*np.pi*220*t)*0.1).astype(np.float32)
 sf.write(str(out/'mix.wav'),audio,16000)
 """, encoding="utf-8")
-    script.chmod(script.stat().st_mode | stat.S_IXUSR)
     return script
 
 
@@ -100,7 +107,7 @@ def test_midi_ddsp_partitions_polyphonic_overlap_into_monophonic_voice_lanes(tmp
     assert len(lanes) == 2
     for lane in lanes:
         ordered = sorted(lane, key=lambda event: event["start"])
-        assert all(left["end"] <= right["start"] for left, right in zip(ordered, ordered[1:]))
+        assert all(left["end"] <= right["start"] for left, right in zip(ordered, ordered[1:], strict=False))
 
     engine = MidiDDSPEngine(str(_fake_midi_ddsp(tmp_path)))
     out = engine.render_track(project, track, tmp_path / "overlap.wav")
@@ -156,7 +163,9 @@ def test_instrument_unison_editing_validation_and_service_mixes_independent_laye
 def test_instrument_unison_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     import json
     from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -242,6 +251,7 @@ def test_instrument_render_service_adopts_fresh_output_and_api_truthfully_report
     assert adopted.render_fingerprint
 
     from fastapi.testclient import TestClient
+
     import openace.server.app as app_module
     monkeypatch.setattr(app_module, "store", store)
     original_service = app_module.render_service
@@ -263,6 +273,7 @@ def test_instrument_render_service_adopts_fresh_output_and_api_truthfully_report
 
 def test_bounded_ai_instrument_articulations_transform_exported_performance(tmp_path):
     import mido
+
     from openace.core.instruments import ai_instrument_performance_segments
     from openace.core.midi_clips import create_midi_track, move_midi_clip
     from openace.core.models import MidiControlPoint, MidiNote
@@ -340,6 +351,7 @@ def test_bounded_ai_instrument_articulations_transform_exported_performance(tmp_
 
 def test_pitch_effect_articulations_are_bounded_stepped_transformations(tmp_path):
     import mido
+
     from openace.core.instruments import ai_instrument_performance_segments
 
     project, track = _project_with_instrument()
@@ -356,7 +368,7 @@ def test_pitch_effect_articulations_are_bounded_stepped_transformations(tmp_path
     glissando = segments[(clip.id, 1)]
     assert [note.pitch for note in glissando] == [60, 61, 62, 63]
     assert sum(note.duration_ticks for note in glissando) == 960
-    assert all(left.end_ticks <= right.start_ticks for left, right in zip(glissando, glissando[1:]))
+    assert all(left.end_ticks <= right.start_ticks for left, right in zip(glissando, glissando[1:], strict=False))
     assert glissando[-1].duration_ticks > glissando[0].duration_ticks * 4
 
     scoop = segments[(clip.id, 2)]
@@ -408,6 +420,7 @@ def test_pitch_effect_articulations_are_bounded_stepped_transformations(tmp_path
 
 def test_project_put_rejects_invalid_articulation_with_controlled_422(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+
     import openace.server.app as app_module
 
     store = ProjectStore(tmp_path / "projects")
@@ -475,7 +488,10 @@ def test_stock_midi_ddsp_fallback_fails_loudly_for_continuous_pitch(tmp_path):
 def test_continuous_pitch_curve_and_q_pitch_row_mapping():
     import numpy as np
 
-    from openace.engines.midi_ddsp_render import apply_continuous_pitch_overrides, continuous_pitch_curve
+    from openace.engines.midi_ddsp_render import (
+        apply_continuous_pitch_overrides,
+        continuous_pitch_curve,
+    )
 
     curve = continuous_pitch_curve(31, {"from_pitch": 60, "to_pitch": 63, "transition_seconds": 0.04}, frame_rate=250)
     assert len(curve) == 31
@@ -511,6 +527,7 @@ def test_continuous_pitch_curve_and_q_pitch_row_mapping():
 
 def test_scalar_expression_schema_override_payload_and_driver_row_mapping(tmp_path):
     import json
+
     from pydantic import ValidationError
 
     from openace.core.instruments import ai_instrument_vibrato_override_parts
@@ -621,9 +638,8 @@ def test_scalar_expression_schema_override_payload_and_driver_row_mapping(tmp_pa
     fake = _fake_midi_ddsp(tmp_path)
     copied = tmp_path / "copied_overrides.json"
     invocation = tmp_path / "driver_invocation.log"
-    python = tmp_path / "python"
-    python.write_text(f"""#!/home/ubuntu/repos/OpenACE/.venv/bin/python
-import json, shutil, sys
+    python = tmp_path / "python.py"
+    python.write_text(f"""import json, shutil, sys
 from pathlib import Path
 import numpy as np
 import soundfile as sf
@@ -636,7 +652,6 @@ out.mkdir(parents=True,exist_ok=True)
 t=np.arange(16000,dtype=np.float32)/16000.0
 sf.write(str(out/'mix.wav'),(np.sin(2*np.pi*220*t)*0.1).astype(np.float32),16000)
 """, encoding="utf-8")
-    python.chmod(python.stat().st_mode | stat.S_IXUSR)
     stored_clip.controller_curves["vibrato"] = [MidiControlPoint(tick=0, value=127)]
     stored_clip.controller_curves["brightness"] = [MidiControlPoint(tick=0, value=64)]
     stored_clip.controller_curves["volume"] = [MidiControlPoint(tick=0, value=96)]

@@ -11,6 +11,8 @@ import httpx
 import numpy as np
 import pytest
 
+from tests.browser_utils import default_browser_executable
+
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/audio_input_channel_qa"
 
@@ -70,7 +72,7 @@ def bin_power(samples: np.ndarray, rate: int, target: float) -> float:
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     fake = tmp_path / "fake-mic-dual.wav"

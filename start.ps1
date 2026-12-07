@@ -40,6 +40,26 @@ function Resolve-Python310 {
     throw "Python 3.10+ is required on PATH (or install via python.org / winget install Python.Python.3.12)."
 }
 
+function Test-PythonCommand {
+    param(
+        [string]$PythonExe,
+        [string]$Code
+    )
+    # PowerShell 5.1 treats stderr emitted through *> $null as a terminating
+    # NativeCommandError when $ErrorActionPreference is Stop. Dependency probes
+    # are expected to fail, so temporarily relax the preference while probing.
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $PythonExe -c $Code *> $null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+}
+
 $PyLauncher = Resolve-Python310
 $VenvPython = Join-Path $Root ".venv\Scripts\python.exe"
 
@@ -53,11 +73,7 @@ if (-not (Test-Path $VenvPython)) {
     if ($LASTEXITCODE -ne 0) { throw "Failed to create .venv" }
 }
 
-$HasBaseDeps = $false
-& $VenvPython -c "import fastapi, huggingface_hub" *> $null
-if ($LASTEXITCODE -eq 0) {
-    $HasBaseDeps = $true
-}
+$HasBaseDeps = Test-PythonCommand -PythonExe $VenvPython -Code "import fastapi, huggingface_hub"
 
 if (-not $HasBaseDeps) {
     Write-Host "[OpenACE] Installing OpenACE base package (.)..."
@@ -74,15 +90,13 @@ if ($WithGpu) {
     & $VenvPython @BootstrapArgs
     if ($LASTEXITCODE -ne 0) { throw "scripts/bootstrap_models.py failed" }
 
-    & $VenvPython -c "import demucs, faster_whisper, librosa" *> $null
-    if ($LASTEXITCODE -ne 0) {
+    if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import demucs, faster_whisper, librosa")) {
         Write-Host "[OpenACE] Ensuring .[gpu] dependencies..."
         & $VenvPython -m pip install -e ".[gpu]"
         if ($LASTEXITCODE -ne 0) { throw "pip install -e .[gpu] failed" }
     }
 } elseif ($WithAudio) {
-    & $VenvPython -c "import librosa, faster_whisper" *> $null
-    if ($LASTEXITCODE -ne 0) {
+    if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import librosa, faster_whisper")) {
         Write-Host "[OpenACE] Installing OpenACE audio extras (.[audio])..."
         & $VenvPython -m pip install -e ".[audio]"
         if ($LASTEXITCODE -ne 0) { throw "pip install -e .[audio] failed" }

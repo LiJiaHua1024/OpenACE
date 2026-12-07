@@ -10,6 +10,7 @@ import pytest
 from openace.core.models import Note, PitchPoint, Project, Track
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.project_store import ProjectStore
+from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/vocal_doubles_qa"
@@ -29,7 +30,7 @@ def wait_health(base: str):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_vocal_doubles_panel_creates_editable_humanized_tracks(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 

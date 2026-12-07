@@ -1,6 +1,13 @@
-import os, subprocess, sys, time
+import os
+import subprocess
+import sys
+import time
 from pathlib import Path
-import httpx, pytest
+
+import httpx
+import pytest
+
+from tests.browser_utils import default_browser_executable
 
 ROOT=Path(__file__).resolve().parent.parent
 ARTIFACTS=ROOT/'artifacts/e2e_screenshots/scale_catalog_qa'
@@ -16,7 +23,7 @@ def wait_health(base):
 @pytest.mark.skipif(not (ROOT/'frontend/dist/index.html').exists(),reason='frontend production build required')
 def test_expanded_scale_catalog_highlight_and_persistence_browser(tmp_path):
     playwright=pytest.importorskip('playwright.sync_api')
-    chrome=Path(os.environ.get('OPENACE_CHROME','/home/ubuntu/.local/bin/google-chrome'))
+    chrome=Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():pytest.skip('system Chrome not available')
     env=os.environ.copy();env['OPENACE_DATA_DIR']=str(tmp_path/'data');env['OPENACE_PORT']='8848'
     server=subprocess.Popen([sys.executable,'-m','openace.server.app'],cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

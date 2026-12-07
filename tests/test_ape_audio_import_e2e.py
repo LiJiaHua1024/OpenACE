@@ -1,8 +1,17 @@
-import base64, json, os, subprocess, sys, time
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
 from pathlib import Path
-import httpx, pytest
+
+import httpx
+import pytest
+
 from openace.core.models import Project, Track, TrackType
 from openace.core.project_store import ProjectStore
+from tests.browser_utils import default_browser_executable
 
 ROOT=Path(__file__).resolve().parent.parent
 ARTIFACTS=ROOT/'artifacts/e2e_screenshots/ape_audio_import_qa'
@@ -30,7 +39,7 @@ def drop_script():
 @pytest.mark.skipif(not (ROOT/'frontend/dist/index.html').exists(),reason='frontend production build required')
 def test_ape_drag_import_decodes_for_browser_waveform_and_playback_url(tmp_path):
     playwright=pytest.importorskip('playwright.sync_api')
-    chrome=Path(os.environ.get('OPENACE_CHROME','/home/ubuntu/.local/bin/google-chrome'))
+    chrome=Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():pytest.skip('system Chrome not available')
     data=tmp_path/'data';project=Project(title='APE drag QA',ppq=480);project.add_track(Track(name='Vocal',type=TrackType.VOCAL,language='en'))
     store=ProjectStore(data/'projects');store.save(project)

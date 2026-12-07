@@ -7,8 +7,19 @@ import numpy as np
 import pytest
 import yaml
 
-from openace.core.models import AudioClip, EnvelopePoint, Note, Phoneme, PitchPoint, Project, Track, TrackType, Vibrato
-from openace.exporters.master import export_master_wav, export_lyrics_video
+from openace.core.models import (
+    AudioClip,
+    EnvelopePoint,
+    Note,
+    Phoneme,
+    PitchPoint,
+    Project,
+    Track,
+    TrackType,
+    Vibrato,
+)
+from openace.core.platform_utils import default_karaoke_font_family
+from openace.exporters.master import export_lyrics_video, export_master_wav
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
 from openace.exporters.ustx import export_ustx
@@ -89,7 +100,7 @@ def test_midi_import_keeps_lyricless_overlapped_notes_valid(tmp_path):
         (0, 240, 60, ""),
         (240, 480, 62, ""),
     ]
-    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(notes, notes[1:]))
+    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(notes, notes[1:], strict=False))
 
 
 def test_lrc_contains_real_timed_lyrics(tmp_path):
@@ -238,6 +249,7 @@ def test_ustx_import_roundtrip_restores_notes_units_curves_and_wave_parts(tmp_pa
 def test_ustx_zip_package_import_preserves_bundled_wave_media(tmp_path):
     import soundfile as sf
     from fastapi.testclient import TestClient
+
     import openace.server.app as app_module
 
     package_source = tmp_path / "package"
@@ -267,6 +279,7 @@ def test_ustx_zip_package_import_preserves_bundled_wave_media(tmp_path):
 
 def test_ustx_zip_package_rejects_path_traversal(tmp_path):
     from fastapi.testclient import TestClient
+
     import openace.server.app as app_module
 
     archive = tmp_path / "evil.zip"
@@ -281,6 +294,7 @@ def test_ustx_zip_package_rejects_path_traversal(tmp_path):
 
 def test_ustx_import_endpoint_returns_project(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+
     import openace.server.app as app_module
 
     monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
@@ -357,7 +371,6 @@ def test_mp4_lyric_video_is_timed_and_matches_audio_duration(tmp_path):
     import subprocess
 
     import numpy as np
-    import soundfile as sf
 
     from openace.core.audio import write_wav
     from openace.exporters.master import export_lyrics_video
@@ -429,8 +442,9 @@ def test_lyrics_video_separates_overlapping_multi_track_phrases(tmp_path):
     write_wav(wav, np.zeros((sr, 2), dtype=np.float32), sr)
     export_lyrics_video(project, wav, tmp_path / "layered.mp4")
     ass_text = (tmp_path / "layered.ass").read_text(encoding="utf-8")
-    assert "Style: Lyrics,Noto Sans CJK SC,66" in ass_text
-    assert "Style: LyricsLane1,Noto Sans CJK SC,61" in ass_text
+    font_family = default_karaoke_font_family()
+    assert f"Style: Lyrics,{font_family},66" in ass_text
+    assert f"Style: LyricsLane1,{font_family},61" in ass_text
     assert "100,100,96,1" in ass_text
     assert "100,100,172,1" in ass_text
     assert ",Lyrics,," in ass_text
@@ -603,6 +617,7 @@ def test_master_export_applies_automatic_overlap_crossfade(tmp_path):
 
 def test_project_duplicate_and_delete_endpoints(tmp_path):
     from fastapi.testclient import TestClient
+
     import openace.server.app as app_module
 
     client = TestClient(app_module.app)
@@ -643,7 +658,7 @@ def test_karaoke_style_customization_changes_ass_and_visibility(tmp_path):
     write_wav(wav, np.zeros((sr, 2), dtype=np.float32), sr)
     export_lyrics_video(project, wav, tmp_path / "custom.mp4")
     ass_text = (tmp_path / "custom.ass").read_text(encoding="utf-8")
-    assert "Style: Lyrics,Noto Sans CJK SC,80,&H0034AB12,&H00EEEEEE" in ass_text
+    assert f"Style: Lyrics,{default_karaoke_font_family()},80,&H0034AB12,&H00EEEEEE" in ass_text
     assert "100,100,96,1" in ass_text
     assert "100,100,196,1" in ass_text
     assert "Style: Title" in ass_text  # style definition remains available
@@ -748,6 +763,7 @@ def test_cli_and_mcp_export_atoms_support_mp4(tmp_path, monkeypatch):
 
 def test_karaoke_typography_position_and_background_effects_are_real(tmp_path):
     import numpy as np
+
     from openace.core.audio import write_wav
     from openace.exporters.master import export_lyrics_video, karaoke_style_settings
 
@@ -780,8 +796,7 @@ def _mp4_frame_rgb(path: Path, seconds: float) -> np.ndarray:
     result = subprocess.run(
         ["ffmpeg", "-hide_banner", "-ss", f"{seconds:.2f}", "-i", str(path), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
         check=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     return np.frombuffer(result.stdout, dtype=np.uint8).reshape((1080, 1920, 3))
 
@@ -901,6 +916,7 @@ def test_karaoke_scene_motion_toggle_freezes_scene_layers(tmp_path):
 
 def test_disabled_audio_clips_are_omitted_from_master_and_crossfades(tmp_path):
     import soundfile as sf
+
     from openace.core.crossfade import crossfade_gain_at
     from openace.exporters.master import _track_audio_buffers
 

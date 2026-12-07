@@ -10,6 +10,7 @@ import pytest
 import soundfile as sf
 
 from openace.core.audio import read_audio
+from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "clip_independent_vocal_qa"
@@ -44,7 +45,7 @@ def silence_file(path: str):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_clip_independent_vocal_playback_survives_disabled_clip_without_rerender(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     env = os.environ.copy()
@@ -119,7 +120,7 @@ def test_clip_independent_vocal_playback_survives_disabled_clip_without_rerender
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_gap_breath_playback_uses_materialized_independent_mix(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
     env = os.environ.copy()

@@ -98,6 +98,27 @@ def test_no_hardcoded_tmp_or_bash_curl_in_python_sources():
     assert not offenders, f"Found hardcoded /tmp or bash curl literal: {offenders}"
 
 
+def test_cpu_mixer_dependencies_are_in_base_package():
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    project_section = pyproject.split("[project]", 1)[1].split("[project.optional-dependencies]", 1)[0]
+    dependencies = project_section.split("dependencies = [", 1)[1].split("\n]", 1)[0]
+    assert '"scipy>=1.10"' in dependencies
+    assert '"numba>=0.58"' in dependencies
+
+
+def test_tests_do_not_hardcode_linux_workspace_paths():
+    offenders: list[tuple[str, int, str]] = []
+    for path in sorted((ROOT / "tests").rglob("*.py")):
+        if path.name == "test_windows_portability.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if "/home/ubuntu/repos" in node.value or "/.venv/bin/python" in node.value:
+                    offenders.append((str(path.relative_to(ROOT)), node.lineno, node.value))
+    assert not offenders, f"Found Linux workspace hardcoded paths in tests: {offenders}"
+
+
 def test_audio_file_imports_works_without_fcntl_and_uses_msvcrt(tmp_path: Path, monkeypatch):
     import openace.core.audio_file_imports as afi
 
@@ -193,7 +214,7 @@ def test_templates_detects_and_rewrites_windows_absolute_paths():
 def test_ffmpeg_filter_path_escapes_windows_drive_and_apostrophe():
     from openace.core.platform_utils import ffmpeg_filter_path
 
-    assert ffmpeg_filter_path(r"C:\Users\O'Connor\song.ass") == r"C\:/Users/O'\''Connor/song.ass"
+    assert ffmpeg_filter_path(r"C:\Users\O'Connor\song.ass") == "C" + "\\" * 2 + ":/Users/O" + "\\" * 3 + "'Connor/song.ass"
     assert ffmpeg_filter_path("/tmp/demo/lyrics.ass") == "/tmp/demo/lyrics.ass"
 
 
@@ -413,8 +434,12 @@ def test_start_bat_and_start_ps1_contracts():
         "Gyan.FFmpeg",
         "bootstrap_models.py",
         "openace.server.app",
+        "function Test-PythonCommand",
     ):
         assert token in ps1, f"Missing expected token in start.ps1: {token}"
+    assert 'import fastapi, huggingface_hub" *> $null' not in ps1
+    assert 'import demucs, faster_whisper, librosa" *> $null' not in ps1
+    assert 'import librosa, faster_whisper" *> $null' not in ps1
     assert "`winget" not in ps1
     assert "`subtitles`" not in ps1
     assert ps1.index("bootstrap_models.py") < ps1.index(".[gpu]")

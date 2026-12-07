@@ -13,6 +13,7 @@ import soundfile as sf
 from openace.core.models import AudioClip, Project, Track, TrackType
 from openace.core.project_store import ProjectStore
 from openace.core.voice_library import VoiceLibrary
+from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -37,7 +38,7 @@ def wav_file(path: Path, freq=220.0):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_voice_library_drag_create_replace_and_collision(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 

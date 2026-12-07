@@ -26,11 +26,13 @@ dependencies = [
   "matplotlib>=3.8",
   "mcp>=1.2,<2",
   "piper-tts>=1.9,<2",
+  "numba>=0.58",
+  "scipy>=1.10",
 ]
 
 [project.optional-dependencies]
-audio = ["librosa>=0.10", "numba>=0.58", "scipy>=1.10", "pyloudnorm>=0.1.1", "faster-whisper>=1.0"]
-gpu = ["torch>=2.2", "torchaudio>=2.2", "librosa>=0.10", "numba>=0.58", "scipy>=1.10", "pyloudnorm>=0.1.1", "faster-whisper>=1.0", "demucs>=4.0"]
+audio = ["librosa>=0.10", "pyloudnorm>=0.1.1", "faster-whisper>=1.0"]
+gpu = ["torch>=2.2", "torchaudio>=2.2", "librosa>=0.10", "pyloudnorm>=0.1.1", "faster-whisper>=1.0", "demucs>=4.0"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "ruff>=0.4", "playwright>=1.43"]
 
 [project.scripts]

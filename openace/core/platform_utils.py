@@ -176,9 +176,22 @@ def is_absolute_filesystem_path(raw: str) -> bool:
 
 
 def ffmpeg_filter_path(path: Path | str) -> str:
-    """Escape a filesystem path for FFmpeg single-quoted filter options."""
+    """Escape a filesystem path as an unquoted FFmpeg filtergraph option value."""
     text = str(path).replace("\\", "/")
-    return text.replace(":", "\\:").replace("'", "'\\''")
+    # FFmpeg parses filter option values first (where ':', apostrophe, and
+    # backslash are significant) and then the enclosing filtergraph (where the
+    # escape characters themselves plus [],; are significant). Apply both
+    # escaping passes instead of shell-style single-quote concatenation, which
+    # FFmpeg does not implement and which drops apostrophes in real paths.
+    option_escaped = text.replace(":", "\\:").replace("'", "\\'")
+    return (
+        option_escaped.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace(",", "\\,")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+        .replace(";", "\\;")
+    )
 
 
 def default_karaoke_font_family() -> str:

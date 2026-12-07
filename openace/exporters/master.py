@@ -972,7 +972,7 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
             overlay_y = 1080 - height - 72
         filter_chains.append(f"[bg][visualizer]overlay=0:{overlay_y}[scene]")
         composite = "[scene]"
-    filter_chains.append(f"{composite}subtitles='{filter_path}',format=yuv420p[vout]")
+    filter_chains.append(f"{composite}subtitles={filter_path},format=yuv420p[vout]")
     cmd = [
         "ffmpeg", "-y",
         "-f", "lavfi", "-i", gradient,

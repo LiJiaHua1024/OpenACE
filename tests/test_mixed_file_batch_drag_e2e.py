@@ -11,6 +11,7 @@ import pytest
 
 from openace.core.models import Project, Track, TrackType
 from openace.core.project_store import ProjectStore
+from tests.browser_utils import default_browser_executable
 from tests.test_audio_file_drag_import import write_wav
 from tests.test_ufdata import SAMPLE
 
@@ -28,7 +29,7 @@ def wait_health(base: str):
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_mixed_score_audio_arrangement_drag_order_undo_and_rejections(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists(): pytest.skip("system Chrome not available")
     data = tmp_path / "data"
     project = Project(title="Mixed Batch Drag QA", ppq=480)

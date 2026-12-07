@@ -10,6 +10,7 @@ import pytest
 from openace.core.models import Project, Track
 from openace.core.project_store import ProjectStore
 from openace.core.video import import_video_clip
+from tests.browser_utils import default_browser_executable
 from tests.test_video_export import ffprobe_json
 from tests.test_video_track_e2e import fixture_video, wait_health
 
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_video_export_browser_controls_and_download(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 

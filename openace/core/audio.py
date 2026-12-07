@@ -3,14 +3,13 @@ from __future__ import annotations
 import json
 import math
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable, Optional, Tuple
 
 import numpy as np
 import soundfile as sf
 
 from openace.core.platform_utils import ffmpeg_filter_path, ffmpeg_install_hint
-
 
 TARGET_LUFS = -14.0
 TRUE_PEAK_CEILING_DBTP = -1.0
@@ -64,7 +63,7 @@ def normalize_loudness(samples: np.ndarray, sample_rate: int, target_lufs: float
     return np.asarray(gained, dtype=np.float32)
 
 
-def _read_audio_with_ffmpeg(path: Path) -> Tuple[np.ndarray, int]:
+def _read_audio_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:
     probe = subprocess.run(
         [
             "ffprobe", "-v", "error", "-print_format", "json",
@@ -103,7 +102,7 @@ def _read_audio_with_ffmpeg(path: Path) -> Tuple[np.ndarray, int]:
     return np.asarray(flat[:frames * channels].reshape(frames, channels), dtype=np.float32), sample_rate
 
 
-def read_audio(path: Path) -> Tuple[np.ndarray, int]:
+def read_audio(path: Path) -> tuple[np.ndarray, int]:
     try:
         data, sr = sf.read(str(path), always_2d=True)
         return np.asarray(data, dtype=np.float32), int(sr)
@@ -120,7 +119,7 @@ def write_wav(path: Path, samples: np.ndarray, sample_rate: int, normalize: bool
     sf.write(str(path), data, sample_rate, subtype="PCM_24")
 
 
-def mix_tracks(buffers: Iterable[Tuple[np.ndarray, int]], sample_rate: int = 48000) -> np.ndarray:
+def mix_tracks(buffers: Iterable[tuple[np.ndarray, int]], sample_rate: int = 48000) -> np.ndarray:
     arrays = []
     max_len = 0
     for data, sr in buffers:
@@ -165,7 +164,7 @@ def export_video_with_lyrics(audio_path: Path, lyrics_path: Path, output_path: P
     width, height = resolution.split("x")
     textfile = ffmpeg_filter_path(lyrics_path)
     filter_expr = (
-        f"drawtext=textfile='{textfile}':fontcolor=white:fontsize=48:"
+        f"drawtext=textfile={textfile}:fontcolor=white:fontsize=48:"
         f"x=(w-text_w)/2:y=h*0.82:box=1:boxcolor=black@0.35:boxborderw=18"
     )
     cmd = [
@@ -174,6 +173,6 @@ def export_video_with_lyrics(audio_path: Path, lyrics_path: Path, output_path: P
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(output_path),
     ]
     try:
-        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(cmd, check=True, capture_output=True)
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
         raise RuntimeError(f"ffmpeg MP4 export failed; {ffmpeg_install_hint('libx264')}") from exc

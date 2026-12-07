@@ -8,8 +8,21 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openace.core.models import Breath, EnvelopePoint, MidiClip, MidiControlPoint, MidiNote, Note, Project, Track, TrackType, VocalClip, ensure_track_vocal_clip_integrity
+from openace.core.models import (
+    Breath,
+    EnvelopePoint,
+    MidiClip,
+    MidiControlPoint,
+    MidiNote,
+    Note,
+    Project,
+    Track,
+    TrackType,
+    VocalClip,
+    ensure_track_vocal_clip_integrity,
+)
 from openace.core.project_store import ProjectStore
+from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "sample_library_qa"
@@ -36,7 +49,7 @@ def x_for_tick(ticks: int) -> float:
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_local_sample_library_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
-    chrome = Path(os.environ.get("OPENACE_CHROME", "/home/ubuntu/.local/bin/google-chrome"))
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
     if not chrome.exists():
         pytest.skip("system Chrome not available")
 
