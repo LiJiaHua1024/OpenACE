@@ -119,7 +119,7 @@ def test_sound_generator_reference_and_cli(tmp_path, monkeypatch):
         ],
         cwd=ROOT,
         env=env,
-        text=True,
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )

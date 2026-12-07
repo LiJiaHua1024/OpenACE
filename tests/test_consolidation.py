@@ -108,7 +108,7 @@ def test_consolidate_cli_and_http_endpoints(tmp_path, monkeypatch):
     env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
 
     def cli(*args):
-        result = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=os.getcwd(), env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         assert result.returncode == 0, result.stderr + result.stdout
         return json.loads(result.stdout)
 

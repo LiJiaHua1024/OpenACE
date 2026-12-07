@@ -390,7 +390,7 @@ def test_mp4_lyric_video_is_timed_and_matches_audio_duration(tmp_path):
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(mp4)],
         check=True,
         stdout=subprocess.PIPE,
-        text=True,
+        encoding="utf-8",
     )
     assert abs(float(probe.stdout.strip()) - 1.0) < 0.15
 

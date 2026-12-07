@@ -651,7 +651,7 @@ def test_repaint_replacement_preserves_creation_and_records_update_provenance(tm
     updated = store.get(project.id).tracks[-1].clips[0]
     assert updated.created_by_job_id == "job_original"
     assert updated.updated_by_job_id == job.id
-    assert updated.path.endswith(f"{job.id}/accompaniment.wav")
+    assert updated.path.replace("\\", "/").endswith(f"{job.id}/accompaniment.wav")
 
 
 def test_repaint_maps_arrangement_selection_into_source_file_time_and_preserves_clip(tmp_path, monkeypatch):
@@ -694,7 +694,7 @@ def test_repaint_maps_arrangement_selection_into_source_file_time_and_preserves_
     updated = store.get(project.id).tracks[-1].clips[0]
     assert updated.created_by_job_id == "job_original"
     assert updated.updated_by_job_id == job.id
-    assert updated.path.endswith(f"{job.id}/accompaniment.wav")
+    assert updated.path.replace("\\", "/").endswith(f"{job.id}/accompaniment.wav")
     assert updated.start_ticks == 960
     assert updated.duration_ticks == 1920
     assert updated.offset_ticks == 480
@@ -788,7 +788,7 @@ def test_repaint_lyrics_and_consistency_are_persistent_engine_inputs(tmp_path, m
         ],
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
-        text=True,
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -936,7 +936,7 @@ def test_time_selection_instrument_layer_maps_source_and_arrangement_position(tm
         ],
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
-        text=True,
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -1101,7 +1101,7 @@ def test_music_enhancement_master_selection_job_and_output(tmp_path, monkeypatch
         ],
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
-        text=True,
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -1483,7 +1483,8 @@ def test_acestep_text2music_uses_instrumental_text2music_task_and_cancellation_c
     fn = source.split("def text_to_music", 1)[1]
     assert '"task_type": "text2music"' in fn
     assert '"instrumental": lyrics.strip().lower() == "[instrumental]"' in fn
-    assert '"duration": round(duration, 2)' in fn
+    # text2music duration is clamped/sanitized before hitting the engine payload
+    assert '"duration": round(generation_duration, 2)' in fn
     assert '"bpm": round(bpm)' in fn
     assert "cancellation,\n            progress," in fn
 

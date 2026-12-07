@@ -138,14 +138,14 @@ def test_template_api_cli_and_mcp(tmp_path, monkeypatch):
     # Reuse the already validated template id only to prove CLI list/instantiate behavior against isolated CLI data.
     cli_library = LocalTemplateLibrary(tmp_path / "cli-data" / "templates", tmp_path / "cli-data" / "template_instances")
     cli_metadata = cli_library.save_template(project, "CLI Template", tags=["cli"])
-    listed = subprocess.run([sys.executable, "-m", "openace.cli", "list-templates", "--query", "cli"], cwd=Path(__file__).resolve().parent.parent, env=env, text=True, capture_output=True)
+    listed = subprocess.run([sys.executable, "-m", "openace.cli", "list-templates", "--query", "cli"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert listed.returncode == 0, listed.stderr
     assert json.loads(listed.stdout)[0]["id"] == cli_metadata["id"]
-    instantiated = subprocess.run([sys.executable, "-m", "openace.cli", "instantiate-template", cli_metadata["id"], "--title", "CLI Instance"], cwd=Path(__file__).resolve().parent.parent, env=env, text=True, capture_output=True)
+    instantiated = subprocess.run([sys.executable, "-m", "openace.cli", "instantiate-template", cli_metadata["id"], "--title", "CLI Instance"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert instantiated.returncode == 0, instantiated.stderr
     cli_instance = json.loads(instantiated.stdout)
     assert cli_instance["title"] == "CLI Instance"
-    deleted = subprocess.run([sys.executable, "-m", "openace.cli", "delete-template", cli_metadata["id"]], cwd=Path(__file__).resolve().parent.parent, env=env, text=True, capture_output=True)
+    deleted = subprocess.run([sys.executable, "-m", "openace.cli", "delete-template", cli_metadata["id"]], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert deleted.returncode == 0, deleted.stderr
     assert json.loads(deleted.stdout)["ok"] is True
     assert Path(cli_instance["tracks"][0]["clips"][0]["path"]).is_file()

@@ -270,11 +270,11 @@ def test_arrangement_sample_api_cli_and_mcp_surface(tmp_path, monkeypatch):
     cli_store = ProjectStore(tmp_path / "cli-data" / "projects")
     cli_store.save(project)
     root = Path(__file__).resolve().parent.parent
-    saved = subprocess.run([sys.executable, "-m", "openace.cli", "save-arrangement-sample", project.id, track.id, "--start-ticks", "240", "--end-ticks", "720", "--name", "CLI range"], cwd=root, env=env, text=True, capture_output=True)
+    saved = subprocess.run([sys.executable, "-m", "openace.cli", "save-arrangement-sample", project.id, track.id, "--start-ticks", "240", "--end-ticks", "720", "--name", "CLI range"], cwd=root, env=env, encoding="utf-8", capture_output=True)
     assert saved.returncode == 0, saved.stderr
     cli_meta = json.loads(saved.stdout)
     assert cli_meta["kind"] == "midi_arrangement"
-    listed = subprocess.run([sys.executable, "-m", "openace.cli", "list-samples", "--query", "CLI range"], cwd=root, env=env, text=True, capture_output=True)
+    listed = subprocess.run([sys.executable, "-m", "openace.cli", "list-samples", "--query", "CLI range"], cwd=root, env=env, encoding="utf-8", capture_output=True)
     assert listed.returncode == 0 and json.loads(listed.stdout)[0]["id"] == cli_meta["id"]
 
 

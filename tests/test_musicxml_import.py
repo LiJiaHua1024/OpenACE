@@ -155,7 +155,7 @@ def test_musicxml_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
     cli = subprocess.run(
         [sys.executable, "-m", "openace.cli", "import-musicxml", str(source), "--title", "CLI score", "--mode", "auto"],
-        cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True,
+        cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8",
     )
     assert cli.returncode == 0, cli.stderr + cli.stdout
     cli_payload = json.loads(cli.stdout)

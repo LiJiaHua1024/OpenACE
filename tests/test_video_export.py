@@ -16,7 +16,7 @@ from tests.test_video_track import make_fixture_video
 def ffprobe_json(path: Path) -> dict:
     result = subprocess.run([
         "ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path),
-    ], check=True, capture_output=True, text=True)
+    ], check=True, capture_output=True, encoding="utf-8")
     return json.loads(result.stdout)
 
 

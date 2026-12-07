@@ -220,7 +220,7 @@ def test_import_vocal_musicxml_cli_and_mcp_atoms(tmp_path, monkeypatch):
     env["OPENACE_DATA_DIR"] = str(cli_data)
     cli = subprocess.run(
         [sys.executable, "-m", "openace.cli", "import-musicxml-into-project", cli_project.id, str(path), "--track", cli_target.id, "--start-ticks", "960"],
-        cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True,
+        cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8",
     )
     assert cli.returncode == 0, cli.stderr + cli.stdout
     cli_payload = json.loads(cli.stdout)
@@ -233,7 +233,7 @@ def test_import_vocal_musicxml_cli_and_mcp_atoms(tmp_path, monkeypatch):
     mixed_path.write_text(MIXED_XML, encoding="utf-8")
     cli_mixed = subprocess.run(
         [sys.executable, "-m", "openace.cli", "import-musicxml-into-project", cli_project.id, str(mixed_path), "--track", cli_target.id, "--start-ticks", "4800"],
-        cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True,
+        cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8",
     )
     assert cli_mixed.returncode == 0, cli_mixed.stderr + cli_mixed.stdout
     assert json.loads(cli_mixed.stdout)["instrumental_clips_imported"] == 1

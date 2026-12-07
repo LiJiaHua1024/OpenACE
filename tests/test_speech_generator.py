@@ -177,7 +177,7 @@ def test_speech_generator_cli_and_mcp(tmp_path, monkeypatch):
         ],
         cwd=ROOT,
         env=env,
-        text=True,
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )

@@ -34,7 +34,7 @@ def test_compressed_master_formats_use_master_pipeline_and_real_codecs(tmp_path,
             ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name:format=duration", "-of", "json", str(output)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            encoding="utf-8",
             check=True,
         )
         info = json.loads(probe.stdout)

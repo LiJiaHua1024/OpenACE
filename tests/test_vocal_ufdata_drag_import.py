@@ -113,7 +113,7 @@ def test_import_vocal_ufdata_cli_and_mcp_atoms(tmp_path, monkeypatch):
     cli_store.save(cli_project)
     env = dict(__import__("os").environ)
     env["OPENACE_DATA_DIR"] = str(cli_data)
-    cli = subprocess.run([sys.executable, "-m", "openace.cli", "import-vocal-ufdata", cli_project.id, str(path), "--track", cli_target.id, "--start-ticks", "960"], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    cli = subprocess.run([sys.executable, "-m", "openace.cli", "import-vocal-ufdata", cli_project.id, str(path), "--track", cli_target.id, "--start-ticks", "960"], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     assert json.loads(cli.stdout)["vocal_notes_imported"] == 3
     saved_cli = ProjectStore(cli_data / "projects").get(cli_project.id)

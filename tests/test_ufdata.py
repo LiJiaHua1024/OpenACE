@@ -146,16 +146,16 @@ def test_ufdata_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
 
     env = dict(os.environ)
     env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
-    cli = subprocess.run([sys.executable, "-m", "openace.cli", "import-ufdata", str(source), "--title", "CLI UF"], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    cli = subprocess.run([sys.executable, "-m", "openace.cli", "import-ufdata", str(source), "--title", "CLI UF"], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     cli_payload = json.loads(cli.stdout)
     assert cli_payload["title"] == "CLI UF"
     export_path = tmp_path / "cli-out.ufdata"
-    cli = subprocess.run([sys.executable, "-m", "openace.cli", "export", cli_payload["id"], "ufdata", str(export_path)], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    cli = subprocess.run([sys.executable, "-m", "openace.cli", "export", cli_payload["id"], "ufdata", str(export_path)], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     assert json.loads(export_path.read_text(encoding="utf-8"))["project"]["name"] == "CLI UF"
     bare_path = tmp_path / "cli-bare.ufdata"
-    cli = subprocess.run([sys.executable, "-m", "openace.cli", "export", cli_payload["id"], "ufdata", str(bare_path), "--ufdata-exclude-lyrics", "--ufdata-exclude-phonemes", "--ufdata-merge-tracks"], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    cli = subprocess.run([sys.executable, "-m", "openace.cli", "export", cli_payload["id"], "ufdata", str(bare_path), "--ufdata-exclude-lyrics", "--ufdata-exclude-phonemes", "--ufdata-merge-tracks"], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     bare_payload = json.loads(bare_path.read_text(encoding="utf-8"))
     assert len(bare_payload["project"]["tracks"]) == 1

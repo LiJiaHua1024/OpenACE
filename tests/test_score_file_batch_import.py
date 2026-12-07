@@ -159,7 +159,7 @@ def test_import_score_files_cli_and_mcp(tmp_path, monkeypatch):
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
     )
     assert completed.returncode == 0, completed.stderr
     payload = json.loads(completed.stdout)

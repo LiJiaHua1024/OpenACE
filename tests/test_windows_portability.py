@@ -67,7 +67,7 @@ def test_all_subprocess_text_calls_specify_utf8_encoding():
             encoding = kw.get("encoding")
             if not isinstance(encoding, ast.Constant) or str(encoding.value).lower() != "utf-8":
                 offenders.append((str(path.relative_to(ROOT)), node.lineno, name))
-    assert not offenders, f"Subprocess text=True calls missing encoding='utf-8': {offenders}"
+    assert not offenders, f"Subprocess encoding="utf-8" calls missing encoding='utf-8': {offenders}"
 
 
 def test_all_read_write_text_calls_specify_utf8_encoding():

@@ -181,23 +181,23 @@ def test_score_range_export_api_cli_and_mcp(tmp_path, monkeypatch):
     cli = subprocess.run([
         sys.executable, "-m", "openace.cli", "export", project.id, "ufdata", str(cli_out),
         "--start-ticks", "480", "--end-ticks", "1200",
-    ], cwd=ROOT, env=env, capture_output=True, text=True)
+    ], cwd=ROOT, env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     assert json.loads(cli_out.read_text(encoding="utf-8"))["project"]["tracks"][0]["notes"][0]["tickOff"] == 240
     cli_filtered = tmp_path / "cli-filtered.ufdata"
     cli = subprocess.run([
         sys.executable, "-m", "openace.cli", "export", project.id, "ufdata", str(cli_filtered),
         "--start-ticks", "480", "--end-ticks", "1200", "--track-ids", project.tracks[0].id,
-    ], cwd=ROOT, env=env, capture_output=True, text=True)
+    ], cwd=ROOT, env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     assert len(json.loads(cli_filtered.read_text(encoding="utf-8"))["project"]["tracks"]) == 1
     cli_no_range = subprocess.run([
         sys.executable, "-m", "openace.cli", "export", project.id, "ufdata", str(tmp_path / "bad.ufdata"), "--track-ids", project.tracks[0].id,
-    ], cwd=ROOT, env=env, capture_output=True, text=True)
+    ], cwd=ROOT, env=env, capture_output=True, encoding="utf-8")
     assert cli_no_range.returncode != 0 and "requires --start-ticks" in cli_no_range.stderr
     cli_unknown = subprocess.run([
         sys.executable, "-m", "openace.cli", "export", project.id, "ufdata", str(tmp_path / "bad2.ufdata"), "--start-ticks", "480", "--end-ticks", "1200", "--track-ids", "missing",
-    ], cwd=ROOT, env=env, capture_output=True, text=True)
+    ], cwd=ROOT, env=env, capture_output=True, encoding="utf-8")
     assert cli_unknown.returncode != 0 and "unknown score export track ids" in cli_unknown.stderr
 
     monkeypatch.setattr(mcp_module, "DATA", tmp_path / "mcp-data")

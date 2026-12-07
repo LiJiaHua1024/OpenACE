@@ -122,10 +122,10 @@ def test_import_arrangement_files_cli_and_mcp(tmp_path, monkeypatch):
     cli_data = tmp_path / "cli-data"
     env = dict(os.environ, OPENACE_DATA_DIR=str(cli_data), OPENACE_CI_SYNTH_FIXTURE="1")
     cmd = [sys.executable, "-m", "openace.cli"]
-    created = subprocess.run(cmd + ["create-project", "--title", "CLI mixed batch"], cwd=ROOT, env=env, text=True, capture_output=True)
+    created = subprocess.run(cmd + ["create-project", "--title", "CLI mixed batch"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert created.returncode == 0, created.stderr
     project_id = json.loads(created.stdout)["id"]
-    imported = subprocess.run(cmd + ["import-arrangement-files", project_id, str(score), str(audio), "--start-ticks", "240"], cwd=ROOT, env=env, text=True, capture_output=True)
+    imported = subprocess.run(cmd + ["import-arrangement-files", project_id, str(score), str(audio), "--start-ticks", "240"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert imported.returncode == 0, imported.stderr
     cli_result = json.loads(imported.stdout)
     assert cli_result["files_imported"] == 2

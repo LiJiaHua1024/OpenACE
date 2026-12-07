@@ -50,21 +50,21 @@ def test_cli_media_list_place_and_delete(tmp_path):
     media = make_media(tmp_path / "uploads" / "clip_cli_media.wav")
     env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
     cmd = [sys.executable, "-m", "openace.cli"]
-    listing = subprocess.run(cmd + ["list-media"], cwd=ROOT, env=env, text=True, capture_output=True)
+    listing = subprocess.run(cmd + ["list-media"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert listing.returncode == 0, listing.stderr
     assert json.loads(listing.stdout)[0]["file_name"] == media.name
 
-    create = subprocess.run(cmd + ["create-project", "--title", "CLI media"], cwd=ROOT, env=env, text=True, capture_output=True)
+    create = subprocess.run(cmd + ["create-project", "--title", "CLI media"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert create.returncode == 0, create.stderr
     project_id = json.loads(create.stdout)["id"]
-    placed = subprocess.run(cmd + ["place-media-clip", project_id, media.name, "--start-ticks", "480"], cwd=ROOT, env=env, text=True, capture_output=True)
+    placed = subprocess.run(cmd + ["place-media-clip", project_id, media.name, "--start-ticks", "480"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert placed.returncode == 0, placed.stderr
     assert json.loads(placed.stdout)["clip"]["start_ticks"] == 480
 
-    blocked = subprocess.run(cmd + ["delete-media", media.name], cwd=ROOT, env=env, text=True, capture_output=True)
+    blocked = subprocess.run(cmd + ["delete-media", media.name], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert blocked.returncode != 0
-    subprocess.run(cmd + ["delete-project", project_id], cwd=ROOT, env=env, text=True, capture_output=True)
-    deleted = subprocess.run(cmd + ["delete-media", media.name], cwd=ROOT, env=env, text=True, capture_output=True)
+    subprocess.run(cmd + ["delete-project", project_id], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
+    deleted = subprocess.run(cmd + ["delete-media", media.name], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert deleted.returncode == 0, deleted.stderr
     assert json.loads(deleted.stdout)["ok"] is True
 
@@ -79,12 +79,12 @@ def test_mcp_and_cli_media_rename_alias_roundtrip(tmp_path, monkeypatch):
 
     env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
     cmd = [sys.executable, "-m", "openace.cli"]
-    cli_renamed = subprocess.run(cmd + ["rename-media", media.name, "CLI take"], cwd=ROOT, env=env, text=True, capture_output=True)
+    cli_renamed = subprocess.run(cmd + ["rename-media", media.name, "CLI take"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert cli_renamed.returncode == 0, cli_renamed.stderr
     assert json.loads(cli_renamed.stdout)["name"] == "CLI take"
-    listing = subprocess.run(cmd + ["list-media"], cwd=ROOT, env=env, text=True, capture_output=True)
+    listing = subprocess.run(cmd + ["list-media"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert json.loads(listing.stdout)[0]["name"] == "CLI take"
-    cleared = subprocess.run(cmd + ["rename-media", media.name], cwd=ROOT, env=env, text=True, capture_output=True)
+    cleared = subprocess.run(cmd + ["rename-media", media.name], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert cleared.returncode == 0, cleared.stderr
     assert json.loads(cleared.stdout)["name"] == media.name
 
@@ -134,7 +134,7 @@ def test_mcp_and_cli_audio_clip_process_atoms(tmp_path, monkeypatch):
     cmd = [sys.executable, "-m", "openace.cli"]
     cli = subprocess.run(
         cmd + ["process-clip", project.id, track_id, clip_id, "formant_shift", "--formant-semitones", "2"],
-        cwd=ROOT, env=env, text=True, capture_output=True,
+        cwd=ROOT, env=env, encoding="utf-8", capture_output=True,
     )
     assert cli.returncode == 0, cli.stderr
     payload = json.loads(cli.stdout)
@@ -184,7 +184,7 @@ def test_mcp_and_cli_clip_warp_atoms(tmp_path, monkeypatch):
 
     env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
     cmd = [sys.executable, "-m", "openace.cli"]
-    cli = subprocess.run(cmd + ["warp-clip", project.id, track_id, clip_id, "--disabled"], cwd=ROOT, env=env, text=True, capture_output=True)
+    cli = subprocess.run(cmd + ["warp-clip", project.id, track_id, clip_id, "--disabled"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert cli.returncode == 0, cli.stderr
     restored = json.loads(cli.stdout)["clip"]
     assert restored["warp_active"] is False
@@ -213,7 +213,7 @@ def test_mcp_and_cli_single_marker_slide_atoms(tmp_path, monkeypatch):
     assert payload["clip"]["warp_slide_seconds"] == pytest.approx(0.2)
     assert payload["clip"]["duration_ticks"] == placed["clip"]["duration_ticks"]
     env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
-    cli = subprocess.run([sys.executable, "-m", "openace.cli", "warp-clip", project.id, track_id, clip_id, "--slide", "-0.1"], cwd=ROOT, env=env, text=True, capture_output=True)
+    cli = subprocess.run([sys.executable, "-m", "openace.cli", "warp-clip", project.id, track_id, clip_id, "--slide", "-0.1"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert cli.returncode == 0, cli.stderr
     assert json.loads(cli.stdout)["clip"]["warp_slide_seconds"] == pytest.approx(-0.1)
 
@@ -249,7 +249,7 @@ def test_mcp_and_cli_clip_sync_project_warp_atoms(tmp_path, monkeypatch):
 
     env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
     cmd = [sys.executable, "-m", "openace.cli"]
-    cli = subprocess.run(cmd + ["warp-clip", project.id, track_id, clip_id, "--sync-project"], cwd=ROOT, env=env, text=True, capture_output=True)
+    cli = subprocess.run(cmd + ["warp-clip", project.id, track_id, clip_id, "--sync-project"], cwd=ROOT, env=env, encoding="utf-8", capture_output=True)
     assert cli.returncode == 0, cli.stderr
     assert json.loads(cli.stdout)["clip"]["warp_markers"][1]["target_seconds"] == pytest.approx(1.0, abs=0.002)
 
@@ -297,7 +297,7 @@ def test_mcp_and_cli_clip_vocal_to_midi_atoms(tmp_path, monkeypatch):
     env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1", PYTHONPATH=str(shim) + os.pathsep + os.environ.get("PYTHONPATH", ""))
     cli = subprocess.run(
         [sys.executable, "-m", "openace.cli", "clip-vocal-to-midi", project.id, track_id, clip_id],
-        cwd=ROOT, env=env, text=True, capture_output=True, timeout=60,
+        cwd=ROOT, env=env, encoding="utf-8", capture_output=True, timeout=60,
     )
     assert cli.returncode == 0, cli.stderr
     payload = json.loads(cli.stdout)
@@ -333,7 +333,7 @@ def test_mcp_and_cli_manual_clip_bpm_atoms(tmp_path, monkeypatch):
     env = dict(os.environ, OPENACE_DATA_DIR=str(tmp_path), OPENACE_CI_SYNTH_FIXTURE="1")
     cli = subprocess.run(
         [sys.executable, "-m", "openace.cli", "set-clip-bpm", project.id, track_id, clip_id, "--clear"],
-        cwd=ROOT, env=env, text=True, capture_output=True, timeout=30,
+        cwd=ROOT, env=env, encoding="utf-8", capture_output=True, timeout=30,
     )
     assert cli.returncode == 0, cli.stderr
     assert json.loads(cli.stdout)["clip"]["analyzed_bpm"] is None

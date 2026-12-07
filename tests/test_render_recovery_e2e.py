@@ -35,7 +35,7 @@ def test_backend_restart_automatically_requeues_interrupted_vocal_job(tmp_path):
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
+            encoding="utf-8",
         )
 
     def request(path, payload=None):

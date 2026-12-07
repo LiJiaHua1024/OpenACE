@@ -287,7 +287,7 @@ def test_import_vocal_midi_cli_and_mcp_atoms(tmp_path, monkeypatch):
     env["OPENACE_DATA_DIR"] = str(cli_data)
     cli = subprocess.run(
         [sys.executable, "-m", "openace.cli", "import-vocal-midi", cli_project.id, str(path), "--track", cli_target.id, "--start-ticks", "960", "--split-polyphony"],
-        cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True,
+        cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8",
     )
     assert cli.returncode == 0, cli.stderr + cli.stdout
     cli_payload = json.loads(cli.stdout)

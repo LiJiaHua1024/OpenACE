@@ -156,13 +156,13 @@ def test_sample_api_cli_and_mcp(tmp_path, monkeypatch):
     cli_store.save(target_project)
     cli_library = LocalSampleLibrary(tmp_path / "cli-data" / "samples")
     cli_meta = cli_library.save_midi_sample(project, midi_clip.id, "CLI MIDI", tags=["cli"])
-    listed = subprocess.run([sys.executable, "-m", "openace.cli", "list-samples", "--query", "cli"], cwd=Path(__file__).resolve().parent.parent, env=env, text=True, capture_output=True)
+    listed = subprocess.run([sys.executable, "-m", "openace.cli", "list-samples", "--query", "cli"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert listed.returncode == 0, listed.stderr
     assert json.loads(listed.stdout)[0]["id"] == cli_meta["id"]
-    inserted = subprocess.run([sys.executable, "-m", "openace.cli", "insert-sample", target_project.id, cli_meta["id"], midi_target.id, "--start-ticks", "480"], cwd=Path(__file__).resolve().parent.parent, env=env, text=True, capture_output=True)
+    inserted = subprocess.run([sys.executable, "-m", "openace.cli", "insert-sample", target_project.id, cli_meta["id"], midi_target.id, "--start-ticks", "480"], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert inserted.returncode == 0, inserted.stderr
     assert json.loads(inserted.stdout)["clip"]["start_ticks"] == 480
-    deleted = subprocess.run([sys.executable, "-m", "openace.cli", "delete-sample", cli_meta["id"]], cwd=Path(__file__).resolve().parent.parent, env=env, text=True, capture_output=True)
+    deleted = subprocess.run([sys.executable, "-m", "openace.cli", "delete-sample", cli_meta["id"]], cwd=Path(__file__).resolve().parent.parent, env=env, encoding="utf-8", capture_output=True)
     assert deleted.returncode == 0, deleted.stderr
     assert json.loads(deleted.stdout)["ok"] is True
 

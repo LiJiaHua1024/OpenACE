@@ -118,13 +118,13 @@ def test_unison_api_cli_mcp(tmp_path, monkeypatch):
 
     env = dict(__import__('os').environ)
     env['OPENACE_DATA_DIR'] = str(tmp_path / 'data')
-    created_cli = subprocess.run([sys.executable, '-m', 'openace.cli', 'create-project', '--title', 'cli-unison'], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    created_cli = subprocess.run([sys.executable, '-m', 'openace.cli', 'create-project', '--title', 'cli-unison'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert created_cli.returncode == 0, created_cli.stdout + created_cli.stderr
     cli_project_id = json.loads(created_cli.stdout)['id']
-    added_track = subprocess.run([sys.executable, '-m', 'openace.cli', 'add-track', cli_project_id, '--name', 'Lead', '--type', 'vocal'], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    added_track = subprocess.run([sys.executable, '-m', 'openace.cli', 'add-track', cli_project_id, '--name', 'Lead', '--type', 'vocal'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert added_track.returncode == 0, added_track.stdout + added_track.stderr
     cli_track_id = json.loads(added_track.stdout)['id']
-    cli = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison', cli_project_id, 'configure', '--track', cli_track_id, '--enabled', 'true', '--offset-ms', '22', '--spread', '0.7'], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    cli = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison', cli_project_id, 'configure', '--track', cli_track_id, '--enabled', 'true', '--offset-ms', '22', '--spread', '0.7'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert cli.returncode == 0, cli.stderr + cli.stdout
     assert json.loads(cli.stdout)['unison_offset_ms'] == 22
 
@@ -220,22 +220,22 @@ def test_unison_preset_api_cli_mcp(tmp_path, monkeypatch):
 
     env = dict(os.environ)
     env['OPENACE_DATA_DIR'] = str(tmp_path / 'cli-data')
-    created_cli = subprocess.run([sys.executable, '-m', 'openace.cli', 'create-project', '--title', 'cli-unison-presets'], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    created_cli = subprocess.run([sys.executable, '-m', 'openace.cli', 'create-project', '--title', 'cli-unison-presets'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     cli_project_id = json.loads(created_cli.stdout)['id']
-    added_track = subprocess.run([sys.executable, '-m', 'openace.cli', 'add-track', cli_project_id, '--name', 'Lead', '--type', 'vocal'], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    added_track = subprocess.run([sys.executable, '-m', 'openace.cli', 'add-track', cli_project_id, '--name', 'Lead', '--type', 'vocal'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     cli_track_id = json.loads(added_track.stdout)['id']
-    configure = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison', cli_project_id, 'configure', '--track', cli_track_id, '--enabled', 'true', '--offset-ms', '17', '--spread', '0.7'], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    configure = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison', cli_project_id, 'configure', '--track', cli_track_id, '--enabled', 'true', '--offset-ms', '17', '--spread', '0.7'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert configure.returncode == 0, configure.stderr
-    save = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison-preset', 'save', '--project', cli_project_id, '--track', cli_track_id, '--name', 'CLI stack', '--tags', 'wide, choir', '--language', 'mixed'], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    save = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison-preset', 'save', '--project', cli_project_id, '--track', cli_track_id, '--name', 'CLI stack', '--tags', 'wide, choir', '--language', 'mixed'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert save.returncode == 0, save.stderr + save.stdout
     cli_preset = json.loads(save.stdout)
     assert cli_preset['tags'] == ['wide', 'choir']
-    listed = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison-preset', 'list'], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    listed = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison-preset', 'list'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert any(item['id'] == cli_preset['id'] for item in json.loads(listed.stdout))
-    apply = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison-preset', 'apply', '--project', cli_project_id, '--track', cli_track_id, '--preset-id', cli_preset['id']], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    apply = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison-preset', 'apply', '--project', cli_project_id, '--track', cli_track_id, '--preset-id', cli_preset['id']], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert apply.returncode == 0, apply.stderr + apply.stdout
     assert json.loads(apply.stdout)['track']['unison_offset_ms'] == 17
-    update = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison-preset', 'update', '--preset-id', cli_preset['id'], '--name', 'CLI renamed'], cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True)
+    update = subprocess.run([sys.executable, '-m', 'openace.cli', 'unison-preset', 'update', '--preset-id', cli_preset['id'], '--name', 'CLI renamed'], cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8")
     assert update.returncode == 0, update.stderr
     assert json.loads(update.stdout)['name'] == 'CLI renamed'
 
