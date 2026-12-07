@@ -289,7 +289,14 @@ def _missing_python_modules(modules: list[str]) -> list[str]:
     return missing
 
 
-def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
+def _missing_faster_whisper_cuda_runtime() -> list[str]:
+    """Return CUDA 12 runtime packages needed by ctranslate2 GPU transcription."""
+    if sys.platform != "linux" or platform.machine().lower() not in {"x86_64", "amd64"}:
+        return []
+    return _missing_python_modules(["nvidia.cublas", "nvidia.cudnn"])
+
+
+def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -> list[dict[str, Any]]:
     external = root / "external"
     soulx_dir = external / "SoulX-Singer"
     soulx_ckpt = soulx_dir / "pretrained_models/SoulX-Singer"
@@ -390,6 +397,25 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
 
     demucs_available = importlib.util.find_spec("demucs") is not None
     faster_whisper_available = importlib.util.find_spec("faster_whisper") is not None
+    faster_whisper_missing = [] if faster_whisper_available else ["faster_whisper"]
+    faster_whisper_cuda_missing = (
+        _missing_faster_whisper_cuda_runtime() if faster_whisper_available and cuda_capable else []
+    )
+    faster_whisper_missing.extend(f"CUDA runtime module {module}" for module in faster_whisper_cuda_missing)
+    if not faster_whisper_available:
+        faster_whisper_status = "missing"
+        faster_whisper_detail = "Optional lyric transcription backend; install with `pip install -e .[audio]`."
+    elif faster_whisper_cuda_missing:
+        faster_whisper_status = "partial"
+        faster_whisper_detail = (
+            "faster-whisper is installed, but ctranslate2 cannot use the detected CUDA GPU until "
+            "the CUDA 12 cuBLAS/cuDNN Python runtime packages are installed; reinstall with `pip install -e .[gpu]`."
+        )
+    else:
+        faster_whisper_status = "ready"
+        faster_whisper_detail = (
+            "faster-whisper package installed; transcription weights download/cache on first use."
+        )
 
     from openace.engines.fluidsynth import fluidsynth_status
 
@@ -475,14 +501,10 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
         {
             "id": "faster_whisper",
             "name": "faster-whisper Lyric Transcription",
-            "status": "ready" if faster_whisper_available else "missing",
+            "status": faster_whisper_status,
             "path": "",
-            "missing": [] if faster_whisper_available else ["faster_whisper"],
-            "detail": (
-                "faster-whisper package installed; transcription weights download/cache on first use."
-                if faster_whisper_available
-                else "Optional lyric transcription backend; install with `pip install -e .[audio]`."
-            ),
+            "missing": faster_whisper_missing,
+            "detail": faster_whisper_detail,
         },
     ]
 
@@ -498,7 +520,11 @@ def collect_runtime_diagnostics(
     gpu = _collect_gpu_status()
     memory = _collect_memory_status()
     ffmpeg = _collect_ffmpeg_status()
-    models = _collect_models_status(root, data)
+    models = _collect_models_status(
+        root,
+        data,
+        cuda_capable=bool(gpu.get("name")),
+    )
     fixture_mode = os.environ.get("OPENACE_CI_SYNTH_FIXTURE") == "1"
 
     win = is_windows()

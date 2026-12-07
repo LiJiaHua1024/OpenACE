@@ -194,6 +194,26 @@ def test_engine_readiness_includes_python_dependencies(tmp_path: Path, monkeypat
     assert result["overall_status"] == "degraded"
 
 
+def test_faster_whisper_cuda_runtime_gap_is_reported(tmp_path: Path, monkeypatch):
+    data = tmp_path / "data"
+    _make_fake_models(tmp_path, data)
+    monkeypatch.setattr(diag, "find_nvidia_smi", lambda: "/usr/bin/nvidia-smi")
+    monkeypatch.setattr(diag, "query_cuda_visible_nvidia_gpu", lambda: {"name": "Tesla T4", "total_gb": 16.0, "free_gb": 15.0})
+    monkeypatch.setattr(diag.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(diag, "is_windows", lambda: False)
+    monkeypatch.setattr(diag.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="ffmpeg 7.1\nrubberband\nsubtitles\n"))
+    monkeypatch.setattr(diag.importlib.util, "find_spec", lambda name: None if name == "nvidia.cublas" else object())
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.15.0+cu132", version=SimpleNamespace(cuda="13.2")))
+    _stub_fluidsynth(monkeypatch, True)
+
+    result = diag.collect_runtime_diagnostics(repo_root=tmp_path, data_dir=data)
+    models = {m["id"]: m for m in result["models"]}
+    assert models["faster_whisper"]["status"] == "partial"
+    assert "CUDA runtime module nvidia.cublas" in models["faster_whisper"]["missing"]
+    # Overall readiness tracks the core synthesis chain; optional-row gaps remain row-level diagnostics.
+    assert result["overall_status"] == "ready"
+
+
 def test_torch_cuda_version_read_from_package_metadata_file(tmp_path: Path, monkeypatch):
     package = tmp_path / "torch"
     package.mkdir()

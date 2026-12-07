@@ -582,14 +582,18 @@ def seam_metrics(path: Path, times_s: list[float]) -> dict[str, Any]:
 
 def asr_longform(path: Path) -> dict[str, Any]:
     expected = sorted(set(LYRICS))
+    # Singing Mandarin is materially harder than speech; use the stronger local
+    # Whisper model so intelligibility evidence is not dominated by small-model ASR noise.
+    os.environ.setdefault("OPENACE_WHISPER_MODEL", "medium")
+    model_name = os.environ["OPENACE_WHISPER_MODEL"]
     try:
         words, detected = transcribe_lyric_words(path, "zh")
         transcript = "".join(str(word.get("text", word.get("word", ""))) for word in words).replace(" ", "")
         hits = sum(1 for token in expected if token in transcript)
         score = hits / len(expected)
-        return {"ok": score >= 0.5, "score": round(score, 3), "hits": hits, "total": len(expected), "transcript": transcript, "detected_language": detected, "threshold": 0.5}
+        return {"ok": score >= 0.5, "score": round(score, 3), "hits": hits, "total": len(expected), "transcript": transcript, "detected_language": detected, "model": model_name, "threshold": 0.5}
     except Exception as exc:
-        return {"ok": False, "error": repr(exc), "threshold": 0.5}
+        return {"ok": False, "error": repr(exc), "model": model_name, "threshold": 0.5}
 
 
 def validate_diagnostics(payload: dict[str, Any]) -> dict[str, Any]:
