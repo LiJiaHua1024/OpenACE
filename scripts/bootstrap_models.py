@@ -44,6 +44,19 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
         return requirements
     lines = requirements.read_text(encoding="utf-8").splitlines()
     filtered = [line for line in lines if not line.strip().startswith("flash-attn")]
+    if is_windows():
+        def _is_torch_pin(line: str) -> bool:
+            stripped = line.strip()
+            return any(
+                stripped.startswith(f"{pkg}==") or stripped.startswith(f"{pkg} ==")
+                # torchvision stays upstream-pinned; only torch/torchaudio are centrally managed
+                for pkg in ("torch", "torchaudio")
+            )
+
+        before = len(filtered)
+        filtered = [line for line in filtered if not _is_torch_pin(line)]
+        if len(filtered) != before:
+            print("Skipping upstream torch pins on Windows; CUDA torch is provisioned centrally")
     if len(filtered) == len(lines):
         return requirements
     target = Path(tempfile.gettempdir()) / f"{requirements.stem}.no-flash-attn.txt"
@@ -78,8 +91,12 @@ def _ensure_windows_cuda_torch(torch_index_url: str) -> bool:
     if cpu_torch_installed:
         print("Detected CPU-only PyTorch on a Windows NVIDIA machine; replacing with CUDA wheels...")
         run([sys.executable, "-m", "pip", "uninstall", "-y", "torch", "torchaudio"])
+    # Pin the same torch build ACE-Step requirements pin for win32; unversioned torch
+    # resolves to bleeding-edge builds that have shipped broken Windows CUDA wheels before.
+    torch_pin = os.environ.get("OPENACE_WINDOWS_TORCH_PIN", "torch==2.7.1+cu128")
+    torchaudio_pin = os.environ.get("OPENACE_WINDOWS_TORCHAUDIO_PIN", "torchaudio==2.7.1+cu128")
     print(f"Installing Windows CUDA PyTorch wheels from {torch_index_url}...")
-    run([sys.executable, "-m", "pip", "install", "torch", "torchaudio", "--index-url", torch_index_url])
+    run([sys.executable, "-m", "pip", "install", torch_pin, torchaudio_pin, "--index-url", torch_index_url])
     return True
 
 
