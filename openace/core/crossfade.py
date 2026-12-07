@@ -8,6 +8,7 @@ from typing import Literal
 
 import numpy as np
 
+from openace.core.expression import _seconds_to_ticks_array
 from openace.core.models import AudioClip, Project, Track
 
 
@@ -79,10 +80,7 @@ def apply_automatic_crossfades(data: np.ndarray, project: Project, track: Track,
         if last <= first:
             continue
         local_seconds = (first + np.arange(last - first, dtype=np.float64)) / sample_rate
-        positions = np.asarray([
-            project.seconds_to_ticks_float(clip_start_seconds + float(offset))
-            for offset in local_seconds
-        ])
+        positions = _seconds_to_ticks_array(project, clip_start_seconds + local_seconds)
         progress = np.clip((positions - interval.start_ticks) / max(1e-9, interval.end_ticks - interval.start_ticks), 0.0, 1.0)
         if interval.role == "outgoing":
             shape = np.cos(progress * np.pi / 2.0)

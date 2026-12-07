@@ -24,3 +24,16 @@ def test_vectorized_tempo_inversion_matches_exact_scalar_step_and_linear_ramps()
     naive = 960 + (inside - ramp_start) * 90 / 60 * project.ppq
     actual = _seconds_to_ticks_array(project, inside)
     assert np.max(np.abs(actual - naive)) > 5.0
+
+
+def test_vectorized_tempo_inversion_matches_exact_scalar_curved_ramps():
+    project = Project(title="curved tempo inverse", bpm=112)
+    project.tempo_map = [
+        TempoPoint(ticks=23040, bpm=124, curve="linear", curve_mid_bpm=118),
+        TempoPoint(ticks=46080, bpm=98, curve="linear", curve_mid_bpm=104),
+        TempoPoint(ticks=57600, bpm=116, curve="step"),
+    ]
+    probe = np.linspace(-0.25, project.ticks_to_seconds(69120) + 0.3, 2000)
+    vector = _seconds_to_ticks_array(project, probe)
+    scalar = np.array([project.seconds_to_ticks_float(float(value)) for value in probe])
+    assert np.max(np.abs(vector - scalar)) < 2e-6
