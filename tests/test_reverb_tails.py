@@ -28,7 +28,11 @@ from openace.core.models import (
     Track,
     TrackType,
 )
-from openace.exporters.master import export_master_wav, export_stems_zip
+from openace.exporters.master import (
+    _ffmpeg_loudness_measurement,
+    export_master_wav,
+    export_stems_zip,
+)
 
 
 def _reference_reverb_impulse(preset: str, sample_rate: int) -> np.ndarray:
@@ -374,4 +378,13 @@ def test_real_ffmpeg_loudnorm_master_export_with_reverb_and_room_tail(tmp_path):
     assert np.isfinite(master).all()
     dry_samples = int(1.5 * sr)
     assert len(master) > dry_samples + int(0.8 * sr)
-    assert _rms(master[dry_samples : dry_samples + sr // 2]) > _rms(master[-sr // 4 :]) > 1e-5
+    early_tail_rms = _rms(master[dry_samples : dry_samples + sr // 2])
+    mid_tail_rms = _rms(master[dry_samples + sr // 2 : dry_samples + sr])
+    end_tail_rms = _rms(master[-sr // 4 :])
+    assert early_tail_rms > 1e-3
+    assert early_tail_rms > mid_tail_rms > 1e-4
+    assert mid_tail_rms > end_tail_rms > 1e-6
+    assert float(np.max(np.abs(master[-1]))) < 1e-4
+    measurement = _ffmpeg_loudness_measurement(output)
+    assert abs(measurement["input_i"] - (-14.0)) <= 0.3
+    assert measurement["input_tp"] < -1.0
