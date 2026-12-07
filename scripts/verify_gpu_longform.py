@@ -70,13 +70,13 @@ DOCS_OUT = ROOT / "docs" / "gpu_verification_longform"
 WORK_OUT = ROOT / "artifacts" / "gpu_longform_work"
 
 LYRIC_PHRASES = [
-    "夜色穿过城市的灯火",
+    "夜色穿过城市灯火",
     "我把思念唱成一条河",
     "风越过山海照亮轮廓",
     "你在远方轻声应和",
-    "星光落在不眠的肩头",
-    "我们用歌声拥抱自由",
-    "穿过黑夜仍然有暖流",
+    "星光落在不眠肩头",
+    "你我以歌声拥抱自由",
+    "穿过黑夜仍有暖流",
     "这首歌陪你到最后",
 ]
 LYRICS = "".join(LYRIC_PHRASES)
