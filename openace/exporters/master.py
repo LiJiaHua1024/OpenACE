@@ -896,16 +896,21 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
     filter_path = ffmpeg_filter_path(ass)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     c0, c1, c2 = KARAOKE_THEMES[str(style["background_theme"])]
+    duration_arg = f"{max(0.05, duration):.3f}"
     gradient = (
-        f"gradients=s=1920x1080:r=30:c0={c0}:c1={c1}:c2={c2}:"
-        f"nb_colors=3:x0=0:y0=0:x1=1920:y1=1080:speed={0.025 if style['background_motion'] else 0.00001}"
+        f"gradients=s=640x360:r=30:d={duration_arg}:c0={c0}:c1={c1}:c2={c2}:"
+        f"nb_colors=3:x0=0:y0=0:x1=640:y1=360:speed={0.025 if style['background_motion'] else 0.00001}"
     )
     background_filters = []
     if style["background_effect"] == "texture":
         background_filters.extend(["noise=alls=5:allf=t+u", "vignette=PI/6"])
     elif style["background_effect"] == "grid":
         background_filters.extend(["drawgrid=w=120:h=120:t=1:c=white@0.04", "vignette=PI/6"])
-    background_chain = "[0:v]format=rgba" + ("," + ",".join(background_filters) if background_filters else "") + "[bg]"
+    background_chain = (
+        "[0:v]scale=1920:1080:flags=bilinear,format=rgba"
+        + ("," + ",".join(background_filters) if background_filters else "")
+        + "[bg]"
+    )
     filter_chains = [background_chain]
     composite = "[bg]"
     extra_inputs: list[str] = []
@@ -914,7 +919,7 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
 
     def add_scene_layer(width: int, height: int, color: str) -> str:
         input_index = len(extra_inputs) // 4 + 2
-        extra_inputs.extend(["-f", "lavfi", "-i", f"color=c={color}:s={width}x{height}:r=30:d={duration:.3f}"])
+        extra_inputs.extend(["-f", "lavfi", "-i", f"color=c={color}:s={width}x{height}:r=30:d={duration_arg}"])
         label = f"scene{input_index}"
         filter_chains.append(f"[{input_index}:v]format=rgba[{label}]")
         return label
@@ -957,12 +962,14 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
         height = int(style["visualizer_height"])
         color = "0x" + str(style["visualizer_color"])[1:]
         opacity = float(style["visualizer_opacity"])
+        viz_input_index = len(extra_inputs) // 4 + 2
+        extra_inputs.extend(["-i", str(master_wav)])
         if visualizer == "waveform":
             source = f"showwaves=s=1920x{height}:mode=cline:rate=30:colors={color}|{color}:scale=sqrt"
         else:
             source = f"showfreqs=s=1920x{height}:mode=bar:ascale=sqrt:fscale=log:colors={color}|{color}:cmode=combined"
         filter_chains.append(
-            f"[1:a]{source},fps=30,format=rgba,colorkey=0x000000:0.01:0.0,colorchannelmixer=aa={opacity:.2f}[visualizer]"
+            f"[{viz_input_index}:a]{source},fps=30,format=rgba,colorkey=0x000000:0.01:0.0,colorchannelmixer=aa={opacity:.2f}[visualizer]"
         )
         if style["visualizer_position"] == "top":
             overlay_y = 72
@@ -970,18 +977,20 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
             overlay_y = (1080 - height) // 2
         else:
             overlay_y = 1080 - height - 72
-        filter_chains.append(f"[bg][visualizer]overlay=0:{overlay_y}[scene]")
+        filter_chains.append(
+            f"{composite}[visualizer]overlay=0:{overlay_y}:format=auto:eof_action=pass[scene]"
+        )
         composite = "[scene]"
     filter_chains.append(f"{composite}subtitles={filter_path},format=yuv420p[vout]")
     cmd = [
-        "ffmpeg", "-y",
-        "-f", "lavfi", "-i", gradient,
+        "ffmpeg", "-y", "-nostdin",
+        "-t", duration_arg, "-f", "lavfi", "-i", gradient,
         "-i", str(master_wav),
         *extra_inputs,
-        "-t", f"{duration:.3f}",
+        "-t", duration_arg,
         "-filter_complex", ";".join(filter_chains),
         "-map", "[vout]", "-map", "1:a",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
+        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
         "-metadata", f"title={project.title}",
         str(output_path),
     ]
