@@ -67,7 +67,7 @@ def test_all_subprocess_text_calls_specify_utf8_encoding():
             encoding = kw.get("encoding")
             if not isinstance(encoding, ast.Constant) or str(encoding.value).lower() != "utf-8":
                 offenders.append((str(path.relative_to(ROOT)), node.lineno, name))
-    assert not offenders, f"Subprocess encoding="utf-8" calls missing encoding='utf-8': {offenders}"
+    assert not offenders, f"Subprocess text-mode calls missing encoding='utf-8': {offenders}"
 
 
 def test_all_read_write_text_calls_specify_utf8_encoding():
@@ -399,7 +399,11 @@ def test_bootstrap_windows_cuda_torch_detection(monkeypatch):
         assert bootstrap._ensure_windows_cuda_torch("https://download.pytorch.org/whl/cu128") is True
     assert installed == [
         [sys.executable, "-m", "pip", "uninstall", "-y", "torch", "torchaudio"],
-        [sys.executable, "-m", "pip", "install", "torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cu128"],
+        [
+            sys.executable, "-m", "pip", "install",
+            bootstrap.WINDOWS_TORCH_PIN, bootstrap.WINDOWS_TORCHAUDIO_PIN,
+            "--index-url", "https://download.pytorch.org/whl/cu128",
+        ],
     ]
 
     # (b) torch not installed -> install CUDA wheels directly
@@ -408,7 +412,11 @@ def test_bootstrap_windows_cuda_torch_detection(monkeypatch):
     with patch.object(bootstrap, "run", side_effect=lambda cmd, **kwargs: installed.append(cmd)):
         assert bootstrap._ensure_windows_cuda_torch("https://download.pytorch.org/whl/cu128") is True
     assert installed == [
-        [sys.executable, "-m", "pip", "install", "torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cu128"]
+        [
+            sys.executable, "-m", "pip", "install",
+            bootstrap.WINDOWS_TORCH_PIN, bootstrap.WINDOWS_TORCHAUDIO_PIN,
+            "--index-url", "https://download.pytorch.org/whl/cu128",
+        ]
     ]
 
     # (c) CUDA already active -> do not reinstall

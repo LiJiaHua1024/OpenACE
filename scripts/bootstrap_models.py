@@ -124,6 +124,12 @@ def pip_install(requirements: Path, mirror: str = "") -> None:
     run(cmd, env=msvc_env)
 
 
+# Pinned to the torch build ACE-Step pins for win32; bleeding-edge torch has shipped
+# broken Windows CUDA wheels before. Env vars allow emergency overrides.
+WINDOWS_TORCH_PIN = os.environ.get("OPENACE_WINDOWS_TORCH_PIN", "torch==2.7.1+cu128")
+WINDOWS_TORCHAUDIO_PIN = os.environ.get("OPENACE_WINDOWS_TORCHAUDIO_PIN", "torchaudio==2.7.1+cu128")
+
+
 def _ensure_windows_cuda_torch(torch_index_url: str) -> bool:
     """Install CUDA-enabled PyTorch wheels on Windows NVIDIA machines, replacing CPU-only wheels."""
     if not is_windows() or find_nvidia_smi() is None:
@@ -140,10 +146,8 @@ def _ensure_windows_cuda_torch(torch_index_url: str) -> bool:
     if cpu_torch_installed:
         print("Detected CPU-only PyTorch on a Windows NVIDIA machine; replacing with CUDA wheels...")
         run([sys.executable, "-m", "pip", "uninstall", "-y", "torch", "torchaudio"])
-    # Pin the same torch build ACE-Step requirements pin for win32; unversioned torch
-    # resolves to bleeding-edge builds that have shipped broken Windows CUDA wheels before.
-    torch_pin = os.environ.get("OPENACE_WINDOWS_TORCH_PIN", "torch==2.7.1+cu128")
-    torchaudio_pin = os.environ.get("OPENACE_WINDOWS_TORCHAUDIO_PIN", "torchaudio==2.7.1+cu128")
+    torch_pin = WINDOWS_TORCH_PIN
+    torchaudio_pin = WINDOWS_TORCHAUDIO_PIN
     print(f"Installing Windows CUDA PyTorch wheels from {torch_index_url}...")
     run([sys.executable, "-m", "pip", "install", torch_pin, torchaudio_pin, "--index-url", torch_index_url])
     return True
