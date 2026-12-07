@@ -1,12 +1,16 @@
 import json
-
-import numpy as np
-import pytest
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
+import pytest
+
 from openace.core.models import Note, Project, Track
-from openace.engines.soulx import SoulXSingerEngine, build_soulx_target_metadata, continuation_seed_pair
+from openace.engines.soulx import (
+    SoulXSingerEngine,
+    build_soulx_target_metadata,
+    continuation_seed_pair,
+)
 
 
 def _write_generated_wav(path: Path) -> None:
@@ -64,6 +68,7 @@ def test_score_render_uses_melody_f0_control_without_auto_transpose(tmp_path, mo
     cmd = commands[0]
     assert cmd[cmd.index("--control") + 1] == "melody"
     assert "--auto_shift" not in cmd
+    assert "--fp16" not in cmd
     assert cmd[cmd.index("--pitch_shift") + 1] == "0"
 
 
@@ -93,6 +98,7 @@ def test_svc_preserves_source_absolute_pitch_without_auto_transpose(tmp_path, mo
     cmd = commands[0]
     assert cmd[cmd.index("-m") + 1] == "cli.inference_svc"
     assert "--auto_shift" not in cmd
+    assert "--fp16" not in cmd
     assert cmd[cmd.index("--pitch_shift") + 1] == "0"
 
 

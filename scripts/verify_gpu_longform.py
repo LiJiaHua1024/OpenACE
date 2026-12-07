@@ -114,7 +114,16 @@ def wait_job(base: str, job_id: str, timeout_s: int = 7200, label: str = "job") 
     last_progress = -1.0
     last_message = ""
     while time.time() < deadline:
-        job = http_json("GET", f"{base}/api/jobs/{job_id}", timeout=30)
+        try:
+            job = http_json("GET", f"{base}/api/jobs/{job_id}", timeout=30)
+        except (TimeoutError, urllib.error.URLError) as exc:
+            # Long real-model post-processing can monopolize a small host for tens of
+            # seconds. A polling timeout is transient while the overall job deadline remains.
+            reason = str(getattr(exc, "reason", exc)).lower()
+            if "timed out" not in reason and not isinstance(exc, TimeoutError):
+                raise
+            time.sleep(2.0)
+            continue
         status = job.get("status")
         progress = float(job.get("progress") or 0.0)
         message = str(job.get("message") or "")
