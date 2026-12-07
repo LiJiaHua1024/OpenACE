@@ -220,7 +220,7 @@ The MCP tools mirror the atomic CLI: create/duplicate/delete projects, create tr
 - `openace/exporters` / `openace/importers` — DAW/project/audio interoperability
 - `frontend` — professional dark workstation UI
 - `scripts` — one-command model bootstrap and real GPU verification
-- `HANDOFF.md` — continuation charter, current state, and next-agent handoff routes
+- `CONTRIBUTING.md` — contributor guidelines, truth boundaries, and verification commands
 - `PARITY_MATRIX.md` — living ACE Studio parity audit
 - `KNOWN_ISSUES.md` — explicit blockers, unsupported cases, and truth boundaries
 - `VERIFICATION_REPORT.md` — current verification evidence and limitations

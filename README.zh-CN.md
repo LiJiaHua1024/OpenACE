@@ -2,6 +2,10 @@
 
 # OpenACE
 
+[![CI](https://github.com/LiJiaHua1024/OpenACE/actions/workflows/ci.yml/badge.svg)](https://github.com/LiJiaHua1024/OpenACE/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/LiJiaHua1024/OpenACE)](https://github.com/LiJiaHua1024/OpenACE/releases)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 **OpenACE** 是一个本地优先、开源的虚拟歌手与 AI 音乐制作 DAW 工作站，面向日常编曲与调声生产工作流打造——坚持完全洁净室设计，仓库内不打包任何商业闭源歌手声库、不夹带商业图标/字体资产、也不绑定任何云端 API Key。
 
 - **V2.5 商业级深色工作站界面**：`1400×900@2x` 高分屏 3,000 音符下实测 `59.26 FPS` 播放 / `59.50 FPS` 密集滚动流畅体验，支持顶部 **EN / 中文** 一键实时切换界面语言（默认英文，支持 `?lang=zh` / `?lang=en` 与 `localStorage` 记忆）
@@ -88,11 +92,13 @@ OpenACE 将以下 4 条核心规则作为硬性质量门禁与自动化回归测
 
 #### Linux / macOS
 
+> **免装 Node.js 懒人方案**：直接前往 [GitHub Releases](https://github.com/LiJiaHua1024/OpenACE/releases) 下载 `OpenACE-*-unix-prebuilt-ui.tar.gz` 预构建压缩包解压后运行 `./start.sh`，无需安装 Node.js。
+
 ```bash
 git clone https://github.com/LiJiaHua1024/OpenACE.git
 cd OpenACE
 
-# 一键启动（自动初始化 .venv、安装 .[dev]、构建前端并启动本地服务）
+# 一键启动（自动初始化 .venv、安装基础依赖、构建前端并启动本地服务）
 OPENACE_CI_SYNTH_FIXTURE=1 ./start.sh
 ```
 
@@ -108,6 +114,8 @@ OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/openace-server
 ```
 
 #### Windows 10 / 11
+
+> **免装 Node.js 懒人方案**：普通 Windows 用户可直接到 [GitHub Releases](https://github.com/LiJiaHua1024/OpenACE/releases) 下载 `OpenACE-*-windows-prebuilt-ui.zip` 解压使用——包内已含编译好的 `frontend/dist` 前端界面，**无需安装 Node.js**，直接运行 `start.bat` 或 `start.ps1` 即可。
 
 ```powershell
 # 推荐先安装完整版 FFmpeg（自带 librubberband + libass），安装后重开终端使其生效
@@ -200,8 +208,9 @@ openace-mcp --transport streamable-http --host 127.0.0.1 --port 8788
 
 - **[PARITY_MATRIX.md](PARITY_MATRIX.md)** — 逐项能力对照与真实现状矩阵（含 P0~P3 各功能实际边界）
 - **[KNOWN_ISSUES.md](KNOWN_ISSUES.md)** — 已知限制、未实现项、显式 OpenACE 工程解释与合规边界
-- **[VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)** — 完整测试报告（含 2026-12-06 真实 NVIDIA Tesla T4 显卡 SVS/SVC/ACE-Step/Piper/Demucs 全链验收 [docs/gpu_verification_t4/](docs/gpu_verification_t4/)、V2.5 `59.26 FPS` / `59.50 FPS` 流畅度实测及浏览器 E2E 通过项）
+- **[VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)** — 完整测试报告（含 Linux Tesla T4 全链验收 [docs/gpu_verification_t4/](docs/gpu_verification_t4/)、Windows Server 2022 + T4 真机全链路验收 [docs/windows_verification/REPORT.md](docs/windows_verification/REPORT.md)、V2.5 `59.26 FPS` / `59.50 FPS` 流畅度实测及浏览器 E2E 通过项）
 - **[docs/TECHNICAL_NOTES.md](docs/TECHNICAL_NOTES.md)** — 各模块历史技术架构与工程细节长文档
-- **[HANDOFF.md](HANDOFF.md)** — 后续开发者与 Agent 接力规范
+- **[CONTRIBUTING.md](CONTRIBUTING.md)** — 开发者贡献指南、洁净室/真音频规范与双端测试命令
+- **[CHANGELOG.md](CHANGELOG.md)** — 版本更新日志
 
-开源协议：**Apache-2.0**（见 [pyproject.toml](pyproject.toml)）。
+开源协议：**Apache-2.0**（见 [LICENSE](LICENSE) 与 [pyproject.toml](pyproject.toml)）。

@@ -58,6 +58,10 @@ def test_midi_tempo_map_roundtrip_and_lrc_times_follow_tempo_changes(tmp_path):
     assert "[00:01.00]好" in lrc
 
 
+@pytest.mark.skipif(
+    not Path("external/SoulX-Singer/soulxsinger/utils/phoneme/phone_set.json").exists(),
+    reason="requires cloned external/SoulX-Singer phone_set.json",
+)
 def test_soulx_metadata_uses_piecewise_tempo_note_timing():
     project = tempo_project()
     metadata = build_soulx_target_metadata(

@@ -12,6 +12,12 @@ from openace.core.pitch import (
 )
 from openace.core.timing import validate_absolute_beat_anchor
 
+_SOULX_PHONESET = Path("external/SoulX-Singer/soulxsinger/utils/phoneme/phone_set.json")
+_NEEDS_SOULX_PHONESET = pytest.mark.skipif(
+    not _SOULX_PHONESET.exists(),
+    reason="requires cloned external/SoulX-Singer phone_set.json",
+)
+
 
 def test_transpose_preserves_every_semitone_interval():
     notes = [
@@ -178,6 +184,7 @@ def test_manual_phoneme_timing_rejects_gaps_and_unanchored_vowels():
     with pytest.raises(PhonemeError, match="beat anchor"):
         ensure_note_phonemes(shifted_note, "zh")
 
+@_NEEDS_SOULX_PHONESET
 def test_cantonese_jyutping_phonemes_and_soulx_tokens_are_validated():
     import json
 
@@ -205,6 +212,7 @@ def test_cantonese_unknown_or_non_cjk_lyrics_fail_loudly():
             phonemes_for_text(lyric, "yue")
 
 
+@_NEEDS_SOULX_PHONESET
 def test_cantonese_soulx_metadata_uses_cantonese_language_and_yue_phones():
     from openace.engines.soulx import build_soulx_target_metadata
 
@@ -220,6 +228,7 @@ def test_cantonese_soulx_metadata_uses_cantonese_language_and_yue_phones():
 
 
 
+@_NEEDS_SOULX_PHONESET
 def test_soulx_metadata_melisma_continuation_uses_type3_and_source_syllable():
     from openace.engines.soulx import build_soulx_target_metadata
 
@@ -281,6 +290,7 @@ def _soulx_timeline_items(metadata):
     return items
 
 
+@_NEEDS_SOULX_PHONESET
 def test_soulx_preonset_consumes_preceding_silence_without_moving_vowel_anchor():
     from openace.engines.soulx import build_soulx_target_metadata
 
@@ -306,6 +316,7 @@ def test_soulx_preonset_consumes_preceding_silence_without_moving_vowel_anchor()
     assert first_voiced * 20 == pytest.approx(1100, abs=10)  # metadata 1.1s == project 1.0s + preroll
 
 
+@_NEEDS_SOULX_PHONESET
 def test_soulx_melisma_continuation_starts_exactly_at_symbolic_onset():
     from openace.engines.soulx import build_soulx_target_metadata
 
@@ -326,6 +337,7 @@ def test_soulx_melisma_continuation_starts_exactly_at_symbolic_onset():
     assert sung[1]["end"] == pytest.approx(1.0, abs=0.001)
 
 
+@_NEEDS_SOULX_PHONESET
 def test_manual_english_phoneme_override_is_written_to_soulx_tokens():
     from openace.core.phonemes import timed_phonemes, tokens_from_symbols
     from openace.engines.soulx import build_soulx_target_metadata
@@ -344,6 +356,7 @@ def test_manual_english_phoneme_override_is_written_to_soulx_tokens():
     assert "en_S-IY0-NG" in metadata["phoneme"].split()
 
 
+@_NEEDS_SOULX_PHONESET
 def test_exact_upstream_mandarin_syllable_override_is_written_to_soulx_tokens():
     from openace.core.phonemes import timed_phonemes, tokens_from_symbols
     from openace.engines.soulx import build_soulx_target_metadata
@@ -365,6 +378,7 @@ def test_exact_upstream_mandarin_syllable_override_is_written_to_soulx_tokens():
     assert sung["start"] == pytest.approx(-0.045, abs=0.001)
 
 
+@_NEEDS_SOULX_PHONESET
 def test_unrepresentable_mandarin_subsyllable_override_fails_loudly():
     from openace.core.phonemes import timed_phonemes, tokens_from_symbols
     from openace.engines.soulx import build_soulx_target_metadata
@@ -411,6 +425,7 @@ def test_beat_offsets_are_nan_until_rendered_onsets_are_measured():
     assert measured[0] == pytest.approx(20.0)
 
 
+@_NEEDS_SOULX_PHONESET
 def test_mixed_mandarin_english_tokens_and_soulx_phones_are_script_segmented():
     import json
 
@@ -432,6 +447,7 @@ def test_mixed_mandarin_english_tokens_and_soulx_phones_are_script_segmented():
             assert token in phoneset
 
 
+@_NEEDS_SOULX_PHONESET
 def test_mixed_language_metadata_combines_zh_and_en_tokens_with_dominant_language():
     from openace.engines.soulx import build_soulx_target_metadata
 
@@ -456,6 +472,7 @@ def test_mixed_language_rejects_non_mandarin_cjk_or_japanese_scripts_loudly():
         phonemes_for_text("你 こんにちは", "mixed")
 
 
+@_NEEDS_SOULX_PHONESET
 def test_explicit_mixed_cantonese_english_tokens_and_metadata():
     import json
 

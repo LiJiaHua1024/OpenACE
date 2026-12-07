@@ -2,6 +2,10 @@
 
 # OpenACE
 
+[![CI](https://github.com/LiJiaHua1024/OpenACE/actions/workflows/ci.yml/badge.svg)](https://github.com/LiJiaHua1024/OpenACE/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/LiJiaHua1024/OpenACE)](https://github.com/LiJiaHua1024/OpenACE/releases)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 **OpenACE** is a local-first, open-source virtual singer & AI music production DAW workstation inspired by the daily workflow of ACE Studio—built cleanly with zero bundled proprietary voicebanks, zero commercial visual/font assets, and zero cloud API-key lock-in.
 
 - **Clean-room V2.5 dark workstation UI** (`59.26 FPS` playback / `59.50 FPS` scroll at `1400×900@2x` with 3,000 notes) with built-in **EN / 简体中文** live UI switching (`?lang=zh` / `?lang=en` & `localStorage['openace_ui_locale']`)
@@ -88,11 +92,13 @@ OpenACE treats the following invariants as hard correctness gates:
 
 #### Linux / macOS
 
+> **Zero-Node Quick Option:** Download the `OpenACE-*-unix-prebuilt-ui.tar.gz` archive from [GitHub Releases](https://github.com/LiJiaHua1024/OpenACE/releases), extract it, and run `./start.sh` directly without Node.js.
+
 ```bash
 git clone https://github.com/LiJiaHua1024/OpenACE.git
 cd OpenACE
 
-# Quick launch (creates .venv, installs .[dev], builds frontend if missing, starts server)
+# Quick launch (creates .venv, installs ., builds frontend if missing, starts server)
 OPENACE_CI_SYNTH_FIXTURE=1 ./start.sh
 ```
 
@@ -108,6 +114,8 @@ OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/openace-server
 ```
 
 #### Windows 10 / 11
+
+> **Zero-Node Quick Option:** Download `OpenACE-*-windows-prebuilt-ui.zip` from [GitHub Releases](https://github.com/LiJiaHua1024/OpenACE/releases) and extract it—the web UI is already compiled, so **Node.js is not required** before running `start.bat` or `start.ps1`.
 
 ```powershell
 # Recommended: install full FFmpeg (includes librubberband + libass) and restart terminal
@@ -200,8 +208,9 @@ External edits performed through `openace-tool` or `openace-mcp` publish loopbac
 
 - **[PARITY_MATRIX.md](PARITY_MATRIX.md)** — Capability-by-capability adversarial audit against ACE Studio workflows
 - **[KNOWN_ISSUES.md](KNOWN_ISSUES.md)** — Explicit unsupported features, approximations, and clean-room boundaries
-- **[VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)** — Full verification report (2026-12-06 physical NVIDIA Tesla T4 SVS/SVC/ACE-Step/Piper/Demucs acceptance in [docs/gpu_verification_t4/](docs/gpu_verification_t4/), V2.5 `59.26 FPS` / `59.50 FPS` UI proof, and browser E2E results)
+- **[VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)** — Full verification report (2026-12-06 Linux Tesla T4 acceptance in [docs/gpu_verification_t4/](docs/gpu_verification_t4/), 2026-12-07 Windows Server 2022 + T4 acceptance in [docs/windows_verification/REPORT.md](docs/windows_verification/REPORT.md), V2.5 `59.26 FPS` / `59.50 FPS` UI proof, and browser E2E results)
 - **[docs/TECHNICAL_NOTES.md](docs/TECHNICAL_NOTES.md)** — Detailed engineering architecture & per-feature implementation notes
-- **[HANDOFF.md](HANDOFF.md)** — Contributor and autonomous-agent continuation charter
+- **[CONTRIBUTING.md](CONTRIBUTING.md)** — Contributor guidelines, clean-room/truthfulness rules, and cross-platform test commands
+- **[CHANGELOG.md](CHANGELOG.md)** — Release notes and version history
 
-License: **Apache-2.0** (see [pyproject.toml](pyproject.toml)).
+License: **Apache-2.0** (see [LICENSE](LICENSE) and [pyproject.toml](pyproject.toml)).
