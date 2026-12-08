@@ -73,6 +73,7 @@ def test_collect_runtime_diagnostics_reports_missing_ffmpeg_and_models(tmp_path:
     assert models["acestep_15"]["status"] == "missing"
     assert models["piper_tts"]["status"] == "missing"
     assert models["demucs"]["status"] == "missing"
+    assert models["faster_whisper"]["status"] == "missing"
     assert models["fluidsynth_gm"]["status"] == "missing"
     assert "GM SF2 SoundFont" in models["fluidsynth_gm"]["missing"]
     assert "official" in result["setup_commands"]
@@ -120,6 +121,7 @@ def test_collect_runtime_diagnostics_reports_ready_when_all_present(tmp_path: Pa
     assert all(m["status"] == "ready" for m in models.values())
     assert models["piper_tts"]["installed_voices"] == ["en_US-lessac-medium"]
     assert models["fluidsynth_gm"]["status"] == "ready"
+    assert models["faster_whisper"]["status"] == "ready"
     assert result["warnings"] == []
 
 
@@ -168,6 +170,62 @@ def test_collect_runtime_diagnostics_flags_low_windows_pagefile_and_cpu_torch(
     joined = "\n".join(result["warnings"])
     assert "pagefile" in joined.lower()
     assert "CUDA" in joined
+
+
+def test_engine_readiness_includes_python_dependencies(tmp_path: Path, monkeypatch):
+    data = tmp_path / "data"
+    _make_fake_models(tmp_path, data)
+    monkeypatch.setattr(diag, "find_nvidia_smi", lambda: "/usr/bin/nvidia-smi")
+    monkeypatch.setattr(diag, "query_cuda_visible_nvidia_gpu", lambda: {"name": "Tesla T4", "total_gb": 16.0, "free_gb": 15.0})
+    monkeypatch.setattr(diag.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(diag, "is_windows", lambda: False)
+    monkeypatch.setattr(diag.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="ffmpeg 7.1\nrubberband\nsubtitles\n"))
+    missing = {"ToJyutping", "torchcodec"}
+    monkeypatch.setattr(diag.importlib.util, "find_spec", lambda name: None if name in missing else object())
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.15.0+cu132", version=SimpleNamespace(cuda="13.2")))
+    _stub_fluidsynth(monkeypatch, True)
+
+    result = diag.collect_runtime_diagnostics(repo_root=tmp_path, data_dir=data)
+    models = {m["id"]: m for m in result["models"]}
+    assert models["soulx_preprocess"]["status"] == "partial"
+    assert "python module ToJyutping" in models["soulx_preprocess"]["missing"]
+    assert models["acestep_15"]["status"] == "partial"
+    assert "python module torchcodec" in models["acestep_15"]["missing"]
+    assert result["overall_status"] == "degraded"
+
+
+def test_faster_whisper_cuda_runtime_gap_is_reported(tmp_path: Path, monkeypatch):
+    data = tmp_path / "data"
+    _make_fake_models(tmp_path, data)
+    monkeypatch.setattr(diag, "find_nvidia_smi", lambda: "/usr/bin/nvidia-smi")
+    monkeypatch.setattr(diag, "query_cuda_visible_nvidia_gpu", lambda: {"name": "Tesla T4", "total_gb": 16.0, "free_gb": 15.0})
+    monkeypatch.setattr(diag.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(diag, "is_windows", lambda: False)
+    monkeypatch.setattr(diag.sys, "platform", "linux")
+    monkeypatch.setattr(diag.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="ffmpeg 7.1\nrubberband\nsubtitles\n"))
+    monkeypatch.setattr(diag.importlib.util, "find_spec", lambda name: None if name == "nvidia.cublas" else object())
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.15.0+cu132", version=SimpleNamespace(cuda="13.2")))
+    _stub_fluidsynth(monkeypatch, True)
+
+    result = diag.collect_runtime_diagnostics(repo_root=tmp_path, data_dir=data)
+    models = {m["id"]: m for m in result["models"]}
+    assert models["faster_whisper"]["status"] == "partial"
+    assert "CUDA runtime module nvidia.cublas" in models["faster_whisper"]["missing"]
+    # Overall readiness tracks the core synthesis chain; optional-row gaps remain row-level diagnostics.
+    assert result["overall_status"] == "ready"
+
+
+def test_torch_cuda_version_read_from_package_metadata_file(tmp_path: Path, monkeypatch):
+    package = tmp_path / "torch"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "version.py").write_text("__version__ = '2.15.0+cu132'\ncuda = '13.2'\n", encoding="utf-8")
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    monkeypatch.setattr(diag.importlib.util, "find_spec", lambda name: SimpleNamespace(origin=str(package / "__init__.py")) if name == "torch" else None)
+    monkeypatch.setattr(diag.importlib.metadata, "version", lambda _pkg: "2.15.0")
+    result = diag._inspect_torch_metadata()
+    assert result["torch_version"] == "2.15.0+cu132"
+    assert result["torch_cuda_version"] == "13.2"
 
 
 def test_runtime_diagnostics_http_cli_and_mcp_roundtrip(tmp_path: Path, monkeypatch, capsys):

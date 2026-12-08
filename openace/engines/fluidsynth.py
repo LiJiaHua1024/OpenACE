@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from openace.core.expression import _seconds_to_ticks_array
 from openace.core.midi_clips import control_value_at
 
 _CONTROL_STEP_SECONDS = 0.01
@@ -235,9 +236,10 @@ def render_midi_clip(project, track, clip, sample_rate: int, tail_seconds: float
                 absolute = project.ticks_to_seconds(clip.start_ticks + int(point.tick))
                 control_times.add(max(0.0, absolute - clip_start_seconds))
         last_value: int | None = None
-        for local_seconds in sorted(time for time in control_times if 0 <= time <= clip_duration_seconds + 1e-9):
-            absolute_seconds = clip_start_seconds + local_seconds
-            absolute_tick = project.seconds_to_ticks_float(absolute_seconds)
+        ordered_times = sorted(time for time in control_times if 0 <= time <= clip_duration_seconds + 1e-9)
+        absolute_seconds = clip_start_seconds + np.asarray(ordered_times, dtype=np.float64)
+        absolute_ticks = _seconds_to_ticks_array(project, absolute_seconds)
+        for local_seconds, absolute_tick in zip(ordered_times, absolute_ticks, strict=False):
             value = control_value_at(points, absolute_tick - clip.start_ticks, key)
             sample = max(0, int(round(local_seconds * sample_rate)))
             if key == "pitch_bend":

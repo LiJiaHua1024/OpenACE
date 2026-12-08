@@ -666,6 +666,8 @@ class SoulXSingerEngine:
                 save_dir = tmpdir / "generated"
                 env = utf8_subprocess_env()
                 env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
+                # Keep upstream's FP32 default: FP16 measurably degrades dense-F0
+                # melody adherence on Turing-class GPUs even though inference completes.
                 cmd = [
                     sys.executable,
                     "-m",
@@ -690,7 +692,6 @@ class SoulXSingerEngine:
                     "0",
                     "--control",
                     "melody",
-                    "--fp16",
                 ]
                 if progress:
                     progress(0.34, "running SoulX-Singer inference")
@@ -753,6 +754,8 @@ class SoulXSingerEngine:
                 save_dir = tmpdir / "generated"
                 env = utf8_subprocess_env()
                 env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
+                # Match SVS precision: exact source/reference F0 conditioning is part
+                # of the conversion contract and is not an optional quality tradeoff.
                 cmd = [
                     sys.executable,
                     "-m",
@@ -775,10 +778,9 @@ class SoulXSingerEngine:
                     str(save_dir),
                     "--pitch_shift",
                     str(int(pitch_shift)),
-                    "--fp16",
                 ]
                 if auto_shift and int(pitch_shift) == 0:
-                    cmd.insert(cmd.index("--fp16"), "--auto_shift")
+                    cmd.append("--auto_shift")
                 if progress:
                     progress(0.46, "running SoulX-Singer-SVC inference")
                 _run_checked(cmd, cancellation, self.repo, env, "SoulX-Singer-SVC inference")

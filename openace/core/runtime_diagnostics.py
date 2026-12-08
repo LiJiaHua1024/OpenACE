@@ -57,7 +57,25 @@ def _inspect_torch_metadata() -> dict[str, Any]:
     except importlib.metadata.PackageNotFoundError:
         version = None
     cuda_ver: str | None = None
-    if version:
+    # PyTorch wheels may strip the local +cuXY tag from distribution metadata even
+    # though torch/version.py inside the package retains both the full version and
+    # CUDA runtime. Read that small metadata file directly; do not import torch or
+    # initialize CUDA merely to render a diagnostics panel.
+    spec = importlib.util.find_spec("torch")
+    origin = getattr(spec, "origin", None)
+    if origin:
+        version_py = Path(origin).with_name("version.py")
+        try:
+            version_text = version_py.read_text(encoding="utf-8")
+        except OSError:
+            version_text = ""
+        package_version = re.search(r"^__version__\s*=\s*['\"]([^'\"]+)", version_text, re.M)
+        package_cuda = re.search(r"^cuda(?::[^=]+)?=\s*['\"]([^'\"]+)", version_text, re.M)
+        if package_version:
+            version = package_version.group(1)
+        if package_cuda:
+            cuda_ver = package_cuda.group(1)
+    if version and not cuda_ver:
         match = re.search(r"\+cu(\d+)", version)
         if match:
             digits = match.group(1)
@@ -258,7 +276,27 @@ def _collect_ffmpeg_status() -> dict[str, Any]:
     }
 
 
-def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
+def _missing_python_modules(modules: list[str]) -> list[str]:
+    """Return importable module names absent from the active Python environment."""
+    missing: list[str] = []
+    for module in modules:
+        try:
+            present = importlib.util.find_spec(module) is not None
+        except (ImportError, AttributeError, ValueError):
+            present = False
+        if not present:
+            missing.append(module)
+    return missing
+
+
+def _missing_faster_whisper_cuda_runtime() -> list[str]:
+    """Return CUDA 12 runtime packages needed by ctranslate2 GPU transcription."""
+    if sys.platform != "linux" or platform.machine().lower() not in {"x86_64", "amd64"}:
+        return []
+    return _missing_python_modules(["nvidia.cublas", "nvidia.cudnn"])
+
+
+def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -> list[dict[str, Any]]:
     external = root / "external"
     soulx_dir = external / "SoulX-Singer"
     soulx_ckpt = soulx_dir / "pretrained_models/SoulX-Singer"
@@ -272,12 +310,40 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
         if not p.is_file()
     ]
     soulx_status = "ready" if not soulx_missing else ("partial" if soulx_dir.exists() else "missing")
+    soulx_dependency_missing = _missing_python_modules([
+        "librosa",
+        "beartype",
+        "rotary_embedding_torch",
+        "loralib",
+        "ml_collections",
+        "omegaconf",
+        "transformers",
+    ])
+    if soulx_status == "ready" and soulx_dependency_missing:
+        soulx_status = "partial"
+    soulx_missing.extend(f"python module {module}" for module in soulx_dependency_missing)
 
     preprocess_dir = soulx_ckpt.parent / "SoulX-Singer-Preprocess"
     preprocess_ready = _has_nonempty_dir(preprocess_dir)
     preprocess_status = (
         "ready" if preprocess_ready else ("partial" if preprocess_dir.exists() else "missing")
     )
+    preprocess_dependency_missing = _missing_python_modules([
+        "ToJyutping",
+        "g2pM",
+        "g2p_en",
+        "funasr",
+        "nemo",
+        "pyworld",
+        "parselmouth",
+        "pretty_midi",
+        "mido",
+        "webrtcvad",
+    ])
+    if preprocess_status == "ready" and preprocess_dependency_missing:
+        preprocess_status = "partial"
+    preprocess_missing = [] if preprocess_ready else [str(preprocess_dir.relative_to(root))]
+    preprocess_missing.extend(f"python module {module}" for module in preprocess_dependency_missing)
 
     acestep_dir = external / "ACE-Step-1.5"
     acestep_ckpts = acestep_dir / "checkpoints"
@@ -291,6 +357,27 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
     acestep_status = (
         "ready" if not acestep_missing else ("partial" if acestep_dir.exists() else "missing")
     )
+    # OpenACE launches ACE-Step with the PyTorch LM backend, so nano-vllm,
+    # FlashAttention and training-only packages are intentionally not readiness
+    # requirements here. The modules below are needed by the real inference CLI.
+    acestep_dependency_missing = _missing_python_modules([
+        "toml",
+        "transformers",
+        "diffusers",
+        "loguru",
+        "accelerate",
+        "diskcache",
+        "vector_quantize_pytorch",
+        "torchao",
+        "torchcodec",
+        "typer",
+        "pytorch_wavelets",
+        "pywt",
+        "safetensors",
+    ])
+    if acestep_status == "ready" and acestep_dependency_missing:
+        acestep_status = "partial"
+    acestep_missing.extend(f"python module {module}" for module in acestep_dependency_missing)
 
     piper_available = importlib.util.find_spec("piper_tts") is not None
     voices_dir = data / "speech_voices"
@@ -309,6 +396,26 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
         piper_detail = "piper-tts package is missing from the Python environment."
 
     demucs_available = importlib.util.find_spec("demucs") is not None
+    faster_whisper_available = importlib.util.find_spec("faster_whisper") is not None
+    faster_whisper_missing = [] if faster_whisper_available else ["faster_whisper"]
+    faster_whisper_cuda_missing = (
+        _missing_faster_whisper_cuda_runtime() if faster_whisper_available and cuda_capable else []
+    )
+    faster_whisper_missing.extend(f"CUDA runtime module {module}" for module in faster_whisper_cuda_missing)
+    if not faster_whisper_available:
+        faster_whisper_status = "missing"
+        faster_whisper_detail = "Optional lyric transcription backend; install with `pip install -e .[audio]`."
+    elif faster_whisper_cuda_missing:
+        faster_whisper_status = "partial"
+        faster_whisper_detail = (
+            "faster-whisper is installed, but ctranslate2 cannot use the detected CUDA GPU until "
+            "the CUDA 12 cuBLAS/cuDNN Python runtime packages are installed; reinstall with `pip install -e .[gpu]`."
+        )
+    else:
+        faster_whisper_status = "ready"
+        faster_whisper_detail = (
+            "faster-whisper package installed; transcription weights download/cache on first use."
+        )
 
     from openace.engines.fluidsynth import fluidsynth_status
 
@@ -333,9 +440,9 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
             "path": str(soulx_dir),
             "missing": soulx_missing,
             "detail": (
-                "Source and SVS/SVC checkpoints present."
+                "Source, SVS/SVC checkpoints and Python dependencies present."
                 if soulx_status == "ready"
-                else "Run scripts/bootstrap_models.py to install SoulX-Singer weights."
+                else "Run scripts/bootstrap_models.py --install-deps to install SoulX-Singer weights and dependencies."
             ),
         },
         {
@@ -343,11 +450,11 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
             "name": "SoulX Reference Preprocess",
             "status": preprocess_status,
             "path": str(preprocess_dir),
-            "missing": [] if preprocess_ready else [str(preprocess_dir.relative_to(root))],
+            "missing": preprocess_missing,
             "detail": (
-                "Reference voice preprocessing weights ready."
-                if preprocess_ready
-                else "Missing SoulX-Singer-Preprocess checkpoint directory."
+                "Reference voice preprocessing weights and Python dependencies ready."
+                if preprocess_status == "ready"
+                else "Missing SoulX-Singer-Preprocess checkpoints or Python dependencies."
             ),
         },
         {
@@ -357,9 +464,9 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
             "path": str(acestep_dir),
             "missing": acestep_missing,
             "detail": (
-                "Turbo & Base checkpoints ready."
+                "Turbo & Base checkpoints and Python inference dependencies ready."
                 if acestep_status == "ready"
-                else "Run scripts/bootstrap_models.py to install ACE-Step 1.5 weights."
+                else "Run scripts/bootstrap_models.py --install-deps to install ACE-Step 1.5 weights and dependencies."
             ),
         },
         {
@@ -391,6 +498,14 @@ def _collect_models_status(root: Path, data: Path) -> list[dict[str, Any]]:
                 else "Optional stem separation backend; install with `pip install -e .[gpu]`."
             ),
         },
+        {
+            "id": "faster_whisper",
+            "name": "faster-whisper Lyric Transcription",
+            "status": faster_whisper_status,
+            "path": "",
+            "missing": faster_whisper_missing,
+            "detail": faster_whisper_detail,
+        },
     ]
 
 
@@ -405,7 +520,11 @@ def collect_runtime_diagnostics(
     gpu = _collect_gpu_status()
     memory = _collect_memory_status()
     ffmpeg = _collect_ffmpeg_status()
-    models = _collect_models_status(root, data)
+    models = _collect_models_status(
+        root,
+        data,
+        cuda_capable=bool(gpu.get("name")),
+    )
     fixture_mode = os.environ.get("OPENACE_CI_SYNTH_FIXTURE") == "1"
 
     win = is_windows()

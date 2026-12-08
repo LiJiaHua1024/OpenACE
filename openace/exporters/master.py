@@ -395,7 +395,7 @@ def _apply_midi_automatic_crossfades(data: np.ndarray, project: Project, track, 
         if last <= first:
             continue
         local_seconds = (first + np.arange(last - first, dtype=np.float64)) / sample_rate
-        positions = np.asarray([project.seconds_to_ticks_float(clip_start_seconds + float(offset)) for offset in local_seconds])
+        positions = _seconds_to_ticks_array(project, clip_start_seconds + local_seconds)
         progress = np.clip((positions - interval.start_ticks) / max(1e-9, interval.end_ticks - interval.start_ticks), 0.0, 1.0)
         shape = np.cos(progress * np.pi / 2.0) if interval.role == "outgoing" else np.sin(progress * np.pi / 2.0)
         processed[first:last] *= shape[:, None].astype(np.float32)
