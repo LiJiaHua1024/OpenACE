@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import click_tempo_signature_toggle, default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -52,7 +52,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.locator(".new-project").click()
             page.wait_for_timeout(350)
             # Keep this legacy fixed-coordinate piano-roll regression independent of the optional global tracks.
-            page.locator('button[title="Show/hide Tempo and Signature tracks"]').click()
+            click_tempo_signature_toggle(page)
             page.wait_for_timeout(150)
             toolbar_metrics = page.evaluate("""() => {
               const toolbar = document.querySelector('.editor-toolbar')

@@ -11,7 +11,7 @@ import soundfile as sf
 
 from openace.core.models import AudioClip, Project, Track, TrackType
 from openace.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "add_layer_selection_qa"
@@ -85,6 +85,7 @@ def test_add_layer_to_arrangement_time_selection_browser(tmp_path):
             page.keyboard.up("Alt")
             page.wait_for_timeout(250)
 
+            open_studio_tab(page, "ai")
             page.locator(".instrument-layer-select").select_option("strings")
             button = page.locator(".add-layer-selection-button")
             assert button.is_enabled()

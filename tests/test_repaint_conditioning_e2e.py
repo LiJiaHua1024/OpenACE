@@ -11,7 +11,7 @@ import soundfile as sf
 
 from openace.core.models import AudioClip, Project, Track, TrackType
 from openace.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "repaint_conditioning_qa"
@@ -80,6 +80,7 @@ def test_repaint_lyrics_consistency_browser(tmp_path):
             page.keyboard.up("Alt")
             page.wait_for_timeout(250)
 
+            open_studio_tab(page, "ai")
             page.locator(".repaint-consistency-slider").fill("0.25")
             page.locator(".repaint-lyrics-input").fill("carry the light home")
             assert "strength 0.25 · lyric-guided" in page.locator(".repaint-target").inner_text()

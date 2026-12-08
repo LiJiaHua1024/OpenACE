@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import click_tempo_signature_toggle, default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/signature_lane_qa"
@@ -152,12 +152,11 @@ def test_signature_lane_measure_markers_editing_drag_clipboard_and_toggle(tmp_pa
             assert saved_project(base, project["id"])["time_signature"] == {"numerator": 4, "denominator": 4}
 
             # BPM/SIG hides and restores both global tracks.
-            toggle = page.locator('button[title="Show/hide Tempo and Signature tracks"]')
-            toggle.click()
+            click_tempo_signature_toggle(page)
             page.wait_for_timeout(150)
             assert page.locator(".signature-lane").count() == 0
             assert page.locator(".tempo-lane").count() == 0
-            toggle.click()
+            click_tempo_signature_toggle(page)
             page.wait_for_timeout(150)
             assert page.locator(".signature-lane").count() == 1
             assert page.locator(".tempo-lane").count() == 1

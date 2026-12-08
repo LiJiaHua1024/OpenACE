@@ -103,7 +103,7 @@ def test_loop_brace_click_move_resize_and_ctrl_l_selection(tmp_path):
             page.keyboard.press("Control+l")
             page.wait_for_timeout(650)
             assert loop_state(base, project.id)["enabled"] is False
-            page.mouse.click(x0 + 220, y0 + 65)
+            page.mouse.click(x0 + 220, y0 + 95)
             page.wait_for_timeout(200)
             page.keyboard.press("Control+l")
             page.wait_for_timeout(650)

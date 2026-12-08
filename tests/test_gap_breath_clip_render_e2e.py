@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "gap_breath_clip_qa"
@@ -105,6 +105,7 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.on("requestfailed", lambda request: failed_requests.append(request.url) if "/api/events" not in request.url and "/renders/" not in request.url and "/rendered-f0" not in request.url else None)
             page.goto(base + "/?task331=gap-breath", wait_until="networkidle")
+            open_studio_tab(page, "voice")
             page.wait_for_selector(".render-button", timeout=5000)
             page.locator(".render-button").click()
             first_job = wait_vocal_job(base)
@@ -118,6 +119,7 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
             assert [clip["start_ticks"] for clip in clips] == [0, 1920]
             assert all(clip.get("render_path") and clip.get("render_fingerprint") for clip in clips)
             first_paths = [clip["render_path"] for clip in clips]
+            open_studio_tab(page, "ai")
             source_hint = page.locator(".vocal2bgm-source").first
             assert "fresh independent vocal clip mix" in source_hint.inner_text()
             assert "selected vocal render" not in source_hint.inner_text()
@@ -131,6 +133,7 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
             assert state["tracks"][0]["breaths"][0]["intensity"] == pytest.approx(1.8)
             page.wait_for_timeout(500)
             assert bgm_button.is_enabled()
+            open_studio_tab(page, "voice")
             page.locator(".render-button").click()
             second_job = wait_vocal_job(base, excluded_ids=[first_job["id"]])
             assert second_job["status"] == "completed", second_job
@@ -139,6 +142,9 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
             clips = sorted(state["tracks"][0]["vocal_clips"], key=lambda clip: clip["start_ticks"])
             assert [clip["render_path"] for clip in clips] == first_paths
             page.wait_for_timeout(500)
+            open_studio_tab(page, "ai")
+            source_hint = page.locator(".vocal2bgm-source").first
+            bgm_button = page.locator("button", has_text="Vocal2BGM").first
             assert bgm_button.is_enabled()
             assert "fresh independent vocal clip mix" in source_hint.inner_text()
             assert "selected vocal render" not in source_hint.inner_text()

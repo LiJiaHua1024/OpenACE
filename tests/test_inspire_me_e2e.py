@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "inspire_me_qa"
@@ -45,6 +45,7 @@ def test_inspire_me_instrumental_and_lyric_guided_generation(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base + "/?qa=inspire-me", wait_until="networkidle")
+            open_studio_tab(page, "ai")
             page.wait_for_selector(".inspire-me-panel", timeout=5000)
             page.locator(".instrumental-duration-input").fill("1")
             page.locator(".instrumental-generate-button").click()

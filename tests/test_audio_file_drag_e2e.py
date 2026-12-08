@@ -110,13 +110,13 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
 
             # Occupied-lane multi-file drops are explicit controlled no-ops in this bounded slice.
             before = httpx.get(f"{base}/api/projects/{project.id}").json()
-            page.evaluate(drop_files_script(), {"files": batch_files, "x": 288, "y": 75})
+            page.evaluate(drop_files_script(), {"files": batch_files, "x": 288, "y": 110})
             page.wait_for_timeout(500)
             assert "empty arrangement canvas" in (page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''"))
             assert httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"] == before["tracks"]
 
             # A single file may merge onto the existing audio lane at its own snapped position.
-            page.evaluate(drop_files_script(), {"files": lead_files, "x": 344, "y": 75})
+            page.evaluate(drop_files_script(), {"files": lead_files, "x": 344, "y": 110})
             deadline = time.time() + 7
             while time.time() < deadline:
                 saved = httpx.get(f"{base}/api/projects/{project.id}").json()

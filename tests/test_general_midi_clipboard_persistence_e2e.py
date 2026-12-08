@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_midi_clip_actions
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/general_midi_clipboard_qa"
@@ -76,7 +76,7 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(f"{base}/?qa=general-midi-clipboard", wait_until="networkidle")
             page.wait_for_timeout(650)
-            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             page.get_by_role("button", name="Mover", exact=True).click()
             page.wait_for_timeout(250)
@@ -167,14 +167,14 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
             # Reload restores the compound clipboard; unrelated text falls back to it.
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(800)
-            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
             assert ebox
             page.evaluate("() => navigator.clipboard.writeText('plain external text')")
             page.mouse.click(editor_x(1440), ebox["y"] + 9)
-            page.get_by_role("button", name="Paste notes").click()
+            open_midi_clip_actions(page).get_by_role("button", name="Paste notes").click()
             deadline = time.time() + 5
             while time.time() < deadline and len(state_clip()["notes"]) != 6:
                 time.sleep(0.12)

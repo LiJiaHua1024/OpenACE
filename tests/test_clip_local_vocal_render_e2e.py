@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "clip_local_vocal_qa"
@@ -77,6 +77,7 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.on("requestfailed", lambda request: failed_requests.append(request.url) if "/api/events" not in request.url and "/renders/" not in request.url and "/rendered-f0" not in request.url else None)
             page.goto(base + "/?task323=clip-local", wait_until="networkidle")
+            open_studio_tab(page, "voice")
             page.wait_for_selector(".render-button", timeout=5000)
             page.locator(".render-button").click()
             deadline = time.time() + 8
@@ -98,6 +99,7 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_clip_local_rendered.png"), full_page=True)
 
+            open_studio_tab(page, "lyrics")
             lyric_inputs = page.locator(".lyric-correction-row input")
             assert lyric_inputs.count() >= 3
             lyric_inputs.nth(2).fill("喂")
@@ -109,6 +111,7 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
                     break
                 time.sleep(0.1)
             assert state["tracks"][0]["notes"][-1]["lyric"] == "喂"
+            open_studio_tab(page, "voice")
             page.locator(".render-button").click()
             deadline = time.time() + 8
             second_job = None
@@ -139,6 +142,7 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
                 time.sleep(0.1)
             assert state["tracks"][0]["notes"][-1]["lyric"] == "呀"
             page.reload(wait_until="networkidle")
+            open_studio_tab(page, "voice")
             page.wait_for_selector(".render-button", timeout=5000)
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()
             assert all(clip.get("render_path") for clip in state["tracks"][0]["vocal_clips"])

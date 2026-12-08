@@ -73,7 +73,7 @@ def test_audio_and_midi_clip_color_overrides_browser(tmp_path):
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert saved["tracks"][0]["clips"][0]["color"] == "#e45c7a"
 
-            page.mouse.click(box["x"] + 150, box["y"] + 75, button="right")
+            page.mouse.click(box["x"] + 150, box["y"] + 95, button="right")
             page.get_by_title("Clip color #46a3ff").click()
             page.wait_for_timeout(550)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
@@ -96,7 +96,7 @@ def test_audio_and_midi_clip_color_overrides_browser(tmp_path):
             # Resetting the MIDI override restores track-following color.
             box = page.locator(".arrangement-view canvas").bounding_box()
             assert box
-            page.mouse.click(box["x"] + 150, box["y"] + 75, button="right")
+            page.mouse.click(box["x"] + 150, box["y"] + 95, button="right")
             page.get_by_title("Follow the current track color").click()
             page.wait_for_timeout(550)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()

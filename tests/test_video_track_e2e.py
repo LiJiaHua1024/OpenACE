@@ -85,19 +85,19 @@ def test_video_track_browser_vertical_slice(tmp_path):
             page.on("requestfailed", lambda request: failed_requests.append(request.url))
             page.goto(f"{base}/?videoqa={time.time()}", wait_until="networkidle")
             if page.locator(".video-lane").count() == 0:
-                page.locator("button", has_text="Video").first.click()
+                page.get_by_label("Dock Video Track", exact=True).click()
             page.wait_for_selector(".video-lane", timeout=5000)
 
             # Hide/show is a real global-track visibility control.
-            page.locator("button", has_text="Video").first.click()
+            page.get_by_label("Dock Video Track", exact=True).click()
             page.wait_for_timeout(120)
             assert page.locator(".video-lane").count() == 0
-            page.locator("button", has_text="Video").first.click()
+            page.get_by_label("Dock Video Track", exact=True).click()
             page.wait_for_selector(".video-lane")
 
             # Regression: a just-scheduled visibility autosave must not erase the import.
-            page.locator("button", has_text="Video").first.click()
-            page.locator("button", has_text="Video").first.click()
+            page.get_by_label("Dock Video Track", exact=True).click()
+            page.get_by_label("Dock Video Track", exact=True).click()
             video_payload = base64.b64encode(source.read_bytes()).decode()
             page.evaluate(
                 """({ payload, name }) => {

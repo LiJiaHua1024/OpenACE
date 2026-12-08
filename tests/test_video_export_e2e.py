@@ -10,7 +10,7 @@ import pytest
 from openace.core.models import Project, Track
 from openace.core.project_store import ProjectStore
 from openace.core.video import import_video_clip
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_studio_tab
 from tests.test_video_export import ffprobe_json
 from tests.test_video_track_e2e import fixture_video, wait_health
 
@@ -49,6 +49,7 @@ def test_video_export_browser_controls_and_download(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(f"{base}/?videoexportqa={time.time()}", wait_until="networkidle")
+            open_studio_tab(page, "export")
             page.wait_for_selector(".video-export-editor", timeout=8000)
 
             source_text = page.locator(".video-export-editor .export-range-hint").first.inner_text()

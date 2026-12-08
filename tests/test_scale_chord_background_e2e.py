@@ -50,7 +50,7 @@ def test_scale_and_chord_backgrounds_are_real_and_persistent(tmp_path):
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
             page.wait_for_timeout(700)
-            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             page.wait_for_timeout(350)
 
@@ -88,14 +88,14 @@ def test_scale_and_chord_backgrounds_are_real_and_persistent(tmp_path):
 
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(800)
-            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             page.wait_for_timeout(350)
             assert pixel(gm, *d5) == d_chord
 
             # The same truthful background control exists in the vocal piano roll rather
             # than remaining a dead Scale selector. Vocal uses topPitch 79/rowHeight 15.
-            page.locator('.track-card').first.click()
+            page.locator('.track-card').first.locator('.track-name').click()
             page.wait_for_selector(".piano-roll-canvas", timeout=5000)
             page.wait_for_timeout(350)
             vocal = ".piano-roll-canvas"
@@ -116,7 +116,7 @@ def test_scale_and_chord_backgrounds_are_real_and_persistent(tmp_path):
             assert vocal_toolbar_height <= 92
             page.screenshot(path=str(ARTIFACTS / "03_narrow_1100.png"), full_page=True)
 
-            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             page.wait_for_timeout(350)
             assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
@@ -164,7 +164,7 @@ def test_instrument_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
-            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             page.wait_for_timeout(350)
 
@@ -269,7 +269,7 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
-            page.locator(f'[data-track-id="{track["id"]}"]').click()
+            page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".piano-roll-canvas", timeout=5000)
             page.wait_for_timeout(350)
 
@@ -417,7 +417,7 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(f"{base}/?qa=chord-fold", wait_until="networkidle")
             page.wait_for_timeout(700)
-            page.locator(f'[data-track-id="{midi_track["id"]}"]').click()
+            page.locator(f'[data-track-id="{midi_track["id"]}"] .track-name').click()
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             page.wait_for_timeout(350)
 
@@ -489,7 +489,7 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
 
             # The same chord-fold mode applies to the vocal editor. Vocal topPitch
             # is G5, so row 4 is C5 (center y≈97); ArrowDown reaches A4.
-            page.locator(f'[data-track-id="{vocal_track["id"]}"]').click()
+            page.locator(f'[data-track-id="{vocal_track["id"]}"] .track-name').click()
             page.wait_for_selector(".piano-roll-canvas", timeout=5000)
             page.wait_for_timeout(450)
             vocal_canvas = page.locator(".piano-roll-canvas")

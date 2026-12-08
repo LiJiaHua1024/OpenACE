@@ -84,6 +84,12 @@ def test_clip_independent_vocal_playback_survives_disabled_clip_without_rerender
             page.on("requestfailed", lambda request: failed_requests.append(request.url) if "/api/events" not in request.url and "/renders/" not in request.url else None)
             page.goto(base + "/?task324=independent", wait_until="networkidle")
             page.wait_for_selector(".play-button", timeout=5000)
+            if page.locator(".mixer-panel").count() == 0:
+                page.keyboard.press("m")
+                page.wait_for_selector(".mixer-panel", timeout=3000)
+            if page.locator(".loudness-values").count() == 0:
+                page.locator(".loudness-toggle").click()
+                page.wait_for_selector(".loudness-values", timeout=3000)
             page.locator(".play-button").click()
             page.wait_for_timeout(2800)
             loudness = page.locator(".loudness-values").inner_text()
@@ -96,6 +102,12 @@ def test_clip_independent_vocal_playback_survives_disabled_clip_without_rerender
             page.wait_for_timeout(700)
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".play-button", timeout=5000)
+            if page.locator(".mixer-panel").count() == 0:
+                page.keyboard.press("m")
+                page.wait_for_selector(".mixer-panel", timeout=3000)
+            if page.locator(".loudness-values").count() == 0:
+                page.locator(".loudness-toggle").click()
+                page.wait_for_selector(".loudness-values", timeout=3000)
             page.locator(".play-button").click()
             page.wait_for_timeout(2200)
             loudness = page.locator(".loudness-values").inner_text()
@@ -178,6 +190,12 @@ def test_gap_breath_playback_uses_materialized_independent_mix(tmp_path):
             page.on("requestfailed", lambda request: failed_requests.append(request.url) if "/api/events" not in request.url and "/renders/" not in request.url else None)
             page.goto(base + "/?task340=gap-breath-playback", wait_until="networkidle")
             page.wait_for_selector(".play-button", timeout=5000)
+            if page.locator(".mixer-panel").count() == 0:
+                page.keyboard.press("m")
+                page.wait_for_selector(".mixer-panel", timeout=3000)
+            if page.locator(".loudness-values").count() == 0:
+                page.locator(".loudness-toggle").click()
+                page.wait_for_selector(".loudness-values", timeout=3000)
             page.locator(".play-button").click()
             page.wait_for_timeout(2400)
             loudness = page.locator(".loudness-values").inner_text()

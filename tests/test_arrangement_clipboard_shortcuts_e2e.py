@@ -113,7 +113,7 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
             # the pointer is over the arrangement canvas.
             page.mouse.move(canvas_x(240), box["y"] + 50)
             page.mouse.down()
-            page.mouse.move(canvas_x(960), box["y"] + 75, steps=8)
+            page.mouse.move(canvas_x(960), box["y"] + 110, steps=8)
             page.mouse.up()
             page.wait_for_timeout(180)
             page.keyboard.press("Control+c")
@@ -139,7 +139,7 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
             assert len(pasted_midi["notes"]) == 1
 
             # A whole MIDI clip selected in the arrangement copies through Ctrl+C.
-            page.mouse.click(canvas_x(1200), box["y"] + 69)
+            page.mouse.click(canvas_x(1200), box["y"] + 94)
             page.wait_for_timeout(120)
             page.keyboard.press("Control+c")
             midi_clipboard_text = clipboard_text_when_ready(page, lambda payload: len(payload["midi"]) == 1 and len(payload["audio"]) == 0 and payload["midi"][0]["clip"]["duration_ticks"] == 1920)
@@ -182,6 +182,7 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
             assert len(audio_payload["midi"]) == 0
             assert audio_payload["audio"][0]["clip"]["duration_ticks"] == 1920
             page.mouse.click(canvas_x(3840), box["y"] + 10)
+            page.wait_for_timeout(150)
             page.keyboard.press("Control+v")
             wait_saved(base, project.id, lambda saved: len(next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"]) == 3)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()

@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, open_midi_clip_actions
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/general_midi_qa"
@@ -52,14 +52,14 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
               };
             """)
             page.goto(base, wait_until="networkidle")
-            page.get_by_text("+ MIDI", exact=True).click()
+            page.get_by_label("Add MIDI track", exact=True).click()
             page.wait_for_timeout(450)
             arrangement = page.locator(".arrangement-content canvas")
             box = arrangement.bounding_box()
             assert box
             # Double-click empty MIDI lane: ACE-style clip creation.
             x = box["x"] + 190
-            y = box["y"] + 24 + 34 + 17
+            y = box["y"] + 110
             page.mouse.dblclick(x, y)
             page.wait_for_timeout(650)
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()
@@ -174,7 +174,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.mouse.move(editor_x(360) + 12, ebox["y"] + ebox["height"] - 4, steps=6)
             page.mouse.up()
             page.wait_for_timeout(250)
-            copy_button = page.get_by_role("button", name="Copy anchors")
+            copy_button = open_midi_clip_actions(page).get_by_role("button", name="Copy anchors")
             assert copy_button.is_enabled()
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
@@ -235,13 +235,14 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             restored_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
             assert [(point["tick"], point["value"]) for point in restored_cc] == [(120, 20), (240, 90), (360, 40)]
 
+            open_midi_clip_actions(page)
             copy_button.click()
             page.wait_for_timeout(180)
 
             # Put the playhead later inside the same clip through the editor ruler.
             page.mouse.click(editor_x(720), ebox["y"] + 9)
             page.wait_for_timeout(220)
-            paste_button = page.get_by_role("button", name="Paste anchors")
+            paste_button = open_midi_clip_actions(page).get_by_role("button", name="Paste anchors")
             assert paste_button.is_enabled(), paste_button.get_attribute("title")
             paste_button.click()
             page.wait_for_timeout(650)
@@ -273,7 +274,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
             assert len(clip["controller_curves"]["cc64"]) == initial_count + 3
 
-            page.get_by_role("button", name="Paste anchors").click()
+            open_midi_clip_actions(page).get_by_role("button", name="Paste anchors").click()
             page.wait_for_timeout(650)
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
@@ -301,7 +302,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             box = arrangement.bounding_box()
             assert box
             arrangement_x = box["x"] + 64 + (clip["start_ticks"] / state.get("ppq", 480)) * 112 + 20
-            page.mouse.dblclick(arrangement_x, box["y"] + 24 + 34 + 17)
+            page.mouse.dblclick(arrangement_x, box["y"] + 110)
             page.wait_for_selector(".general-midi-editor")
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
@@ -313,13 +314,13 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
 
             # Rename/disable controls are real project edits rather than dead UI.
             page.locator('input[aria-label="MIDI clip name"]').fill("QA Riff")
-            page.get_by_text("Disable", exact=True).click()
+            open_midi_clip_actions(page).get_by_text("Disable", exact=True).click()
             page.wait_for_timeout(650)
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
             assert clip["name"] == "QA Riff"
             assert clip["disabled"] is True
-            page.get_by_text("Enable", exact=True).click()
+            open_midi_clip_actions(page).get_by_text("Enable", exact=True).click()
             page.wait_for_timeout(650)
 
             # Space playback schedules transparent polyphonic oscillator audition for the two simultaneous notes.
@@ -350,7 +351,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             assert any((item.get("controller_curves") or {}).get("pitch_bend") for item in ordered)
             assert any((item.get("controller_curves") or {}).get("cc64") for item in ordered)
             # The toolbar duplicate control performs a real deep copy after the visible clip end.
-            page.get_by_text("Duplicate", exact=True).click()
+            open_midi_clip_actions(page).get_by_text("Dup clip", exact=True).click()
             page.wait_for_timeout(650)
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()
             clips = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"]
@@ -384,19 +385,19 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
-            page.get_by_text("+ MIDI", exact=True).click()
+            page.get_by_label("Add MIDI track", exact=True).click()
             page.wait_for_timeout(350)
             arrangement = page.locator(".arrangement-content canvas")
             box = arrangement.bounding_box()
             assert box
-            page.mouse.dblclick(box["x"] + 190, box["y"] + 24 + 34 + 17)
+            page.mouse.dblclick(box["x"] + 190, box["y"] + 110)
             page.wait_for_selector(".general-midi-editor")
             page.get_by_role("button", name="Mover", exact=True).click()
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
             assert ebox
 
-            page.get_by_role("button", name="Add lane").click()
+            open_midi_clip_actions(page).get_by_role("button", name="Add lane").click()
             page.wait_for_timeout(250)
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
@@ -453,12 +454,12 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             assert cc_after2["tick"] < cc_before["tick"]
             assert (bend_after2["tick"], bend_after2["value"]) == (bend_after["tick"], bend_after["value"])
 
-            page.get_by_role("button", name="Add lane").click()
+            open_midi_clip_actions(page).get_by_role("button", name="Add lane").click()
             page.wait_for_timeout(180)
-            assert not page.get_by_role("button", name="Add lane").is_enabled()
-            page.get_by_role("button", name="Remove lane").click()
+            assert not open_midi_clip_actions(page).get_by_role("button", name="Add lane").is_enabled()
+            open_midi_clip_actions(page).get_by_role("button", name="Remove lane").click()
             page.wait_for_timeout(250)
-            assert page.get_by_role("button", name="Add lane").is_enabled()
+            assert open_midi_clip_actions(page).get_by_role("button", name="Add lane").is_enabled()
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "04_simultaneous_controller_lanes.png"), full_page=True)
             page.reload(wait_until="networkidle")
@@ -471,7 +472,7 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
             arrangement_x = box["x"] + 64 + (clip["start_ticks"] / state.get("ppq", 480)) * 112 + 20
-            page.mouse.dblclick(arrangement_x, box["y"] + 24 + 34 + 17)
+            page.mouse.dblclick(arrangement_x, box["y"] + 110)
             page.wait_for_selector(".general-midi-editor")
             page.screenshot(path=str(ARTIFACTS / "05_simultaneous_controller_lanes_reloaded.png"), full_page=True)
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()

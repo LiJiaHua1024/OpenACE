@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import click_tempo_signature_toggle, default_browser_executable, open_clip_editor_actions
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/piano_note_clipboard_qa"
@@ -75,7 +75,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             page.goto(f"{base}/?qa=piano-note-clipboard", wait_until="networkidle")
             page.locator(".new-project").click()
             page.wait_for_timeout(350)
-            page.locator('button[title="Show/hide Tempo and Signature tracks"]').click()
+            click_tempo_signature_toggle(page)
             page.wait_for_timeout(180)
             box = page.locator(".piano-roll-canvas").bounding_box()
             assert box
@@ -163,7 +163,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             assert box
             page.evaluate("(text) => navigator.clipboard.writeText(text)", copied_text)
             page.mouse.click(box["x"] + 900, box["y"] + 15)
-            toolbar_paste = page.locator('button[title^="Paste at playhead (Ctrl+V)"]').first
+            toolbar_paste = open_clip_editor_actions(page).locator('button[title^="Paste at playhead (Ctrl+V)"]').first
             assert toolbar_paste.is_enabled()
             toolbar_paste.click()
             wait_project(base, project_id, lambda saved: len(saved["tracks"][0]["notes"]) == 6)

@@ -68,9 +68,11 @@ def test_transport_import_menu_layout_and_midi_import(tmp_path):
                 }"""
             )
             assert metrics["overflow"] == 0
-            assert metrics["projectAction"] > 40
-            assert metrics["loop"] > 34
+            assert metrics["projectAction"] >= 26
+            assert metrics["loop"] >= 26
             assert metrics["importWrap"] < 70
+            assert page.locator(".project-action").get_attribute("aria-label") == "Project manager"
+            assert page.locator(".transport-controls .loop-toggle").get_attribute("aria-label") == "Loop playback"
 
             page.locator(".import-menu-button").click()
             assert page.locator('.import-menu-popover [role="menuitem"]').count() == 3
