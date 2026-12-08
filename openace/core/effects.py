@@ -296,6 +296,22 @@ def reverb_impulse_response(settings: ReverbSettings, sample_rate: int) -> np.nd
     return _cached_reverb_impulse(settings.preset, int(sample_rate)).copy()
 
 
+def _reverb_convolution_scale(impulse: np.ndarray) -> float:
+    """Equal-power convolution gain matching WebAudio ConvolverNode loudness.
+
+    Peak-normalizing a multi-second diffuse noise IR leaves its L2 norm at
+    +25 to +31 dB, causing offline reverb/room inserts to overpower dry stems.
+    Scaling by ``0.5 / sqrt(mean_channel_energy)`` keeps 100% wet vocal and
+    broadband convolution near unity loudness across all presets.
+    """
+    ir = impulse.astype(np.float64, copy=False)
+    channels = ir.shape[1] if ir.ndim > 1 else 1
+    mean_channel_energy = float(np.sum(np.square(ir))) / max(1, channels)
+    if mean_channel_energy <= 1e-18:
+        return 1.0
+    return 0.5 / math.sqrt(mean_channel_energy)
+
+
 def little_reverb_tail_samples(effect: EffectInstance, sample_rate: int) -> int:
     """Maximum non-zero decay extension added by an active little_reverb instance."""
     if not effect_is_processing(effect) or effect.type != "little_reverb" or effect.little_reverb is None:
@@ -361,6 +377,7 @@ def apply_little_reverb(
     if wet_amount <= 1e-9:
         return data.astype(np.float32, copy=False)
     impulse = reverb_impulse_response(settings, sample_rate)
+    impulse = impulse.astype(np.float64) * _reverb_convolution_scale(impulse)
     source = data.astype(np.float64, copy=False)
     dry_length = len(source)
     if source.shape[1] == 1:
@@ -454,6 +471,7 @@ def apply_room_effect(
     wet_amount = 0.30 * distance
     if wet_amount > 1e-9:
         impulse = reverb_impulse_response(ReverbSettings(preset=preset), sample_rate)
+        impulse = impulse.astype(np.float64) * _reverb_convolution_scale(impulse)
         delay = int(round((distance * meters / 343.0) * sample_rate))
         if delay:
             impulse = np.concatenate([np.zeros((delay, impulse.shape[1]), dtype=impulse.dtype), impulse], axis=0)

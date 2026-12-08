@@ -120,7 +120,7 @@ def test_apply_little_reverb_preserve_tail_and_post_reverb_limiter():
     assert len(truncated) == dry_len
     assert len(tailed) > dry_len + sr // 2
     np.testing.assert_allclose(tailed[:dry_len], truncated, atol=1e-6)
-    assert _rms(tailed[dry_len : dry_len + sr // 4]) > 0.01
+    assert _rms(tailed[dry_len : dry_len + sr // 4]) > 0.001
     assert float(np.max(np.abs(tailed[-1]))) < 1e-4
 
     silence = np.zeros((dry_len, 2), dtype=np.float32)
@@ -134,7 +134,7 @@ def test_apply_little_reverb_preserve_tail_and_post_reverb_limiter():
     limited = apply_effect_chain(data, sr, [reverb, limiter], preserve_tail=True)
     assert len(limited) == len(tailed)
     assert float(np.max(np.abs(limited))) <= 10.0 ** (-6.0 / 20.0) + 1e-5
-    assert _rms(limited[dry_len : dry_len + sr // 4]) > 0.01
+    assert _rms(limited[dry_len : dry_len + sr // 4]) > 0.001
 
 
 def test_apply_room_effect_preserve_tail_and_zero_distance_transparency():
@@ -388,3 +388,64 @@ def test_real_ffmpeg_loudnorm_master_export_with_reverb_and_room_tail(tmp_path):
     measurement = _ffmpeg_loudness_measurement(output)
     assert abs(measurement["input_i"] - (-14.0)) <= 0.3
     assert measurement["input_tp"] < -1.0
+
+
+def test_reverb_and_room_preserve_unity_mix_balance(tmp_path, monkeypatch):
+    sr = 48000
+    t = np.arange(sr) / sr
+    rng = np.random.default_rng(42)
+    broadband = (
+        0.12 * np.sin(2 * np.pi * 220.0 * t)
+        + 0.08 * np.sin(2 * np.pi * 550.0 * t)
+        + 0.05 * np.sin(2 * np.pi * 1100.0 * t)
+        + 0.03 * rng.standard_normal(len(t))
+    ).astype(np.float32)
+    stereo = np.column_stack([broadband, broadband])
+    in_rms = _rms(stereo)
+
+    for preset in ("room", "hall", "church", "cinematic"):
+        effect = EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset=preset, wet_percent=100.0))
+        wet = apply_little_reverb(stereo, sr, effect, preserve_tail=True)
+        wet_rms = _rms(wet[:sr])
+        ratio = wet_rms / in_rms
+        assert 0.5 <= ratio <= 2.0, f"{preset} wet gain out of bounds: {ratio:.3f}x"
+
+    roomed = apply_room_effect(stereo, sr, "church_30", 0.28, 0.64, "vocal", preserve_tail=True)
+    room_ratio = _rms(roomed[:sr]) / in_rms
+    assert 0.35 <= room_ratio <= 0.75
+
+    vocal_path = tmp_path / "vocal.wav"
+    bgm_path = tmp_path / "bgm.wav"
+    bgm_wave = (0.12 * np.sin(2 * np.pi * 110.0 * t) + 0.08 * np.sin(2 * np.pi * 330.0 * t)).astype(np.float32)
+    sf.write(vocal_path, stereo, sr)
+    sf.write(bgm_path, np.column_stack([bgm_wave, bgm_wave]), sr)
+
+    project = Project(title="Balanced Mix", bpm=120, room_size="church_30")
+    vocal = project.add_track(
+        Track(name="Lead", type=TrackType.VOCAL, volume=0.9, room_x=0.28, room_distance=0.64)
+    )
+    vocal.clips.append(AudioClip(path=str(vocal_path), start_ticks=0, duration_ticks=960))
+    vocal.effects.append(
+        EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=23.0))
+    )
+    bgm = project.add_track(Track(name="BGM", type=TrackType.ACCOMPANIMENT, volume=0.8))
+    bgm.clips.append(AudioClip(path=str(bgm_path), start_ticks=0, duration_ticks=960))
+
+    stems_out = tmp_path / "balanced-stems.zip"
+    export_stems_zip(project, stems_out, sample_rate=sr)
+    with zipfile.ZipFile(stems_out) as archive:
+        archive.extractall(tmp_path / "balanced-extract")
+    vocal_stem, _ = sf.read(tmp_path / "balanced-extract" / "01_Lead.wav", always_2d=True)
+    bgm_stem, _ = sf.read(tmp_path / "balanced-extract" / "02_BGM.wav", always_2d=True)
+    vocal_bgm_ratio = _rms(vocal_stem[:sr]) / _rms(bgm_stem[:sr])
+    assert 0.15 <= vocal_bgm_ratio <= 1.5
+
+    captured: dict[str, np.ndarray] = {}
+
+    def capture(samples, output_path, _sample_rate):
+        captured["samples"] = samples.copy()
+        return output_path
+
+    monkeypatch.setattr("openace.exporters.master.write_standards_compliant_master", capture)
+    export_master_wav(project, tmp_path / "balanced-master.wav", sample_rate=sr)
+    assert _rms(captured["samples"][:sr]) >= _rms(bgm_stem[:sr]) * 0.85

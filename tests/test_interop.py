@@ -885,6 +885,9 @@ def test_karaoke_scene_effects_render_real_animated_video(tmp_path, effect):
     late = _mp4_frame_rgb(out, 0.70).astype(np.int16)
     mean_difference = float(np.mean(np.abs(early - late)))
     assert mean_difference > 0.8
+    if effect in {"aurora", "stage"}:
+        assert float(np.percentile(early, 95)) < 110.0
+        assert float(np.mean(early)) < 45.0
     style = karaoke_style_settings(project)
     assert style["background_effect"] == effect
 

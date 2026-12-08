@@ -1008,16 +1008,17 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
     motion = bool(style["background_motion"])
     effect = str(style["background_effect"])
 
-    def add_scene_layer(width: int, height: int, color: str) -> str:
+    def add_scene_layer(width: int, height: int, hex_color: str, opacity: float) -> str:
         input_index = len(extra_inputs) // 4 + 2
-        extra_inputs.extend(["-f", "lavfi", "-i", f"color=c={color}:s={width}x{height}:r=30:d={duration_arg}"])
+        extra_inputs.extend(["-f", "lavfi", "-i", f"color=c={hex_color}:s={width}x{height}:r=30:d={duration_arg}"])
         label = f"scene{input_index}"
-        filter_chains.append(f"[{input_index}:v]format=rgba[{label}]")
+        alpha = max(0.0, min(1.0, float(opacity)))
+        filter_chains.append(f"[{input_index}:v]format=rgba,colorchannelmixer=aa={alpha:.3f}[{label}]")
         return label
 
     if effect == "stage":
-        first = add_scene_layer(190, 1080, "0x67D8FF@0.085")
-        second = add_scene_layer(150, 1080, "0xFFB36B@0.075")
+        first = add_scene_layer(190, 1080, "0x67D8FF", 0.16)
+        second = add_scene_layer(150, 1080, "0xFFB36B", 0.14)
         first_x = r"'mod(t*155\,2110)-190'" if motion else "260"
         second_x = r"'1920-mod(t*112\,2070)+150'" if motion else "1390"
         filter_chains.extend([
@@ -1027,9 +1028,9 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
         ])
         composite = "[scenebg]"
     elif effect == "aurora":
-        first = add_scene_layer(1920, 126, "0x42FFC8@0.070")
-        second = add_scene_layer(1920, 96, "0x7AA8FF@0.060")
-        third = add_scene_layer(1920, 74, "0xD77AFF@0.045")
+        first = add_scene_layer(1920, 126, "0x42FFC8", 0.14)
+        second = add_scene_layer(1920, 96, "0x7AA8FF", 0.12)
+        third = add_scene_layer(1920, 74, "0xD77AFF", 0.10)
         first_y = "'245+105*sin(t*0.52)'" if motion else "270"
         second_y = "'430+135*sin(t*0.37+1.8)'" if motion else "450"
         third_y = "'610+115*sin(t*0.44+3.4)'" if motion else "610"
@@ -1041,11 +1042,11 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
         ])
         composite = "[scenebg]"
     elif effect == "broadcast":
-        scan = add_scene_layer(1920, 4, "0xFFFFFF@0.075")
+        scan = add_scene_layer(1920, 6, "0xFFFFFF", 0.20)
         scan_y = r"'mod(t*96\,1160)-40'" if motion else "520"
         filter_chains.extend([
             f"{composite}drawbox=x=0:y=0:w=1920:h=64:color=black@0.28:t=fill,drawbox=x=0:y=1016:w=1920:h=64:color=black@0.28:t=fill,drawgrid=w=160:h=160:t=1:c=white@0.018[broadcastbase]",
-            f"[broadcastbase][{scan}]overlay=x=0:y={scan_y}:format=auto[scenebg]",
+            f"[broadcastbase][{scan}]overlay=x=0:y={scan_y}:format=auto,noise=alls=2:allf=t+u[scenebg]",
         ])
         composite = "[scenebg]"
     visualizer = str(style["visualizer"])

@@ -185,7 +185,7 @@ def test_little_reverb_convolution_tail_wet_mix_and_validation():
     effect = EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=100.0))
     wet = apply_effect_chain(impulse, sr, [effect])
     assert wet.shape == impulse.shape
-    assert np.max(np.abs(wet[100:])) > 0.05
+    assert np.max(np.abs(wet[100:])) > 0.01
     assert not np.allclose(wet, impulse)
 
     effect.little_reverb.wet_percent = 0.0
@@ -226,8 +226,8 @@ def test_little_reverb_is_exported_in_stem(tmp_path):
     with zipfile.ZipFile(output) as archive:
         archive.extractall(extract)
     stem, _ = sf.read(extract / "01_Space.wav", always_2d=True)
-    assert np.max(np.abs(stem[100:])) > 0.02
-    assert np.max(np.abs(stem[100:])) < 0.5
+    assert np.max(np.abs(stem[100:])) > 0.003
+    assert np.max(np.abs(stem[100:])) < 0.1
 
 
 def _tone_amplitude(data: np.ndarray, frequency: float, sr: int) -> float:
