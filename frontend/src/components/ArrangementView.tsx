@@ -3600,20 +3600,17 @@ export default function ArrangementView(props: Props) {
     setClipToolError('')
     setClipToolNotice('')
     if (!items.length) return
-    const trackIds = Array.from(new Set(items.map(item => item.trackId)))
-    if (trackIds.length !== 1) {
-      setClipToolError(t('Consolidation currently requires clips from one audio/accompaniment track at a time'))
-      return
-    }
     setClipProcessing('consolidate')
     props.beginTransaction()
     try {
-      const result = await api.consolidateClips(props.project.id, trackIds[0], items.map(item => item.clip.id))
+      const result = await api.consolidateProjectClips(props.project.id, items.map(item => item.clip.id))
       props.updateProject(project => {
-        const index = project.tracks.findIndex(item => item.id === trackIds[0])
-        if (index >= 0) project.tracks[index] = result.track
+        for (const row of result.results || []) {
+          const index = project.tracks.findIndex(item => item.id === row.track.id)
+          if (index >= 0) project.tracks[index] = row.track
+        }
       }, true)
-      setSelectedClips([{ trackId: trackIds[0], clipId: result.clip.id }])
+      setSelectedClips((result.results || []).map(row => ({ trackId: row.track.id, clipId: row.clip.id })))
       setClipToolNotice(items.length === 1 ? t('Consolidated 1 clip into real PCM audio') : t('Consolidated {count} clips into real PCM audio', { count: items.length }))
       setMenu(null)
     } catch (error: any) {
@@ -4599,7 +4596,7 @@ export default function ArrangementView(props: Props) {
           {!midiArrangementMenu && <>
             {menu.clipId && <button onClick={() => toggleClipsDisabled(operationClips(menu))}>{operationClips(menu).every(item => item.clip.disabled) ? t('Enable clip') : t('Disable clip')} <span className="shortcut-hint">0</span></button>}
             {menu.clipId && <button onClick={() => splitClip(menu)}>{t('Split at cursor')}</button>}
-            {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title={t('Consolidate selected clips on one audio/accompaniment track into a real PCM clip')} onClick={() => void consolidateClips(menu)}>{t('Consolidate')} <span className="shortcut-hint">Ctrl/⌘+J</span></button>}
+            {menu.clipId && <button disabled={clipProcessing === 'consolidate'} title={t('Consolidate selected clips independently on their audio/accompaniment tracks into real PCM clips')} onClick={() => void consolidateClips(menu)}>{t('Consolidate')} <span className="shortcut-hint">Ctrl/⌘+J</span></button>}
             {menu.clipId && <button aria-label={t('Copy')} title={t('Copy (Ctrl/⌘+C while hovering the arrangement)')} onClick={() => copyClip(menu)}>{t('Copy')} <span className="shortcut-hint">Ctrl/⌘+C</span></button>}
             <button aria-label={t('Paste copied part at cursor')} disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || t('Paste the copied arrangement part as one atomic cross-type operation; Ctrl/⌘+V pastes at the playhead while hovering the arrangement')} onClick={() => void pasteCopiedPart(menu)}>{t('Paste copied part at cursor / keyboard playhead')} <span className="shortcut-hint">Ctrl/⌘+V</span></button>
             <button className="wide-menu-action" disabled={!(props.repaintRange.end > props.repaintRange.start)} onClick={() => { void rippleDeleteSelectedTimeRange() }}>{t('Ripple delete time range')}</button>
@@ -5107,11 +5104,13 @@ export default function ArrangementView(props: Props) {
               <button type="button" onClick={() => { void applyWarp(target, { set_clip_start: clipEditorMenu.targetSeconds }, 'set_clip_start'); setClipEditorMenu(null) }}>{t('Set as clip start')}</button>
               <button type="button" onClick={() => { void applyWarp(target, { reset: true }, 'warp_reset'); setClipEditorMenu(null) }}>{t('Reset all warp markers')}</button>
             </div> : null}
-            {clipToolError && <div className="clip-tool-error">{clipToolError}</div>}
-            {clipToolNotice && <div className="clip-tool-notice">{clipToolNotice}</div>}
           </div>
         )
       })(), props.audioEditorDock) : null}
+      {(clipToolError || clipToolNotice) && <div className="arrangement-tool-feedback" role="status">
+        {clipToolError && <div className="clip-tool-error">{clipToolError}</div>}
+        {clipToolNotice && <div className="clip-tool-notice">{clipToolNotice}</div>}
+      </div>}
       </div>
     </div>
   )

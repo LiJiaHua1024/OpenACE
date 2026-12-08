@@ -702,8 +702,8 @@ class RenderService:
             raise ValueError("cover_strength applies only to ACE-Step cover or music-enhancement jobs")
         if repaint_strength is not None and mode != RenderMode.REPAINT:
             raise ValueError("repaint_strength applies only to ACE-Step repaint jobs")
-        if lyrics and mode not in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT, RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
-            raise ValueError("lyrics apply only to ACE-Step text2music, cover, music-enhancement, or repaint jobs")
+        if lyrics and mode not in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT, RenderMode.COVER, RenderMode.MUSIC_ENHANCE, RenderMode.INSTRUMENT_LAYER}:
+            raise ValueError("lyrics apply only to ACE-Step text2music, cover, music-enhancement, repaint, or vocals/backing-vocals layer jobs")
         normalized_cover_strength = None
         normalized_repaint_strength = None
         if mode in {RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:
@@ -757,6 +757,14 @@ class RenderService:
                 self.render_root / project_id / "vocal_independent_mixes",
             )
             normalized_music_track = normalize_instrument_track_name(music_track) if mode == RenderMode.INSTRUMENT_LAYER else (normalize_extract_track_name(music_track) if mode == RenderMode.EXTRACT_STEM else "")
+            if mode == RenderMode.INSTRUMENT_LAYER:
+                vocal_layer = normalized_music_track in {"vocals", "backing_vocals"}
+                if len(lyrics or "") > 4096:
+                    raise ValueError("ACE-Step lego lyrics must be at most 4096 characters")
+                if vocal_layer and not (lyrics or "").strip():
+                    raise ValueError("vocal layer generation requires lyrics")
+                if not vocal_layer and (lyrics or "").strip():
+                    raise ValueError("lyrics apply only to vocals/backing_vocals lego layers")
             selection_requested = end_s is not None and float(end_s) != -1.0
             if mode == RenderMode.INSTRUMENT_LAYER and not selection_requested and start_s not in (None, 0, 0.0):
                 raise ValueError("instrument-layer time selection requires both start_s and end_s")
@@ -886,7 +894,7 @@ class RenderService:
             source_audio=source_audio,
             reference_voice=reference_voice,
             caption=caption,
-            lyrics=lyrics if mode in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT, RenderMode.COVER, RenderMode.MUSIC_ENHANCE} else "",
+            lyrics=lyrics if mode in {RenderMode.TEXT2MUSIC, RenderMode.REPAINT, RenderMode.COVER, RenderMode.MUSIC_ENHANCE, RenderMode.INSTRUMENT_LAYER} else "",
             start_s=start_s,
             end_s=end_s,
             clip_id=clip_id,
@@ -1686,7 +1694,7 @@ class RenderService:
                         progress=self._progress_callback(job_id),
                     )
                 elif job.mode == RenderMode.INSTRUMENT_LAYER:
-                    await asyncio.to_thread(self.music_engine.instrument_layer, engine_source, wav, job.music_track, caption, source_duration_s, project.bpm, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
+                    await asyncio.to_thread(self.music_engine.instrument_layer, engine_source, wav, job.music_track, caption, source_duration_s, project.bpm, lyrics=job.lyrics, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 elif job.mode == RenderMode.EXTRACT_STEM:
                     await asyncio.to_thread(self.music_engine.extract_stem, engine_source, wav, job.music_track, cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
                 else:

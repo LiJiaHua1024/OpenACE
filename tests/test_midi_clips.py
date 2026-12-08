@@ -168,7 +168,7 @@ def test_midi_crossfade_math_and_export_fade_envelope(tmp_path):
     import numpy as np
 
     from openace.core.audio import read_audio
-    from openace.exporters.master import _apply_midi_automatic_crossfades, _apply_midi_clip_fades, export_master_wav
+    from openace.exporters.master import _apply_midi_automatic_crossfades, _apply_midi_clip_fades, _project_master_mix, export_master_wav
 
     project = Project(title="midi fades", ppq=480)
     track = create_midi_track(project, "Keys")
@@ -200,15 +200,27 @@ def test_midi_crossfade_math_and_export_fade_envelope(tmp_path):
 
     replace_midi_clip_notes(project, first.id, [{"start_ticks": 0, "duration_ticks": 1920, "pitch": 60, "velocity": 110}])
     track.midi_clips = [first]
-    plain_path = export_master_wav(project, tmp_path / "plain.wav", sample_rate=24000)
-    plain, sr = read_audio(plain_path)
-    update_midi_clip(project, first.id, {"fade_in_ticks": 480, "fade_out_ticks": 480})
-    faded_path = export_master_wav(project, tmp_path / "faded.wav", sample_rate=24000)
-    faded, _ = read_audio(faded_path)
+    sr = 24000
+    plain_premaster = _project_master_mix(project, sr)
     early = slice(int(0.08 * sr), int(0.30 * sr))
     middle = slice(int(1.0 * sr), int(1.35 * sr))
-    assert float(np.max(np.abs(faded[early]))) < float(np.max(np.abs(plain[early]))) * 0.45
-    assert float(np.max(np.abs(faded[middle]))) > float(np.max(np.abs(plain[middle]))) * 0.65
+    plain_early_peak = float(np.max(np.abs(plain_premaster[early])))
+    plain_middle_peak = float(np.max(np.abs(plain_premaster[middle])))
+
+    update_midi_clip(project, first.id, {"fade_in_ticks": 480, "fade_out_ticks": 480})
+    faded_premaster = _project_master_mix(project, sr)
+    faded_path = export_master_wav(project, tmp_path / "faded.wav", sample_rate=sr)
+    faded, _ = read_audio(faded_path)
+
+    # Master export loudness normalization is intentionally input-dependent, so
+    # absolute peaks of two separately normalized masters are not a meaningful
+    # fade-envelope comparison. Compare the pre-master mix directly, then verify
+    # the normalized export still contains the same early/middle envelope ratio.
+    assert float(np.max(np.abs(faded_premaster[early]))) < plain_early_peak * 0.45
+    assert float(np.max(np.abs(faded_premaster[middle]))) > plain_middle_peak * 0.65
+    premaster_ratio = float(np.max(np.abs(faded_premaster[early]))) / float(np.max(np.abs(faded_premaster[middle])))
+    exported_ratio = float(np.max(np.abs(faded[early]))) / float(np.max(np.abs(faded[middle])))
+    assert exported_ratio == pytest.approx(premaster_ratio, abs=0.03)
 
 
 def test_general_midi_import_preserves_polyphony_and_vocal_default_unchanged(tmp_path):

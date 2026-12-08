@@ -77,12 +77,10 @@ def normalize_complete_track_classes(track_classes: Optional[list[str] | tuple[s
 
 
 def normalize_instrument_track_name(track_name: Optional[str]) -> str:
-    """Validate one non-vocal ACE-Step lego instrument-layer track name."""
+    """Validate one upstream ACE-Step lego layer track name, including vocal layers."""
     name = str(track_name or "").strip().lower()
-    if name in {"vocals", "backing_vocals"}:
-        raise ValueError("vocal layer generation requires lyrics and is not exposed by the instrument-layer workflow")
-    if name not in ACESTEP_INSTRUMENT_TRACK_NAMES:
-        raise ValueError("unsupported ACE-Step instrument layer track: " + (name or "<empty>") + "; supported: " + ", ".join(ACESTEP_INSTRUMENT_TRACK_NAMES))
+    if name not in ACESTEP_TRACK_NAMES:
+        raise ValueError("unsupported ACE-Step instrument layer track: " + (name or "<empty>") + "; supported: " + ", ".join(ACESTEP_TRACK_NAMES))
     return name
 
 
@@ -262,20 +260,28 @@ class ACEStepEngine:
             progress,
         )
 
-    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+    def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
         if not source_audio.exists():
             raise FileNotFoundError(source_audio)
         track = normalize_instrument_track_name(track_name)
+        vocal_layer = track in {"vocals", "backing_vocals"}
+        lyric_text = (lyrics or "").strip()
+        if vocal_layer and not lyric_text:
+            raise ValueError("vocal layer generation requires lyrics")
+        if not vocal_layer and lyric_text:
+            raise ValueError("lyrics apply only to vocals/backing_vocals lego layers")
         return self._run_generation(
             {
                 # ACE-Step lego emits only the requested new track, not a full mix.
+                # Upstream direct conditioning passes params.caption/params.lyrics to DiT;
+                # lego_track is only CLI input used to construct the instruction.
                 "task_type": "lego",
                 "src_audio": str(source_audio),
                 "instruction": "Generate the " + track.upper() + " track based on the audio context:",
                 "lego_track": track,
                 "caption": caption or ("musically coherent " + track.replace("_", " ") + " layer"),
-                "instrumental": True,
-                "lyrics": "[Instrumental]",
+                "instrumental": not vocal_layer,
+                "lyrics": lyric_text if vocal_layer else "[Instrumental]",
                 "duration": round(duration, 2),
                 "bpm": round(bpm),
             },

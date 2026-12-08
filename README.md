@@ -39,7 +39,7 @@ OpenACE cleanly separates **DAW authoring, DSP mixing, and score interoperabilit
 |---|:---:|:---:|---|
 | Arrangement, Piano Roll, Lyrics, Phonemes, Pitch/Vibrato/Automation | ✅ Yes | — | Full multi-track timeline, WebAudio playback, Undo/Redo, and 60FPS UI |
 | Mixer (`EQ3`, Compressor, Limiter, De-Esser, Vocal EQ, Room), Audio Warp, Master WAV / MP4 Export | ✅ Yes | — | Local DSP, Rubber Band proxy warp, EBU R128 `-14.0 LUFS` export, ffmpeg MP4 karaoke |
-| Chord Track, Video Track, General MIDI Clips, Recording (Mic & Web MIDI) | ✅ Yes | — | Modeled piano playback/export for chords & GM; Video monitor & audio detach |
+| Chord Track, Video Track, General MIDI Clips, Recording (Mic & Web MIDI) | ✅ Yes | — | FluidSynth GM SF2 export when installed (documented fallback otherwise); Video monitor & audio detach |
 | Format Interop (`.ustx`, `.svp`, `.vpr`, `.ufdata`, `.mid`/`.lrc`, `.musicxml`) | ✅ Yes | — | Author & tune vocals in OpenACE on CPU, export to OpenUtau / SynthV / GPU host |
 | Speech Generator (Piper TTS), Audio-to-MIDI (pYIN), ASR Lyrics (`faster-whisper`) | ✅ Yes | ⚡ Optional | Piper runs `use_cuda=False` cleanly on CPU; `faster-whisper` runs on CPU or GPU |
 | Neural Singing (`SoulX-Singer` SVS) & Voice Conversion (`SoulX-Singer-SVC`) | — | ✅ Required | Diffusion singing synthesis; serialized via `VRAMManager` |

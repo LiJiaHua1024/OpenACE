@@ -135,6 +135,45 @@ def _run_two_pass_loudnorm(input_path: Path, output_path: Path, sample_rate: int
     return output
 
 
+def _run_adaptive_peak_limited_master(input_path: Path, output_path: Path, sample_rate: int) -> dict[str, float]:
+    """Master peaky material with iterative constant gain plus a true-peak safety limiter.
+
+    ffmpeg loudnorm's linear mode cannot always satisfy both integrated loudness and
+    true-peak ceilings for high-crest-factor material. This fallback keeps the gain
+    transparent outside genuine peaks and iteratively corrects the small loudness
+    loss caused by limiting, validating the actual rendered file after every pass.
+    """
+    measured = _ffmpeg_loudness_measurement(input_path)
+    if not all(np.isfinite(value) for value in measured.values()):
+        raise RuntimeError("cannot loudness-normalize a silent or invalid master")
+    gain_db = LOUDNESS_TARGET_LUFS - measured["input_i"] + measured.get("target_offset", 0.0)
+    # alimiter's level compensation is disabled so the ceiling remains deterministic;
+    # ffmpeg validation below is the authoritative true-peak gate.
+    limit_linear = 0.85
+    last_measurement: dict[str, float] | None = None
+    for _ in range(5):
+        chain = f"volume={gain_db:.6f}dB,alimiter=limit={limit_linear}:level=false"
+        cmd = [
+            "ffmpeg", "-hide_banner", "-nostdin", "-y", "-i", str(input_path),
+            "-af", chain, "-ar", str(sample_rate), "-c:a", "pcm_s24le", str(output_path),
+        ]
+        try:
+            subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        except FileNotFoundError as exc:
+            raise RuntimeError(f"ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export ({ffmpeg_install_hint()})") from exc
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f"ffmpeg adaptive peak-limited mastering failed: {exc.stderr[-700:]}") from exc
+        last_measurement = _ffmpeg_loudness_measurement(output_path)
+        if _measurement_is_compliant(last_measurement):
+            return last_measurement
+        gain_db += LOUDNESS_TARGET_LUFS - last_measurement["input_i"]
+    assert last_measurement is not None
+    raise RuntimeError(
+        "ffmpeg adaptive peak-limited mastering validation failed: "
+        f"{last_measurement['input_i']:.2f} LUFS, {last_measurement['input_tp']:.2f} dBTP"
+    )
+
+
 def write_standards_compliant_master(samples: np.ndarray, output_path: Path, sample_rate: int) -> Path:
     """Write a master whose loudness is validated with ffmpeg rather than approximation."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -150,7 +189,13 @@ def write_standards_compliant_master(samples: np.ndarray, output_path: Path, sam
         linear_measurement = _write_linear_master(temporary, samples, output_path, sample_rate)
         if _measurement_is_compliant(linear_measurement):
             return output_path
-        _run_two_pass_loudnorm(temporary, output_path, sample_rate)
+        try:
+            _run_two_pass_loudnorm(temporary, output_path, sample_rate)
+        except RuntimeError as loudnorm_error:
+            try:
+                _run_adaptive_peak_limited_master(temporary, output_path, sample_rate)
+            except RuntimeError:
+                raise loudnorm_error
     finally:
         if temporary_name:
             Path(temporary_name).unlink(missing_ok=True)
@@ -357,11 +402,13 @@ def _midi_track_buffer(
     apply_track_mixdown: bool = True,
     preserve_tail: bool = True,
 ) -> Optional[Tuple[np.ndarray, int]]:
-    """Render non-source MIDI clips with the same transparent approximation used by browser playback.
+    """Render non-source MIDI clips through FluidSynth when available.
 
-    This is deliberately not represented as ACE's proprietary piano library: it is a deterministic
-    triangle-plus-octave performance approximation so exports do not silently omit audible MIDI.
-    Manual MIDI clip fades and equal-power overlap crossfades are applied per clip before summing.
+    FluidSynth uses the installed freely redistributable GM SF2 and OpenACE's exact
+    project tempo-map timing. On hosts without FluidSynth/SF2 the deterministic
+    triangle-plus-octave approximation remains as a clearly documented fallback;
+    neither path is represented as ACE's proprietary piano library. Manual MIDI clip
+    fades and equal-power overlap crossfades are applied per clip before summing.
     """
     if getattr(track, "type", None) is None or track.type.value != "midi":
         return None
@@ -387,60 +434,76 @@ def _midi_track_buffer(
             events.append((start_seconds, end_seconds, int(note.pitch), int(note.velocity)))
         if not events:
             continue
-        length = max(1, int(math.ceil((clip_end_seconds - clip_start_seconds + 0.07) * sample_rate)) + 1)
-        output = np.zeros(length, dtype=np.float32)
-        for start_seconds, end_seconds, pitch, velocity in events:
-            note_seconds = max(0.001, end_seconds - start_seconds)
-            render_seconds = note_seconds + 0.07
-            count = max(1, int(round(render_seconds * sample_rate)))
-            start_sample = max(0, int(round(start_seconds * sample_rate)))
-            end_sample = min(length, start_sample + count)
-            if end_sample <= start_sample:
-                continue
-            count = end_sample - start_sample
-            time = np.arange(count, dtype=np.float32) / sample_rate
-            frequency = 440.0 * (2.0 ** ((pitch - 69) / 12.0))
-            bend_points = (clip.controller_curves or {}).get("pitch_bend", [])
-            if bend_points:
-                control_step = 0.01
-                control_times = np.arange(0.0, render_seconds + control_step, control_step, dtype=np.float32)
-                control_freqs = np.empty_like(control_times)
-                for index, control_time in enumerate(control_times):
-                    absolute_seconds = clip_start_seconds + start_seconds + float(control_time)
-                    absolute_tick = project.seconds_to_ticks_float(absolute_seconds)
-                    bend = control_value_at(bend_points, absolute_tick - clip.start_ticks, "pitch_bend")
-                    ratio = 2.0 ** (((bend / 8192.0) * 2.0) / 12.0)
-                    control_freqs[index] = frequency * ratio
-                instantaneous_frequency = np.interp(time, control_times, control_freqs)
-                phase = 2.0 * np.pi * np.cumsum(instantaneous_frequency) / sample_rate
-            else:
-                phase = 2.0 * np.pi * frequency * time
-            triangle = (2.0 / np.pi) * np.arcsin(np.sin(phase))
-            harmonic = np.sin(2.0 * phase) * 0.18
-            velocity_gain = 0.055 + (max(1, min(127, velocity)) / 127.0) * 0.12
-            attack_end = 0.008
-            decay_end = min(0.42, max(0.08, (note_seconds + 0.07) * 0.45))
-            release_start = max(0.01, note_seconds - 0.018)
-            envelope = np.full(count, 0.0001, dtype=np.float32)
-            attack = time <= min(attack_end, count / sample_rate)
-            if np.any(attack):
-                envelope[attack] = 0.0001 * np.power(velocity_gain / 0.0001, np.clip(time[attack] / attack_end, 0.0, 1.0))
-            if decay_end > attack_end:
-                decay = (time > attack_end) & (time <= decay_end)
-                envelope[decay] = velocity_gain * np.power(0.38, (time[decay] - attack_end) / (decay_end - attack_end))
-            sustain = (time > decay_end) & (time < release_start)
-            envelope[sustain] = velocity_gain * 0.38
-            release = time >= release_start
-            if np.any(release):
-                if release_start <= attack_end:
-                    release_level = 0.0001 * ((velocity_gain / 0.0001) ** min(1.0, release_start / attack_end))
-                elif release_start <= decay_end and decay_end > attack_end:
-                    release_level = velocity_gain * (0.38 ** ((release_start - attack_end) / (decay_end - attack_end)))
+        stereo = None
+        try:
+            from openace.engines.fluidsynth import FluidSynthUnavailable, render_midi_clip
+
+            stereo = render_midi_clip(
+                project,
+                track,
+                clip,
+                sample_rate,
+                tail_seconds=1.8 if preserve_tail else 0.08,
+            )
+        except FluidSynthUnavailable:
+            stereo = None
+        if stereo is not None and len(stereo):
+            stereo = stereo.astype(np.float32, copy=False)
+        else:
+            length = max(1, int(math.ceil((clip_end_seconds - clip_start_seconds + 0.07) * sample_rate)) + 1)
+            output = np.zeros(length, dtype=np.float32)
+            for start_seconds, end_seconds, pitch, velocity in events:
+                note_seconds = max(0.001, end_seconds - start_seconds)
+                render_seconds = note_seconds + 0.07
+                count = max(1, int(round(render_seconds * sample_rate)))
+                start_sample = max(0, int(round(start_seconds * sample_rate)))
+                end_sample = min(length, start_sample + count)
+                if end_sample <= start_sample:
+                    continue
+                count = end_sample - start_sample
+                time = np.arange(count, dtype=np.float32) / sample_rate
+                frequency = 440.0 * (2.0 ** ((pitch - 69) / 12.0))
+                bend_points = (clip.controller_curves or {}).get("pitch_bend", [])
+                if bend_points:
+                    control_step = 0.01
+                    control_times = np.arange(0.0, render_seconds + control_step, control_step, dtype=np.float32)
+                    control_freqs = np.empty_like(control_times)
+                    for index, control_time in enumerate(control_times):
+                        absolute_seconds = clip_start_seconds + start_seconds + float(control_time)
+                        absolute_tick = project.seconds_to_ticks_float(absolute_seconds)
+                        bend = control_value_at(bend_points, absolute_tick - clip.start_ticks, "pitch_bend")
+                        ratio = 2.0 ** (((bend / 8192.0) * 2.0) / 12.0)
+                        control_freqs[index] = frequency * ratio
+                    instantaneous_frequency = np.interp(time, control_times, control_freqs)
+                    phase = 2.0 * np.pi * np.cumsum(instantaneous_frequency) / sample_rate
                 else:
-                    release_level = velocity_gain * 0.38
-                envelope[release] = 0.0001 + (release_level - 0.0001) * np.exp(-(time[release] - release_start) / 0.018)
-            output[start_sample:end_sample] += (triangle + harmonic) * envelope
-        stereo = output[:, None]
+                    phase = 2.0 * np.pi * frequency * time
+                triangle = (2.0 / np.pi) * np.arcsin(np.sin(phase))
+                harmonic = np.sin(2.0 * phase) * 0.18
+                velocity_gain = 0.055 + (max(1, min(127, velocity)) / 127.0) * 0.12
+                attack_end = 0.008
+                decay_end = min(0.42, max(0.08, (note_seconds + 0.07) * 0.45))
+                release_start = max(0.01, note_seconds - 0.018)
+                envelope = np.full(count, 0.0001, dtype=np.float32)
+                attack = time <= min(attack_end, count / sample_rate)
+                if np.any(attack):
+                    envelope[attack] = 0.0001 * np.power(velocity_gain / 0.0001, np.clip(time[attack] / attack_end, 0.0, 1.0))
+                if decay_end > attack_end:
+                    decay = (time > attack_end) & (time <= decay_end)
+                    envelope[decay] = velocity_gain * np.power(0.38, (time[decay] - attack_end) / (decay_end - attack_end))
+                sustain = (time > decay_end) & (time < release_start)
+                envelope[sustain] = velocity_gain * 0.38
+                release = time >= release_start
+                if np.any(release):
+                    if release_start <= attack_end:
+                        release_level = 0.0001 * ((velocity_gain / 0.0001) ** min(1.0, release_start / attack_end))
+                    elif release_start <= decay_end and decay_end > attack_end:
+                        release_level = velocity_gain * (0.38 ** ((release_start - attack_end) / (decay_end - attack_end)))
+                    else:
+                        release_level = velocity_gain * 0.38
+                    envelope[release] = 0.0001 + (release_level - 0.0001) * np.exp(-(time[release] - release_start) / 0.018)
+                output[start_sample:end_sample] += (triangle + harmonic) * envelope
+            stereo = output[:, None]
         stereo = _apply_midi_clip_fades(stereo, project, clip, sample_rate)
         stereo = _apply_midi_automatic_crossfades(stereo, project, track, clip, sample_rate)
         clip_renderings.append((clip_start_seconds, stereo))
@@ -449,11 +512,12 @@ def _midi_track_buffer(
         return None
     length = max(1, int(math.ceil(latest_end * sample_rate)) + 1)
     stereo_source = np.zeros((length, 1), dtype=np.float32)
+    combined: Optional[np.ndarray] = None
     for clip_start_seconds, stereo in clip_renderings:
         start_sample = max(0, int(round(clip_start_seconds * sample_rate)))
-        end_sample = min(length, start_sample + len(stereo))
-        if end_sample > start_sample:
-            stereo_source[start_sample:end_sample] += stereo[:end_sample - start_sample]
+        combined = _accumulate_timeline_buffer(combined, stereo, start_sample)
+    if combined is not None:
+        stereo_source = combined
     effected = apply_effect_chain(stereo_source, sample_rate, track.effects, preserve_tail=preserve_tail)
     processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
     return processed.astype(np.float32), sample_rate

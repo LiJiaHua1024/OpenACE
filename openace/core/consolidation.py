@@ -6,7 +6,7 @@ import numpy as np
 import soundfile as sf
 
 from openace.core.audio import write_wav
-from openace.core.models import AudioClip, Project, Track, TrackType, new_id
+from openace.core.models import AudioClip, Project, TimedLyric, Track, TrackType, new_id
 from openace.exporters.master import _resolve, _track_audio_buffers
 
 
@@ -17,8 +17,8 @@ def _clip_end_ticks(clip: AudioClip) -> int:
 
 
 def _validate_selection(project: Project, track: Track, clip_ids: list[str]) -> list[AudioClip]:
-    if track.type == TrackType.VOCAL:
-        raise ValueError("audio consolidation requires an audio or accompaniment track")
+    if track.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+        raise ValueError("audio consolidation requires audio or accompaniment clips; vocal/MIDI clips are not eligible")
     unique_ids = list(dict.fromkeys(clip_ids))
     if not unique_ids:
         raise ValueError("select at least one audio clip to consolidate")
@@ -34,11 +34,9 @@ def _validate_selection(project: Project, track: Track, clip_ids: list[str]) -> 
         raise ValueError(f"clip not found on selected track: {missing[0]}")
     if any(clip.disabled for clip in selected):
         raise ValueError("enable disabled clips before consolidating them")
-    if any(clip.transcribed_lyrics for clip in selected):
-        raise ValueError("consolidating clips with editable ASR lyric timings is not yet supported; duplicate the clips first or correct lyrics after consolidation")
     intervals = sorted((clip.start_ticks, _clip_end_ticks(clip), clip.id) for clip in selected)
     selected_ids = {clip.id for clip in selected}
-    for start, end, clip_id in intervals:
+    for start, end, _clip_id in intervals:
         for other in track.clips:
             if other.id in selected_ids or other.disabled:
                 continue
@@ -63,18 +61,54 @@ def _validate_selection(project: Project, track: Track, clip_ids: list[str]) -> 
     return sorted(selected, key=lambda clip: (clip.start_ticks, clip.id))
 
 
-def consolidate_track_clips(project: Project, track: Track, clip_ids: list[str], output_dir: Path, sample_rate: int = 48000) -> tuple[AudioClip, Path]:
-    """Render selected same-track clips into one pre-fader PCM clip.
+def _selection_groups(project: Project, clip_ids: list[str]) -> list[tuple[Track, list[AudioClip]]]:
+    """Resolve flat clip ids into validated per-track consolidation groups."""
+    unique_ids = list(dict.fromkeys(str(item) for item in clip_ids if str(item).strip()))
+    if not unique_ids:
+        raise ValueError("select at least one audio clip to consolidate")
+    grouped: dict[str, tuple[Track, list[str]]] = {}
+    for clip_id in unique_ids:
+        owner = next((track for track in project.tracks if any(clip.id == clip_id for clip in track.clips)), None)
+        if owner is None:
+            raise ValueError(f"clip not found in project: {clip_id}")
+        if owner.type not in {TrackType.AUDIO, TrackType.ACCOMPANIMENT}:
+            raise ValueError("audio consolidation requires audio or accompaniment clips; vocal/MIDI clips are not eligible")
+        grouped.setdefault(owner.id, (owner, []))[1].append(clip_id)
+    return [(track, _validate_selection(project, track, ids)) for track, ids in grouped.values()]
 
-    The bounce intentionally excludes track volume/pan/automation because those remain
-    live mixer controls. Clip trims, clip gain, fades, automatic selected-clip
-    crossfades, and already-rendered warp/processing proxy audio are baked. Gaps are
-    preserved as silence. Summing is raw floating-point mixdown rather than a hidden
-    loudness normalize; PCM encoding clips exactly like the eventual output path.
-    """
-    selected = _validate_selection(project, track, clip_ids)
+
+def _visible_source_offset_seconds(project: Project, clip: AudioClip) -> float:
+    return project.seconds_between_ticks(clip.start_ticks - clip.offset_ticks, clip.start_ticks)
+
+
+def _remapped_consolidated_lyrics(project: Project, selected: list[AudioClip], start_ticks: int) -> list[TimedLyric]:
+    """Map source-audio lyric timings into the baked consolidated clip timeline."""
+    remapped: list[TimedLyric] = []
+    for clip in selected:
+        source_offset = _visible_source_offset_seconds(project, clip)
+        visible_seconds = project.tick_duration_seconds(clip.start_ticks, int(clip.duration_ticks or 0))
+        placement_seconds = project.seconds_between_ticks(start_ticks, clip.start_ticks)
+        visible_end = source_offset + visible_seconds
+        for word in clip.transcribed_lyrics:
+            start = max(source_offset, float(word.start)) - source_offset
+            end = min(visible_end, float(word.end)) - source_offset
+            if end - start <= 1e-6:
+                continue
+            remapped.append(TimedLyric(
+                text=word.text,
+                start=round(placement_seconds + start, 6),
+                end=round(placement_seconds + end, 6),
+            ))
+    return sorted(remapped, key=lambda item: (item.start, item.end, item.text))
+
+
+def _bounce_selection(project: Project, track: Track, selected: list[AudioClip], output_dir: Path, sample_rate: int) -> tuple[AudioClip, Path]:
     selected_ids = {clip.id for clip in selected}
     isolated = track.model_copy(deep=True)
+    # Track insert effects remain live mixer processing on the consolidated lane.
+    # Baking them while leaving them active would double-process the replacement clip
+    # and would also be wrong for unselected clips sharing that lane.
+    isolated.effects = []
     isolated.clips = [clip.model_copy(deep=True) for clip in selected]
     buffers = _track_audio_buffers(project, isolated, sample_rate, apply_track_mixdown=False, clip_ids=selected_ids, preserve_tail=False)
     if not buffers:
@@ -114,15 +148,60 @@ def consolidate_track_clips(project: Project, track: Track, clip_ids: list[str],
         duration_ticks=end_ticks - start_ticks,
         offset_ticks=0,
         label=label if len(selected) <= 3 else f"{label} +{len(selected) - 3}",
+        transcribed_lyrics=_remapped_consolidated_lyrics(project, selected, start_ticks),
         processing_history=[{
             "operation": "consolidate",
             "source_clip_ids": [clip.id for clip in selected],
             "sample_rate": sample_rate,
             "baked": ["trim", "clip_gain", "manual_fades", "automatic_selected_clip_crossfades", "rendered_warp_or_processing_proxy"],
-            "not_baked": ["track_volume", "track_pan", "track_mix_automation"],
+            "not_baked": ["track_volume", "track_pan", "track_mix_automation", "track_insert_effects"],
         }],
     )
-    track.clips = [clip for clip in track.clips if clip.id not in selected_ids]
-    track.clips.append(consolidated)
-    track.clips.sort(key=lambda clip: (clip.start_ticks, clip.id))
     return consolidated, output
+
+
+def consolidate_project_clips(project: Project, clip_ids: list[str], output_dir: Path, sample_rate: int = 48000) -> list[tuple[Track, AudioClip, Path]]:
+    """Atomically consolidate selected clips independently on each owning audio track.
+
+    OpenACE semantics are intentionally not a cross-track merge: simultaneous selected
+    clips remain on their original Audio/Accompaniment lanes. Each affected lane gets
+    one pre-fader PCM clip replacing exactly the selected clips on that lane, while
+    unselected lanes and clips are untouched. All groups are validated and rendered
+    before any project mutation, so a validation/render failure cannot partially
+    rewrite the arrangement.
+    """
+    groups = _selection_groups(project, clip_ids)
+    rendered: list[tuple[Track, list[AudioClip], AudioClip, Path]] = []
+    for track, selected in groups:
+        consolidated, output = _bounce_selection(project, track, selected, output_dir, sample_rate)
+        rendered.append((track, selected, consolidated, output))
+
+    results: list[tuple[Track, AudioClip, Path]] = []
+    for track, selected, consolidated, output in rendered:
+        selected_ids = {clip.id for clip in selected}
+        track.clips = [clip for clip in track.clips if clip.id not in selected_ids]
+        track.clips.append(consolidated)
+        track.clips.sort(key=lambda clip: (clip.start_ticks, clip.id))
+        results.append((track, consolidated, output))
+    return results
+
+
+def consolidate_track_clips(project: Project, track: Track, clip_ids: list[str], output_dir: Path, sample_rate: int = 48000) -> tuple[AudioClip, Path]:
+    """Render selected same-track clips into one pre-fader PCM clip.
+
+    The bounce intentionally excludes track volume/pan/automation because those remain
+    live mixer controls. Clip trims, clip gain, fades, automatic selected-clip
+    crossfades, editable lyric timings, and already-rendered warp/processing proxy
+    audio are baked. Track insert effects stay live rather than being baked and then
+    applied a second time. Gaps are preserved as silence. Summing is raw floating-point
+    mixdown rather than a hidden loudness normalize; PCM encoding clips exactly like
+    the eventual output path.
+    """
+    missing = next((clip_id for clip_id in clip_ids if not any(clip.id == clip_id for clip in track.clips)), None)
+    if missing is not None:
+        raise ValueError(f"clip not found on selected track: {missing}")
+    results = consolidate_project_clips(project, clip_ids, output_dir, sample_rate)
+    for result_track, consolidated, output in results:
+        if result_track.id == track.id:
+            return consolidated, output
+    raise ValueError("selected clips resolve to an empty consolidation range")

@@ -58,7 +58,7 @@ function overlappingRepaintClip(project: Project, startS: number, endS: number, 
 
 const ACESTEP_TRACK_NAMES = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 const DEFAULT_BGM_TRACKS = ['drums', 'bass', 'keyboard', 'guitar']
-const ACESTEP_LAYER_TRACKS = ACESTEP_TRACK_NAMES.filter(name => name !== 'vocals' && name !== 'backing_vocals')
+const ACESTEP_LAYER_TRACKS = ACESTEP_TRACK_NAMES
 const SOUND_PROMPT_EXAMPLES = [
   'Heavy rain falling on a cobblestone street',
   'A distant thunderstorm rolling over empty hills',
@@ -175,6 +175,7 @@ function RenderPanel(props: Props) {
   const [inspireInstrumental, setInspireInstrumental] = useState(true)
   const [selectedBgmTracks, setSelectedBgmTracks] = useState<string[]>(DEFAULT_BGM_TRACKS)
   const [instrumentLayerTrack, setInstrumentLayerTrack] = useState('drums')
+  const [instrumentLayerLyrics, setInstrumentLayerLyrics] = useState('')
   const [extractTrack, setExtractTrack] = useState('vocals')
   const [coverStrength, setCoverStrength] = useState('1.0')
   const autoRenderAttempts = useRef<Record<string, string>>({})
@@ -232,6 +233,8 @@ function RenderPanel(props: Props) {
   const explicitSourceClip = props.sourceClipId ? props.project.tracks.flatMap(track => track.clips).find(clip => clip.id === props.sourceClipId) || null : null
   const vocal2bgmClip = explicitSourceClip || (sourceAudio ? sourceClipForPath(props.project, sourceAudio, props.playheadTicks) : null)
   const layerTimeSelection = repaintEnd > repaintStart ? { startS: repaintStart, endS: repaintEnd } : undefined
+  const vocalLayerSelected = instrumentLayerTrack === 'vocals' || instrumentLayerTrack === 'backing_vocals'
+  const layerLyricsMissing = vocalLayerSelected && !instrumentLayerLyrics.trim()
 
   useEffect(() => {
     window.localStorage.setItem('openace.autoRender', autoRender ? '1' : '0')
@@ -1553,28 +1556,31 @@ function RenderPanel(props: Props) {
         <div className="add-layer-panel">
           <div className="inspire-me-title">{t('Add a Layer')} <span>{t('bounded ACE-Step lego slice')}</span></div>
           <div className="repaint-grid instrument-layer-grid">
-            <label>{t('Instrument layer')}
+            <label>{t('Layer type')}
               <DawSelect
                 compact
                 selectClassName="instrument-layer-select"
-                ariaLabel={t('Instrument layer')}
+                ariaLabel={t('Layer type')}
                 value={instrumentLayerTrack}
                 onChange={setInstrumentLayerTrack}
                 options={ACESTEP_LAYER_TRACKS.map(name => ({ value: name, label: t(name.replace('_', ' ')) }))}
               />
             </label>
           </div>
+          {vocalLayerSelected && <label className="field-label instrument-layer-lyrics-label">{t('Layer lyrics')}
+            <textarea className="instrument-layer-lyrics-input" rows={3} maxLength={4096} value={instrumentLayerLyrics} onChange={event => setInstrumentLayerLyrics(event.target.value)} placeholder={t('lyrics required for vocals/backing vocals layer')} />
+          </label>}
           <button
-            disabled={!effectiveSourceAudio || selectedVocalRenderBlocked || busy === 'instrument-layer'}
+            disabled={!effectiveSourceAudio || layerLyricsMissing || selectedVocalRenderBlocked || busy === 'instrument-layer'}
             className="wide-action secondary instrument-layer-button"
-            title={t('Generate one isolated ACE-Step lego instrument track conditioned on the selected source segment; output is a separate accompaniment lane, not a full mix')}
-            onClick={() => run('instrument-layer', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id))}
-          >{t('Generate instrument layer')}</button>
+            title={t('Generate one isolated ACE-Step lego layer conditioned on the selected source segment, custom style caption, and vocal lyrics when applicable; output is a separate accompaniment lane, not a full mix')}
+            onClick={() => run('instrument-layer', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip?.id, undefined, vocalLayerSelected ? instrumentLayerLyrics : ''))}
+          >{t(vocalLayerSelected ? 'Generate vocal layer' : 'Generate instrument layer')}</button>
           <button
-            disabled={!vocal2bgmClip || !layerTimeSelection || selectedVocalRenderBlocked || busy === 'instrument-layer-selection'}
+            disabled={!vocal2bgmClip || !layerTimeSelection || layerLyricsMissing || selectedVocalRenderBlocked || busy === 'instrument-layer-selection'}
             className="wide-action secondary add-layer-selection-button"
             title={t('Generate one isolated ACE-Step lego layer for the Alt-drag time selection; the selection must lie inside an unwarped source arrangement clip and the output is placed at the selection start')}
-            onClick={() => vocal2bgmClip && layerTimeSelection && run('instrument-layer-selection', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip.id, layerTimeSelection))}
+            onClick={() => vocal2bgmClip && layerTimeSelection && run('instrument-layer-selection', () => api.instrumentLayer(props.project.id, effectiveSourceAudio, instrumentLayerTrack, caption, usesSelectedVocalRender ? props.track?.id : undefined, vocal2bgmClip.id, layerTimeSelection, vocalLayerSelected ? instrumentLayerLyrics : ''))}
           >{t('Add layer to time selection')}</button>
           {layerTimeSelection && <div className="hint layer-selection-source">{t('time selection: {start}–{end}s · unwarped source clip required', { start: layerTimeSelection.startS.toFixed(2), end: layerTimeSelection.endS.toFixed(2) })}</div>}
         </div>

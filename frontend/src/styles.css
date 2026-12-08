@@ -537,6 +537,22 @@
 .clip-tool-error { color: #ff8ba0; margin-top: 4px; line-height: 1.25; white-space: normal; }
 .clip-tool-notice { color: #8be5c7; margin-top: 4px; line-height: 1.25; white-space: normal; }
 
+.arrangement-tool-feedback {
+  position: sticky;
+  left: 72px;
+  bottom: 8px;
+  display: inline-block;
+  z-index: 8;
+  max-width: min(520px, calc(100% - 96px));
+  padding: 6px 9px;
+  border: 1px solid #30384f;
+  border-radius: 7px;
+  background: rgba(15, 18, 28, 0.92);
+  box-shadow: 0 8px 24px rgba(0,0,0,.38);
+  pointer-events: none;
+  font-size: 10px;
+}
+
 .arrangement-view canvas {
   display: block;
   width: 100%;
