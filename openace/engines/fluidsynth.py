@@ -20,6 +20,7 @@ import numpy as np
 
 from openace.core.expression import _seconds_to_ticks_array
 from openace.core.midi_clips import control_value_at
+from openace.core.platform_utils import is_windows
 
 _CONTROL_STEP_SECONDS = 0.01
 _DEFAULT_TAIL_SECONDS = 2.0
@@ -31,6 +32,19 @@ class FluidSynthUnavailable(RuntimeError):
 
 
 def _library() -> ctypes.CDLL | None:
+    if is_windows():
+        candidates: list[str] = []
+        for name in ("libfluidsynth-3", "libfluidsynth-2", "libfluidsynth", "fluidsynth"):
+            resolved = ctypes.util.find_library(name)
+            if resolved:
+                candidates.append(resolved)
+        candidates.extend(("libfluidsynth-3.dll", "libfluidsynth-2.dll", "libfluidsynth.dll", "fluidsynth.dll"))
+        for candidate in dict.fromkeys(candidates):
+            try:
+                return ctypes.CDLL(candidate)
+            except OSError:
+                continue
+        return None
     path = ctypes.util.find_library("fluidsynth")
     if not path:
         return None
@@ -45,6 +59,14 @@ def _soundfont_candidates() -> list[Path]:
     configured = os.environ.get("OPENACE_FLUIDSYNTH_SF2", "").strip()
     if configured:
         candidates.append(Path(configured).expanduser())
+    if is_windows():
+        local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+        program_data = os.environ.get("PROGRAMDATA", "").strip()
+        if local_app_data:
+            candidates.append(Path(local_app_data) / "OpenACE" / "soundfonts" / "FluidR3_GM.sf2")
+        if program_data:
+            candidates.append(Path(program_data) / "OpenACE" / "soundfonts" / "FluidR3_GM.sf2")
+        candidates.append(Path("C:/soundfonts/FluidR3_GM.sf2"))
     candidates.extend(
         Path(item)
         for item in (

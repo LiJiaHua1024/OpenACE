@@ -129,10 +129,50 @@ def test_fluidsynth_render_feeds_insert_effects_and_reverb_export_tail():
 
 
 def test_missing_fluidsynth_falls_back_to_documented_preview(monkeypatch):
+    def _missing_cdll(_name):
+        raise OSError("missing FluidSynth library")
+
     monkeypatch.setattr("ctypes.util.find_library", lambda _name: None)
+    monkeypatch.setattr("ctypes.CDLL", _missing_cdll)
     project, track, clip = _project_with_note()
     with pytest.raises(FluidSynthUnavailable):
         render_midi_clip(project, track, clip, 8000, tail_seconds=0.1)
     rendered = _midi_track_buffer(project, track, 8000, apply_track_mixdown=False)
     assert rendered is not None
     assert float(np.max(np.abs(rendered[0]))) > 0.005
+
+
+def test_windows_fluidsynth_library_falls_back_to_libfluidsynth3_dll(monkeypatch):
+    from openace.engines import fluidsynth as fs_mod
+
+    sentinel = object()
+    tried: list[str] = []
+
+    def _fake_cdll(name):
+        tried.append(name)
+        if name == "libfluidsynth-3.dll":
+            return sentinel
+        raise OSError(f"not found: {name}")
+
+    monkeypatch.setattr(fs_mod, "is_windows", lambda: True)
+    monkeypatch.setattr(fs_mod.ctypes.util, "find_library", lambda _name: None)
+    monkeypatch.setattr(fs_mod.ctypes, "CDLL", _fake_cdll)
+    assert fs_mod._library() is sentinel
+    assert tried == ["libfluidsynth-3.dll"]
+
+
+def test_windows_soundfont_candidates_include_appdata_and_default_paths(monkeypatch, tmp_path):
+    from openace.engines import fluidsynth as fs_mod
+
+    custom = tmp_path / "custom.sf2"
+    local_app = tmp_path / "local_app"
+    prog_data = tmp_path / "prog_data"
+    monkeypatch.setattr(fs_mod, "is_windows", lambda: True)
+    monkeypatch.setenv("OPENACE_FLUIDSYNTH_SF2", str(custom))
+    monkeypatch.setenv("LOCALAPPDATA", str(local_app))
+    monkeypatch.setenv("PROGRAMDATA", str(prog_data))
+    candidates = fs_mod._soundfont_candidates()
+    assert candidates[0] == custom
+    assert candidates[1] == local_app / "OpenACE" / "soundfonts" / "FluidR3_GM.sf2"
+    assert candidates[2] == prog_data / "OpenACE" / "soundfonts" / "FluidR3_GM.sf2"
+    assert str(candidates[3]).replace("\\", "/").endswith("C:/soundfonts/FluidR3_GM.sf2")

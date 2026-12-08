@@ -420,7 +420,6 @@ def _midi_track_buffer(
     if getattr(track, "type", None) is None or track.type.value != "midi":
         return None
     clip_renderings: list[tuple[float, np.ndarray]] = []
-    latest_end = 0.0
     for clip in sorted(track.midi_clips, key=lambda item: (item.start_ticks, item.id)):
         if clip.disabled:
             continue
@@ -514,18 +513,15 @@ def _midi_track_buffer(
         stereo = _apply_midi_clip_fades(stereo, project, clip, sample_rate)
         stereo = _apply_midi_automatic_crossfades(stereo, project, track, clip, sample_rate)
         clip_renderings.append((clip_start_seconds, stereo))
-        latest_end = max(latest_end, clip_start_seconds + len(stereo) / sample_rate)
     if not clip_renderings:
         return None
-    length = max(1, int(math.ceil(latest_end * sample_rate)) + 1)
-    stereo_source = np.zeros((length, 1), dtype=np.float32)
     combined: np.ndarray | None = None
     for clip_start_seconds, stereo in clip_renderings:
         start_sample = max(0, int(round(clip_start_seconds * sample_rate)))
         combined = _accumulate_timeline_buffer(combined, stereo, start_sample)
-    if combined is not None:
-        stereo_source = combined
-    effected = apply_effect_chain(stereo_source, sample_rate, track.effects, preserve_tail=preserve_tail)
+    if combined is None:
+        return None
+    effected = apply_effect_chain(combined, sample_rate, track.effects, preserve_tail=preserve_tail)
     processed = _apply_track_mix(project, track, effected, sample_rate) if apply_track_mixdown else effected
     return processed.astype(np.float32), sample_rate
 
