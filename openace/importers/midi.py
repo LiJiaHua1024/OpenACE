@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Tuple
 
 import mido
 from mido.midifiles.meta import meta_charset
 
-from openace.core.models import EnvelopePoint, MidiClip, MidiControlPoint, MidiNote, Note, Project, TempoPoint, Track, TrackType
+from openace.core.models import (
+    EnvelopePoint,
+    MidiClip,
+    MidiControlPoint,
+    MidiNote,
+    Note,
+    Project,
+    TempoPoint,
+    Track,
+    TrackType,
+)
 
 
 class UnsupportedMidiLyricLanguageError(ValueError):
@@ -49,7 +58,7 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
         project.tempo_map = [TempoPoint(ticks=0, bpm=120.0, curve="step")]
         project.bpm = 120.0
     for track_index, midi_track in enumerate(mid.tracks):
-        active: Dict[tuple[int, int], Tuple[int, int, str]] = {}
+        active: dict[tuple[int, int], tuple[int, int, str]] = {}
         pending_lyric = ""
         abs_ticks = 0
         channel_data: dict[int, dict[str, object]] = {}

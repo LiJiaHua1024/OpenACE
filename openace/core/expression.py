@@ -8,6 +8,50 @@ _NEUTRAL = 0.5
 _DYNAMIC_RANGE_DB = 12.0
 
 
+def _invert_curved_segment_array(
+    project: Project,
+    seconds: np.ndarray,
+    start_ticks: float,
+    end_ticks: float,
+    start_bpm: float,
+    end_bpm: float,
+    curve_mid_bpm: float,
+) -> np.ndarray:
+    """Vectorized inverse of one 64-piece curved tempo segment."""
+    pieces = 64
+    full_span = end_ticks - start_ticks
+    piece_span = full_span / pieces
+    ratios = np.arange(pieces + 1, dtype=np.float64) / pieces
+    boundary_bpm = np.asarray(
+        [project._curve_bpm_at(start_bpm, end_bpm, float(ratio), curve_mid_bpm) for ratio in ratios],
+        dtype=np.float64,
+    )
+    piece_seconds = np.asarray(
+        [
+            project._linear_piece_seconds(piece_span, float(boundary_bpm[index]), float(boundary_bpm[index + 1]))
+            for index in range(pieces)
+        ],
+        dtype=np.float64,
+    )
+    cumulative = np.concatenate(([0.0], np.cumsum(piece_seconds)))
+    piece_indexes = np.clip(np.searchsorted(cumulative[1:], seconds, side="left"), 0, pieces - 1)
+    elapsed = cumulative[piece_indexes]
+    piece_start_bpm = boundary_bpm[piece_indexes]
+    piece_end_bpm = boundary_bpm[piece_indexes + 1]
+    remaining = seconds - elapsed
+    offsets = np.empty_like(seconds)
+    constant = np.abs(piece_end_bpm - piece_start_bpm) < 1e-9
+    if np.any(constant):
+        offsets[constant] = remaining[constant] * piece_start_bpm[constant] / 60.0 * project.ppq
+    varying = ~constant
+    if np.any(varying):
+        local_bpm = piece_start_bpm[varying] * np.exp(
+            remaining[varying] * project.ppq / 60.0 * (piece_end_bpm[varying] - piece_start_bpm[varying]) / piece_span
+        )
+        offsets[varying] = piece_span * (local_bpm - piece_start_bpm[varying]) / (piece_end_bpm[varying] - piece_start_bpm[varying])
+    return start_ticks + full_span * piece_indexes / pieces + offsets
+
+
 def _seconds_to_ticks_array(project: Project, seconds: np.ndarray) -> np.ndarray:
     """Vectorized exact inverse of Project.ticks_to_seconds for automation DSP."""
     points = project.normalized_tempo_map()
@@ -18,21 +62,38 @@ def _seconds_to_ticks_array(project: Project, seconds: np.ndarray) -> np.ndarray
     elapsed = 0.0
     previous = points[0]
     for point in points[1:]:
-        segment_seconds = project._segment_seconds(previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve == "linear")
-        segments.append((elapsed, elapsed + segment_seconds, previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve == "linear"))
+        segment_seconds = project._segment_seconds(
+            previous.ticks,
+            point.ticks,
+            previous.bpm,
+            point.bpm,
+            point.curve == "linear",
+            point.curve_mid_bpm,
+        )
+        segments.append((elapsed, elapsed + segment_seconds, previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve == "linear", point.curve_mid_bpm))
         elapsed += segment_seconds
         previous = point
-    segments.append((elapsed, np.inf, previous.ticks, previous.ticks, previous.bpm, previous.bpm, False))
+    segments.append((elapsed, np.inf, previous.ticks, previous.ticks, previous.bpm, previous.bpm, False, None))
 
     end_seconds = np.asarray([segment[1] for segment in segments], dtype=np.float64)
     indexes = np.searchsorted(end_seconds, samples, side="right")
     for row, segment in enumerate(segments):
-        start_second, _, start_ticks, end_ticks, start_bpm, end_bpm, linear = segment
+        start_second, _, start_ticks, end_ticks, start_bpm, end_bpm, linear, curve_mid_bpm = segment
         mask = (indexes == row) & (samples >= start_second)
         if not np.any(mask):
             continue
         local_seconds = samples[mask] - start_second
-        if linear and abs(end_bpm - start_bpm) > 1e-9:
+        if linear and curve_mid_bpm is not None:
+            result[mask] = _invert_curved_segment_array(
+                project,
+                local_seconds,
+                start_ticks,
+                end_ticks,
+                start_bpm,
+                end_bpm,
+                curve_mid_bpm,
+            )
+        elif linear and abs(end_bpm - start_bpm) > 1e-9:
             span = end_ticks - start_ticks
             bpm = start_bpm * np.exp(local_seconds * project.ppq / 60.0 * (end_bpm - start_bpm) / span)
             result[mask] = start_ticks + span * (bpm - start_bpm) / (end_bpm - start_bpm)
@@ -50,7 +111,7 @@ def envelope_value(points: list[EnvelopePoint], ticks: float, default: float = _
         return float(ordered[0].value)
     if ticks >= ordered[-1].ticks:
         return float(ordered[-1].value)
-    for left, right in zip(ordered, ordered[1:]):
+    for left, right in zip(ordered, ordered[1:], strict=False):
         if left.ticks <= ticks <= right.ticks:
             if left.curve == "step":
                 return float(right.value if ticks >= right.ticks else left.value)
@@ -90,7 +151,7 @@ def apply_note_velocity(audio: np.ndarray, sample_rate: int, project: Project, t
     if audio.ndim == 1:
         audio = audio[:, None]
     envelope = np.ones(len(audio), dtype=np.float32)
-    for note, db in zip(notes, gain_db):
+    for note, db in zip(notes, gain_db, strict=False):
         start_seconds = project.ticks_to_seconds(note.start_ticks)
         end_seconds = project.ticks_to_seconds(note.start_ticks + note.duration_ticks)
         start = max(0, min(len(audio), int(round(start_seconds * sample_rate))))

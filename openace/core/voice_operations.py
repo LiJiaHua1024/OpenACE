@@ -1,16 +1,16 @@
 """Shared voice-library operations for API, CLI, and MCP surfaces."""
 from __future__ import annotations
 
-from typing import Callable, List, Tuple
+from collections.abc import Callable
 
 from openace.core.models import Project
 from openace.core.project_store import ProjectStore
 from openace.core.voice_library import VoiceLibrary, VoiceProfile
 
 
-def scan_voice_usage(store: ProjectStore, voice: VoiceProfile) -> List[Tuple[Project, object]]:
+def scan_voice_usage(store: ProjectStore, voice: VoiceProfile) -> list[tuple[Project, object]]:
     """Find project tracks that reference a voice by id or by its audio path."""
-    usages: List[Tuple[Project, object]] = []
+    usages: list[tuple[Project, object]] = []
     for path in sorted(store.root.glob("*.openace.json")):
         try:
             project = Project.load(path)

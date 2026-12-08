@@ -1,18 +1,23 @@
 """Persistent zero-shot reference voice library."""
 from __future__ import annotations
 
+import builtins
 import json
 import time
 from functools import lru_cache
 from pathlib import Path
-from typing import BinaryIO, Dict, List, Optional
+from typing import BinaryIO
 
 import numpy as np
 import soundfile as sf
 from pydantic import BaseModel
 
 from openace.core.models import new_id
-from openace.core.platform_utils import atomic_write_text, sanitize_filename_component, read_text_shared
+from openace.core.platform_utils import (
+    atomic_write_text,
+    read_text_shared,
+    sanitize_filename_component,
+)
 
 UNISON_PRESET_LANGUAGES = {"zh", "en", "mixed", "mixed-yue", "yue"}
 
@@ -33,38 +38,38 @@ class VoiceProfile(BaseModel):
     rms_dbfs: float = -120.0
     silence_ratio: float = 1.0
     voiced_seconds: float = 0.0
-    quality_warnings: List[str] = []
-    source_voice_id: Optional[str] = None
-    trim_start_seconds: Optional[float] = None
-    trim_end_seconds: Optional[float] = None
+    quality_warnings: list[str] = []
+    source_voice_id: str | None = None
+    trim_start_seconds: float | None = None
+    trim_end_seconds: float | None = None
     origin: str = "custom"
-    native_language: Optional[str] = None
-    tags: List[str] = []
-    license_label: Optional[str] = None
+    native_language: str | None = None
+    tags: list[str] = []
+    license_label: str | None = None
 
 
 
 class UnisonPresetVoice(BaseModel):
     voice_id: str
-    reference_voice_path: Optional[str] = None
+    reference_voice_path: str | None = None
     gain: float = 1.0
 
 
 class UnisonPreset(BaseModel):
     id: str
     name: str
-    tags: List[str] = []
+    tags: list[str] = []
     language: str = "zh"
     created_at: float
     updated_at: float
     offset_ms: float = 12.0
     spread: float = 0.5
-    voices: List[UnisonPresetVoice] = []
+    voices: list[UnisonPresetVoice] = []
     storage_scope: str = "local"
 
 
-def clean_unison_preset_tags(tags: Optional[List[str]]) -> List[str]:
-    cleaned: List[str] = []
+def clean_unison_preset_tags(tags: list[str] | None) -> list[str]:
+    cleaned: list[str] = []
     for raw in tags or []:
         tag = str(raw).strip()
         if len(tag) > 32:
@@ -76,7 +81,7 @@ def clean_unison_preset_tags(tags: Optional[List[str]]) -> List[str]:
     return cleaned
 
 
-def validate_unison_preset_fields(name: str, tags: Optional[List[str]], language: str, offset_ms: float, spread: float, voices: List[Dict]) -> dict:
+def validate_unison_preset_fields(name: str, tags: list[str] | None, language: str, offset_ms: float, spread: float, voices: list[dict]) -> dict:
     cleaned_name = str(name).strip()
     if not cleaned_name:
         raise ValueError("unison preset name must not be empty")
@@ -123,7 +128,7 @@ PREMADE_VOICE_LICENSE = "SoulX-Singer example prompt · Apache-2.0 · open demo 
 
 
 @lru_cache(maxsize=1)
-def premade_voice_profiles() -> List[VoiceProfile]:
+def premade_voice_profiles() -> list[VoiceProfile]:
     """Return immutable bundled open demo references with truthful provenance.
 
     These are unmodified Apache-2.0 SoulX-Singer prompt examples. They make a fresh
@@ -134,7 +139,7 @@ def premade_voice_profiles() -> List[VoiceProfile]:
         ("premade-soulx-demo-zh", "Open Demo Voice · Mandarin", "soulx_demo_zh_prompt.mp3", "zh", ["open-demo", "mandarin", "zero-shot"]),
         ("premade-soulx-demo-en", "Open Demo Voice · English", "soulx_demo_en_prompt.mp3", "en", ["open-demo", "english", "zero-shot"]),
     ]
-    profiles: List[VoiceProfile] = []
+    profiles: list[VoiceProfile] = []
     for voice_id, name, filename, language, tags in definitions:
         path = PREMADE_VOICE_ROOT / filename
         if not path.exists():
@@ -224,7 +229,7 @@ class VoiceLibrary:
         self.root.mkdir(parents=True, exist_ok=True)
         self.metadata_path = self.root / "voices.json"
 
-    def _load(self) -> List[VoiceProfile]:
+    def _load(self) -> builtins.list[VoiceProfile]:
         if not self.metadata_path.exists():
             return []
         try:
@@ -233,11 +238,11 @@ class VoiceLibrary:
         except Exception:
             return []
 
-    def _save(self, voices: List[VoiceProfile]) -> None:
+    def _save(self, voices: builtins.list[VoiceProfile]) -> None:
         payload = json.dumps([voice.model_dump(mode="json") for voice in voices], ensure_ascii=False, indent=2)
         atomic_write_text(self.metadata_path, payload)
 
-    def list(self) -> List[VoiceProfile]:
+    def list(self) -> builtins.list[VoiceProfile]:
         customs = sorted(
             [voice for voice in self._load() if Path(voice.path).exists()],
             key=lambda voice: voice.created_at,
@@ -396,7 +401,7 @@ class VoiceLibrary:
     def _library_voice_ids(self) -> set[str]:
         return {voice.id for voice in self.list()}
 
-    def load_library_state(self) -> Dict:
+    def load_library_state(self) -> dict:
         """Load persistent local voice likes/recents, pruning references to deleted voices."""
         valid_ids = self._library_voice_ids()
         state = {"likes": [], "recent": []}
@@ -427,10 +432,10 @@ class VoiceLibrary:
         recent.sort(key=lambda item: item["at"], reverse=True)
         return {"likes": likes[:128], "recent": recent[:24]}
 
-    def _save_library_state(self, state: Dict) -> None:
+    def _save_library_state(self, state: dict) -> None:
         atomic_write_text(self.library_state_path, json.dumps(state, ensure_ascii=False, indent=2))
 
-    def set_voice_like(self, voice_id: str, liked: bool) -> Dict:
+    def set_voice_like(self, voice_id: str, liked: bool) -> dict:
         """Persist whether an existing custom or premade voice is liked."""
         self.get(voice_id)
         state = self.load_library_state()
@@ -441,7 +446,7 @@ class VoiceLibrary:
         self._save_library_state(state)
         return state
 
-    def record_voice_use(self, voice_id: str) -> Dict:
+    def record_voice_use(self, voice_id: str) -> dict:
         """Record a real assignment/placement use for local Recent ordering."""
         self.get(voice_id)
         state = self.load_library_state()
@@ -451,7 +456,7 @@ class VoiceLibrary:
         self._save_library_state(state)
         return state
 
-    def library_payload(self) -> Dict:
+    def library_payload(self) -> dict:
         """Return voices plus truthful local-only library state for API/CLI/MCP clients."""
         state = self.load_library_state()
         return {
@@ -466,7 +471,7 @@ class VoiceLibrary:
     def unison_presets_path(self) -> Path:
         return self.root / "unison_presets.json"
 
-    def _load_unison_presets(self) -> List[UnisonPreset]:
+    def _load_unison_presets(self) -> builtins.list[UnisonPreset]:
         if not self.unison_presets_path.exists():
             return []
         try:
@@ -475,11 +480,11 @@ class VoiceLibrary:
         except Exception:
             return []
 
-    def _save_unison_presets(self, presets: List[UnisonPreset]) -> None:
+    def _save_unison_presets(self, presets: builtins.list[UnisonPreset]) -> None:
         payload = json.dumps([preset.model_dump(mode="json") for preset in presets], ensure_ascii=False, indent=2)
         atomic_write_text(self.unison_presets_path, payload)
 
-    def list_unison_presets(self) -> List[UnisonPreset]:
+    def list_unison_presets(self) -> builtins.list[UnisonPreset]:
         return sorted(self._load_unison_presets(), key=lambda preset: preset.updated_at, reverse=True)
 
     def get_unison_preset(self, preset_id: str) -> UnisonPreset:
@@ -488,7 +493,7 @@ class VoiceLibrary:
                 return preset
         raise KeyError(f"unison preset not found: {preset_id}")
 
-    def save_unison_preset(self, name: str, tags: Optional[List[str]], language: str, offset_ms: float, spread: float, voices: List[Dict]) -> UnisonPreset:
+    def save_unison_preset(self, name: str, tags: builtins.list[str] | None, language: str, offset_ms: float, spread: float, voices: builtins.list[dict]) -> UnisonPreset:
         fields = validate_unison_preset_fields(name, tags, language, offset_ms, spread, voices)
         now = time.time()
         preset = UnisonPreset(id=new_id("unisonpreset"), created_at=now, updated_at=now, **fields)
@@ -497,7 +502,7 @@ class VoiceLibrary:
         self._save_unison_presets(presets)
         return preset
 
-    def update_unison_preset(self, preset_id: str, name: Optional[str] = None, tags: Optional[List[str]] = None, language: Optional[str] = None) -> UnisonPreset:
+    def update_unison_preset(self, preset_id: str, name: str | None = None, tags: builtins.list[str] | None = None, language: str | None = None) -> UnisonPreset:
         presets = self._load_unison_presets()
         for index, preset in enumerate(presets):
             if preset.id != preset_id:

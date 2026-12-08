@@ -151,6 +151,7 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
 
             # A valid external controller payload wins and replaces only the target span.
             external = json.loads(controller_text)
+            external["controller"].pop("layers", None)  # exercise the backward-compatible single-lane schema explicitly
             external["controller"]["points"] = [{"tick": 0, "value": 10}, {"tick": 120, "value": 100}, {"tick": 240, "value": 30}]
             external_text = json.dumps(external)
             page.evaluate("(text) => navigator.clipboard.writeText(text)", external_text)

@@ -5,7 +5,6 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Optional
 
 from openace.core.models import AudioClip, Project, Track, TrackType, VideoClip, new_id
 from openace.core.platform_utils import sanitize_filename_component

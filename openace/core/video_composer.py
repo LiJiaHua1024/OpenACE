@@ -9,7 +9,7 @@ from __future__ import annotations
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import numpy as np
 
@@ -19,19 +19,19 @@ MAX_SCORING_SECONDS = 180.0
 SESSIONS_KEY = "video_composer_sessions"
 
 
-def video_composer_sessions(project: Project) -> List[Dict[str, Any]]:
+def video_composer_sessions(project: Project) -> list[dict[str, Any]]:
     raw = (project.metadata or {}).get(SESSIONS_KEY, [])
     return raw if isinstance(raw, list) else []
 
 
-def save_video_composer_sessions(project: Project, sessions: List[Dict[str, Any]]) -> None:
+def save_video_composer_sessions(project: Project, sessions: list[dict[str, Any]]) -> None:
     metadata = dict(project.metadata or {})
     metadata[SESSIONS_KEY] = sessions
     project.metadata = metadata
     project.touch()
 
 
-def create_video_composer_session(project: Project, title: str = "") -> Dict[str, Any]:
+def create_video_composer_session(project: Project, title: str = "") -> dict[str, Any]:
     sessions = list(video_composer_sessions(project))
     session = {
         "id": new_id("vcsession"),
@@ -45,7 +45,7 @@ def create_video_composer_session(project: Project, title: str = "") -> Dict[str
     return session
 
 
-def get_video_composer_session(project: Project, session_id: str) -> Dict[str, Any]:
+def get_video_composer_session(project: Project, session_id: str) -> dict[str, Any]:
     for session in video_composer_sessions(project):
         if session.get("id") == session_id:
             return session
@@ -57,9 +57,9 @@ def append_video_composer_message(
     session_id: str,
     role: str,
     text: str,
-    job_id: Optional[str] = None,
-    analysis: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    job_id: str | None = None,
+    analysis: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if role not in {"user", "assistant"}:
         raise ValueError("video composer role must be user or assistant")
     sessions = list(video_composer_sessions(project))
@@ -90,7 +90,7 @@ def _classification(value: float, low: float, high: float, labels: tuple[str, st
     return labels[1]
 
 
-def analyze_video_motion(path: Path, start_seconds: float, duration_seconds: float) -> Dict[str, Any]:
+def analyze_video_motion(path: Path, start_seconds: float, duration_seconds: float) -> dict[str, Any]:
     """Measure coarse brightness/color/motion signals from sampled video frames.
 
     This is deliberately a signal analysis, not semantic visual understanding. Scene
@@ -101,7 +101,7 @@ def analyze_video_motion(path: Path, start_seconds: float, duration_seconds: flo
     start = max(0.0, float(start_seconds))
     duration = float(duration_seconds)
     if not 1.0 <= duration <= MAX_SCORING_SECONDS:
-        raise ValueError(f"Video Composer music scoring currently supports 1–180 seconds per cue because the local ACE-Step text2music backend is bounded to 180 seconds")
+        raise ValueError("Video Composer music scoring currently supports 1–180 seconds per cue because the local ACE-Step text2music backend is bounded to 180 seconds")
     command = [
         "ffmpeg", "-v", "error",
         "-ss", f"{start:.6f}", "-t", f"{duration:.6f}", "-i", str(path),
@@ -146,7 +146,7 @@ def analyze_video_motion(path: Path, start_seconds: float, duration_seconds: flo
     }
 
 
-def video_composer_range(project: Project, use_loop: bool = False) -> Dict[str, Any]:
+def video_composer_range(project: Project, use_loop: bool = False) -> dict[str, Any]:
     clip = project.video_track.clip
     if clip is None:
         raise ValueError("Video Composer requires an imported video")
@@ -189,7 +189,7 @@ def video_composer_range(project: Project, use_loop: bool = False) -> Dict[str, 
     }
 
 
-def compose_video_music_caption(user_prompt: str, analysis: Dict[str, Any], prior_prompts: Optional[List[str]] = None) -> str:
+def compose_video_music_caption(user_prompt: str, analysis: dict[str, Any], prior_prompts: list[str] | None = None) -> str:
     prompt = " ".join(str(user_prompt or "").split())
     if not prompt:
         raise ValueError("describe the music you want before generating")
@@ -212,7 +212,7 @@ def compose_video_music_caption(user_prompt: str, analysis: Dict[str, Any], prio
     )
 
 
-def prepare_video_music_scoring(project: Project, prompt: str, use_loop: bool = False, prior_prompts: Optional[List[str]] = None) -> Dict[str, Any]:
+def prepare_video_music_scoring(project: Project, prompt: str, use_loop: bool = False, prior_prompts: list[str] | None = None) -> dict[str, Any]:
     clip = project.video_track.clip
     if clip is None:
         raise ValueError("Video Composer requires an imported video")
@@ -233,7 +233,7 @@ def prepare_video_music_scoring(project: Project, prompt: str, use_loop: bool = 
     }
 
 
-def record_video_composer_generation(project: Project, session_id: str, prompt: str, prepared: Dict[str, Any], job_id: str) -> Dict[str, Any]:
+def record_video_composer_generation(project: Project, session_id: str, prompt: str, prepared: dict[str, Any], job_id: str) -> dict[str, Any]:
     """Append truthful user/assistant chat entries for one queued scoring job."""
     append_video_composer_message(project, session_id, "user", prompt)
     overlap_note = " The scoring range only partially overlaps the video; analysis used the overlapping video portion while the generated clip keeps the exact selected musical range." if prepared["partial_video_overlap"] else ""

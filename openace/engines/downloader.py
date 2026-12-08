@@ -4,7 +4,6 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Iterable, Optional
 
 from .base import EngineUnavailable
 
@@ -40,7 +39,7 @@ def clone_or_update(url: str, destination: Path) -> Path:
     return destination
 
 
-def download_hf(repo_id: str, local_dir: Path, endpoint: Optional[str] = None) -> Path:
+def download_hf(repo_id: str, local_dir: Path, endpoint: str | None = None) -> Path:
     """Download model weights with Hugging Face mirror support.
 
     Set `HF_ENDPOINT` (for example https://hf-mirror.com) or pass `endpoint`; no API key
@@ -65,7 +64,7 @@ def download_hf(repo_id: str, local_dir: Path, endpoint: Optional[str] = None) -
     return local_dir
 
 
-def ensure_engine_sources(root: Optional[Path] = None) -> tuple[Path, Path]:
+def ensure_engine_sources(root: Path | None = None) -> tuple[Path, Path]:
     root = root or external_dir()
     soulx = clone_or_update(SOULX_REPO, root / "SoulX-Singer")
     acestep = clone_or_update(ACESTEP_REPO, root / "ACE-Step-1.5")

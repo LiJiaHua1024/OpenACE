@@ -10,12 +10,17 @@ import json
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
-from openace.core.midi_clips import clone_midi_clip_for_insert, find_midi_clip, require_midi_track
 from openace.core.editing import validate_project
+from openace.core.midi_clips import clone_midi_clip_for_insert, find_midi_clip, require_midi_track
 from openace.core.models import MidiClip, Project, TrackType, new_id
-from openace.core.partial_clips import copy_vocal_clip, midi_clip_piece, paste_vocal_clip, split_vocal_clip_at
+from openace.core.partial_clips import (
+    copy_vocal_clip,
+    midi_clip_piece,
+    paste_vocal_clip,
+    split_vocal_clip_at,
+)
 from openace.core.platform_utils import atomic_replace, read_text_shared
 from openace.core.project_store import normalize_project_tags
 
@@ -37,7 +42,7 @@ def _strict_int(value: Any, label: str) -> int:
     return int(value)
 
 
-def _arrangement_entries(payload: Dict[str, Any], kind: str) -> List[Dict[str, Any]]:
+def _arrangement_entries(payload: dict[str, Any], kind: str) -> list[dict[str, Any]]:
     """Validate strict local arrangement-sample payload structure before insertion."""
     try:
         range_ticks = _strict_int(payload.get("range_ticks"), f"{kind} sample range")
@@ -46,7 +51,7 @@ def _arrangement_entries(payload: Dict[str, Any], kind: str) -> List[Dict[str, A
     entries = payload.get("clips")
     if range_ticks <= 0 or not isinstance(entries, list) or not entries:
         raise ValueError(f"{kind} sample payload is empty or malformed")
-    validated: List[Dict[str, Any]] = []
+    validated: list[dict[str, Any]] = []
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError(f"{kind} sample clip entries are malformed")
@@ -109,7 +114,7 @@ class LocalSampleLibrary:
     def _sample_path(self, sample_id: str) -> Path:
         return self._sample_dir(sample_id) / "sample.json"
 
-    def _read(self, sample_id: str) -> Dict[str, Any]:
+    def _read(self, sample_id: str) -> dict[str, Any]:
         path = self._sample_path(sample_id)
         if not path.exists():
             raise KeyError(f"sample not found: {sample_id}")
@@ -125,8 +130,8 @@ class LocalSampleLibrary:
             raise ValueError("sample payload is malformed")
         return payload
 
-    def list_samples(self, query: str = "") -> List[Dict[str, Any]]:
-        samples: List[Dict[str, Any]] = []
+    def list_samples(self, query: str = "") -> list[dict[str, Any]]:
+        samples: list[dict[str, Any]] = []
         for directory in sorted(self.root.iterdir(), key=lambda item: item.name):
             if not directory.is_dir() or directory.name.startswith("."):
                 continue
@@ -148,7 +153,7 @@ class LocalSampleLibrary:
         samples.sort(key=lambda item: (-(float(item.get("updated_at") or 0)), str(item.get("name", "")).lower()))
         return samples
 
-    def _write(self, kind: str, clip_payload: Dict[str, Any], project: Project, source_clip_id: str, name: str, description: str, tags: Optional[List[str]], extra: Dict[str, Any]) -> Dict[str, Any]:
+    def _write(self, kind: str, clip_payload: dict[str, Any], project: Project, source_clip_id: str, name: str, description: str, tags: list[str] | None, extra: dict[str, Any]) -> dict[str, Any]:
         sample_name = _clean_text(name, "name", 80)
         if not sample_name:
             raise ValueError("sample name must be non-empty")
@@ -186,7 +191,7 @@ class LocalSampleLibrary:
             shutil.rmtree(temporary, ignore_errors=True)
             raise
 
-    def save_midi_sample(self, project: Project, clip_id: str, name: str, description: str = "", tags: Optional[List[str]] = None) -> Dict[str, Any]:
+    def save_midi_sample(self, project: Project, clip_id: str, name: str, description: str = "", tags: list[str] | None = None) -> dict[str, Any]:
         source_track, clip = find_midi_clip(project, clip_id)
         payload = clip.model_dump(mode="json")
         payload.pop("id", None)
@@ -198,7 +203,7 @@ class LocalSampleLibrary:
             "source_track_type": str(source_track.type),
         })
 
-    def save_vocal_sample(self, project: Project, track_id: str, clip_id: str, name: str, description: str = "", tags: Optional[List[str]] = None) -> Dict[str, Any]:
+    def save_vocal_sample(self, project: Project, track_id: str, clip_id: str, name: str, description: str = "", tags: list[str] | None = None) -> dict[str, Any]:
         payload = copy_vocal_clip(project, track_id, clip_id)
         duration = int(payload["clip"]["duration_ticks"])
         return self._write("vocal", payload, project, clip_id, name or str(payload["clip"].get("name") or "Vocal sample"), description, tags, {
@@ -208,7 +213,7 @@ class LocalSampleLibrary:
             "source_track_type": str(TrackType.VOCAL),
         })
 
-    def save_arrangement_sample(self, project: Project, track_id: str, start_ticks: int, end_ticks: int, name: str, description: str = "", tags: Optional[List[str]] = None) -> Dict[str, Any]:
+    def save_arrangement_sample(self, project: Project, track_id: str, start_ticks: int, end_ticks: int, name: str, description: str = "", tags: list[str] | None = None) -> dict[str, Any]:
         """Save one editable score lane's half-open arrangement range as a local sample.
 
         This bounded operation intentionally handles exactly one MIDI/AI-instrument or
@@ -254,7 +259,7 @@ class LocalSampleLibrary:
         ]
         if not source_clips:
             raise ValueError("arrangement sample range contains no durable vocal clips")
-        selected_ids: List[str] = []
+        selected_ids: list[str] = []
         for source in source_clips:
             current_id = source.id
             current = next(item for item in working.track(track_id).vocal_clips or [] if item.id == current_id)
@@ -302,7 +307,7 @@ class LocalSampleLibrary:
             "source_track_type": str(TrackType.VOCAL),
         })
 
-    def insert_sample(self, project: Project, sample_id: str, target_track_id: str, start_ticks: int) -> Dict[str, Any]:
+    def insert_sample(self, project: Project, sample_id: str, target_track_id: str, start_ticks: int) -> dict[str, Any]:
         sample = self._read(sample_id)
         start_ticks = _strict_int(start_ticks, "sample insertion start")
         if start_ticks < 0:

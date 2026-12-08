@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import List, Literal
+from typing import Literal
 
 import numpy as np
 
+from openace.core.expression import _seconds_to_ticks_array
 from openace.core.models import AudioClip, Project, Track
 
 
@@ -23,7 +24,7 @@ def _ordered_clips(track: Track) -> list[AudioClip]:
     return sorted((clip for clip in track.clips if not clip.disabled), key=lambda clip: (clip.start_ticks, clip.id))
 
 
-def crossfade_intervals(track: Track, clip: AudioClip) -> List[CrossfadeInterval]:
+def crossfade_intervals(track: Track, clip: AudioClip) -> list[CrossfadeInterval]:
     """Return automatic overlap intervals for a clip on its arrangement track."""
     if clip.disabled or clip.duration_ticks is None or clip.duration_ticks <= 0:
         return []
@@ -31,7 +32,7 @@ def crossfade_intervals(track: Track, clip: AudioClip) -> List[CrossfadeInterval
     positions = {item.id: index for index, item in enumerate(ordered)}
     clip_start = clip.start_ticks
     clip_end = clip.start_ticks + clip.duration_ticks
-    intervals: List[CrossfadeInterval] = []
+    intervals: list[CrossfadeInterval] = []
     for other in ordered:
         if other.id == clip.id or other.duration_ticks is None or other.duration_ticks <= 0:
             continue
@@ -79,10 +80,7 @@ def apply_automatic_crossfades(data: np.ndarray, project: Project, track: Track,
         if last <= first:
             continue
         local_seconds = (first + np.arange(last - first, dtype=np.float64)) / sample_rate
-        positions = np.asarray([
-            project.seconds_to_ticks_float(clip_start_seconds + float(offset))
-            for offset in local_seconds
-        ])
+        positions = _seconds_to_ticks_array(project, clip_start_seconds + local_seconds)
         progress = np.clip((positions - interval.start_ticks) / max(1e-9, interval.end_ticks - interval.start_ticks), 0.0, 1.0)
         if interval.role == "outgoing":
             shape = np.cos(progress * np.pi / 2.0)

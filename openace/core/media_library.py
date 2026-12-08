@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from pathlib import Path
 import json
 import math
 import time
-from typing import Any, Optional
+from pathlib import Path
+from typing import Any
 
 from .audio_editing import auto_analyze_long_clip_tempo
 from .audio_file_imports import delete_audio_source_and_orphaned_decode_cache, probe_audio_file
@@ -72,7 +72,7 @@ def save_smart_collections(root: Path, collections: list[dict[str, Any]]) -> Non
     atomic_write_text(smart_collections_path(root), json.dumps(collections, ensure_ascii=False, indent=2))
 
 
-def validate_smart_collection(payload: dict[str, Any], collection_id: Optional[str] = None) -> dict[str, Any]:
+def validate_smart_collection(payload: dict[str, Any], collection_id: str | None = None) -> dict[str, Any]:
     """Validate a user smart collection without evaluating or copying media."""
     name = str(payload.get("name") or "").strip()
     if not name or len(name) > 80:
@@ -124,7 +124,7 @@ def validate_smart_collection(payload: dict[str, Any], collection_id: Optional[s
     }
 
 
-def upsert_smart_collection(root: Path, payload: dict[str, Any], collection_id: Optional[str] = None) -> dict[str, Any]:
+def upsert_smart_collection(root: Path, payload: dict[str, Any], collection_id: str | None = None) -> dict[str, Any]:
     collections = load_smart_collections(root)
     existing = next((item for item in collections if item.get("id") == collection_id), None) if collection_id else None
     if collection_id and existing is None:

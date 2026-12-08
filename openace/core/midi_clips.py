@@ -2,10 +2,19 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Literal, Optional
+from typing import Any, Literal
 
-from openace.core.models import MidiClip, MidiControlPoint, MidiNote, Project, Track, TrackType, new_id
+from openace.core.models import (
+    MidiClip,
+    MidiControlPoint,
+    MidiNote,
+    Project,
+    Track,
+    TrackType,
+    new_id,
+)
 
 
 def normalize_controller_key(key: str) -> str:
@@ -43,8 +52,8 @@ def control_value_at(points: Iterable[MidiControlPoint], tick: float, key: str) 
     return float(before.value + (after.value - before.value) * progress)
 
 
-def clone_controller_curves(curves: Dict[str, List[MidiControlPoint]], *, fresh_ids: bool = True) -> Dict[str, List[MidiControlPoint]]:
-    cloned: Dict[str, List[MidiControlPoint]] = {}
+def clone_controller_curves(curves: dict[str, list[MidiControlPoint]], *, fresh_ids: bool = True) -> dict[str, list[MidiControlPoint]]:
+    cloned: dict[str, list[MidiControlPoint]] = {}
     for key, points in (curves or {}).items():
         normalized = normalize_controller_key(key)
         cloned[normalized] = [
@@ -54,7 +63,7 @@ def clone_controller_curves(curves: Dict[str, List[MidiControlPoint]], *, fresh_
     return cloned
 
 
-def slice_controller_curves(curves: Dict[str, List[MidiControlPoint]], start_tick: int, end_tick: int) -> Dict[str, List[MidiControlPoint]]:
+def slice_controller_curves(curves: dict[str, list[MidiControlPoint]], start_tick: int, end_tick: int) -> dict[str, list[MidiControlPoint]]:
     """Copy a clip-local half-open controller range into zero-based local ticks.
 
     Boundary values are interpolated so a split/copied piece preserves the continuous
@@ -62,7 +71,7 @@ def slice_controller_curves(curves: Dict[str, List[MidiControlPoint]], start_tic
     """
     start = max(0, int(start_tick))
     end = max(start, int(end_tick))
-    sliced: Dict[str, List[MidiControlPoint]] = {}
+    sliced: dict[str, list[MidiControlPoint]] = {}
     if end <= start:
         return sliced
     for raw_key, raw_points in (curves or {}).items():
@@ -70,7 +79,7 @@ def slice_controller_curves(curves: Dict[str, List[MidiControlPoint]], start_tic
         ordered = sorted(raw_points, key=lambda item: (item.tick, item.id))
         if not ordered:
             continue
-        by_tick: Dict[int, int] = {}
+        by_tick: dict[int, int] = {}
         boundary_values = {start: control_value_at(ordered, start, key), end: control_value_at(ordered, end, key)}
         for tick, value in boundary_values.items():
             by_tick[tick - start] = int(round(value))
@@ -93,8 +102,8 @@ def strip_ai_instrument_expression_data(clip: MidiClip) -> None:
     clip.controller_curves.pop("attack", None)
 
 
-def coerce_controller_points(raw_points: Iterable[Dict[str, Any] | MidiControlPoint]) -> List[MidiControlPoint]:
-    points: List[MidiControlPoint] = []
+def coerce_controller_points(raw_points: Iterable[dict[str, Any] | MidiControlPoint]) -> list[MidiControlPoint]:
+    points: list[MidiControlPoint] = []
     for raw in raw_points:
         point = raw if isinstance(raw, MidiControlPoint) else MidiControlPoint(**dict(raw))
         points.append(point)
@@ -122,7 +131,7 @@ def create_midi_track(project: Project, name: str = "MIDI Track") -> Track:
     return track
 
 
-def create_midi_clip(project: Project, track_id: str, start_ticks: int, duration_ticks: Optional[int] = None, name: str = "MIDI Clip") -> MidiClip:
+def create_midi_clip(project: Project, track_id: str, start_ticks: int, duration_ticks: int | None = None, name: str = "MIDI Clip") -> MidiClip:
     track = require_midi_track(project, track_id)
     start_ticks = int(start_ticks)
     if start_ticks < 0:
@@ -137,15 +146,15 @@ def create_midi_clip(project: Project, track_id: str, start_ticks: int, duration
     return clip
 
 
-def _coerce_notes(raw_notes: Iterable[Dict[str, Any] | MidiNote]) -> List[MidiNote]:
-    notes: List[MidiNote] = []
+def _coerce_notes(raw_notes: Iterable[dict[str, Any] | MidiNote]) -> list[MidiNote]:
+    notes: list[MidiNote] = []
     for raw in raw_notes:
         note = raw if isinstance(raw, MidiNote) else MidiNote(**dict(raw))
         notes.append(note)
     return sorted(notes, key=lambda item: (item.start_ticks, item.pitch, item.id))
 
 
-def replace_midi_clip_notes(project: Project, clip_id: str, raw_notes: Iterable[Dict[str, Any] | MidiNote]) -> MidiClip:
+def replace_midi_clip_notes(project: Project, clip_id: str, raw_notes: Iterable[dict[str, Any] | MidiNote]) -> MidiClip:
     _track, clip = find_midi_clip(project, clip_id)
     original = list(clip.notes)
     try:
@@ -157,7 +166,7 @@ def replace_midi_clip_notes(project: Project, clip_id: str, raw_notes: Iterable[
     return clip
 
 
-def replace_midi_clip_controller_curve(project: Project, clip_id: str, key: str, raw_points: Iterable[Dict[str, Any] | MidiControlPoint]) -> MidiClip:
+def replace_midi_clip_controller_curve(project: Project, clip_id: str, key: str, raw_points: Iterable[dict[str, Any] | MidiControlPoint]) -> MidiClip:
     _track, clip = find_midi_clip(project, clip_id)
     normalized = normalize_controller_key(key)
     original = clone_controller_curves(clip.controller_curves, fresh_ids=False)
@@ -173,7 +182,7 @@ def replace_midi_clip_controller_curve(project: Project, clip_id: str, key: str,
     return clip
 
 
-def update_midi_clip(project: Project, clip_id: str, patch: Dict[str, Any]) -> MidiClip:
+def update_midi_clip(project: Project, clip_id: str, patch: dict[str, Any]) -> MidiClip:
     allowed = {"name", "start_ticks", "duration_ticks", "disabled", "color", "fade_in_ticks", "fade_out_ticks"}
     unknown = sorted(set(patch) - allowed)
     if unknown:
@@ -244,7 +253,7 @@ class MidiCrossfadeInterval:
     other_clip_id: str
 
 
-def midi_crossfade_intervals(track: Track, clip: MidiClip) -> List[MidiCrossfadeInterval]:
+def midi_crossfade_intervals(track: Track, clip: MidiClip) -> list[MidiCrossfadeInterval]:
     """Automatic overlap intervals for same-track MIDI clips.
 
     ACE documents cross-fades when dragging a fade across connected clips but does
@@ -257,7 +266,7 @@ def midi_crossfade_intervals(track: Track, clip: MidiClip) -> List[MidiCrossfade
     positions = {item.id: index for index, item in enumerate(ordered)}
     clip_start = clip.start_ticks
     clip_end = clip.end_ticks
-    intervals: List[MidiCrossfadeInterval] = []
+    intervals: list[MidiCrossfadeInterval] = []
     for other in ordered:
         if other.id == clip.id:
             continue
@@ -360,7 +369,7 @@ def move_midi_clip(project: Project, clip_id: str, target_track_id: str, start_t
     return clip, type_conversion
 
 
-def place_imported_midi_project(project: Project, imported: Project, target_track_id: Optional[str] = None, start_ticks: int = 0) -> Dict[str, Any]:
+def place_imported_midi_project(project: Project, imported: Project, target_track_id: str | None = None, start_ticks: int = 0) -> dict[str, Any]:
     """Place clips parsed from a General MIDI file into an existing project.
 
     Tick positions/durations are scaled by PPQ. Imported tempo maps are deliberately
@@ -411,9 +420,9 @@ def place_imported_midi_project(project: Project, imported: Project, target_trac
         MidiClip.model_validate(clip.model_dump())
         return clip
 
-    placed_clips: List[MidiClip] = []
-    touched_tracks: List[Track] = []
-    target_rows: List[tuple[Track, List[MidiClip]]] = []
+    placed_clips: list[MidiClip] = []
+    touched_tracks: list[Track] = []
+    target_rows: list[tuple[Track, list[MidiClip]]] = []
     if target_track_id:
         target_rows.append((require_midi_track(project, target_track_id), [clip for _track, clip in source_rows]))
     else:
@@ -454,8 +463,8 @@ def split_midi_clip(project: Project, clip_id: str, split_ticks: int) -> tuple[M
     original_notes = list(visible_midi_notes(clip))
     left_duration = split_ticks - clip.start_ticks
     right_duration = end - split_ticks
-    left_notes: List[MidiNote] = []
-    right_notes: List[MidiNote] = []
+    left_notes: list[MidiNote] = []
+    right_notes: list[MidiNote] = []
     for note in original_notes:
         note_end = note.end_ticks
         if note.start_ticks < left_duration:
@@ -512,14 +521,14 @@ def split_midi_clip(project: Project, clip_id: str, split_ticks: int) -> tuple[M
     return clip, right
 
 
-def visible_midi_notes(clip: MidiClip) -> List[MidiNote]:
+def visible_midi_notes(clip: MidiClip) -> list[MidiNote]:
     """Visible clip-local notes, cut at the right clip boundary.
 
     ACE does not document whether a note starting inside a trimmed MIDI clip sustains
     beyond the clip edge. OpenACE explicitly cuts it at the boundary instead of silently
     leaking audio outside the visible clip.
     """
-    visible: List[MidiNote] = []
+    visible: list[MidiNote] = []
     for note in clip.notes:
         start = max(0, note.start_ticks)
         end = min(int(clip.duration_ticks), note.end_ticks)

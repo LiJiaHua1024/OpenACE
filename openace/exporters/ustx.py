@@ -49,7 +49,7 @@ def _nearest_openutau_color(color: str) -> str:
         return "Blue"
     return min(
         _OPENUTAU_COLORS,
-        key=lambda name: sum((a - b) ** 2 for a, b in zip(source, _rgb(_OPENUTAU_COLORS[name]) or (0, 0, 0))),
+        key=lambda name: sum((a - b) ** 2 for a, b in zip(source, _rgb(_OPENUTAU_COLORS[name]) or (0, 0, 0), strict=False)),
     )
 
 

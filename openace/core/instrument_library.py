@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -28,16 +27,16 @@ class InstrumentUnisonPresetLayer(BaseModel):
 class InstrumentUnisonPreset(BaseModel):
     id: str = Field(default_factory=lambda: new_id("instrumentunisonpreset"))
     name: str
-    tags: List[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
     offset_ms: float = Field(default=12.0, ge=0.0, le=50.0)
     spread: float = Field(default=0.5, ge=0.0, le=1.0)
-    layers: List[InstrumentUnisonPresetLayer]
+    layers: list[InstrumentUnisonPresetLayer]
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
     storage_scope: str = "local-openace"
 
 
-def validate_instrument_preset_fields(name: str, tags: Optional[List[str]], offset_ms: float, spread: float, layers: List[Dict]) -> Dict:
+def validate_instrument_preset_fields(name: str, tags: list[str] | None, offset_ms: float, spread: float, layers: list[dict]) -> dict:
     name = str(name).strip()
     if not name:
         raise ValueError("instrument unison preset name must not be empty")
@@ -72,7 +71,7 @@ class InstrumentLibrary:
         self.root.mkdir(parents=True, exist_ok=True)
         self.presets_path = self.root / "instrument_unison_presets.json"
 
-    def _load(self) -> List[InstrumentUnisonPreset]:
+    def _load(self) -> list[InstrumentUnisonPreset]:
         if not self.presets_path.exists():
             return []
         try:
@@ -80,13 +79,13 @@ class InstrumentLibrary:
         except Exception:
             return []
 
-    def _save(self, presets: List[InstrumentUnisonPreset]) -> None:
+    def _save(self, presets: list[InstrumentUnisonPreset]) -> None:
         atomic_write_text(
             self.presets_path,
             json.dumps([preset.model_dump(mode="json") for preset in presets], ensure_ascii=False, indent=2),
         )
 
-    def list_presets(self) -> List[InstrumentUnisonPreset]:
+    def list_presets(self) -> list[InstrumentUnisonPreset]:
         return sorted(self._load(), key=lambda preset: preset.updated_at, reverse=True)
 
     def get_preset(self, preset_id: str) -> InstrumentUnisonPreset:
@@ -95,7 +94,7 @@ class InstrumentLibrary:
                 return preset
         raise KeyError(f"instrument unison preset not found: {preset_id}")
 
-    def save_preset(self, name: str, tags: Optional[List[str]], offset_ms: float, spread: float, layers: List[Dict]) -> InstrumentUnisonPreset:
+    def save_preset(self, name: str, tags: list[str] | None, offset_ms: float, spread: float, layers: list[dict]) -> InstrumentUnisonPreset:
         fields = validate_instrument_preset_fields(name, tags, offset_ms, spread, layers)
         now = time.time()
         preset = InstrumentUnisonPreset(id=new_id("instrumentunisonpreset"), created_at=now, updated_at=now, **fields)
@@ -104,7 +103,7 @@ class InstrumentLibrary:
         self._save(presets)
         return preset
 
-    def update_preset(self, preset_id: str, name: Optional[str] = None, tags: Optional[List[str]] = None) -> InstrumentUnisonPreset:
+    def update_preset(self, preset_id: str, name: str | None = None, tags: list[str] | None = None) -> InstrumentUnisonPreset:
         presets = self._load()
         for index, preset in enumerate(presets):
             if preset.id != preset_id:

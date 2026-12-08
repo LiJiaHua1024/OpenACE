@@ -4,15 +4,19 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import numpy as np
 import soundfile as sf
 
 from openace.core.audio import read_audio, true_peak_db
 from openace.core.platform_utils import utf8_subprocess_env
-from openace.core.speech import SpeechSegment, parse_speech_script
-from openace.engines.processes import CancellationToken, JobCancelled, popen_kwargs, terminate_process_tree
+from openace.core.speech import parse_speech_script
+from openace.engines.processes import (
+    CancellationToken,
+    JobCancelled,
+    popen_kwargs,
+    terminate_process_tree,
+)
 
 
 def apply_true_peak_ceiling(path: Path, ceiling_dbtp: float = -1.0) -> None:
@@ -31,17 +35,17 @@ class PiperSpeechEngine:
     def __init__(self, voices_root: Path):
         self.voices_root = Path(voices_root)
         self.voices_root.mkdir(parents=True, exist_ok=True)
-        self._voices: Dict[str, object] = {}
+        self._voices: dict[str, object] = {}
 
     @staticmethod
-    def availability_error() -> Optional[str]:
+    def availability_error() -> str | None:
         try:
             import piper_tts  # noqa: F401
         except Exception:
             return "Piper speech runtime is missing; install OpenACE dependencies including piper-tts"
         return None
 
-    def _download_voice(self, voice_id: str, cancellation: Optional[CancellationToken] = None) -> None:
+    def _download_voice(self, voice_id: str, cancellation: CancellationToken | None = None) -> None:
         command = [sys.executable, "-m", "piper_tts.download_voices", voice_id, "--download-dir", str(self.voices_root)]
         process = subprocess.Popen(
             command,
@@ -66,7 +70,7 @@ class PiperSpeechEngine:
         if process.returncode != 0:
             raise RuntimeError((stderr or stdout or f"Piper voice '{voice_id}' download failed").strip())
 
-    def _load_voice(self, voice_id: str, cancellation: Optional[CancellationToken] = None):
+    def _load_voice(self, voice_id: str, cancellation: CancellationToken | None = None):
         try:
             from piper_tts import PiperVoice
         except Exception as exc:
@@ -89,7 +93,7 @@ class PiperSpeechEngine:
         script: str,
         default_voice: str,
         speed: float = 1.0,
-        cancellation: Optional[CancellationToken] = None,
+        cancellation: CancellationToken | None = None,
         progress=None,
     ) -> Path:
         """Synthesize a validated multi-speaker script to one 44.1kHz PCM WAV."""
@@ -101,7 +105,7 @@ class PiperSpeechEngine:
         segments = parse_speech_script(script, default_voice)
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_files: List[Path] = []
+        temporary_files: list[Path] = []
         try:
             for index, segment in enumerate(segments):
                 if cancellation is not None and cancellation.cancelled:

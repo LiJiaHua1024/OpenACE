@@ -115,21 +115,94 @@ def test_musicxml_backup_voices_are_positioned_and_explicitly_converted(tmp_path
     assert any(note.pitch == 55 and note.start_ticks == 480 and note.duration_ticks == 960 for note in midi)
 
 
+def test_musicxml_timewise_grace_and_multiple_lyric_verses_from_real_sample():
+    fixture = Path(__file__).parent / "fixtures" / "timewise_grace_verses.musicxml"
+    project = import_musicxml(fixture)
+    assert project.metadata["musicxml_import"]["source_structure"] == "score-timewise"
+    assert project.metadata["musicxml_import"]["grace_notes"] == {"imported": 1, "dropped_without_preceding_room": 0}
+    assert project.metadata["musicxml_import"]["lyric_verses"]["available"] == ["1", "2"]
+    assert project.bpm == 96
+    assert (project.time_signature.numerator, project.time_signature.denominator) == (4, 4)
+    assert [(point.bar, point.numerator, point.denominator) for point in project.signature_map] == [(1, 3, 4)]
+
+    vocal = project.tracks[0]
+    assert [(note.start_ticks, note.duration_ticks, note.pitch, note.lyric) for note in vocal.notes] == [
+        (0, 420, 60, "Hel"),
+        (420, 60, 59, "-"),
+        (480, 960, 62, "lo"),
+        (1440, 480, 64, "world"),
+    ]
+    assert vocal.notes[0].lyric_verses == {"1": "Hel", "2": "Hal"}
+    assert vocal.notes[2].lyric_verses == {"1": "lo", "2": "lo"}
+
+    keys = project.tracks[1]
+    assert keys.type.value == "midi"
+    assert keys.midi_program == 0 and keys.midi_channel == 1
+    assert [(note.start_ticks, note.duration_ticks, note.pitch) for note in keys.midi_clips[0].notes] == [
+        (0, 480, 48), (0, 480, 52), (0, 480, 55), (480, 480, 60),
+    ]
+
+    verse2 = import_musicxml(fixture, lyric_verse="2")
+    assert [note.lyric for note in verse2.tracks[0].notes] == ["Hal", "-", "lo", "Welt"]
+    assert verse2.tracks[0].notes[0].lyric_verses == {"1": "Hel", "2": "Hal"}
+    part_summary = next(iter(verse2.metadata["musicxml_import"]["lyric_verses"]["parts"].values()))
+    assert part_summary["selected"] == "2"
+    with pytest.raises(RuntimeError, match="lyric verse '9' is not present"):
+        import_musicxml(fixture, lyric_verse="9")
+
+
+def test_musicxml_grace_at_score_origin_is_bounded_and_reported(tmp_path):
+    path = tmp_path / "grace-origin.musicxml"
+    path.write_text(SAMPLE_XML.replace(
+        "<pitch><step>C</step><octave>4</octave></pitch><duration>480</duration>",
+        "<grace/><pitch><step>B</step><octave>3</octave></pitch></note><note><pitch><step>C</step><octave>4</octave></pitch><duration>480</duration>",
+        1,
+    ), encoding="utf-8")
+    project = import_musicxml(path)
+    assert project.metadata["musicxml_import"]["grace_notes"] == {"imported": 0, "dropped_without_preceding_room": 1}
+    assert [(note.start_ticks, note.duration_ticks, note.pitch) for note in project.tracks[0].notes[:2]] == [(0, 480, 60), (480, 960, 62)]
+
+
 def test_musicxml_explicit_errors_for_unsupported_or_empty_scores(tmp_path):
-    timewise = tmp_path / "timewise.musicxml"
-    timewise.write_text("<score-timewise></score-timewise>", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="score-timewise"):
-        import_musicxml(timewise)
-
-    grace = tmp_path / "grace.musicxml"
-    grace.write_text(SAMPLE_XML.replace("<pitch><step>C</step><octave>4</octave></pitch><duration>480</duration>", "<grace/><pitch><step>C</step><octave>4</octave></pitch><duration>480</duration>", 1), encoding="utf-8")
-    with pytest.raises(RuntimeError, match="grace notes"):
-        import_musicxml(grace)
-
     empty = tmp_path / "empty.musicxml"
     empty.write_text("<score-partwise><part-list/><part id='P1'><measure number='1'><note><rest/><duration>480</duration></note></measure></part></score-partwise>", encoding="utf-8")
     with pytest.raises(RuntimeError, match="no pitched notes"):
         import_musicxml(empty)
+
+
+def test_musicxml_lyric_verse_selection_through_api_cli_and_mcp(tmp_path, monkeypatch):
+    fixture = Path(__file__).parent / "fixtures" / "timewise_grace_verses.musicxml"
+
+    store = ProjectStore(tmp_path / "api-projects")
+    monkeypatch.setattr(app_module, "store", store)
+    client = TestClient(app_module.app)
+    with fixture.open("rb") as handle:
+        response = client.post(
+            "/api/import/musicxml",
+            files={"file": ("timewise_grace_verses.musicxml", handle, "application/vnd.recordare.musicxml+xml")},
+            data={"mode": "auto", "lyric_verse": "2"},
+        )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["tracks"][0]["notes"][0]["lyric"] == "Hal"
+    assert payload["tracks"][0]["notes"][0]["lyric_verses"] == {"1": "Hel", "2": "Hal"}
+
+    env = dict(__import__("os").environ)
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
+    cli = subprocess.run(
+        [sys.executable, "-m", "openace.cli", "import-musicxml", str(fixture), "--title", "Verse score", "--mode", "auto", "--lyric-verse", "2"],
+        cwd=Path(__file__).parents[1], env=env, capture_output=True, encoding="utf-8",
+    )
+    assert cli.returncode == 0, cli.stderr + cli.stdout
+    cli_payload = json.loads(cli.stdout)
+    assert cli_payload["tracks"][0]["notes"][0]["lyric"] == "Hal"
+    assert cli_payload["metadata"]["musicxml_import"]["lyric_verses"]["available"] == ["1", "2"]
+
+    monkeypatch.setattr(mcp_module, "DATA", tmp_path / "mcp-data")
+    monkeypatch.setattr(mcp_module.store, "root", tmp_path / "mcp-data" / "projects")
+    mcp_payload = json.loads(mcp_module.import_musicxml_project(str(fixture), "MCP verse score", "auto", "2"))
+    assert mcp_payload["tracks"][0]["notes"][0]["lyric"] == "Hal"
+    assert mcp_payload["tracks"][0]["notes"][0]["lyric_verses"]["2"] == "Hal"
 
 
 def test_musicxml_api_cli_and_mcp_atoms(tmp_path, monkeypatch):

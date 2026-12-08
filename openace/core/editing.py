@@ -1,17 +1,40 @@
 """Validated high-level project editing operations shared by CLI and MCP."""
 from __future__ import annotations
 
-from pathlib import Path
 import hashlib
 import json
 import math
 import random
 import re
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any
 
 from openace.core.instruments import validate_instrument_name
-from openace.core.models import AudioClip, Breath, CLIP_VOCAL_CONTROL_LANES, MidiClip, EffectInstance, EnvelopePoint, Note, Phoneme, PitchPoint, Project, TempoPoint, TimeSignature, TimeSignaturePoint, Track, TrackType, Vibrato, new_id, effective_note_language
-from openace.core.phonemes import ensure_note_phonemes, ensure_ordered_note_phonemes, phonemes_for_text
+from openace.core.models import (
+    CLIP_VOCAL_CONTROL_LANES,
+    AudioClip,
+    Breath,
+    EffectInstance,
+    EnvelopePoint,
+    MidiClip,
+    Note,
+    Phoneme,
+    PitchPoint,
+    Project,
+    TempoPoint,
+    TimeSignature,
+    TimeSignaturePoint,
+    Track,
+    TrackType,
+    Vibrato,
+    effective_note_language,
+    new_id,
+)
+from openace.core.phonemes import (
+    ensure_note_phonemes,
+    ensure_ordered_note_phonemes,
+    phonemes_for_text,
+)
 from openace.core.timing import validate_absolute_beat_anchor
 
 AUTOMATION_KEYS = {"pitch_cents", "dynamic", "air", "falsetto", "tension", "energy", "volume", "pan"}
@@ -27,7 +50,7 @@ def validate_project(project: Project) -> None:
                     raise ValueError("pitch_cents absolute_pitch values must be valid MIDI pitches in [0, 127]")
     for track in project.vocal_tracks():
         ordered = sorted(track.notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
-        for previous, following in zip(ordered, ordered[1:]):
+        for previous, following in zip(ordered, ordered[1:], strict=False):
             if following.start_ticks < previous.start_ticks + previous.duration_ticks:
                 raise ValueError("vocal notes may not overlap on a monophonic track; trim or move the conflicting note")
         ensure_ordered_note_phonemes(
@@ -51,7 +74,7 @@ _SUPPORTED_LANGUAGES = {
 }
 
 
-def update_track(project: Project, track_id: str, patch: Dict[str, Any]) -> Track:
+def update_track(project: Project, track_id: str, patch: dict[str, Any]) -> Track:
     """Update validated track metadata/mixer fields without weakening musical validation."""
     unknown = sorted(set(patch) - _TRACK_PATCH_FIELDS)
     if unknown:
@@ -123,20 +146,20 @@ def update_track(project: Project, track_id: str, patch: Dict[str, Any]) -> Trac
     return track
 
 
-def _effect_chain(project: Project, track_id: Optional[str]) -> List[EffectInstance]:
+def _effect_chain(project: Project, track_id: str | None) -> list[EffectInstance]:
     if track_id is None:
         return project.master_effects
     return project.track(track_id).effects
 
 
-def _replace_effect_chain(project: Project, track_id: Optional[str], chain: List[EffectInstance]) -> None:
+def _replace_effect_chain(project: Project, track_id: str | None, chain: list[EffectInstance]) -> None:
     if track_id is None:
         project.master_effects = chain
     else:
         project.track(track_id).effects = chain
 
 
-def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> EffectInstance:
+def add_effect(project: Project, kind: str, track_id: str | None = None) -> EffectInstance:
     """Append a validated built-in insert to a track or the master bus."""
     if kind not in {"eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"}:
         raise ValueError("unsupported built-in effect type: " + str(kind))
@@ -147,7 +170,7 @@ def add_effect(project: Project, kind: str, track_id: Optional[str] = None) -> E
     return effect
 
 
-def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track_id: Optional[str] = None) -> EffectInstance:
+def update_effect(project: Project, effect_id: str, patch: dict[str, Any], track_id: str | None = None) -> EffectInstance:
     """Update EQ state/bypass/active/order atomically on a track or master insert chain."""
     allowed = {"active", "bypassed", "low", "mid", "high", "compressor", "reverb", "deesser", "vocal_eq", "limiter", "reorder_index"}
     unknown = sorted(set(patch) - allowed)
@@ -234,7 +257,7 @@ def update_effect(project: Project, effect_id: str, patch: Dict[str, Any], track
     return updated
 
 
-def delete_effect(project: Project, effect_id: str, track_id: Optional[str] = None) -> None:
+def delete_effect(project: Project, effect_id: str, track_id: str | None = None) -> None:
     chain = list(_effect_chain(project, track_id))
     remaining = [item for item in chain if item.id != effect_id]
     if len(remaining) == len(chain):
@@ -242,7 +265,7 @@ def delete_effect(project: Project, effect_id: str, track_id: Optional[str] = No
     _replace_effect_chain(project, track_id, remaining)
 
 
-def duplicate_track(project: Project, track_id: str, name: Optional[str] = None) -> Track:
+def duplicate_track(project: Project, track_id: str, name: str | None = None) -> Track:
     """Duplicate a track with fresh object ids while sharing only immutable source media paths."""
     source = project.track(track_id)
     duplicate = source.model_copy(deep=True)
@@ -273,7 +296,7 @@ def create_vocal_doubles(
     similarity: float = 87.5,
     randomize_user_pitch: bool = False,
     seed: int | None = None,
-) -> List[Track]:
+) -> list[Track]:
     """Create editable humanized vocal-double tracks.
 
     ACE documents the panel inputs and the kinds of humanization, but not its
@@ -294,7 +317,7 @@ def create_vocal_doubles(
     if seed is None:
         payload = json.dumps([note.model_dump(mode="json") for note in source.sorted_notes()], sort_keys=True)
         seed = int(hashlib.sha256(payload.encode()).hexdigest()[:12], 16)
-    created: List[Track] = []
+    created: list[Track] = []
     source_index = project.tracks.index(source)
     pan_pattern = [-0.5, 0.5, -0.75, 0.75]
 
@@ -329,7 +352,7 @@ def create_vocal_doubles(
             for point in double.automation.pitch_cents:
                 point.value = max(-600.0, min(600.0, point.value + rng.uniform(-35.0, 35.0) * dissimilarity))
 
-        copied: List[Note] = []
+        copied: list[Note] = []
         for original in source.sorted_notes():
             note = original.model_copy(deep=True)
             note.id = new_id("note")
@@ -421,7 +444,7 @@ def reorder_track(project: Project, track_id: str, index: int) -> Track:
     return track
 
 
-def add_notes(project: Project, track_id: str, note_payloads: List[Dict[str, Any]]) -> List[Note]:
+def add_notes(project: Project, track_id: str, note_payloads: list[dict[str, Any]]) -> list[Note]:
     track = project.track(track_id)
     added = []
     for payload in note_payloads:
@@ -430,7 +453,7 @@ def add_notes(project: Project, track_id: str, note_payloads: List[Dict[str, Any
     return added
 
 
-def update_note(project: Project, track_id: str, note_id: str, patch: Dict[str, Any]) -> Note:
+def update_note(project: Project, track_id: str, note_id: str, patch: dict[str, Any]) -> Note:
     track = project.track(track_id)
     note = track.note(note_id)
     data = note.model_dump()
@@ -442,7 +465,7 @@ def update_note(project: Project, track_id: str, note_id: str, patch: Dict[str, 
     return updated
 
 
-def _pitch_cents_at(points: List[PitchPoint], offset_ms: float) -> float:
+def _pitch_cents_at(points: list[PitchPoint], offset_ms: float) -> float:
     if not points:
         return 0.0
     ordered = sorted(points, key=lambda point: point.offset_ms)
@@ -450,14 +473,14 @@ def _pitch_cents_at(points: List[PitchPoint], offset_ms: float) -> float:
         return float(ordered[0].cents)
     if offset_ms >= ordered[-1].offset_ms:
         return float(ordered[-1].cents)
-    for left, right in zip(ordered, ordered[1:]):
+    for left, right in zip(ordered, ordered[1:], strict=False):
         if left.offset_ms <= offset_ms <= right.offset_ms:
             ratio = (offset_ms - left.offset_ms) / max(1e-9, right.offset_ms - left.offset_ms)
             return float(left.cents + (right.cents - left.cents) * ratio)
     return float(ordered[-1].cents)
 
 
-def _split_pitch_curve(points: List[PitchPoint], split_ms: float) -> tuple[List[PitchPoint], List[PitchPoint]]:
+def _split_pitch_curve(points: list[PitchPoint], split_ms: float) -> tuple[list[PitchPoint], list[PitchPoint]]:
     if not points:
         return [], []
     boundary = _pitch_cents_at(points, split_ms)
@@ -470,7 +493,7 @@ def _split_pitch_curve(points: List[PitchPoint], split_ms: float) -> tuple[List[
     return first, second
 
 
-def _split_phonemes_at_vowel(phonemes: List[Phoneme], split_ms: float) -> tuple[List[Phoneme], List[Phoneme]]:
+def _split_phonemes_at_vowel(phonemes: list[Phoneme], split_ms: float) -> tuple[list[Phoneme], list[Phoneme]]:
     if not phonemes:
         return [], []
     ordered = [item.model_copy(deep=True) for item in sorted(phonemes, key=lambda point: point.start_ms)]
@@ -483,7 +506,7 @@ def _split_phonemes_at_vowel(phonemes: List[Phoneme], split_ms: float) -> tuple[
     if split_index is None:
         raise ValueError("split point must fall inside a sustained vowel; consonant-only tails cannot become independent sung notes")
 
-    first: List[Phoneme] = []
+    first: list[Phoneme] = []
     for index, phoneme in enumerate(ordered):
         end_ms = phoneme.start_ms + phoneme.duration_ms
         if end_ms <= split_ms:
@@ -605,7 +628,7 @@ def split_note(project: Project, track_id: str, note_id: str, split_ticks: int) 
     return first, second
 
 
-def _reconstruct_continuation_vibrato(project: Project, notes: List[Note], total_ms: float) -> Optional[Vibrato]:
+def _reconstruct_continuation_vibrato(project: Project, notes: list[Note], total_ms: float) -> Vibrato | None:
     """Reconstruct one vibrato span from exactly representable split continuations.
 
     The model has no nonzero carry-in envelope parameter, so arbitrary envelope-bearing
@@ -651,7 +674,7 @@ def _reconstruct_continuation_vibrato(project: Project, notes: List[Note], total
                 raise ValueError("split continuations have inconsistent vibrato phase and cannot be merged truthfully")
 
     assert activation_start_ms is not None and merged_phase is not None
-    for start, end, note_id in silent_ranges:
+    for _start, end, _note_id in silent_ranges:
         if end > activation_start_ms + tolerance_ms:
             raise ValueError("vibrato continuity is broken inside the selected continuation chain")
 
@@ -733,7 +756,7 @@ def insert_melismatic_note(project: Project, track_id: str, note_id: str, start_
     return middle, sorted(track.notes, key=lambda item: (item.start_ticks, item.pitch))
 
 
-def merge_notes(project: Project, track_id: str, note_ids: List[str]) -> Note:
+def merge_notes(project: Project, track_id: str, note_ids: list[str]) -> Note:
     """Merge contiguous vocal notes without inventing pitch, phoneme, or expression data.
 
     Pitch differences are preserved as exact cent offsets relative to the first note's
@@ -750,7 +773,7 @@ def merge_notes(project: Project, track_id: str, note_ids: List[str]) -> Note:
     if missing:
         raise KeyError(f"note not found: {missing[0]}")
     notes = sorted((by_id[note_id] for note_id in note_ids), key=lambda note: note.start_ticks)
-    for left, right in zip(notes, notes[1:]):
+    for left, right in zip(notes, notes[1:], strict=False):
         if left.end_ticks != right.start_ticks:
             raise ValueError("only exactly contiguous selected notes can be merged; include intervening notes or close gaps first")
     if len({note.velocity for note in notes}) != 1:
@@ -778,8 +801,8 @@ def merge_notes(project: Project, track_id: str, note_ids: List[str]) -> Note:
     merged.lyric = "".join(note.lyric for note in notes if note.lyric != "-")
     merged.techniques = sorted({technique for note in notes for technique in note.techniques if technique != "continuation"})
 
-    merged_phonemes: List[Phoneme] = []
-    merged_pitch: List[PitchPoint] = []
+    merged_phonemes: list[Phoneme] = []
+    merged_pitch: list[PitchPoint] = []
     base_pitch = first.pitch
     for index, note in enumerate(notes):
         note_duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
@@ -812,7 +835,7 @@ def merge_notes(project: Project, track_id: str, note_ids: List[str]) -> Note:
             merged_pitch.append(PitchPoint(offset_ms=max(0.0, end_offset - 0.01), cents=end_cents))
 
     if continuation_chain and merged_phonemes:
-        coalesced: List[Phoneme] = []
+        coalesced: list[Phoneme] = []
         for phoneme in sorted(merged_phonemes, key=lambda item: item.start_ms):
             if coalesced:
                 previous = coalesced[-1]
@@ -823,7 +846,7 @@ def merge_notes(project: Project, track_id: str, note_ids: List[str]) -> Note:
         merged_phonemes = coalesced
 
     # Deduplicate near-identical anchors while preserving deliberate pitch steps.
-    deduped: List[PitchPoint] = []
+    deduped: list[PitchPoint] = []
     for point in sorted(merged_pitch, key=lambda item: item.offset_ms):
         if deduped and abs(point.offset_ms - deduped[-1].offset_ms) < 0.02 and abs(point.cents - deduped[-1].cents) < 0.01:
             continue
@@ -850,7 +873,7 @@ def delete_note(project: Project, track_id: str, note_id: str) -> bool:
     return deleted
 
 
-def set_automation_lane(project: Project, track_id: str, lane: str, points: List[Dict[str, Any]]) -> List[EnvelopePoint]:
+def set_automation_lane(project: Project, track_id: str, lane: str, points: list[dict[str, Any]]) -> list[EnvelopePoint]:
     if lane not in AUTOMATION_KEYS:
         raise ValueError(f"unsupported automation lane: {lane}")
     track = project.track(track_id)
@@ -883,7 +906,7 @@ def set_automation_lane(project: Project, track_id: str, lane: str, points: List
     return parsed
 
 
-def upsert_breath(project: Project, track_id: str, payload: Dict[str, Any], breath_id: Optional[str] = None) -> Breath:
+def upsert_breath(project: Project, track_id: str, payload: dict[str, Any], breath_id: str | None = None) -> Breath:
     track = project.track(track_id)
     if breath_id:
         for index, breath in enumerate(track.breaths):
@@ -908,7 +931,7 @@ def delete_breath(project: Project, track_id: str, breath_id: str) -> bool:
     return len(track.breaths) != before
 
 
-def normalize_clip_color(value: Any) -> Optional[str]:
+def normalize_clip_color(value: Any) -> str | None:
     if value is None or str(value).strip() == "":
         return None
     color = str(value).strip().lower()
@@ -939,7 +962,7 @@ def set_clip_color(project: Project, clip_id: str, color: Any) -> tuple[str, Aud
     raise KeyError(f"clip not found: {clip_id}")
 
 
-def upsert_audio_clip(project: Project, track_id: str, payload: Dict[str, Any], clip_id: Optional[str] = None) -> AudioClip:
+def upsert_audio_clip(project: Project, track_id: str, payload: dict[str, Any], clip_id: str | None = None) -> AudioClip:
     track = project.track(track_id)
     path = payload.get("path")
     if path is not None and not Path(str(path)).exists():
@@ -967,7 +990,7 @@ def delete_audio_clip(project: Project, track_id: str, clip_id: str) -> bool:
     return len(track.clips) != before
 
 
-def set_tempo_map(project: Project, bpm: Optional[float], points: List[Dict[str, Any]]) -> List[TempoPoint]:
+def set_tempo_map(project: Project, bpm: float | None, points: list[dict[str, Any]]) -> list[TempoPoint]:
     if bpm is not None:
         if bpm < 1 or bpm > 360:
             raise ValueError("bpm must be between 1 and 360")
@@ -989,11 +1012,11 @@ def set_tempo_map(project: Project, bpm: Optional[float], points: List[Dict[str,
     return project.tempo_map
 
 
-def set_signature_map(project: Project, time_signature: Optional[Dict[str, Any]], points: List[Dict[str, Any]]) -> List[TimeSignaturePoint]:
+def set_signature_map(project: Project, time_signature: dict[str, Any] | None, points: list[dict[str, Any]]) -> list[TimeSignaturePoint]:
     """Validated measure-addressed section signature editing shared by CLI/MCP."""
     if time_signature is not None:
         project.time_signature = TimeSignature.model_validate(time_signature)
-    parsed: List[TimeSignaturePoint] = []
+    parsed: list[TimeSignaturePoint] = []
     for raw in points:
         if int(raw.get("bar", 0)) <= 0:
             raise ValueError("positive signature markers must use bar numbers greater than zero; edit the initial signature separately")
@@ -1008,7 +1031,7 @@ def set_signature_map(project: Project, time_signature: Optional[Dict[str, Any]]
     return project.signature_map
 
 
-def assign_voice(project: Project, track_id: str, voice_id: str, reference_voice_path: Optional[str]) -> Dict[str, Any]:
+def assign_voice(project: Project, track_id: str, voice_id: str, reference_voice_path: str | None) -> dict[str, Any]:
     track = project.track(track_id)
     if reference_voice_path and not Path(reference_voice_path).exists():
         raise ValueError(f"reference voice file does not exist: {reference_voice_path}")
@@ -1021,7 +1044,7 @@ def _clip_duration(project: Project, clip: AudioClip) -> int:
     return int(clip.duration_ticks or project.ppq * 8)
 
 
-def _envelope_value(points: List[EnvelopePoint], ticks: int) -> float | None:
+def _envelope_value(points: list[EnvelopePoint], ticks: int) -> float | None:
     if not points:
         return None
     ordered = sorted(points, key=lambda point: point.ticks)
@@ -1029,7 +1052,7 @@ def _envelope_value(points: List[EnvelopePoint], ticks: int) -> float | None:
         return float(ordered[0].value)
     if ticks >= ordered[-1].ticks:
         return float(ordered[-1].value)
-    for left, right in zip(ordered, ordered[1:]):
+    for left, right in zip(ordered, ordered[1:], strict=False):
         if left.ticks <= ticks <= right.ticks:
             ratio = (ticks - left.ticks) / max(1, right.ticks - left.ticks)
             return float(left.value + (right.value - left.value) * ratio)
@@ -1066,7 +1089,7 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
 
     removed = {"clips": 0, "notes": 0, "breaths": 0, "automation_points": 0, "tempo_points": 0}
     for track in candidate.tracks:
-        new_clips: List[AudioClip] = []
+        new_clips: list[AudioClip] = []
         for original in sorted(track.clips, key=lambda item: item.start_ticks):
             clip = original.model_copy(deep=True)
             duration = _clip_duration(candidate, clip)

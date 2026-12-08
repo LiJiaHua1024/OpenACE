@@ -10,7 +10,6 @@ from openace.core.expression import envelope_value
 from openace.core.midi_clips import slice_controller_curves
 from openace.core.models import (
     EnvelopePoint,
-    MidiNote,
     Project,
     TempoPoint,
     TimeSignature,

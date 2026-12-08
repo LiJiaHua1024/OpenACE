@@ -7,7 +7,7 @@ additive/modeled OpenACE piano approximation, not copied ACE DSP or fake silence
 from __future__ import annotations
 
 import math
-from typing import Iterable, Optional
+from collections.abc import Iterable
 
 import numpy as np
 
@@ -94,7 +94,7 @@ def chord_voicing(chord: ChordEvent) -> list[int]:
 
 def validate_chord_track(project: Project) -> None:
     clips = sorted(project.chord_track.clips, key=lambda clip: (clip.start_ticks, clip.id))
-    for left, right in zip(clips, clips[1:]):
+    for left, right in zip(clips, clips[1:], strict=False):
         left_end = left.start_ticks + left.duration_ticks * (left.loop_count + 1)
         if right.start_ticks < left_end:
             raise ValueError("chord clips may not overlap; move or resize the conflicting clip")
@@ -106,7 +106,7 @@ def validate_chord_track(project: Project) -> None:
             chord_pitch_classes(chord)
             if chord.start_ticks + chord.duration_ticks > clip.duration_ticks:
                 raise ValueError("chord events must remain inside their clip progression cycle")
-        for left, right in zip(ordered, ordered[1:]):
+        for left, right in zip(ordered, ordered[1:], strict=False):
             if right.start_ticks < left.start_ticks + left.duration_ticks:
                 raise ValueError("chord events may not overlap inside a chord clip")
         clip.chords = ordered
@@ -128,7 +128,7 @@ def create_default_chord_clip(project: Project, start_ticks: int) -> ChordClip:
     return clip
 
 
-def configure_chord_track(project: Project, visible: Optional[bool] = None, mute: Optional[bool] = None, volume: Optional[float] = None):
+def configure_chord_track(project: Project, visible: bool | None = None, mute: bool | None = None, volume: float | None = None):
     if visible is not None:
         project.chord_track.visible = bool(visible)
     if mute is not None:
@@ -149,7 +149,7 @@ def chord_clip(project: Project, clip_id: str) -> ChordClip:
     raise KeyError(f"chord clip not found: {clip_id}")
 
 
-def update_chord_event(project: Project, clip_id: str, chord_id: str, root: Optional[int] = None, quality: Optional[str] = None, bass_pc: Optional[int] | object = ...) -> ChordEvent:
+def update_chord_event(project: Project, clip_id: str, chord_id: str, root: int | None = None, quality: str | None = None, bass_pc: int | None | object = ...) -> ChordEvent:
     clip = chord_clip(project, clip_id)
     chord = next((item for item in clip.chords if item.id == chord_id), None)
     if chord is None:
@@ -268,7 +268,7 @@ def move_chord_clip(project: Project, clip_id: str, start_ticks: int) -> ChordCl
     return clip
 
 
-def duplicate_chord_clip(project: Project, clip_id: str, start_ticks: Optional[int] = None) -> ChordClip:
+def duplicate_chord_clip(project: Project, clip_id: str, start_ticks: int | None = None) -> ChordClip:
     """Deep-copy a chord clip with fresh ids, defaulting immediately after its looped end."""
     source = chord_clip(project, clip_id)
     start = source.start_ticks + source.duration_ticks * (source.loop_count + 1) if start_ticks is None else int(round(start_ticks))

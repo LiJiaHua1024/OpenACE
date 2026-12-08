@@ -71,7 +71,7 @@ def _curved_tempo_tick_scale(project: Project, offset_ticks: int) -> int:
     local initial BPM already carries their boundary value.
     """
     points = project.normalized_tempo_map()
-    for previous, point in zip(points, points[1:]):
+    for previous, point in zip(points, points[1:], strict=False):
         if point.curve == "linear" and point.curve_mid_bpm is not None and int(point.ticks) > int(offset_ticks):
             span = int(point.ticks) - int(previous.ticks)
             if span > 0 and span % 64:
@@ -83,7 +83,7 @@ def _expanded_exact_tempo_map(project: Project, tick_scale: int = 1, offset_tick
     """Expand shaped curves into the exact public 64-piece linear approximation."""
     points = project.normalized_tempo_map()
     expanded: list[TempoPoint] = [points[0].model_copy(deep=True)]
-    for original_previous, point in zip(points, points[1:]):
+    for original_previous, point in zip(points, points[1:], strict=False):
         if point.curve == "linear" and point.curve_mid_bpm is not None and int(point.ticks) <= int(offset_ticks):
             copy = point.model_copy(deep=True)
             copy.ticks = int(copy.ticks) * tick_scale
@@ -159,7 +159,7 @@ def _localized_envelope_segment(points: list[EnvelopePoint], start: int, end: in
             curve = "linear"
         else:
             curve = "linear"
-            for left, right in zip(ordered, ordered[1:]):
+            for left, right in zip(ordered, ordered[1:], strict=False):
                 if int(left.ticks) <= start < int(right.ticks):
                     curve = left.curve
                     break

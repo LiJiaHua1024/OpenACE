@@ -12,10 +12,27 @@ import { tr, useI18n } from '../i18n'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
 import { DawSelect } from './daw'
+import {
+  DEFAULT_CONTROLLER_LANE_HEIGHT,
+  GM_CONTROLLER_LAYOUT_METADATA_KEY,
+  MAX_CONTROLLER_LANE_HEIGHT,
+  MIN_CONTROLLER_LANE_HEIGHT,
+  buildControllerClipboard,
+  controllerClipboardLayers,
+  controllerLaneHeight,
+  lanesWithControllerKeysVisible,
+  normalizeControllerLanes,
+  serializedControllerLanes,
+  validControllerKey,
+  type ControlClipboardItem,
+  type ControllerLaneState,
+  type GeneralMidiControllerClipboard,
+  type GeneralMidiControllerLayerClipboard,
+} from '../gmControllerLanes'
 
 const KEY_WIDTH = 58
 const RULER_HEIGHT = 26
-const VELOCITY_HEIGHT = 78
+const VELOCITY_HEIGHT = DEFAULT_CONTROLLER_LANE_HEIGHT
 const MIN_PITCH = 21
 const MAX_PITCH = 108
 
@@ -58,7 +75,7 @@ interface ControlDragState {
   lastTick?: number
   startX?: number
   startY?: number
-  originalPoints?: { id: string; tick: number; value: number }[]
+  originalPoints?: { id: string; key: string; laneIndex: number; tick: number; value: number }[]
 }
 
 interface ControlMarqueeState {
@@ -81,17 +98,7 @@ interface NoteMarqueeState {
   baseIds: string[]
 }
 
-interface ControlClipboardItem {
-  tick: number
-  value: number
-}
-
 type LaneKey = 'velocity' | 'pitch_bend' | 'cc1' | 'vibrato' | 'brightness' | 'volume' | 'attack' | 'other'
-
-interface ControllerLaneState {
-  id: string
-  key: string
-}
 
 function laneKind(key: string): LaneKey {
   if (key === 'velocity' || key === 'pitch_bend' || key === 'cc1' || key === 'vibrato' || key === 'brightness' || key === 'volume' || key === 'attack') return key
@@ -102,21 +109,19 @@ function controlKeyForKind(kind: LaneKey, otherController = 64) {
   return kind === 'other' ? `cc${otherController}` : kind
 }
 
-function validControllerKey(key: unknown) {
-  return key === 'velocity' || key === 'pitch_bend' || key === 'vibrato' || key === 'brightness' || key === 'volume' || key === 'attack' || /^cc(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])$/.test(String(key || ''))
+function projectControllerLanes(project: Project, metadataKey: string): ControllerLaneState[] | null {
+  const layout = project.metadata?.[metadataKey]
+  if (!layout || typeof layout !== 'object') return null
+  return normalizeControllerLanes((layout as { lanes?: unknown }).lanes)
 }
 
-function loadControllerLanes(): ControllerLaneState[] {
+
+function loadControllerLanes(storageKey = 'openace_midi_controller_lanes'): ControllerLaneState[] {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem('openace_midi_controller_lanes') || '[]')
-    if (!Array.isArray(parsed)) throw new Error('invalid lanes')
-    const lanes = parsed.slice(0, 3).map((lane, index) => ({
-      id: typeof lane?.id === 'string' && lane.id ? lane.id : `lane_${index + 1}`,
-      key: validControllerKey(lane?.key) ? String(lane.key) : 'velocity',
-    }))
-    return lanes.length ? lanes : [{ id: 'lane_1', key: 'velocity' }]
+    const parsed = JSON.parse(window.localStorage.getItem(storageKey) || '[]')
+    return normalizeControllerLanes(parsed) || [{ id: 'lane_1', key: 'velocity', height: VELOCITY_HEIGHT }]
   } catch {
-    return [{ id: 'lane_1', key: 'velocity' }]
+    return [{ id: 'lane_1', key: 'velocity', height: VELOCITY_HEIGHT }]
   }
 }
 
@@ -134,7 +139,6 @@ const GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND = 'openace-general-midi-clipboard'
 const MIDI_ARTICULATIONS = new Set(['smart', 'general', 'legato', 'glissando', 'pizzicato', 'tremolo', 'scoop', 'arp-fall', 'mute'])
 
 type GeneralMidiNoteClipboard = { notes: { start: number; duration: number; pitch: number; velocity: number; articulation?: MidiNote['articulation'] }[]; spanTicks: number }
-type GeneralMidiControllerClipboard = { key: string; points: ControlClipboardItem[]; spanTicks: number }
 type GeneralMidiClipboardSnapshot = { focus: 'note' | 'controller'; note: GeneralMidiNoteClipboard | null; controller: GeneralMidiControllerClipboard | null }
 
 function gmNumber(value: unknown, min: number, max: number, integer = false): value is number {
@@ -167,20 +171,44 @@ function validateGmControllerClipboard(value: unknown): GeneralMidiControllerCli
   if (!value || typeof value !== 'object') return null
   const source = value as Record<string, unknown>
   if (!validControllerKey(source.key) || source.key === 'velocity' || !Array.isArray(source.points) || !source.points.length || !gmNumber(source.spanTicks, 0, 100000000, true)) return null
-  const pitchBend = source.key === 'pitch_bend'
-  const points: ControlClipboardItem[] = []
-  let minimum = Infinity
-  let maximum = 0
-  for (const item of source.points) {
-    if (!item || typeof item !== 'object') return null
-    const point = item as Record<string, unknown>
-    if (!gmNumber(point.tick, 0, 100000000, true) || !gmNumber(point.value, pitchBend ? -8192 : 0, pitchBend ? 8191 : 127, true)) return null
-    minimum = Math.min(minimum, point.tick)
-    maximum = Math.max(maximum, point.tick)
-    points.push({ tick: point.tick, value: point.value })
+  const validateLayer = (keyValue: unknown, rawPoints: unknown): GeneralMidiControllerLayerClipboard | null => {
+    if (!validControllerKey(keyValue) || keyValue === 'velocity' || !Array.isArray(rawPoints) || !rawPoints.length) return null
+    const pitchBend = keyValue === 'pitch_bend'
+    const points: ControlClipboardItem[] = []
+    let minimum = Infinity
+    for (const item of rawPoints) {
+      if (!item || typeof item !== 'object') return null
+      const point = item as Record<string, unknown>
+      if (!gmNumber(point.tick, 0, 100000000, true) || !gmNumber(point.value, pitchBend ? -8192 : 0, pitchBend ? 8191 : 127, true)) return null
+      minimum = Math.min(minimum, point.tick)
+      points.push({ tick: point.tick, value: point.value })
+    }
+    return Number.isFinite(minimum) ? { key: String(keyValue), points } : null
   }
-  if (minimum !== 0 || maximum !== source.spanTicks) return null
-  return { key: String(source.key), points, spanTicks: source.spanTicks }
+  const rootLayer = validateLayer(source.key, source.points)
+  if (!rootLayer) return null
+  let layers: GeneralMidiControllerLayerClipboard[] | undefined
+  if (source.layers !== undefined) {
+    if (!Array.isArray(source.layers) || !source.layers.length || source.layers.length > 3) return null
+    layers = []
+    const keys = new Set<string>()
+    for (const item of source.layers) {
+      if (!item || typeof item !== 'object') return null
+      const raw = item as Record<string, unknown>
+      const layer = validateLayer(raw.key, raw.points)
+      if (!layer || keys.has(layer.key)) return null
+      keys.add(layer.key)
+      layers.push(layer)
+    }
+  }
+  if (layers) {
+    const rootMatch = layers.find(layer => layer.key === rootLayer.key)
+    if (!rootMatch || JSON.stringify(rootMatch.points) !== JSON.stringify(rootLayer.points)) return null
+  }
+  const extentLayers = layers || [rootLayer]
+  const maximum = Math.max(...extentLayers.flatMap(layer => layer.points.map(point => point.tick)))
+  if (maximum !== source.spanTicks || Math.min(...extentLayers.flatMap(layer => layer.points.map(point => point.tick))) !== 0) return null
+  return { key: rootLayer.key, points: rootLayer.points, spanTicks: source.spanTicks, layers }
 }
 
 function validateGmClipboardSnapshot(value: unknown): GeneralMidiClipboardSnapshot | null {
@@ -292,7 +320,10 @@ export default function GeneralMidiEditor(props: Props) {
   const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('openace_scale_root') || 0))))
   const [scaleType, setScaleType] = useState(() => validScaleType(window.localStorage.getItem('openace_scale_type')))
   const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('openace_scale_fold') === 'on')
-  const [controlLanes, setControlLanes] = useState<ControllerLaneState[]>(loadControllerLanes)
+  const controllerLayoutMetadataKey = props.track.type === 'ai_instrument' ? 'ai_instrument_controller_lane_layout' : GM_CONTROLLER_LAYOUT_METADATA_KEY
+  const controllerLayoutStorageKey = props.track.type === 'ai_instrument' ? 'openace_instrument_controller_lanes' : 'openace_midi_controller_lanes'
+  const [controlLanes, setControlLanes] = useState<ControllerLaneState[]>(() => projectControllerLanes(props.project, controllerLayoutMetadataKey) || loadControllerLanes(controllerLayoutStorageKey))
+  const controllerLayoutDirtyRef = useRef(false)
   const [activeControlLaneId, setActiveControlLaneId] = useState('lane_1')
   const ppq = props.project.ppq
   const clip = props.clip
@@ -310,7 +341,7 @@ export default function GeneralMidiEditor(props: Props) {
     const minPitch = Math.min(...pitches)
     const maxPitch = Math.max(...pitches)
     const height = canvasRef.current?.parentElement?.getBoundingClientRect().height || 320
-    const rows = Math.max(6, Math.floor((height - controlLanes.length * VELOCITY_HEIGHT - RULER_HEIGHT) / 12))
+    const rows = Math.max(6, Math.floor((height - controllerAreaHeight() - RULER_HEIGHT) / 12))
     setTopPitch(current => {
       const bottomPitch = current - rows + 1
       if (minPitch >= bottomPitch && maxPitch <= current) return current
@@ -354,18 +385,60 @@ export default function GeneralMidiEditor(props: Props) {
 
   function updateActiveLaneKey(key: string) {
     if (!activeLane) return
-    if (activeLane.key !== key) setSelectedControlIds([])
+    if (activeLane.key !== key) {
+      controllerLayoutDirtyRef.current = true
+      setSelectedControlIds([])
+    }
     setControlLanes(lanes => lanes.map((lane, index) => index === activeLaneIndex ? { ...lane, key } : lane))
   }
 
+  function moveActiveLane(direction: -1 | 1) {
+    const target = activeLaneIndex + direction
+    if (target < 0 || target >= controlLanes.length) return
+    controllerLayoutDirtyRef.current = true
+    setControlLanes(lanes => {
+      const next = [...lanes]
+      const [lane] = next.splice(activeLaneIndex, 1)
+      next.splice(target, 0, lane)
+      return next
+    })
+  }
+
+  function resizeActiveLane(delta: number) {
+    controllerLayoutDirtyRef.current = true
+    setControlLanes(lanes => lanes.map((lane, index) => index === activeLaneIndex ? { ...lane, height: controllerLaneHeight(controllerLaneHeight(lane.height) + delta) } : lane))
+  }
+
+  function ensureControllerLanesVisible(keys: string[]) {
+    setControlLanes(current => {
+      const next = lanesWithControllerKeysVisible(current, keys, activeControlLaneId, () => `lane_${crypto.randomUUID().slice(0, 8)}`)
+      if (serializedControllerLanes(next) !== serializedControllerLanes(current)) controllerLayoutDirtyRef.current = true
+      return next
+    })
+  }
+
+  function laneHeight(index: number) {
+    return controllerLaneHeight(controlLanes[index]?.height)
+  }
+
+  function controllerAreaHeight() {
+    return controlLanes.reduce((sum, lane) => sum + controllerLaneHeight(lane.height), 0)
+  }
+
   function laneIndexForY(y: number, height: number) {
-    const index = controlLanes.length - Math.ceil((height - y) / VELOCITY_HEIGHT)
-    return index >= 0 && index < controlLanes.length ? index : -1
+    let bottom = height
+    for (let index = controlLanes.length - 1; index >= 0; index -= 1) {
+      const top = bottom - laneHeight(index)
+      if (y >= top && y < bottom) return index
+      bottom = top
+    }
+    return -1
   }
 
   function laneBounds(index: number, height: number) {
-    const bottom = height - (controlLanes.length - 1 - index) * VELOCITY_HEIGHT
-    return { top: bottom - VELOCITY_HEIGHT, bottom }
+    const below = controlLanes.slice(index + 1).reduce((sum, lane) => sum + controllerLaneHeight(lane.height), 0)
+    const bottom = height - below
+    return { top: bottom - laneHeight(index), bottom }
   }
 
   useEffect(() => {
@@ -378,8 +451,25 @@ export default function GeneralMidiEditor(props: Props) {
   }, [clip?.id])
 
   useEffect(() => {
-    window.localStorage.setItem('openace_midi_controller_lanes', JSON.stringify(controlLanes))
-  }, [controlLanes])
+    const projectLanes = projectControllerLanes(props.project, controllerLayoutMetadataKey)
+    if (projectLanes && serializedControllerLanes(projectLanes) !== serializedControllerLanes(controlLanes)) setControlLanes(projectLanes)
+  }, [props.project.metadata?.[controllerLayoutMetadataKey], controllerLayoutMetadataKey])
+
+  useEffect(() => {
+    const normalized = controlLanes.map(lane => ({ id: lane.id, key: lane.key, height: controllerLaneHeight(lane.height) }))
+    window.localStorage.setItem(controllerLayoutStorageKey, JSON.stringify(normalized))
+    const existing = projectControllerLanes(props.project, controllerLayoutMetadataKey)
+    // Persisting layout is project state, so it must never be caused merely by
+    // opening an editor. Legacy projects may contain score data that cannot pass
+    // current whole-project validation; passive viewer mounts therefore remain
+    // read-only until the user explicitly changes the lane layout.
+    if (!controllerLayoutDirtyRef.current) return
+    if (existing && serializedControllerLanes(existing) === serializedControllerLanes(normalized)) return
+    props.updateProject(project => {
+      project.metadata ||= {}
+      project.metadata[controllerLayoutMetadataKey] = { version: 1, lanes: normalized }
+    }, true)
+  }, [controlLanes, props.project.id, controllerLayoutMetadataKey, controllerLayoutStorageKey])
 
   const absoluteX = (absoluteTicks: number) => KEY_WIDTH + ((absoluteTicks - props.timeline.scrollTicks) / ppq) * props.timeline.pxPerBeat
   const xForLocal = (ticks: number) => clip ? absoluteX(clip.start_ticks + ticks) : 0
@@ -472,6 +562,26 @@ export default function GeneralMidiEditor(props: Props) {
     return key === 'pitch_bend' ? { low: -8192, high: 8191, center: true } : { low: 0, high: 127, center: false }
   }
 
+  function visibleControllerEntries() {
+    const entries: { key: string; laneIndex: number; point: MidiControlPoint }[] = []
+    const seen = new Set<string>()
+    controlLanes.forEach((lane, laneIndex) => {
+      if (lane.key === 'velocity') return
+      for (const point of controlPoints(lane.key)) {
+        const unique = `${lane.key}:${point.id}`
+        if (seen.has(unique)) continue
+        seen.add(unique)
+        entries.push({ key: lane.key, laneIndex, point })
+      }
+    })
+    return entries
+  }
+
+  function selectedControllerEntries(ids = selectedControlIds) {
+    const wanted = new Set(ids)
+    return visibleControllerEntries().filter(entry => wanted.has(entry.point.id))
+  }
+
   function yForControlValue(value: number, height: number, key = activeControlKey, laneIndex = activeLaneIndex) {
     const range = controlRange(key)
     const bounds = laneBounds(Math.max(0, laneIndex), height)
@@ -489,9 +599,9 @@ export default function GeneralMidiEditor(props: Props) {
     return Math.round(range.low + ratio * (range.high - range.low))
   }
 
-  function controlValueDeltaForPixels(dy: number, height: number, key = activeControlKey) {
+  function controlValueDeltaForPixels(dy: number, height: number, key = activeControlKey, laneIndex = activeLaneIndex) {
     const range = controlRange(key)
-    return Math.round((dy / Math.max(1, VELOCITY_HEIGHT - 15)) * (range.high - range.low))
+    return Math.round((dy / Math.max(1, laneHeight(laneIndex) - 15)) * (range.high - range.low))
   }
 
   function mutateControlCurve(key: string, mutator: (points: MidiControlPoint[]) => void, transient = false) {
@@ -515,22 +625,22 @@ export default function GeneralMidiEditor(props: Props) {
     }, transient)
   }
 
-  function controlIdsInMarquee(marquee: ControlMarqueeState, height: number, key = activeControlKey) {
+  function controlIdsInMarquee(marquee: ControlMarqueeState, height: number) {
     if (!clip) return [] as string[]
     const left = Math.min(marquee.startX, marquee.currentX)
     const right = Math.max(marquee.startX, marquee.currentX)
     const top = Math.min(marquee.startY, marquee.currentY)
     const bottom = Math.max(marquee.startY, marquee.currentY)
-    return controlPoints(key).filter(point => {
+    return visibleControllerEntries().filter(({ key, laneIndex, point }) => {
       const px = xForLocal(point.tick)
-      const py = yForControlValue(point.value, height, key, marquee.laneIndex)
+      const py = yForControlValue(point.value, height, key, laneIndex)
       return px >= left && px <= right && py >= top && py <= bottom
-    }).map(point => point.id)
+    }).map(entry => entry.point.id)
   }
 
   function displayedControlSelection(height: number) {
     if (!controlMarquee) return selectedControlIds
-    const marqueeIds = controlIdsInMarquee(controlMarquee, height, controlMarquee.key)
+    const marqueeIds = controlIdsInMarquee(controlMarquee, height)
     return [...new Set([...controlMarquee.baseIds, ...marqueeIds])]
   }
 
@@ -599,7 +709,7 @@ export default function GeneralMidiEditor(props: Props) {
       pasteCopiedNotes(snapshot?.note ?? undefined)
       return
     }
-    if (focus === 'controller' && laneKey !== 'velocity') {
+    if (focus === 'controller') {
       pasteCopiedControlPoints(snapshot?.controller ?? undefined)
       return
     }
@@ -770,16 +880,13 @@ export default function GeneralMidiEditor(props: Props) {
   }
 
   function copySelectedControlPoints() {
-    if (!clip || laneKey === 'velocity') return false
-    const selected = controlPoints().filter(point => selectedControlIds.includes(point.id))
+    if (!clip) return false
+    const selected = selectedControllerEntries()
     if (!selected.length) return false
-    const minimum = Math.min(...selected.map(point => point.tick))
-    const maximum = Math.max(...selected.map(point => point.tick))
-    controlClipboardRef.current = {
-      key: activeControlKey,
-      points: selected.map(point => ({ tick: point.tick - minimum, value: point.value })),
-      spanTicks: maximum - minimum,
-    }
+    controlClipboardRef.current = buildControllerClipboard(
+      selected.map(entry => ({ key: entry.key, id: entry.point.id, tick: entry.point.tick, value: entry.point.value })),
+      activeControlKey,
+    )
     clipboardFocusRef.current = 'controller'
     setControlClipboardVersion(version => version + 1)
     persistGmClipboard()
@@ -790,8 +897,6 @@ export default function GeneralMidiEditor(props: Props) {
     const clipboard = clipboardOverride === undefined ? controlClipboardRef.current : clipboardOverride
     if (!clipboard) return t('copy controller anchors first')
     if (!clip) return t('open a MIDI clip first')
-    if (laneKey === 'velocity') return t('switch to a controller lane')
-    if (clipboard.key !== activeControlKey) return t('switch to the copied controller lane before pasting')
     const localPlayhead = Math.round(props.playheadTicks - clip.start_ticks)
     if (localPlayhead < 0 || localPlayhead > clip.duration_ticks) return t('move the playhead inside this clip before pasting controller anchors')
     if (localPlayhead + clipboard.spanTicks > clip.duration_ticks) return t('copied controller range does not fit inside this clip at the playhead')
@@ -807,26 +912,41 @@ export default function GeneralMidiEditor(props: Props) {
     }
     const start = Math.round(props.playheadTicks - clip.start_ticks)
     const end = start + clipboard.spanTicks
-    const pasted = clipboard.points.map(point => ({
-      id: `midicc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
-      tick: start + point.tick,
-      value: point.value,
+    const pastedLayers = controllerClipboardLayers(clipboard).map(layer => ({
+      key: layer.key,
+      points: layer.points.map(point => ({
+        id: `midicc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+        tick: start + point.tick,
+        value: point.value,
+      })),
     }))
-    mutateControlCurve(clipboard.key, points => {
-      const kept = points.filter(point => point.tick < start || point.tick > end)
-      points.splice(0, points.length, ...kept, ...pasted)
+    ensureControllerLanesVisible(pastedLayers.map(layer => layer.key))
+    mutateClip(mutable => {
+      mutable.controller_curves ||= {}
+      for (const layer of pastedLayers) {
+        const existing = mutable.controller_curves[layer.key] || []
+        const kept = existing.filter(point => point.tick < start || point.tick > end)
+        const next = [...kept, ...layer.points].sort((a, b) => a.tick - b.tick || a.id.localeCompare(b.id))
+        mutable.controller_curves[layer.key] = next
+      }
     }, false)
-    setSelectedControlIds(pasted.map(point => point.id))
+    setSelectedControlIds(pastedLayers.flatMap(layer => layer.points.map(point => point.id)))
     setClipboardError('')
     return true
   }
 
   function deleteSelectedControlPoints() {
-    if (!clip || laneKey === 'velocity' || !selectedControlIds.length) return false
+    if (!clip || !selectedControlIds.length) return false
     const ids = new Set(selectedControlIds)
-    mutateControlCurve(activeControlKey, points => {
-      const kept = points.filter(point => !ids.has(point.id))
-      points.splice(0, points.length, ...kept)
+    const keys = [...new Set(selectedControllerEntries().map(entry => entry.key))]
+    if (!keys.length) return false
+    mutateClip(mutable => {
+      mutable.controller_curves ||= {}
+      for (const key of keys) {
+        const kept = (mutable.controller_curves[key] || []).filter(point => !ids.has(point.id))
+        if (kept.length) mutable.controller_curves[key] = kept
+        else delete mutable.controller_curves[key]
+      }
     }, false)
     setSelectedControlIds([])
     return true
@@ -858,7 +978,7 @@ export default function GeneralMidiEditor(props: Props) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.fillStyle = '#121316'
       ctx.fillRect(0, 0, width, height)
-      const noteAreaBottom = height - controlLanes.length * VELOCITY_HEIGHT
+      const noteAreaBottom = height - controllerAreaHeight()
       const rowHeight = 12
       const visibleRows = Math.max(1, Math.floor((noteAreaBottom - RULER_HEIGHT) / rowHeight))
       ctx.fillStyle = '#15161a'
@@ -982,7 +1102,7 @@ export default function GeneralMidiEditor(props: Props) {
         }
         if (velocityLaneIndex >= 0 && Number.isFinite(y)) {
           const bounds = laneBounds(velocityLaneIndex, height)
-          const velocityHeight = (note.velocity / 127) * (VELOCITY_HEIGHT - 13)
+          const velocityHeight = (note.velocity / 127) * (laneHeight(velocityLaneIndex) - 13)
           ctx.fillStyle = selected ? '#ffffff' : `${trackColor}80`
           ctx.fillRect(Math.max(KEY_WIDTH, x1), bounds.bottom - velocityHeight - 5, Math.max(3, x2 - x1), velocityHeight)
         }
@@ -996,7 +1116,7 @@ export default function GeneralMidiEditor(props: Props) {
         const active = laneIndex === activeLaneIndex
         if (active) {
           ctx.fillStyle = 'rgba(255, 255, 255, 0.025)'
-          ctx.fillRect(KEY_WIDTH, bounds.top + 1, width - KEY_WIDTH, VELOCITY_HEIGHT - 2)
+          ctx.fillRect(KEY_WIDTH, bounds.top + 1, width - KEY_WIDTH, laneHeight(laneIndex) - 2)
         }
         ctx.strokeStyle = active ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.06)'
         ctx.beginPath(); ctx.moveTo(KEY_WIDTH, bounds.top + .5); ctx.lineTo(width, bounds.top + .5); ctx.moveTo(KEY_WIDTH, laneTop); ctx.lineTo(width, laneTop); ctx.moveTo(KEY_WIDTH, laneBottom); ctx.lineTo(width, laneBottom); ctx.stroke()
@@ -1020,7 +1140,7 @@ export default function GeneralMidiEditor(props: Props) {
             ctx.stroke()
             ctx.lineWidth = 1
             if (tool !== 'pencil') {
-              const selectedIds = active && key === activeControlKey ? new Set(displayedControlSelection(height)) : new Set<string>()
+              const selectedIds = new Set(displayedControlSelection(height))
               for (const point of points) {
                 const px = xForLocal(point.tick)
                 const py = yForControlValue(point.value, height, key, laneIndex)
@@ -1083,7 +1203,7 @@ export default function GeneralMidiEditor(props: Props) {
 
   function hitNote(x: number, y: number, height: number) {
     if (!clip) return null
-    const noteAreaBottom = height - controlLanes.length * VELOCITY_HEIGHT
+    const noteAreaBottom = height - controllerAreaHeight()
     const rowHeight = 12
     for (const note of [...visibleNotes()].reverse()) {
       const x1 = xForLocal(note.start_ticks)
@@ -1120,7 +1240,7 @@ export default function GeneralMidiEditor(props: Props) {
     const pos = point(event)
     const previousEmptyGridClick = emptyGridClickRef.current
     emptyGridClickRef.current = null
-    const noteAreaBottom = pos.height - controlLanes.length * VELOCITY_HEIGHT
+    const noteAreaBottom = pos.height - controllerAreaHeight()
     if (pos.x < KEY_WIDTH) {
       if (pos.y >= RULER_HEIGHT && pos.y < noteAreaBottom) audition(pitchForY(pos.y, 12), true)
       return
@@ -1130,9 +1250,7 @@ export default function GeneralMidiEditor(props: Props) {
     if (controlLaneIndex >= 0) {
       const lane = controlLanes[controlLaneIndex]
       if (!lane) return
-      const switchingControllerKey = lane.key !== activeControlKey
       setActiveControlLaneId(lane.id)
-      if (switchingControllerKey) setSelectedControlIds([])
       if (lane.key === 'velocity') {
         const note = hitVelocityNote(pos.x)
         if (!note) return
@@ -1168,15 +1286,14 @@ export default function GeneralMidiEditor(props: Props) {
         setSelectedNoteIds([])
         const dragIds = selectedControlIds.includes(hitPoint.id) ? selectedControlIds : [hitPoint.id]
         if (!selectedControlIds.includes(hitPoint.id)) setSelectedControlIds([hitPoint.id])
-        const originalPoints = controlPoints(key)
-          .filter(point => dragIds.includes(point.id))
-          .map(point => ({ id: point.id, tick: point.tick, value: point.value }))
+        const originalPoints = selectedControllerEntries(dragIds)
+          .map(entry => ({ id: entry.point.id, key: entry.key, laneIndex: entry.laneIndex, tick: entry.point.tick, value: entry.point.value }))
         props.beginTransaction()
         controlDragRef.current = { mode: 'point', key, laneIndex: controlLaneIndex, pointId: hitPoint.id, startX: pos.x, startY: pos.y, originalPoints }
       } else if (tool === 'select') {
         setSelectedNoteIds([])
         const additive = event.ctrlKey || event.metaKey
-        const marquee = { laneIndex: controlLaneIndex, key, startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive, baseIds: additive && !switchingControllerKey ? selectedControlIds : [] }
+        const marquee = { laneIndex: controlLaneIndex, key, startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y, additive, baseIds: additive ? selectedControlIds : [] }
         controlMarqueeRef.current = marquee
         setControlMarquee(marquee)
       }
@@ -1223,7 +1340,7 @@ export default function GeneralMidiEditor(props: Props) {
       props.onSeek(Math.max(0, Math.round(clip.start_ticks + localTickForX(pos.x))))
       return
     }
-    if (tool === 'select' && pos.y < pos.height - controlLanes.length * VELOCITY_HEIGHT) {
+    if (tool === 'select' && pos.y < pos.height - controllerAreaHeight()) {
       setSelectedControlIds([])
       const additive = event.ctrlKey || event.metaKey
       const lastEmptyClick = previousEmptyGridClick
@@ -1307,26 +1424,37 @@ export default function GeneralMidiEditor(props: Props) {
         controlDrag.lastTick = tick
       } else if (controlDrag.pointId) {
         const originals = controlDrag.originalPoints || []
-        const range = controlRange(controlDrag.key)
         if (originals.length > 1 && controlDrag.startX !== undefined && controlDrag.startY !== undefined) {
           const rawDeltaTicks = Math.round(((pos.x - controlDrag.startX) / props.timeline.pxPerBeat) * ppq)
-          const rawDeltaValue = controlValueDeltaForPixels(controlDrag.startY - pos.y, pos.height, controlDrag.key)
+          const pixelDeltaY = controlDrag.startY - pos.y
           const minimumTick = Math.min(...originals.map(point => point.tick))
           const maximumTick = Math.max(...originals.map(point => point.tick))
-          const minimumValue = Math.min(...originals.map(point => point.value))
-          const maximumValue = Math.max(...originals.map(point => point.value))
           const deltaTicks = Math.max(-minimumTick, Math.min(clip.duration_ticks - maximumTick, rawDeltaTicks))
-          const deltaValue = Math.max(range.low - minimumValue, Math.min(range.high - maximumValue, rawDeltaValue))
-          mutateControlCurve(controlDrag.key, points => {
+          const keys = [...new Set(originals.map(point => point.key))]
+          const valueDeltas = new Map<string, number>()
+          for (const key of keys) {
+            const keyOriginals = originals.filter(point => point.key === key)
+            const range = controlRange(key)
+            const rawDeltaValue = controlValueDeltaForPixels(pixelDeltaY, pos.height, key, keyOriginals[0]?.laneIndex ?? controlDrag.laneIndex ?? activeLaneIndex)
+            const minimumValue = Math.min(...keyOriginals.map(point => point.value))
+            const maximumValue = Math.max(...keyOriginals.map(point => point.value))
+            valueDeltas.set(key, Math.max(range.low - minimumValue, Math.min(range.high - maximumValue, rawDeltaValue)))
+          }
+          mutateClip(mutable => {
+            mutable.controller_curves ||= {}
             for (const original of originals) {
+              const points = mutable.controller_curves[original.key] || []
               const point = points.find(item => item.id === original.id)
               if (!point) continue
               point.tick = original.tick + deltaTicks
-              point.value = original.value + deltaValue
+              point.value = original.value + (valueDeltas.get(original.key) || 0)
             }
+            for (const key of keys) mutable.controller_curves[key]?.sort((a, b) => a.tick - b.tick || a.id.localeCompare(b.id))
           }, true)
         } else {
-          mutateControlCurve(controlDrag.key, points => {
+          const original = originals[0]
+          const curveKey = original?.key || controlDrag.key
+          mutateControlCurve(curveKey, points => {
             const point = points.find(item => item.id === controlDrag.pointId)
             if (point) {
               point.tick = tick
@@ -1406,7 +1534,7 @@ export default function GeneralMidiEditor(props: Props) {
       rightPressRef.current = null
       if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 4) {
         const width = 184
-        const height = laneKey === 'velocity' ? 82 : 138
+        const height = 138
         setContextMenu({
           x: Math.max(4, Math.min(event.clientX, window.innerWidth - width - 4)),
           y: Math.max(4, Math.min(event.clientY, window.innerHeight - height - 4)),
@@ -1439,7 +1567,7 @@ export default function GeneralMidiEditor(props: Props) {
       const finalMarquee = { ...marquee, currentX: pos.x, currentY: pos.y }
       const moved = Math.hypot(finalMarquee.currentX - finalMarquee.startX, finalMarquee.currentY - finalMarquee.startY) > 3
       if (moved) {
-        const marqueeIds = controlIdsInMarquee(finalMarquee, pos.height, finalMarquee.key)
+        const marqueeIds = controlIdsInMarquee(finalMarquee, pos.height)
         setSelectedControlIds([...new Set([...finalMarquee.baseIds, ...marqueeIds])])
       } else if (!finalMarquee.additive) {
         setSelectedControlIds([])
@@ -1479,7 +1607,7 @@ export default function GeneralMidiEditor(props: Props) {
     if (x < KEY_WIDTH) return
     const controlLaneIndex = laneIndexForY(y, rect.height)
     if (controlLaneIndex < 0) {
-      const noteAreaBottom = rect.height - controlLanes.length * VELOCITY_HEIGHT
+      const noteAreaBottom = rect.height - controllerAreaHeight()
       if (tool === 'select' && y >= RULER_HEIGHT && y < noteAreaBottom) {
         const cell = musicalStep ?? snapStep
         const start = Math.max(0, Math.min(clip.duration_ticks - 1, snapTicksToStep(localTickForX(x), musicalStep)))
@@ -1563,9 +1691,14 @@ export default function GeneralMidiEditor(props: Props) {
       if (mod && key === 'd' && selectedNoteIds.length) {
         event.preventDefault(); duplicateSelectedNotes(); return
       }
-      if (mod && key === 'c' && laneKey !== 'velocity' && selectedControlIds.length) {
+      if (mod && key === 'c' && selectedControlIds.length) {
         event.preventDefault()
         copySelectedControlPoints()
+        return
+      }
+      if (mod && key === 'x' && selectedControlIds.length) {
+        event.preventDefault()
+        if (copySelectedControlPoints()) deleteSelectedControlPoints()
         return
       }
       if (!mod && !event.altKey && selectedNoteIds.length && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
@@ -1586,7 +1719,7 @@ export default function GeneralMidiEditor(props: Props) {
         deleteSelectedNotes()
         return
       }
-      if ((event.key === 'Delete' || event.key === 'Backspace') && laneKey !== 'velocity' && selectedControlIds.length) {
+      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedControlIds.length) {
         event.preventDefault()
         deleteSelectedControlPoints()
         return
@@ -1798,20 +1931,26 @@ export default function GeneralMidiEditor(props: Props) {
                     <button title={t('Add another simultaneous controller lane (maximum three)')} disabled={controlLanes.length >= 3} onClick={() => {
                       const preferred = ['pitch_bend', 'cc1', 'cc7', 'cc64'].find(key => !controlLanes.some(lane => lane.key === key)) || `cc${controlLanes.length + 1}`
                       const id = `lane_${crypto.randomUUID().slice(0, 8)}`
+                      controllerLayoutDirtyRef.current = true
                       setControlLanes(lanes => [...lanes, { id, key: preferred }])
                       setActiveControlLaneId(id)
                       setActionsMenuOpen(false)
                     }}>{t('Add lane')}</button>
                     <button title={t('Remove the active controller lane')} disabled={controlLanes.length <= 1} onClick={() => {
                       const remaining = controlLanes.filter((_, index) => index !== activeLaneIndex)
+                      controllerLayoutDirtyRef.current = true
                       setControlLanes(remaining)
                       setSelectedControlIds([])
                       setActiveControlLaneId((remaining[Math.max(0, activeLaneIndex - 1)] || remaining[0])?.id || '')
                       setActionsMenuOpen(false)
                     }}>{t('Remove lane')}</button>
-                    {laneKey !== 'velocity' && <button title={t('Copy selected controller anchors (Ctrl/⌘+C)')} disabled={!selectedControlIds.length} onClick={() => { copySelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Copy anchors')}</button>}
-                    {laneKey !== 'velocity' && <button title={controllerPasteProblem() || t('Paste copied anchors at the playhead (Ctrl/⌘+V)')} onClick={() => { void pasteGmControllersFromControls(); setActionsMenuOpen(false) }}>{t('Paste anchors')}</button>}
-                    {laneKey !== 'velocity' && <button title={t('Delete selected controller anchors')} disabled={!selectedControlIds.length} onClick={() => { deleteSelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Del anchors')}</button>}
+                    <button title={t('Move the active controller lane toward the note grid')} disabled={activeLaneIndex <= 0} onClick={() => { moveActiveLane(-1); setActionsMenuOpen(false) }}>{t('Lane up')}</button>
+                    <button title={t('Move the active controller lane toward the editor bottom')} disabled={activeLaneIndex >= controlLanes.length - 1} onClick={() => { moveActiveLane(1); setActionsMenuOpen(false) }}>{t('Lane down')}</button>
+                    <button title={t('Make the active controller lane shorter')} disabled={controllerLaneHeight(activeLane?.height) <= MIN_CONTROLLER_LANE_HEIGHT} onClick={() => { resizeActiveLane(-13); setActionsMenuOpen(false) }}>{t('Lane shorter')}</button>
+                    <button title={t('Make the active controller lane taller')} disabled={controllerLaneHeight(activeLane?.height) >= MAX_CONTROLLER_LANE_HEIGHT} onClick={() => { resizeActiveLane(13); setActionsMenuOpen(false) }}>{t('Lane taller')}</button>
+                    <button title={t('Copy selected controller anchors across visible lanes (Ctrl/⌘+C)')} disabled={!selectedControlIds.length} onClick={() => { copySelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Copy anchors')}</button>
+                    <button title={controllerPasteProblem() || t('Paste copied controller lanes at the playhead (Ctrl/⌘+V)')} onClick={() => { void pasteGmControllersFromControls(); setActionsMenuOpen(false) }}>{t('Paste anchors')}</button>
+                    <button title={t('Delete selected controller anchors across visible lanes')} disabled={!selectedControlIds.length} onClick={() => { deleteSelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Del anchors')}</button>
                     <button title={t('Split clip at playhead')} onClick={() => { splitClipAtPlayhead(); setActionsMenuOpen(false) }}>{t('Split clip')}</button>
                     <button title={t('Duplicate clip immediately after its end')} onClick={() => { duplicateClip(); setActionsMenuOpen(false) }}>{t('Dup clip')}</button>
                     <button className="danger" title={t('Delete this clip')} onClick={() => { props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false); setActionsMenuOpen(false) }}>{t('Delete clip')}</button>
@@ -1865,8 +2004,8 @@ export default function GeneralMidiEditor(props: Props) {
           <div className="piano-context-menu general-midi-context-menu" style={{ position: 'fixed', left: contextMenu.x, top: contextMenu.y }} onContextMenu={event => event.preventDefault()}>
             <button disabled={!selectedNoteIds.length} onClick={() => { copySelectedNotes(); setContextMenu(null) }}>{t('Copy notes')}</button>
             <button title={notePasteProblem() || t('Paste copied notes at the playhead')} onClick={() => { setContextMenu(null); void pasteGmNotesFromControls() }}>{t('Paste notes at playhead')}</button>
-            {laneKey !== 'velocity' && <button disabled={!selectedControlIds.length} onClick={() => { copySelectedControlPoints(); setContextMenu(null) }}>{t('Copy anchors')}</button>}
-            {laneKey !== 'velocity' && <button title={controllerPasteProblem() || t('Paste copied anchors at the playhead')} onClick={() => { setContextMenu(null); void pasteGmControllersFromControls() }}>{t('Paste anchors at playhead')}</button>}
+            <button disabled={!selectedControlIds.length} onClick={() => { copySelectedControlPoints(); setContextMenu(null) }}>{t('Copy anchors')}</button>
+            <button title={controllerPasteProblem() || t('Paste copied controller lanes at the playhead')} onClick={() => { setContextMenu(null); void pasteGmControllersFromControls() }}>{t('Paste anchors at playhead')}</button>
           </div>
         )}
         <div className="general-midi-playhead-overlay" style={{ transform: `translateX(${absoluteX(props.playheadTicks)}px)` }} />

@@ -2,10 +2,8 @@
 
 import re
 from dataclasses import dataclass
-from typing import Dict, List
 
-
-CURATED_PIPER_VOICES: Dict[str, Dict[str, str]] = {
+CURATED_PIPER_VOICES: dict[str, dict[str, str]] = {
     "en_US-lessac-medium": {"language": "en", "label": "Lessac (US English)"},
     "en_US-ryan-medium": {"language": "en", "label": "Ryan (US English)"},
     "en_US-amy-medium": {"language": "en", "label": "Amy (US English)"},
@@ -39,7 +37,7 @@ def _clean_text(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def parse_speech_script(script: str, default_voice: str, max_characters: int = 3000, max_speakers: int = 4) -> List[SpeechSegment]:
+def parse_speech_script(script: str, default_voice: str, max_characters: int = 3000, max_speakers: int = 4) -> list[SpeechSegment]:
     """Parse explicit @piper-voice turns into validated contiguous speech segments.
 
     This syntax is an OpenACE interpretation of ACE's @speaker workflow, not a
@@ -52,7 +50,7 @@ def parse_speech_script(script: str, default_voice: str, max_characters: int = 3
     if len(raw) > max_characters:
         raise ValueError(f"speech generation script must be at most {max_characters} characters")
 
-    segments: List[SpeechSegment] = []
+    segments: list[SpeechSegment] = []
     current_voice = default_voice
     position = 0
     saw_mention = False
@@ -79,7 +77,7 @@ def parse_speech_script(script: str, default_voice: str, max_characters: int = 3
                 if "-" in token:
                     raise ValueError(f"unknown speech speaker mention '@{token}'")
 
-    voices: List[str] = []
+    voices: list[str] = []
     for segment in segments:
         if segment.voice not in voices:
             voices.append(segment.voice)

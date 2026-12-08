@@ -9,7 +9,7 @@ still synthesized independently by the real vocal engine.
 from __future__ import annotations
 
 import math
-from typing import Iterable, List, Sequence, Tuple
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -203,7 +203,7 @@ def apply_unison_preset(project: Project, track_id: str, preset) -> Track:
     return track
 
 
-def layer_positions(count: int, amount: float) -> List[float]:
+def layer_positions(count: int, amount: float) -> list[float]:
     """Centered linear distribution used by OpenACE because ACE internals are undocumented."""
     if count <= 1 or amount == 0:
         return [0.0] * max(1, count)
@@ -221,7 +221,7 @@ def pan_stereo(data: np.ndarray, pan: float) -> np.ndarray:
     return data[:, :2] * np.array([math.cos(angle), math.sin(angle)], dtype=np.float32)
 
 
-def mix_unison_layers(layers: Sequence[np.ndarray], sample_rates: Sequence[int], gains: Sequence[float], offset_ms: float, spread: float) -> Tuple[np.ndarray, int]:
+def mix_unison_layers(layers: Sequence[np.ndarray], sample_rates: Sequence[int], gains: Sequence[float], offset_ms: float, spread: float) -> tuple[np.ndarray, int]:
     """Mix independently rendered unison layers with explicit OpenACE approximations.
 
     Offset is distributed symmetrically across the user-ordered voices over ±offset/2;
@@ -238,7 +238,7 @@ def mix_unison_layers(layers: Sequence[np.ndarray], sample_rates: Sequence[int],
     pans = layer_positions(count, float(spread))
     prepared = []
     max_len = 1
-    for data, source_sr, gain, offset, pan in zip(layers, sample_rates, gains, offsets, pans):
+    for data, source_sr, gain, offset, pan in zip(layers, sample_rates, gains, offsets, pans, strict=False):
         data = np.asarray(data, dtype=np.float32)
         if data.ndim == 1:
             data = data[:, None]

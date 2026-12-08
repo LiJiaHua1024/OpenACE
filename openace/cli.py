@@ -4,53 +4,181 @@ import argparse
 import asyncio
 import json
 import os
-import sys
 from pathlib import Path
 from typing import Any
 
 from openace.core import editing
-from openace.core.platform_utils import configure_utf8_stdio
-from openace.core.runtime_diagnostics import collect_runtime_diagnostics
+from openace.core.audio_editing import (
+    process_audio_clip,
+    reset_clip_warp_markers,
+    retarget_warp_markers_for_tempo_change,
+    set_clip_analyzed_bpm,
+    set_clip_start_at_warp_position,
+    set_clip_warp_enabled,
+    set_clip_warp_mode,
+    slide_clip_warp,
+    sync_clip_warp_to_project,
+    update_clip_warp_markers,
+    vocal_midi_track_from_clip,
+)
+from openace.core.audio_file_imports import (
+    copy_audio_imports_to_uploads,
+    place_imported_audio_file_batch,
+)
+from openace.core.chords import (
+    configure_chord_track,
+    create_default_chord_clip,
+    delete_chord_clip,
+    duplicate_chord_clip,
+    insert_chord_after,
+    move_chord_clip,
+    resize_chord_clip,
+    resize_chord_event,
+    set_chord_clip_loops,
+    update_chord_event,
+)
 from openace.core.consolidation import consolidate_project_clips
-from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, replace_video_clip, update_video_clip
-from openace.core.video_composer import create_video_composer_session, prepare_video_music_scoring, record_video_composer_generation
-from openace.core.unison import add_unison_voice, apply_unison_preset, configure_unison, delete_unison_voice, duplicate_unison_voice, reorder_unison_voice, unison_preset_snapshot, update_unison_voice
-from openace.core.instrument_unison import add_instrument_unison_layer, apply_instrument_unison_preset, configure_instrument_unison, delete_instrument_unison_layer, duplicate_instrument_unison_layer, instrument_unison_preset_snapshot, reorder_instrument_unison_layer, update_instrument_unison_layer
+from openace.core.fx_library import (
+    apply_chain_to_project,
+    chain_for_target,
+    delete_user_chain,
+    library_payload,
+    library_root,
+    rename_user_chain,
+    save_user_chain,
+    set_effect_like,
+)
+from openace.core.instrument_library import InstrumentLibrary
+from openace.core.instrument_unison import (
+    add_instrument_unison_layer,
+    apply_instrument_unison_preset,
+    configure_instrument_unison,
+    delete_instrument_unison_layer,
+    duplicate_instrument_unison_layer,
+    instrument_unison_preset_snapshot,
+    reorder_instrument_unison_layer,
+    update_instrument_unison_layer,
+)
 from openace.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
-from openace.engines.midi_ddsp import MidiDDSPEngine
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, move_midi_clip, paste_midi_clip, place_imported_midi_project, replace_midi_clip_controller_curve, replace_midi_clip_notes, split_midi_clip, update_midi_clip
-from openace.core.chords import configure_chord_track, create_default_chord_clip, delete_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, resize_chord_clip, resize_chord_event, set_chord_clip_loops, update_chord_event
-from openace.core.models import Note, RenderMode, Track, TrackType, WarpMarker, new_id, effective_note_language, set_project_master_volume, set_project_room_size
+from openace.core.media_library import (
+    delete_media_file,
+    delete_smart_collection,
+    filter_media_smart_collection,
+    list_media,
+    load_smart_collections,
+    place_media_clip,
+    rename_media,
+    upsert_smart_collection,
+)
+from openace.core.media_library import media_entry as core_media_entry
+from openace.core.midi_clips import (
+    create_midi_clip,
+    create_midi_track,
+    delete_midi_clip,
+    duplicate_midi_clip,
+    move_midi_clip,
+    paste_midi_clip,
+    place_imported_midi_project,
+    replace_midi_clip_controller_curve,
+    replace_midi_clip_notes,
+    split_midi_clip,
+    update_midi_clip,
+)
+from openace.core.mixed_file_imports import place_imported_mixed_file_batch
+from openace.core.models import (
+    Note,
+    RenderMode,
+    Track,
+    TrackType,
+    WarpMarker,
+    effective_note_language,
+    new_id,
+    set_project_master_volume,
+    set_project_room_size,
+)
+from openace.core.musicxml_imports import place_imported_musicxml_project
+from openace.core.partial_clips import (
+    copy_vocal_clip,
+    copy_vocal_note_range,
+    delete_vocal_clip,
+    delete_vocal_note_range,
+    duplicate_arrangement_time_range,
+    duplicate_vocal_clip,
+    move_arrangement_time_range,
+    move_vocal_note_range,
+    move_vocal_note_ranges,
+    paste_arrangement_time_range,
+    paste_vocal_clip,
+    paste_vocal_note_ranges,
+    paste_vocal_notes,
+    resize_vocal_clip,
+    set_vocal_clip_disabled,
+    split_vocal_clip_at,
+    split_vocal_note_range,
+)
+from openace.core.partial_clips import delete_clip_time_range as delete_clip_time_range_operation
+from openace.core.partial_clips import move_clip_time_range as move_clip_time_range_operation
+from openace.core.partial_clips import (
+    set_clip_time_range_disabled as set_clip_time_range_disabled_operation,
+)
+from openace.core.partial_clips import split_clip_time_range as split_clip_time_range_operation
 from openace.core.phonemes import ensure_note_phonemes
 from openace.core.pitch import transpose_notes_preserve_intervals
-from openace.core.media_library import delete_media_file, delete_smart_collection, filter_media_smart_collection, list_media, load_smart_collections, media_entry as core_media_entry, place_media_clip, rename_media, upsert_smart_collection
-from openace.core.fx_library import apply_chain_to_project, chain_for_target, delete_user_chain, library_payload, library_root, record_effect_use, rename_user_chain, save_user_chain, set_effect_like
-from openace.core.audio_editing import process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_analyzed_bpm, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, vocal_midi_track_from_clip
-from openace.core.partial_clips import copy_vocal_note_range, delete_clip_time_range as delete_clip_time_range_operation, delete_vocal_note_range, duplicate_arrangement_time_range, move_arrangement_time_range, paste_arrangement_time_range, move_clip_time_range as move_clip_time_range_operation, move_vocal_note_range, move_vocal_note_ranges, paste_vocal_note_ranges, paste_vocal_notes, set_clip_time_range_disabled as set_clip_time_range_disabled_operation, split_clip_time_range as split_clip_time_range_operation, resize_vocal_clip, set_vocal_clip_disabled, split_vocal_clip_at, copy_vocal_clip, paste_vocal_clip, duplicate_vocal_clip, delete_vocal_clip, split_vocal_note_range
-from openace.core.project_store import ProjectStore, normalize_project_folders, normalize_project_tags
-from openace.core.templates import LocalTemplateLibrary
+from openace.core.platform_utils import configure_utf8_stdio
+from openace.core.project_store import (
+    ProjectStore,
+    normalize_project_folders,
+    normalize_project_tags,
+)
+from openace.core.runtime_diagnostics import collect_runtime_diagnostics
 from openace.core.sample_library import LocalSampleLibrary
-from openace.core.voice_library import VoiceLibrary
-from openace.core.instrument_library import InstrumentLibrary
-from openace.core.voice_operations import delete_voice_with_project_cleanup
-from openace.core.score_range import slice_project_score_range
-from openace.core.vocal_imports import place_imported_vocal_midi_project
-from openace.core.mixed_file_imports import place_imported_mixed_file_batch
-from openace.core.musicxml_imports import place_imported_musicxml_project
 from openace.core.score_batch_imports import place_imported_score_file_batch
-from openace.core.audio_file_imports import copy_audio_imports_to_uploads, place_imported_audio_file_batch
+from openace.core.score_range import slice_project_score_range
+from openace.core.templates import LocalTemplateLibrary
 from openace.core.timing import validate_absolute_beat_anchor
-from openace.exporters.master import export_compressed_master, export_lyrics_video_master, export_master_wav, export_stems_zip
-from openace.exporters.video import VideoExportSettings, export_project_video
-from openace.importers.audio import project_from_audio
-from openace.importers.midi import import_midi
-from openace.importers.musicxml import import_musicxml
-from openace.importers.ufdata import import_ufdata
+from openace.core.unison import (
+    add_unison_voice,
+    apply_unison_preset,
+    configure_unison,
+    delete_unison_voice,
+    duplicate_unison_voice,
+    reorder_unison_voice,
+    unison_preset_snapshot,
+    update_unison_voice,
+)
+from openace.core.video import (
+    configure_video_track,
+    detach_video_audio,
+    import_video_clip,
+    reattach_video_audio,
+    replace_video_clip,
+    update_video_clip,
+)
+from openace.core.video_composer import (
+    create_video_composer_session,
+    prepare_video_music_scoring,
+    record_video_composer_generation,
+)
+from openace.core.vocal_imports import place_imported_vocal_midi_project
+from openace.core.voice_library import VoiceLibrary
+from openace.core.voice_operations import delete_voice_with_project_cleanup
+from openace.engines.midi_ddsp import MidiDDSPEngine
+from openace.exporters.master import (
+    export_compressed_master,
+    export_lyrics_video_master,
+    export_master_wav,
+    export_stems_zip,
+)
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
 from openace.exporters.ufdata import export_ufdata
 from openace.exporters.ustx import export_ustx
+from openace.exporters.video import VideoExportSettings, export_project_video
 from openace.exporters.vpr import export_vpr
+from openace.importers.audio import project_from_audio
+from openace.importers.midi import import_midi
+from openace.importers.musicxml import import_musicxml
+from openace.importers.ufdata import import_ufdata
 from openace.server.render_service import RenderService
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -485,7 +613,7 @@ def cmd_update_track(args) -> None:
     emit(track.model_dump(mode="json"))
 
 
-def _effect_target(args) -> Optional[str]:
+def _effect_target(args) -> str | None:
     return None if str(args.target).lower() == "master" else args.target
 
 
@@ -1070,7 +1198,7 @@ def cmd_import_arrangement_files(args) -> None:
     items = []
     audio_sources = []
     audio_positions = []
-    for index, (path, suffix) in enumerate(zip(paths, suffixes)):
+    for index, (path, suffix) in enumerate(zip(paths, suffixes, strict=False)):
         if suffix in score_suffixes:
             items.append(("score", parse_arrangement_score_path(path, args.split_polyphony), path.name))
         else:
@@ -1080,7 +1208,7 @@ def cmd_import_arrangement_files(args) -> None:
     copied = []
     try:
         copied = copy_audio_imports_to_uploads(audio_sources, DATA / "uploads")
-        for position, audio_item in zip(audio_positions, copied):
+        for position, audio_item in zip(audio_positions, copied, strict=False):
             items[position] = ("audio", audio_item, audio_item[1])
         result = place_imported_mixed_file_batch(project, [item for item in items if item is not None], args.start_ticks)
     except Exception:
@@ -1634,7 +1762,7 @@ def cmd_import_vocal_midi(args) -> None:
 def cmd_import_musicxml_arrangement(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    imported = import_musicxml(Path(args.path), title=Path(args.path).stem)
+    imported = import_musicxml(Path(args.path), title=Path(args.path).stem, lyric_verse=args.lyric_verse)
     result = place_imported_musicxml_project(project, imported, args.track or None, args.start_ticks)
     save_and_notify(store, project)
     emit({
@@ -1683,7 +1811,7 @@ def cmd_import_score_files(args) -> None:
 
 def cmd_import_musicxml(args) -> None:
     store, _ = services()
-    project = import_musicxml(Path(args.path), title=args.title, mode=args.mode)
+    project = import_musicxml(Path(args.path), title=args.title, mode=args.mode, lyric_verse=args.lyric_verse)
     save_and_notify(store, project)
     emit(project.model_dump(mode="json"))
 
@@ -1810,39 +1938,54 @@ def build_parser() -> argparse.ArgumentParser:
 
 
     p = sub.add_parser("update-track")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("patch_json")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("patch_json")
     p.set_defaults(func=cmd_update_track)
 
     p = sub.add_parser("add-effect")
-    p.add_argument("project"); p.add_argument("target", help="track id or master")
+    p.add_argument("project")
+    p.add_argument("target", help="track id or master")
     p.add_argument("--type", default="eq3", choices=["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"])
     p.set_defaults(func=cmd_add_effect)
 
     p = sub.add_parser("update-effect")
-    p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("effect"); p.add_argument("patch_json")
+    p.add_argument("project")
+    p.add_argument("target", help="track id or master")
+    p.add_argument("effect")
+    p.add_argument("patch_json")
     p.set_defaults(func=cmd_update_effect)
 
     p = sub.add_parser("delete-effect")
-    p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("effect")
+    p.add_argument("project")
+    p.add_argument("target", help="track id or master")
+    p.add_argument("effect")
     p.set_defaults(func=cmd_delete_effect)
 
     p = sub.add_parser("list-fx-library")
     p.set_defaults(func=cmd_list_fx_library)
 
     p = sub.add_parser("like-fx")
-    p.add_argument("type", choices=["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"]); p.add_argument("--unlike", action="store_true")
+    p.add_argument("type", choices=["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"])
+    p.add_argument("--unlike", action="store_true")
     p.set_defaults(func=cmd_like_fx)
 
     p = sub.add_parser("save-fx-chain")
-    p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("name"); p.add_argument("--effect-ids", help="comma-separated selected effect ids; defaults to whole chain")
+    p.add_argument("project")
+    p.add_argument("target", help="track id or master")
+    p.add_argument("name")
+    p.add_argument("--effect-ids", help="comma-separated selected effect ids; defaults to whole chain")
     p.set_defaults(func=cmd_save_fx_chain)
 
     p = sub.add_parser("apply-fx-chain")
-    p.add_argument("project"); p.add_argument("target", help="track id or master"); p.add_argument("chain")
+    p.add_argument("project")
+    p.add_argument("target", help="track id or master")
+    p.add_argument("chain")
     p.set_defaults(func=cmd_apply_fx_chain)
 
     p = sub.add_parser("rename-fx-chain")
-    p.add_argument("chain"); p.add_argument("name")
+    p.add_argument("chain")
+    p.add_argument("name")
     p.set_defaults(func=cmd_rename_fx_chain)
 
     p = sub.add_parser("delete-fx-chain")
@@ -1850,7 +1993,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_delete_fx_chain)
 
     p = sub.add_parser("vocal-doubles")
-    p.add_argument("project"); p.add_argument("track")
+    p.add_argument("project")
+    p.add_argument("track")
     p.add_argument("--count", type=int, default=2)
     p.add_argument("--similarity", type=float, default=87.5)
     p.add_argument("--randomize-user-pitch", action="store_true")
@@ -1858,15 +2002,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_vocal_doubles)
 
     p = sub.add_parser("duplicate-track")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("--name")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("--name")
     p.set_defaults(func=cmd_duplicate_track)
 
     p = sub.add_parser("delete-track")
-    p.add_argument("project"); p.add_argument("track")
+    p.add_argument("project")
+    p.add_argument("track")
     p.set_defaults(func=cmd_delete_track)
 
     p = sub.add_parser("reorder-track")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("index", type=int)
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("index", type=int)
     p.set_defaults(func=cmd_reorder_track)
 
     p = sub.add_parser("add-note")
@@ -2034,11 +2183,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_cancel_render_job)
 
     p = sub.add_parser("batch-add-notes")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("notes_json")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("notes_json")
     p.set_defaults(func=cmd_batch_add_notes)
 
     p = sub.add_parser("update-note")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("note"); p.add_argument("patch_json")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("note")
+    p.add_argument("patch_json")
     p.set_defaults(func=cmd_update_note)
 
     p = sub.add_parser("list-media")
@@ -2093,15 +2247,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_delete_media)
 
     p = sub.add_parser("split-note")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("note"); p.add_argument("split_ticks", type=int)
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("note")
+    p.add_argument("split_ticks", type=int)
     p.set_defaults(func=cmd_split_note)
 
     p = sub.add_parser("insert-melisma")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("note"); p.add_argument("start_ticks", type=int); p.add_argument("duration_ticks", type=int); p.add_argument("pitch", type=int)
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("note")
+    p.add_argument("start_ticks", type=int)
+    p.add_argument("duration_ticks", type=int)
+    p.add_argument("pitch", type=int)
     p.set_defaults(func=cmd_insert_melisma)
 
     p = sub.add_parser("merge-notes")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("note_ids_json")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("note_ids_json")
     p.set_defaults(func=cmd_merge_notes)
 
     p = sub.add_parser("ripple-delete-range")
@@ -2111,47 +2275,72 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_ripple_delete_range)
 
     p = sub.add_parser("delete-note")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("note")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("note")
     p.set_defaults(func=cmd_delete_note)
 
     p = sub.add_parser("set-expression")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("lane", choices=sorted(editing.AUTOMATION_KEYS)); p.add_argument("points_json")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("lane", choices=sorted(editing.AUTOMATION_KEYS))
+    p.add_argument("points_json")
     p.set_defaults(func=cmd_set_expression)
 
     p = sub.add_parser("upsert-breath")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("breath_json"); p.add_argument("--breath-id")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("breath_json")
+    p.add_argument("--breath-id")
     p.set_defaults(func=cmd_upsert_breath)
 
     p = sub.add_parser("delete-breath")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("breath")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("breath")
     p.set_defaults(func=cmd_delete_breath)
 
     p = sub.add_parser("set-clip-color")
-    p.add_argument("project"); p.add_argument("clip"); p.add_argument("--color", default="")
+    p.add_argument("project")
+    p.add_argument("clip")
+    p.add_argument("--color", default="")
     p.set_defaults(func=cmd_set_clip_color)
 
     p = sub.add_parser("upsert-clip")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip_json"); p.add_argument("--clip-id")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip_json")
+    p.add_argument("--clip-id")
     p.set_defaults(func=cmd_upsert_clip)
 
     p = sub.add_parser("consolidate-clips")
-    p.add_argument("project"); p.add_argument("track", help="compatibility anchor track id; selection is still resolved project-wide"); p.add_argument("clip_ids", help="comma-separated clip ids; ids may span audio/accompaniment tracks")
+    p.add_argument("project")
+    p.add_argument("track", help="compatibility anchor track id; selection is still resolved project-wide")
+    p.add_argument("clip_ids", help="comma-separated clip ids; ids may span audio/accompaniment tracks")
     p.set_defaults(func=cmd_consolidate_clips)
 
     p = sub.add_parser("process-clip")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("operation", choices=["analyze_tempo", "normalize", "reverse", "pitch_shift", "formant_shift", "time_stretch", "align_tempo"])
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
+    p.add_argument("operation", choices=["analyze_tempo", "normalize", "reverse", "pitch_shift", "formant_shift", "time_stretch", "align_tempo"])
     p.add_argument("--pitch-semitones", type=float, default=0.0)
     p.add_argument("--formant-semitones", type=float, default=0.0)
     p.add_argument("--tempo-factor", type=float)
     p.set_defaults(func=cmd_process_clip)
 
     p = sub.add_parser("set-clip-bpm")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
-    p.add_argument("--bpm", type=float); p.add_argument("--clear", action="store_true")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
+    p.add_argument("--bpm", type=float)
+    p.add_argument("--clear", action="store_true")
     p.set_defaults(func=cmd_set_clip_bpm)
 
     p = sub.add_parser("warp-clip")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
     p.add_argument("--enabled", action="store_true", default=None)
     p.add_argument("--disabled", action="store_true")
     p.add_argument("--markers-json")
@@ -2163,103 +2352,168 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_warp_clip)
 
     p = sub.add_parser("clip-vocal-to-midi")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
     p.set_defaults(func=cmd_clip_vocal_to_midi)
 
     p = sub.add_parser("delete-clip")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
     p.set_defaults(func=cmd_delete_clip)
 
     p = sub.add_parser("vocal-range")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("operation", choices=["copy", "split", "delete", "move"])
-    p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("--delta-ticks", type=int, default=0)
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("operation", choices=["copy", "split", "delete", "move"])
+    p.add_argument("start_ticks", type=int)
+    p.add_argument("end_ticks", type=int)
+    p.add_argument("--delta-ticks", type=int, default=0)
     p.set_defaults(func=cmd_vocal_range)
 
     p = sub.add_parser("split-vocal-clip")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("split_ticks", type=int)
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
+    p.add_argument("split_ticks", type=int)
     p.set_defaults(func=cmd_split_vocal_clip)
 
     p = sub.add_parser("set-vocal-clip-disabled")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("disabled", type=lambda value: value.lower() in {"1", "true", "yes", "on"})
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
+    p.add_argument("disabled", type=lambda value: value.lower() in {"1", "true", "yes", "on"})
     p.set_defaults(func=cmd_set_vocal_clip_disabled)
 
     p = sub.add_parser("resize-vocal-clip")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int)
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
+    p.add_argument("start_ticks", type=int)
+    p.add_argument("end_ticks", type=int)
     p.set_defaults(func=cmd_resize_vocal_clip)
 
     p = sub.add_parser("copy-vocal-clip")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
     p.set_defaults(func=cmd_copy_vocal_clip)
 
     p = sub.add_parser("paste-vocal-clip")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clipboard_json"); p.add_argument("start_ticks", type=int)
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clipboard_json")
+    p.add_argument("start_ticks", type=int)
     p.set_defaults(func=cmd_paste_vocal_clip)
 
     p = sub.add_parser("duplicate-vocal-clip")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip"); p.add_argument("--start-ticks", type=int)
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
+    p.add_argument("--start-ticks", type=int)
     p.set_defaults(func=cmd_duplicate_vocal_clip)
 
     p = sub.add_parser("delete-vocal-clip")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("clip")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("clip")
     p.set_defaults(func=cmd_delete_vocal_clip)
 
     p = sub.add_parser("move-vocal-ranges")
-    p.add_argument("project"); p.add_argument("track_ids"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("delta_ticks", type=int); p.add_argument("--track-delta", type=int, default=0)
+    p.add_argument("project")
+    p.add_argument("track_ids")
+    p.add_argument("start_ticks", type=int)
+    p.add_argument("end_ticks", type=int)
+    p.add_argument("delta_ticks", type=int)
+    p.add_argument("--track-delta", type=int, default=0)
     p.set_defaults(func=cmd_move_vocal_ranges)
 
     p = sub.add_parser("paste-vocal-notes")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("notes_json"); p.add_argument("start_ticks", type=int)
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("notes_json")
+    p.add_argument("start_ticks", type=int)
     p.set_defaults(func=cmd_paste_vocal_notes)
 
     p = sub.add_parser("paste-vocal-ranges")
-    p.add_argument("project"); p.add_argument("operations_json")
+    p.add_argument("project")
+    p.add_argument("operations_json")
     p.set_defaults(func=cmd_paste_vocal_ranges)
 
     p = sub.add_parser("delete-clip-range")
-    p.add_argument("project"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int)
+    p.add_argument("project")
+    p.add_argument("start_ticks", type=int)
+    p.add_argument("end_ticks", type=int)
     p.set_defaults(func=cmd_delete_clip_time_range)
 
     p = sub.add_parser("split-clip-range")
-    p.add_argument("project"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int)
+    p.add_argument("project")
+    p.add_argument("start_ticks", type=int)
+    p.add_argument("end_ticks", type=int)
     p.set_defaults(func=cmd_split_clip_time_range)
 
     p = sub.add_parser("move-clip-range")
-    p.add_argument("project"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("delta_ticks", type=int)
+    p.add_argument("project")
+    p.add_argument("start_ticks", type=int)
+    p.add_argument("end_ticks", type=int)
+    p.add_argument("delta_ticks", type=int)
     p.set_defaults(func=cmd_move_clip_time_range)
 
     p = sub.add_parser("move-arrangement-range")
-    p.add_argument("project"); p.add_argument("media_track_ids"); p.add_argument("vocal_track_ids"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int); p.add_argument("delta_ticks", type=int); p.add_argument("--track-delta", type=int, default=0)
+    p.add_argument("project")
+    p.add_argument("media_track_ids")
+    p.add_argument("vocal_track_ids")
+    p.add_argument("start_ticks", type=int)
+    p.add_argument("end_ticks", type=int)
+    p.add_argument("delta_ticks", type=int)
+    p.add_argument("--track-delta", type=int, default=0)
     p.set_defaults(func=cmd_move_arrangement_range)
 
 
     p = sub.add_parser("duplicate-arrangement-range")
-    p.add_argument("project"); p.add_argument("media_track_ids"); p.add_argument("vocal_track_ids"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int)
+    p.add_argument("project")
+    p.add_argument("media_track_ids")
+    p.add_argument("vocal_track_ids")
+    p.add_argument("start_ticks", type=int)
+    p.add_argument("end_ticks", type=int)
     p.set_defaults(func=cmd_duplicate_arrangement_range)
 
     p = sub.add_parser("paste-arrangement-range")
-    p.add_argument("project"); p.add_argument("clipboard_json"); p.add_argument("cursor_ticks", type=int)
+    p.add_argument("project")
+    p.add_argument("clipboard_json")
+    p.add_argument("cursor_ticks", type=int)
     p.set_defaults(func=cmd_paste_arrangement_range)
 
     p = sub.add_parser("set-clip-range-disabled")
-    p.add_argument("project"); p.add_argument("start_ticks", type=int); p.add_argument("end_ticks", type=int)
+    p.add_argument("project")
+    p.add_argument("start_ticks", type=int)
+    p.add_argument("end_ticks", type=int)
     p.add_argument("--enable", action="store_true", help="activate instead of deactivate the selected pieces")
     p.set_defaults(func=cmd_set_clip_time_range_disabled)
 
     p = sub.add_parser("set-master-volume")
-    p.add_argument("project"); p.add_argument("volume", type=float)
+    p.add_argument("project")
+    p.add_argument("volume", type=float)
     p.set_defaults(func=cmd_set_master_volume)
 
 
     p = sub.add_parser("set-room-size")
-    p.add_argument("project"); p.add_argument("room_size", choices=["studio_8", "choir_16", "church_30"])
+    p.add_argument("project")
+    p.add_argument("room_size", choices=["studio_8", "choir_16", "church_30"])
     p.set_defaults(func=cmd_set_room_size)
 
     p = sub.add_parser("set-tempo")
-    p.add_argument("project"); p.add_argument("--bpm", type=float); p.add_argument("--points-json")
+    p.add_argument("project")
+    p.add_argument("--bpm", type=float)
+    p.add_argument("--points-json")
     p.set_defaults(func=cmd_set_tempo)
 
     p = sub.add_parser("set-signature")
-    p.add_argument("project"); p.add_argument("--numerator", type=int); p.add_argument("--denominator", type=int); p.add_argument("--points-json")
+    p.add_argument("project")
+    p.add_argument("--numerator", type=int)
+    p.add_argument("--denominator", type=int)
+    p.add_argument("--points-json")
     p.set_defaults(func=cmd_set_signature)
 
     p = sub.add_parser("list-voices")
@@ -2269,7 +2523,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_list_voice_library)
 
     p = sub.add_parser("like-voice")
-    p.add_argument("voice"); p.add_argument("--unlike", action="store_true")
+    p.add_argument("voice")
+    p.add_argument("--unlike", action="store_true")
     p.set_defaults(func=cmd_like_voice)
 
     p = sub.add_parser("record-voice-use")
@@ -2277,23 +2532,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_record_voice_use)
 
     p = sub.add_parser("import-voice")
-    p.add_argument("path"); p.add_argument("--name")
+    p.add_argument("path")
+    p.add_argument("--name")
     p.set_defaults(func=cmd_import_voice)
 
     p = sub.add_parser("trim-voice")
-    p.add_argument("voice"); p.add_argument("start_seconds", type=float); p.add_argument("end_seconds", type=float)
+    p.add_argument("voice")
+    p.add_argument("start_seconds", type=float)
+    p.add_argument("end_seconds", type=float)
     p.set_defaults(func=cmd_trim_voice)
 
     p = sub.add_parser("rename-voice")
-    p.add_argument("voice"); p.add_argument("name")
+    p.add_argument("voice")
+    p.add_argument("name")
     p.set_defaults(func=cmd_rename_voice)
 
     p = sub.add_parser("delete-voice")
-    p.add_argument("voice"); p.add_argument("--unassign", action="store_true", help="explicitly clear project assignments before deleting")
+    p.add_argument("voice")
+    p.add_argument("--unassign", action="store_true", help="explicitly clear project assignments before deleting")
     p.set_defaults(func=cmd_delete_voice)
 
     p = sub.add_parser("assign-voice")
-    p.add_argument("project"); p.add_argument("track"); p.add_argument("voice_id"); p.add_argument("--reference-voice")
+    p.add_argument("project")
+    p.add_argument("track")
+    p.add_argument("voice_id")
+    p.add_argument("--reference-voice")
     p.set_defaults(func=cmd_assign_voice)
 
     p = sub.add_parser("chord-track")
@@ -2374,11 +2637,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_instrument_unison_preset)
 
     p = sub.add_parser("import-audio")
-    p.add_argument("path"); p.add_argument("--title")
+    p.add_argument("path")
+    p.add_argument("--title")
     p.set_defaults(func=cmd_import_audio)
 
     p = sub.add_parser("import-midi")
-    p.add_argument("path"); p.add_argument("--title")
+    p.add_argument("path")
+    p.add_argument("--title")
     p.set_defaults(func=cmd_import_midi)
 
     p = sub.add_parser("import-vocal-midi")
@@ -2394,6 +2659,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path")
     p.add_argument("--track", default="")
     p.add_argument("--start-ticks", type=int, default=0)
+    p.add_argument("--lyric-verse", default="", help="optional MusicXML lyric verse number/name to make active; all verses remain preserved")
     p.set_defaults(func=cmd_import_musicxml_arrangement)
 
 
@@ -2405,8 +2671,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_import_score_files)
 
     p = sub.add_parser("import-musicxml")
-    p.add_argument("path"); p.add_argument("--title")
+    p.add_argument("path")
+    p.add_argument("--title")
     p.add_argument("--mode", choices=["auto", "vocal", "midi"], default="auto")
+    p.add_argument("--lyric-verse", default="", help="optional MusicXML lyric verse number/name to make active; all verses remain preserved")
     p.set_defaults(func=cmd_import_musicxml)
 
     p = sub.add_parser("import-vocal-ufdata")
@@ -2417,7 +2685,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_import_vocal_ufdata)
 
     p = sub.add_parser("import-ufdata")
-    p.add_argument("path"); p.add_argument("--title")
+    p.add_argument("path")
+    p.add_argument("--title")
     p.set_defaults(func=cmd_import_ufdata)
 
     p = sub.add_parser("export")

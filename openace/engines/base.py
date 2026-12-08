@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional, Protocol
+from typing import Protocol
 
 from openace.core.models import Project, Track
 
@@ -11,7 +11,7 @@ class EngineUnavailable(RuntimeError):
 
 
 class VocalEngine(Protocol):
-    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice: Optional[Path] = None, continuation_seed: Optional[dict] = None) -> Path:
+    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice: Path | None = None, continuation_seed: dict | None = None) -> Path:
         ...
 
     def convert_voice(self, source_audio: Path, reference_voice: Path, output_path: Path, pitch_shift: int = 0, auto_shift: bool = False) -> Path:

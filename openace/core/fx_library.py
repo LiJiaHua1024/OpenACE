@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any
 
 from .models import EffectInstance, Project, new_id
 from .platform_utils import atomic_write_text, read_text_shared
@@ -276,7 +277,7 @@ def library_payload(root: Path) -> dict[str, Any]:
     }
 
 
-def apply_chain_to_project(project: Project, target: Optional[str], chain_id: str, root: Path) -> list[EffectInstance]:
+def apply_chain_to_project(project: Project, target: str | None, chain_id: str, root: Path) -> list[EffectInstance]:
     preset = get_chain_preset(root, chain_id)
     additions = clone_effects_fresh_ids(preset["effects"])
     if target in {None, "master"}:
@@ -287,7 +288,7 @@ def apply_chain_to_project(project: Project, target: Optional[str], chain_id: st
     return additions
 
 
-def chain_for_target(project: Project, target: Optional[str]) -> list[EffectInstance]:
+def chain_for_target(project: Project, target: str | None) -> list[EffectInstance]:
     if target in {None, "master"}:
         return list(project.master_effects)
     return list(project.track(str(target)).effects)

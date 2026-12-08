@@ -8,11 +8,25 @@ interior boundaries no artificial fade.
 """
 from __future__ import annotations
 
-from typing import Any, Iterable, Optional
+from collections.abc import Iterable
+from typing import Any
 
-from openace.core.midi_clips import slice_controller_curves, strip_ai_instrument_expression_data
 from openace.core.editing import split_note_object, validate_project
-from openace.core.models import AudioClip, Breath, CLIP_VOCAL_CONTROL_LANES, MidiClip, MidiNote, Note, EnvelopePoint, Project, TrackType, VocalAutomation, VocalClip, new_id
+from openace.core.midi_clips import slice_controller_curves, strip_ai_instrument_expression_data
+from openace.core.models import (
+    CLIP_VOCAL_CONTROL_LANES,
+    AudioClip,
+    Breath,
+    EnvelopePoint,
+    MidiClip,
+    MidiNote,
+    Note,
+    Project,
+    TrackType,
+    VocalAutomation,
+    VocalClip,
+    new_id,
+)
 
 
 def audio_clip_duration(project: Project, clip: AudioClip) -> int:
@@ -282,7 +296,7 @@ def _assign_vocal_clip_membership(notes: list[Note], clips: list[VocalClip]) -> 
 
 def _validate_vocal_clip_layout(clips: list[VocalClip], operation: str) -> None:
     ordered = sorted(clips, key=lambda item: (item.start_ticks, item.id))
-    for previous, following in zip(ordered, ordered[1:]):
+    for previous, following in zip(ordered, ordered[1:], strict=False):
         previous_end = int(previous.start_ticks) + int(previous.duration_ticks)
         if int(following.start_ticks) < previous_end:
             raise ValueError(f"{operation} destination overlaps an existing vocal clip")
@@ -446,7 +460,7 @@ def move_vocal_note_range(project: Project, track_id: str, start_ticks: int, end
             item.start_ticks = max(0, int(item.start_ticks) + allowed_delta)
         candidate.append(item)
     candidate.sort(key=lambda item: (item.start_ticks, item.pitch, item.id))
-    for previous, following in zip(candidate, candidate[1:]):
+    for previous, following in zip(candidate, candidate[1:], strict=False):
         if int(following.start_ticks) < int(previous.start_ticks) + int(previous.duration_ticks):
             raise ValueError("vocal range move destination overlaps unselected notes; move or delete the conflicting notes first")
 
@@ -610,7 +624,7 @@ def move_vocal_note_ranges_vertical(project: Project, track_ids: list[str], star
 
     target_notes: dict[str, list[Note]] = {}
     target_clips: dict[str, list[VocalClip]] = {}
-    for source_track_id, target_track_id, moved, moved_clips, _count in extracted:
+    for _source_track_id, target_track_id, moved, moved_clips, _count in extracted:
         if not moved and not moved_clips:
             continue
         if target_track_id not in target_notes:
@@ -626,9 +640,9 @@ def move_vocal_note_ranges_vertical(project: Project, track_ids: list[str], star
         target_notes[target_track_id].extend(moved)
         target_clips[target_track_id].extend(clip.model_copy(deep=True) for clip in moved_clips)
 
-    for target_track_id, notes in target_notes.items():
+    for _target_track_id, notes in target_notes.items():
         notes.sort(key=lambda item: (item.start_ticks, item.pitch, item.id))
-        for previous, following in zip(notes, notes[1:]):
+        for previous, following in zip(notes, notes[1:], strict=False):
             if int(following.start_ticks) < int(previous.start_ticks) + int(previous.duration_ticks):
                 raise ValueError("vertical vocal range move destination overlaps existing notes; move or delete the conflicting notes first")
 
@@ -819,7 +833,7 @@ def paste_vocal_clip(project: Project, track_id: str, payload: dict, start_ticks
             raise ValueError("vocal clip paste notes must remain inside the copied clip shell")
         pasted_notes.append(note)
     pasted_notes.sort(key=lambda item: (item.start_ticks, item.pitch, item.id))
-    for previous, following in zip(pasted_notes, pasted_notes[1:]):
+    for previous, following in zip(pasted_notes, pasted_notes[1:], strict=False):
         if int(following.start_ticks) < int(previous.start_ticks) + int(previous.duration_ticks):
             raise ValueError("vocal clip clipboard contains overlapping notes")
 
@@ -856,7 +870,7 @@ def paste_vocal_clip(project: Project, track_id: str, payload: dict, start_ticks
     }
 
 
-def duplicate_vocal_clip(project: Project, track_id: str, clip_id: str, start_ticks: Optional[int] = None) -> dict:
+def duplicate_vocal_clip(project: Project, track_id: str, clip_id: str, start_ticks: int | None = None) -> dict:
     """Duplicate one durable vocal clip at an explicit position or immediately after its shell."""
     track = _vocal_track(project, track_id)
     clip = next((item for item in track.vocal_clips or [] if item.id == clip_id), None)
@@ -921,7 +935,7 @@ def _automation_boundary_point(points: list[EnvelopePoint], ticks: int) -> Envel
         voiced = last.voiced
         absolute_pitch = last.absolute_pitch
     else:
-        for left, right in zip(ordered, ordered[1:]):
+        for left, right in zip(ordered, ordered[1:], strict=False):
             if int(left.ticks) < ticks < int(right.ticks):
                 curve = left.curve
                 voiced = left.voiced
@@ -1086,7 +1100,7 @@ def paste_vocal_notes(project: Project, track_id: str, notes: list[Note], start_
             if int(item.start_ticks) < other_end and item_end > int(other.start_ticks):
                 raise ValueError("vocal paste destination overlaps existing notes; move or delete the conflicting notes first")
     combined = sorted(existing + pasted, key=lambda item: (item.start_ticks, item.pitch, item.id))
-    for previous, following in zip(combined, combined[1:]):
+    for previous, following in zip(combined, combined[1:], strict=False):
         if int(following.start_ticks) < int(previous.start_ticks) + int(previous.duration_ticks):
             raise ValueError("vocal paste destination overlaps existing notes; move or delete the conflicting notes first")
     plan = _vocal_clip_group_plan(track, pasted, "vocal paste")
@@ -1210,7 +1224,7 @@ def split_clip_time_range(project: Project, start_ticks: int, end_ticks: int) ->
     project.touch()
     return {"audio_clips_split": audio_split, "midi_clips_split": midi_split}
 
-def _clip_move_floor(project: Project, start_ticks: int, end_ticks: int, track_ids: Optional[Iterable[str]] = None) -> int:
+def _clip_move_floor(project: Project, start_ticks: int, end_ticks: int, track_ids: Iterable[str] | None = None) -> int:
     """Return the earliest selected durable-clip piece start used for group zero clamping."""
     allowed = set(track_ids or [])
     floors = []
@@ -1230,7 +1244,7 @@ def _clip_move_floor(project: Project, start_ticks: int, end_ticks: int, track_i
     return min(floors, default=int(start_ticks))
 
 
-def move_clip_time_range(project: Project, start_ticks: int, end_ticks: int, delta_ticks: int, track_ids: Optional[Iterable[str]] = None) -> dict[str, int]:
+def move_clip_time_range(project: Project, start_ticks: int, end_ticks: int, delta_ticks: int, track_ids: Iterable[str] | None = None) -> dict[str, int]:
     """Split out intersecting clip portions and move them horizontally as one group.
 
     The group is clamped at tick zero as a whole, matching arrangement clip dragging.
@@ -1509,9 +1523,9 @@ def move_arrangement_time_range_vertical(project: Project, media_track_ids: list
             else:
                 target_notes[target_id] = list(_vocal_track(working, target_id).notes)
         target_notes[target_id].extend(moved)
-    for target_id, notes in target_notes.items():
+    for _target_id, notes in target_notes.items():
         notes.sort(key=lambda item: (item.start_ticks, item.pitch, item.id))
-        for previous, following in zip(notes, notes[1:]):
+        for previous, following in zip(notes, notes[1:], strict=False):
             if int(following.start_ticks) < int(previous.start_ticks) + int(previous.duration_ticks):
                 raise ValueError("vertical arrangement range move destination overlaps existing vocal notes; move or delete the conflicting notes first")
 

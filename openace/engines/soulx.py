@@ -8,20 +8,27 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 from pypinyin import Style, lazy_pinyin
 
 from openace.core.models import Note, Phoneme, Project, Track, effective_note_language
-from openace.core.phonemes import PhonemeError, cantonese_jyutping_syllables, ensure_note_phonemes, phonemes_for_text
+from openace.core.phonemes import (
+    PhonemeError,
+    cantonese_jyutping_syllables,
+    ensure_note_phonemes,
+    phonemes_for_text,
+)
 from openace.core.pitch import midi_to_hz, note_expression_cents, pitch_envelope_state
 from openace.core.platform_utils import atomic_replace, utf8_subprocess_env
 from openace.core.timing import validate_absolute_beat_anchor
 
 from .base import EngineUnavailable
+from .downloader import external_dir
 from .processes import CancellationToken, run_cancellable
+from .vram import VRAMManager
 
 
 def _run_checked(cmd, cancellation, cwd, env, label: str) -> None:
@@ -39,8 +46,6 @@ def _run_checked(cmd, cancellation, cwd, env, label: str) -> None:
     if result.returncode != 0:
         output = (result.stdout or "")[-6000:]
         raise EngineUnavailable(f"{label} failed with exit code {result.returncode}:\n{output}")
-from .downloader import external_dir
-from .vram import VRAMManager
 
 HOP_MS = 20.0
 # Score metadata gets a small leading pre-roll so pre-vowel consonants can
@@ -160,8 +165,8 @@ def _load_phoneset(repo: Path) -> set[str]:
     return set(json.loads(path.read_text(encoding="utf-8")))
 
 
-def _mandarin_syllables(text: str, phoneset: set[str]) -> List[str]:
-    syllables: List[str] = []
+def _mandarin_syllables(text: str, phoneset: set[str]) -> list[str]:
+    syllables: list[str] = []
     for char in text:
         if char.isspace() or char in "，。！？、,.!?":
             continue
@@ -177,7 +182,7 @@ def _mandarin_syllables(text: str, phoneset: set[str]) -> List[str]:
     return syllables
 
 
-def _english_words(text: str, phoneset: set[str]) -> List[str]:
+def _english_words(text: str, phoneset: set[str]) -> list[str]:
     try:
         import cmudict  # type: ignore
     except ImportError as exc:
@@ -185,7 +190,7 @@ def _english_words(text: str, phoneset: set[str]) -> List[str]:
     import re
 
     lexicon = cmudict.dict()
-    words: List[str] = []
+    words: list[str] = []
     for word in re.findall(r"[A-Za-z']+", text.lower()):
         if word not in lexicon:
             raise PhonemeError(f"English word '{word}' is not in CMUdict; no fallback lyric is allowed")
@@ -203,7 +208,7 @@ def _english_words(text: str, phoneset: set[str]) -> List[str]:
     return words
 
 
-def _mixed_mandarin_english_tokens(text: str, phoneset: set[str]) -> List[str]:
+def _mixed_mandarin_english_tokens(text: str, phoneset: set[str]) -> list[str]:
     """Build mixed zh_/en_ tokens from explicit script segments.
 
     SoulX's data processor expands each token by prefix independently; it does not
@@ -220,7 +225,7 @@ def _mixed_mandarin_english_tokens(text: str, phoneset: set[str]) -> List[str]:
     remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?|[\s，。！？、,.!?]+", "", text)
     if remainder:
         raise PhonemeError(f"mixed Mandarin/English lyrics contain unsupported character '{remainder[0]}'")
-    tokens: List[str] = []
+    tokens: list[str] = []
     for piece in pieces:
         if "\u3400" <= piece[0] <= "\u9fff" or "\uf900" <= piece[0] <= "\ufaff":
             tokens.extend(_mandarin_syllables(piece, phoneset))
@@ -231,7 +236,7 @@ def _mixed_mandarin_english_tokens(text: str, phoneset: set[str]) -> List[str]:
     return tokens
 
 
-def _mixed_cantonese_english_tokens(text: str, phoneset: set[str]) -> List[str]:
+def _mixed_cantonese_english_tokens(text: str, phoneset: set[str]) -> list[str]:
     """Build explicit mixed yue_/en_ tokens without guessing Cantonese."""
     import re
 
@@ -241,7 +246,7 @@ def _mixed_cantonese_english_tokens(text: str, phoneset: set[str]) -> List[str]:
     remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)?|[\s，。！？、,.!?]+", "", text)
     if remainder:
         raise PhonemeError(f"mixed Cantonese/English lyrics contain unsupported character '{remainder[0]}'")
-    tokens: List[str] = []
+    tokens: list[str] = []
     for piece in pieces:
         if "\u3400" <= piece[0] <= "\u9fff" or "\uf900" <= piece[0] <= "\ufaff":
             tokens.extend(_cantonese_syllables(piece, phoneset))
@@ -278,7 +283,7 @@ def _metadata_language_for_track(track: Track) -> str:
     return "English" if english_units > cjk_units else "Mandarin"
 
 
-def _cantonese_syllables(text: str, phoneset: set[str]) -> List[str]:
+def _cantonese_syllables(text: str, phoneset: set[str]) -> list[str]:
     syllables = []
     for syllable in cantonese_jyutping_syllables(text):
         token = "yue_" + syllable
@@ -288,7 +293,7 @@ def _cantonese_syllables(text: str, phoneset: set[str]) -> List[str]:
     return syllables
 
 
-def lyric_to_soulx_tokens(text: str, language: str, phoneset: set[str]) -> List[str]:
+def lyric_to_soulx_tokens(text: str, language: str, phoneset: set[str]) -> list[str]:
     language = language.lower()
     if language in {"mixed", "multilingual", "zh-en", "en-zh"}:
         return _mixed_mandarin_english_tokens(text, phoneset)
@@ -314,9 +319,9 @@ _EN_IPA_TO_ARPA = {
 }
 
 
-def _english_override_tokens(symbols: List[str], phoneset: set[str]) -> List[str]:
+def _english_override_tokens(symbols: list[str], phoneset: set[str]) -> list[str]:
     """Map validated custom English symbols into SoulX's grouped ARPAbet token form."""
-    converted: List[str] = []
+    converted: list[str] = []
     for symbol in symbols:
         key = symbol.strip()
         replacements = _EN_IPA_TO_ARPA.get(key, (key.upper(),))
@@ -335,7 +340,7 @@ def _english_override_tokens(symbols: List[str], phoneset: set[str]) -> List[str
     return ["en_" + "-".join(converted)]
 
 
-def _soulx_tokens_for_note(note: Note, language: str, phoneset: set[str]) -> List[str]:
+def _soulx_tokens_for_note(note: Note, language: str, phoneset: set[str]) -> list[str]:
     """Use custom pronunciation when representable, otherwise canonical lyric tokens.
 
     Symbol equality—not timing—is the override test because validation materializes
@@ -373,11 +378,10 @@ def _soulx_tokens_for_note(note: Note, language: str, phoneset: set[str]) -> Lis
     )
 
 
-def _upstream_token_preonset_ms(tokens: List[str], language: str) -> float:
+def _upstream_token_preonset_ms(tokens: list[str], language: str) -> float:
     """Infer whether the first upstream syllable token has a pre-vowel onset consonant."""
     if not tokens:
         return 0.0
-    lowered = language.lower()
     first = tokens[0]
     if first.startswith("zh_"):
         syllable = first[3:].rstrip("123456789")
@@ -402,7 +406,7 @@ def _envelope_cents(points, tick: float) -> float:
         return float(ordered[0].value)
     if tick >= ordered[-1].ticks:
         return float(ordered[-1].value)
-    for left, right in zip(ordered, ordered[1:]):
+    for left, right in zip(ordered, ordered[1:], strict=False):
         if left.ticks <= tick <= right.ticks:
             span = max(1e-9, right.ticks - left.ticks)
             ratio = (tick - left.ticks) / span
@@ -410,7 +414,7 @@ def _envelope_cents(points, tick: float) -> float:
     return 0.0
 
 
-def _f0_for_notes(project: Project, notes: Sequence[Note], end_ms: int, pitch_automation=None, leading_ms: float = 0.0) -> List[float]:
+def _f0_for_notes(project: Project, notes: Sequence[Note], end_ms: int, pitch_automation=None, leading_ms: float = 0.0) -> list[float]:
     frames = max(1, int(round(end_ms / HOP_MS)) + 1)
     f0 = np.zeros(frames, dtype=np.float64)
     for note in notes:
@@ -436,7 +440,7 @@ def _f0_for_notes(project: Project, notes: Sequence[Note], end_ms: int, pitch_au
 
 
 
-def continuation_seed_pair(continuation_seed: dict, track_language: str, phoneset: set[str]) -> Tuple[str, str]:
+def continuation_seed_pair(continuation_seed: dict, track_language: str, phoneset: set[str]) -> tuple[str, str]:
     """Translate a portable lyric seed into the exact upstream continuation token pair."""
     seed_language = str(continuation_seed.get("language") or track_language)
     seed_note = Note(
@@ -451,7 +455,7 @@ def continuation_seed_pair(continuation_seed: dict, track_language: str, phonese
     return seed_tokens[-1], seed_note.lyric
 
 
-def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: Path, preroll_s: float = SCORE_PREROLL_S, continuation_seed: Tuple[str, str] | None = None) -> List[dict]:
+def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: Path, preroll_s: float = SCORE_PREROLL_S, continuation_seed: tuple[str, str] | None = None) -> list[dict]:
     notes = track.sorted_notes()
     if not notes:
         raise ValueError("cannot render an empty vocal track")
@@ -461,11 +465,11 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
     validate_absolute_beat_anchor(notes, project.ppq, project.bpm, project=project)
     phoneset = set(json.loads(phoneset_path.read_text(encoding="utf-8")))
 
-    durations: List[float] = []
-    text: List[str] = []
-    phonemes: List[str] = []
-    pitches: List[int] = []
-    types: List[int] = []
+    durations: list[float] = []
+    text: list[str] = []
+    phonemes: list[str] = []
+    pitches: list[int] = []
+    types: list[int] = []
     cursor_s = 0.0
 
     def append_item(duration_s: float, text_value: str, phoneme_value: str, pitch: int, note_type: int) -> None:
@@ -579,7 +583,7 @@ def _trim_score_preroll(generated: Path, output_path: Path, preroll_s: float = S
 
 
 class SoulXSingerEngine:
-    def __init__(self, repo_path: Optional[Path] = None, device: str = "cuda", vram: Optional[VRAMManager] = None):
+    def __init__(self, repo_path: Path | None = None, device: str = "cuda", vram: VRAMManager | None = None):
         self.repo = (repo_path or soulx_repo_path()).resolve()
         self.device = device
         self.vram = vram or VRAMManager()
@@ -599,7 +603,7 @@ class SoulXSingerEngine:
             )
         return path
 
-    def preprocess_reference(self, reference_voice: Path, work_dir: Path, language: str = "Mandarin", cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+    def preprocess_reference(self, reference_voice: Path, work_dir: Path, language: str = "Mandarin", cancellation: CancellationToken | None = None, progress=None) -> Path:
         work_dir.mkdir(parents=True, exist_ok=True)
         canonical_language = _canonical_language(language)
         cmd = [
@@ -623,19 +627,22 @@ class SoulXSingerEngine:
         ]
         cache_path = _cached_artifact(reference_voice, "reference-metadata", canonical_language, self.repo, self.device, ".json")
         if _cache_hit(cache_path, _valid_reference_metadata_cache):
-            if progress: progress(0.22, "reference voice cache hit")
+            if progress:
+                progress(0.22, "reference voice cache hit")
             return cache_path
         env = utf8_subprocess_env()
         env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
-        if progress: progress(0.12, "preprocessing reference voice")
+        if progress:
+            progress(0.12, "preprocessing reference voice")
         _run_checked(cmd, cancellation, self.repo, env, "SoulX reference preprocessing")
-        if progress: progress(0.22, "reference voice prepared")
+        if progress:
+            progress(0.22, "reference voice prepared")
         metadata_path = work_dir / "metadata.json"
         if not metadata_path.exists():
             raise EngineUnavailable(f"preprocess did not produce expected metadata: {metadata_path}")
         return _best_effort_atomic_copy(metadata_path, cache_path)
 
-    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice: Optional[Path] = None, cancellation: Optional[CancellationToken] = None, progress=None, continuation_seed: dict | None = None) -> Path:
+    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice: Path | None = None, cancellation: CancellationToken | None = None, progress=None, continuation_seed: dict | None = None) -> Path:
         self._require()
         model = self._model_path(svc=False)
         reference = reference_voice or (Path(track.reference_voice_path) if track.reference_voice_path else None)
@@ -650,13 +657,17 @@ class SoulXSingerEngine:
             tmpdir = Path(tmp)
             target_path = tmpdir / "target.json"
             target_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-            if progress: progress(0.08, "waiting for SoulX-Singer VRAM slot")
+            if progress:
+                progress(0.08, "waiting for SoulX-Singer VRAM slot")
             with self.vram.acquire("soulx-singer", estimated_gb=5.5):
                 prompt_meta = self.preprocess_reference(reference, tmpdir / "prompt", _metadata_language_for_track(track), cancellation, progress)
-                if progress: progress(0.28, "preparing SoulX-Singer inference")
+                if progress:
+                    progress(0.28, "preparing SoulX-Singer inference")
                 save_dir = tmpdir / "generated"
                 env = utf8_subprocess_env()
                 env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
+                # Keep upstream's FP32 default: FP16 measurably degrades dense-F0
+                # melody adherence on Turing-class GPUs even though inference completes.
                 cmd = [
                     sys.executable,
                     "-m",
@@ -681,18 +692,19 @@ class SoulXSingerEngine:
                     "0",
                     "--control",
                     "melody",
-                    "--fp16",
                 ]
-                if progress: progress(0.34, "running SoulX-Singer inference")
+                if progress:
+                    progress(0.34, "running SoulX-Singer inference")
                 _run_checked(cmd, cancellation, self.repo, env, "SoulX-Singer inference")
-                if progress: progress(0.78, "collecting SoulX-Singer output")
+                if progress:
+                    progress(0.78, "collecting SoulX-Singer output")
             generated = save_dir / "generated.wav"
             if not generated.exists():
                 raise EngineUnavailable(f"SoulX-Singer completed without output: {generated}")
             _trim_score_preroll(generated, output_path)
         return output_path
 
-    def _extract_f0_with_preprocess(self, audio: Path, work_dir: Path, cancellation: Optional[CancellationToken] = None, progress=None) -> Path:
+    def _extract_f0_with_preprocess(self, audio: Path, work_dir: Path, cancellation: CancellationToken | None = None, progress=None) -> Path:
         work_dir.mkdir(parents=True, exist_ok=True)
         cmd = [
             sys.executable,
@@ -722,22 +734,28 @@ class SoulXSingerEngine:
             raise EngineUnavailable(f"F0 extraction did not produce {f0}")
         return _best_effort_atomic_copy(f0, cache_path)
 
-    def convert_voice(self, source_audio: Path, reference_voice: Path, output_path: Path, cancellation: Optional[CancellationToken] = None, progress=None, pitch_shift: int = 0, auto_shift: bool = False) -> Path:
+    def convert_voice(self, source_audio: Path, reference_voice: Path, output_path: Path, cancellation: CancellationToken | None = None, progress=None, pitch_shift: int = 0, auto_shift: bool = False) -> Path:
         self._require()
         model = self._model_path(svc=True)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="openace-svc-") as tmp:
             tmpdir = Path(tmp)
-            if progress: progress(0.08, "waiting for SoulX-Singer-SVC VRAM slot")
+            if progress:
+                progress(0.08, "waiting for SoulX-Singer-SVC VRAM slot")
             with self.vram.acquire("soulx-singer-svc", estimated_gb=5.5):
-                if progress: progress(0.12, "extracting reference-voice F0")
+                if progress:
+                    progress(0.12, "extracting reference-voice F0")
                 prompt_f0 = self._extract_f0_with_preprocess(reference_voice, tmpdir / "prompt", cancellation)
-                if progress: progress(0.26, "extracting source-voice F0")
+                if progress:
+                    progress(0.26, "extracting source-voice F0")
                 target_f0 = self._extract_f0_with_preprocess(source_audio, tmpdir / "target", cancellation)
-                if progress: progress(0.40, "preparing SoulX-Singer-SVC inference")
+                if progress:
+                    progress(0.40, "preparing SoulX-Singer-SVC inference")
                 save_dir = tmpdir / "generated"
                 env = utf8_subprocess_env()
                 env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
+                # Match SVS precision: exact source/reference F0 conditioning is part
+                # of the conversion contract and is not an optional quality tradeoff.
                 cmd = [
                     sys.executable,
                     "-m",
@@ -760,13 +778,14 @@ class SoulXSingerEngine:
                     str(save_dir),
                     "--pitch_shift",
                     str(int(pitch_shift)),
-                    "--fp16",
                 ]
                 if auto_shift and int(pitch_shift) == 0:
-                    cmd.insert(cmd.index("--fp16"), "--auto_shift")
-                if progress: progress(0.46, "running SoulX-Singer-SVC inference")
+                    cmd.append("--auto_shift")
+                if progress:
+                    progress(0.46, "running SoulX-Singer-SVC inference")
                 _run_checked(cmd, cancellation, self.repo, env, "SoulX-Singer-SVC inference")
-                if progress: progress(0.78, "collecting SoulX-Singer-SVC output")
+                if progress:
+                    progress(0.78, "collecting SoulX-Singer-SVC output")
             generated = save_dir / "generated.wav"
             if not generated.exists():
                 raise EngineUnavailable(f"SoulX-Singer-SVC completed without output: {generated}")

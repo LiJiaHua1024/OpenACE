@@ -6,7 +6,7 @@ import time
 import uuid
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -20,7 +20,7 @@ def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
-def optional_hex_color(value: Optional[str]) -> Optional[str]:
+def optional_hex_color(value: str | None) -> str | None:
     if value is None:
         return None
     color = str(value).strip().lower()
@@ -82,18 +82,20 @@ class Note(BaseModel):
     duration_ticks: int
     pitch: int
     lyric: str = ""
+    # Alternate MusicXML lyric verses preserved without changing the selected active lyric.
+    lyric_verses: dict[str, str] = Field(default_factory=dict)
     # Optional ACE-style per-note language override; null inherits the track language.
-    language: Optional[str] = None
+    language: str | None = None
     velocity: int = 90
-    phonemes: List[Phoneme] = Field(default_factory=list)
-    pitch_curve: List[PitchPoint] = Field(default_factory=list)
+    phonemes: list[Phoneme] = Field(default_factory=list)
+    pitch_curve: list[PitchPoint] = Field(default_factory=list)
     pitch_snap_first: bool = True
     pitch_modulation: float = 1.0
-    vibrato: Optional[Vibrato] = None
-    techniques: List[str] = Field(default_factory=list)
+    vibrato: Vibrato | None = None
+    techniques: list[str] = Field(default_factory=list)
     # Durable vocal-clip membership. Null exists only for legacy/in-flight projects;
     # save/load integrity migration assigns a real clip deterministically.
-    clip_id: Optional[str] = None
+    clip_id: str | None = None
 
     @field_validator("duration_ticks")
     @classmethod
@@ -114,7 +116,7 @@ class Note(BaseModel):
         return self.start_ticks + self.duration_ticks
 
 
-def effective_note_language(note: Note, track: "Track") -> str:
+def effective_note_language(note: Note, track: Track) -> str:
     return str(note.language or track.language)
 
 
@@ -125,8 +127,8 @@ class EnvelopePoint(BaseModel):
     # Only pitch_cents uses these. `voiced=None` means default voiced behavior.
     # `absolute_pitch` is an explicit MIDI-space reference for strokes authored outside
     # a written note; legacy relative points leave it null and remain note-relative.
-    voiced: Optional[bool] = None
-    absolute_pitch: Optional[float] = None
+    voiced: bool | None = None
+    absolute_pitch: float | None = None
 
 
 CLIP_VOCAL_CONTROL_LANES = ("pitch_cents", "dynamic", "air", "falsetto", "tension", "energy")
@@ -139,14 +141,14 @@ class VocalAutomation(BaseModel):
     Empty lanes mean AI/auto mode rather than a silently invented default.
     """
 
-    pitch_cents: List[EnvelopePoint] = Field(default_factory=list)
-    dynamic: List[EnvelopePoint] = Field(default_factory=list)
-    air: List[EnvelopePoint] = Field(default_factory=list)
-    falsetto: List[EnvelopePoint] = Field(default_factory=list)
-    tension: List[EnvelopePoint] = Field(default_factory=list)
-    energy: List[EnvelopePoint] = Field(default_factory=list)
-    volume: List[EnvelopePoint] = Field(default_factory=list)
-    pan: List[EnvelopePoint] = Field(default_factory=list)
+    pitch_cents: list[EnvelopePoint] = Field(default_factory=list)
+    dynamic: list[EnvelopePoint] = Field(default_factory=list)
+    air: list[EnvelopePoint] = Field(default_factory=list)
+    falsetto: list[EnvelopePoint] = Field(default_factory=list)
+    tension: list[EnvelopePoint] = Field(default_factory=list)
+    energy: list[EnvelopePoint] = Field(default_factory=list)
+    volume: list[EnvelopePoint] = Field(default_factory=list)
+    pan: list[EnvelopePoint] = Field(default_factory=list)
 
 
 class EQ3Band(BaseModel):
@@ -311,12 +313,12 @@ class EffectInstance(BaseModel):
     type: Literal["eq3", "little_compressor", "little_reverb", "little_deesser", "vocal_eq", "little_limiter"] = "eq3"
     active: bool = True
     bypassed: bool = False
-    eq3: Optional[EQ3Settings] = None
-    little_compressor: Optional[CompressorSettings] = None
-    little_reverb: Optional[ReverbSettings] = None
-    little_deesser: Optional[DeEsserSettings] = None
-    vocal_eq: Optional[VocalEQSettings] = None
-    little_limiter: Optional[LimiterSettings] = None
+    eq3: EQ3Settings | None = None
+    little_compressor: CompressorSettings | None = None
+    little_reverb: ReverbSettings | None = None
+    little_deesser: DeEsserSettings | None = None
+    vocal_eq: VocalEQSettings | None = None
+    little_limiter: LimiterSettings | None = None
 
     @model_validator(mode="after")
     def settings_match_type(self):
@@ -358,26 +360,26 @@ class WarpMarker(BaseModel):
     target_seconds: float
     # Musical output-graph position relative to the uncropped warped graph origin.
     # Seconds are a runtime/rendering representation; ticks are the durable musical reference.
-    target_ticks: Optional[float] = None
+    target_ticks: float | None = None
 
 
 class AudioClip(BaseModel):
     id: str = Field(default_factory=lambda: new_id("clip"))
     path: str
     start_ticks: int = 0
-    duration_ticks: Optional[int] = None
+    duration_ticks: int | None = None
     offset_ticks: int = 0
     fade_in_ticks: int = 0
     fade_out_ticks: int = 0
     gain_db: float = 0.0
     disabled: bool = False
     label: str = ""
-    color: Optional[str] = None
-    transcribed_lyrics: List[TimedLyric] = Field(default_factory=list)
-    analyzed_bpm: Optional[float] = None
-    beat_times: List[float] = Field(default_factory=list)
-    downbeat_times: List[float] = Field(default_factory=list)
-    processing_history: List[dict] = Field(default_factory=list)
+    color: str | None = None
+    transcribed_lyrics: list[TimedLyric] = Field(default_factory=list)
+    analyzed_bpm: float | None = None
+    beat_times: list[float] = Field(default_factory=list)
+    downbeat_times: list[float] = Field(default_factory=list)
+    processing_history: list[dict] = Field(default_factory=list)
     warp_active: bool = False
     warp_mode: str = "crisp"
     # Positive values slide the unwarped source later inside fixed clip bounds by
@@ -385,16 +387,16 @@ class AudioClip(BaseModel):
     warp_slide_seconds: float = 0.0
     # Musical output-graph position of that slide. Seconds are runtime geometry;
     # ticks let the slide follow project tempo like other warp targets.
-    warp_slide_ticks: Optional[float] = None
-    warp_markers: List[WarpMarker] = Field(default_factory=list)
+    warp_slide_ticks: float | None = None
+    warp_markers: list[WarpMarker] = Field(default_factory=list)
     # Snapshot of the unwarped clip reference used to re-render proxy audio truthfully.
-    warp_source: Optional[dict] = None
-    created_by_job_id: Optional[str] = None
-    updated_by_job_id: Optional[str] = None
+    warp_source: dict | None = None
+    created_by_job_id: str | None = None
+    updated_by_job_id: str | None = None
 
     @field_validator("color")
     @classmethod
-    def valid_audio_clip_color(cls, value: Optional[str]) -> Optional[str]:
+    def valid_audio_clip_color(cls, value: str | None) -> str | None:
         return optional_hex_color(value)
 
 
@@ -449,16 +451,16 @@ class MidiClip(BaseModel):
     name: str = "MIDI Clip"
     start_ticks: int = Field(ge=0)
     duration_ticks: int = Field(gt=0)
-    notes: List[MidiNote] = Field(default_factory=list)
-    controller_curves: Dict[str, List[MidiControlPoint]] = Field(default_factory=dict)
+    notes: list[MidiNote] = Field(default_factory=list)
+    controller_curves: dict[str, list[MidiControlPoint]] = Field(default_factory=dict)
     disabled: bool = False
-    color: Optional[str] = None
+    color: str | None = None
     fade_in_ticks: int = Field(default=0, ge=0)
     fade_out_ticks: int = Field(default=0, ge=0)
 
     @field_validator("color")
     @classmethod
-    def valid_midi_clip_color(cls, value: Optional[str]) -> Optional[str]:
+    def valid_midi_clip_color(cls, value: str | None) -> str | None:
         return optional_hex_color(value)
 
     @model_validator(mode="after")
@@ -495,17 +497,17 @@ class VocalClip(BaseModel):
     start_ticks: int = Field(ge=0)
     duration_ticks: int = Field(gt=0)
     disabled: bool = False
-    color: Optional[str] = None
-    render_path: Optional[str] = None
+    color: str | None = None
+    render_path: str | None = None
     render_revision: int = 0
-    render_fingerprint: Optional[str] = None
+    render_fingerprint: str | None = None
     # Vocal Control points owned by this durable clip. Ticks are absolute arrangement
     # ticks for compatibility with the existing track-global editor/render model.
     automation: VocalAutomation = Field(default_factory=VocalAutomation)
 
     @field_validator("color")
     @classmethod
-    def valid_vocal_clip_color(cls, value: Optional[str]) -> Optional[str]:
+    def valid_vocal_clip_color(cls, value: str | None) -> str | None:
         return optional_hex_color(value)
 
     @property
@@ -516,7 +518,7 @@ class VocalClip(BaseModel):
 class UnisonVoice(BaseModel):
     id: str = Field(default_factory=lambda: new_id("unisonvoice"))
     voice_id: str = "zero-shot-reference"
-    reference_voice_path: Optional[str] = None
+    reference_voice_path: str | None = None
     gain: float = Field(default=1.0, ge=0.0, le=2.0)
 
 
@@ -532,30 +534,30 @@ class Track(BaseModel):
     type: TrackType = TrackType.VOCAL
     color: str = "#7c5cff"
     voice_id: str = "zero-shot-reference"
-    reference_voice_path: Optional[str] = None
+    reference_voice_path: str | None = None
     unison_enabled: bool = False
     unison_offset_ms: float = Field(default=12.0, ge=0.0, le=50.0)
     unison_spread: float = Field(default=0.5, ge=0.0, le=1.0)
-    unison_voices: List[UnisonVoice] = Field(default_factory=list)
+    unison_voices: list[UnisonVoice] = Field(default_factory=list)
     openutau_singer: str = ""
     openutau_phonemizer: str = ""
     language: str = "zh"
-    notes: List[Note] = Field(default_factory=list)
-    clips: List[AudioClip] = Field(default_factory=list)
-    midi_clips: List[MidiClip] = Field(default_factory=list)
-    vocal_clips: List[VocalClip] = Field(default_factory=list)
+    notes: list[Note] = Field(default_factory=list)
+    clips: list[AudioClip] = Field(default_factory=list)
+    midi_clips: list[MidiClip] = Field(default_factory=list)
+    vocal_clips: list[VocalClip] = Field(default_factory=list)
     automation: VocalAutomation = Field(default_factory=VocalAutomation)
-    breaths: List[Breath] = Field(default_factory=list)
+    breaths: list[Breath] = Field(default_factory=list)
     mute: bool = False
     solo: bool = False
     volume: float = 0.8
     pan: float = 0.0
-    effects: List[EffectInstance] = Field(default_factory=list)
-    midi_channel: Optional[int] = Field(default=None, ge=0, le=15)
-    midi_program: Optional[int] = Field(default=None, ge=0, le=127)
-    midi_input_device_id: Optional[str] = None
-    midi_input_device_name: Optional[str] = None
-    midi_input_channel: Optional[int] = Field(default=None, ge=0, le=15)
+    effects: list[EffectInstance] = Field(default_factory=list)
+    midi_channel: int | None = Field(default=None, ge=0, le=15)
+    midi_program: int | None = Field(default=None, ge=0, le=127)
+    midi_input_device_id: str | None = None
+    midi_input_device_name: str | None = None
+    midi_input_channel: int | None = Field(default=None, ge=0, le=15)
     midi_input_mode: Literal["monophonic", "polyphonic"] = "monophonic"
     midi_monitor_enabled: bool = True
     instrument_name: str = ""
@@ -563,16 +565,16 @@ class Track(BaseModel):
     instrument_unison_enabled: bool = False
     instrument_unison_offset_ms: float = Field(default=12.0, ge=0.0, le=50.0)
     instrument_unison_spread: float = Field(default=0.5, ge=0.0, le=1.0)
-    instrument_unison_layers: List[InstrumentUnisonLayer] = Field(default_factory=list)
+    instrument_unison_layers: list[InstrumentUnisonLayer] = Field(default_factory=list)
     # ACE Room Effect marker position. Distance is normalized upward from the
     # dashed microphone line: 0 is close/dry, 1 is the farthest back wall.
     room_x: float = Field(default=0.0, ge=-1.0, le=1.0)
     room_distance: float = Field(default=0.0, ge=0.0, le=1.0)
-    created_by_job_id: Optional[str] = None
-    render_path: Optional[str] = None
+    created_by_job_id: str | None = None
+    render_path: str | None = None
     render_revision: int = 0
-    render_fingerprint: Optional[str] = None
-    vocal_render_mode: Optional[Literal["clip_local", "whole_track"]] = None
+    render_fingerprint: str | None = None
+    vocal_render_mode: Literal["clip_local", "whole_track"] | None = None
 
     @model_validator(mode="after")
     def unison_invariants(self):
@@ -582,10 +584,10 @@ class Track(BaseModel):
             raise ValueError("enabled instrument unison requires 1-8 layers")
         return self
 
-    def sorted_notes(self) -> List[Note]:
+    def sorted_notes(self) -> list[Note]:
         return sorted(self.notes, key=lambda n: (n.start_ticks, n.pitch))
 
-    def active_vocal_notes(self) -> List[Note]:
+    def active_vocal_notes(self) -> list[Note]:
         """Notes in non-deactivated durable vocal clips; legacy orphan notes stay active."""
         disabled = {clip.id for clip in self.vocal_clips or [] if clip.disabled}
         return sorted((note for note in self.notes if note.clip_id not in disabled), key=lambda n: (n.start_ticks, n.pitch))
@@ -651,7 +653,7 @@ def ensure_track_vocal_clip_integrity(track: Track, ppq: int = PPQ) -> None:
         return
     clips = list(track.vocal_clips or [])
     clip_ids = {clip.id for clip in clips}
-    orphans: List[Note] = []
+    orphans: list[Note] = []
     for note in sorted(track.notes, key=lambda item: (item.start_ticks, item.pitch, item.id)):
         if note.clip_id in clip_ids:
             continue
@@ -662,7 +664,7 @@ def ensure_track_vocal_clip_integrity(track: Track, ppq: int = PPQ) -> None:
             note.clip_id = None
             orphans.append(note)
 
-    groups: List[List[Note]] = []
+    groups: list[list[Note]] = []
     for note in orphans:
         if groups:
             previous_end = max(item.end_ticks for item in groups[-1])
@@ -710,7 +712,7 @@ def ensure_track_vocal_clip_integrity(track: Track, ppq: int = PPQ) -> None:
             setattr(clip.automation, lane, sorted(getattr(clip.automation, lane), key=lambda point: point.ticks))
 
 
-def ensure_vocal_clip_integrity(project: "Project") -> None:
+def ensure_vocal_clip_integrity(project: Project) -> None:
     for track in project.tracks:
         ensure_track_vocal_clip_integrity(track, project.ppq)
 
@@ -777,7 +779,7 @@ class ChordEvent(BaseModel):
     root: int = Field(ge=0, le=11)
     quality: str = "major"
     # Optional inversion bass pitch class; null means root position.
-    bass_pc: Optional[int] = Field(default=None, ge=0, le=11)
+    bass_pc: int | None = Field(default=None, ge=0, le=11)
 
 
 class ChordClip(BaseModel):
@@ -785,7 +787,7 @@ class ChordClip(BaseModel):
     start_ticks: int = Field(ge=0)
     # One progression cycle. Repeated loops use this exact length as documented.
     duration_ticks: int = Field(gt=0)
-    chords: List[ChordEvent] = Field(default_factory=list)
+    chords: list[ChordEvent] = Field(default_factory=list)
     # Number of additional repetitions after the base progression; Loop+ creates 1.
     loop_count: int = Field(default=0, ge=0, le=128)
 
@@ -794,7 +796,7 @@ class ChordTrackState(BaseModel):
     visible: bool = True
     mute: bool = False
     volume: float = Field(default=0.8, ge=0.0, le=2.0)
-    clips: List[ChordClip] = Field(default_factory=list)
+    clips: list[ChordClip] = Field(default_factory=list)
 
 
 
@@ -807,7 +809,7 @@ class VideoClip(BaseModel):
     fade_out_ticks: int = Field(default=0, ge=0)
     gain_db: float = Field(default=0.0, ge=-60.0, le=12.0)
     audio_detached: bool = False
-    detached_clip_id: Optional[str] = None
+    detached_clip_id: str | None = None
     duration_seconds: float = Field(default=0.0, ge=0.0)
     width: int = Field(default=0, ge=0)
     height: int = Field(default=0, ge=0)
@@ -822,7 +824,7 @@ class VideoTrackState(BaseModel):
     mute: bool = False
     solo: bool = False
     volume: float = Field(default=0.8, ge=0.0, le=2.0)
-    clip: Optional[VideoClip] = None
+    clip: VideoClip | None = None
 
 
 class Project(BaseModel):
@@ -833,18 +835,18 @@ class Project(BaseModel):
     title: str = "Untitled OpenACE Project"
     ppq: int = PPQ
     bpm: float = Field(default=120.0, ge=1.0, le=360.0)
-    tempo_map: List[TempoPoint] = Field(default_factory=lambda: [TempoPoint()])
+    tempo_map: list[TempoPoint] = Field(default_factory=lambda: [TempoPoint()])
     time_signature: TimeSignature = Field(default_factory=TimeSignature)
-    signature_map: List[TimeSignaturePoint] = Field(default_factory=list)
+    signature_map: list[TimeSignaturePoint] = Field(default_factory=list)
     chord_track: ChordTrackState = Field(default_factory=ChordTrackState)
     video_track: VideoTrackState = Field(default_factory=VideoTrackState)
-    tracks: List[Track] = Field(default_factory=list)
-    master_effects: List[EffectInstance] = Field(default_factory=list)
+    tracks: list[Track] = Field(default_factory=list)
+    master_effects: list[EffectInstance] = Field(default_factory=list)
     room_size: Literal["studio_8", "choir_16", "church_30"] = "studio_8"
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
-    render_job_awareness: Dict[str, float] = Field(default_factory=dict)
-    metadata: Dict[str, Any] = Field(default_factory=dict)
+    render_job_awareness: dict[str, float] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
     def touch(self) -> None:
         self.updated_at = time.time()
@@ -860,7 +862,7 @@ class Project(BaseModel):
                 return track
         raise KeyError(f"track not found: {track_id}")
 
-    def vocal_tracks(self) -> List[Track]:
+    def vocal_tracks(self) -> list[Track]:
         return [track for track in self.tracks if track.type == TrackType.VOCAL]
 
     def duration_ticks(self) -> int:
@@ -883,7 +885,7 @@ class Project(BaseModel):
     def ticks_to_beats(self, ticks: float) -> float:
         return ticks / self.ppq
 
-    def normalized_signature_map(self) -> List[TimeSignaturePoint]:
+    def normalized_signature_map(self) -> list[TimeSignaturePoint]:
         """Return sorted measure-addressed signature markers including bar zero."""
         initial = TimeSignaturePoint.model_construct(
             bar=0,
@@ -965,10 +967,10 @@ class Project(BaseModel):
         subdivision = int(math.floor((within - beat_index * unit) / max(1e-9, unit / 4))) + 1
         return bar_index + 1, beat_index + 1, min(4, max(1, subdivision))
 
-    def normalized_tempo_map(self) -> List[TempoPoint]:
+    def normalized_tempo_map(self) -> list[TempoPoint]:
         """Return sorted tempo points with a deterministic anchor at tick zero."""
         points = sorted((point for point in (self.tempo_map or []) if point.ticks > 0), key=lambda point: point.ticks)
-        deduped: List[TempoPoint] = []
+        deduped: list[TempoPoint] = []
         for point in points:
             bpm = min(360.0, max(1.0, float(point.bpm)))
             if deduped and deduped[-1].ticks == point.ticks:
@@ -1146,7 +1148,7 @@ class Project(BaseModel):
         return self.model_dump_json(indent=2)
 
     @classmethod
-    def load_json(cls, text: str) -> "Project":
+    def load_json(cls, text: str) -> Project:
         project = cls.model_validate_json(text)
         ensure_vocal_clip_integrity(project)
         return project
@@ -1174,7 +1176,7 @@ class Project(BaseModel):
                 os.unlink(temporary_name)
 
     @classmethod
-    def load(cls, path: Path) -> "Project":
+    def load(cls, path: Path) -> Project:
         from openace.core.platform_utils import read_text_shared
 
         return cls.load_json(read_text_shared(path, encoding="utf-8"))
@@ -1191,39 +1193,39 @@ class RenderJobStatus(str, Enum):
 class RenderJob(BaseModel):
     id: str = Field(default_factory=lambda: new_id("job"))
     project_id: str
-    track_id: Optional[str] = None
+    track_id: str | None = None
     mode: RenderMode
     status: RenderJobStatus = RenderJobStatus.QUEUED
     progress: float = 0.0
     message: str = "queued"
-    output_path: Optional[str] = None
-    diagnostic_path: Optional[str] = None
-    acoustic_metrics_path: Optional[str] = None
-    acoustic_metrics: Optional[dict] = None
+    output_path: str | None = None
+    diagnostic_path: str | None = None
+    acoustic_metrics_path: str | None = None
+    acoustic_metrics: dict | None = None
     created_at: float = Field(default_factory=time.time)
-    finished_at: Optional[float] = None
-    error: Optional[str] = None
-    engine: Optional[str] = None
+    finished_at: float | None = None
+    error: str | None = None
+    engine: str | None = None
     fixture: bool = False
-    source_audio: Optional[str] = None
-    reference_voice: Optional[str] = None
+    source_audio: str | None = None
+    reference_voice: str | None = None
     caption: str = ""
     lyrics: str = ""
-    start_s: Optional[float] = None
-    end_s: Optional[float] = None
-    clip_id: Optional[str] = None
-    source_start_s: Optional[float] = None
-    source_end_s: Optional[float] = None
-    arrangement_start_ticks: Optional[int] = None
-    duration_seconds: Optional[float] = None
-    music_track_classes: List[str] = Field(default_factory=list)
+    start_s: float | None = None
+    end_s: float | None = None
+    clip_id: str | None = None
+    source_start_s: float | None = None
+    source_end_s: float | None = None
+    arrangement_start_ticks: int | None = None
+    duration_seconds: float | None = None
+    music_track_classes: list[str] = Field(default_factory=list)
     music_track: str = ""
-    cover_strength: Optional[float] = None
-    repaint_strength: Optional[float] = None
+    cover_strength: float | None = None
+    repaint_strength: float | None = None
     sound_pitch_shift: float = 0.0
     sound_loudness: float = 1.0
     speech_voice: str = ""
-    speech_voices: List[str] = Field(default_factory=list)
+    speech_voices: list[str] = Field(default_factory=list)
     speech_speed: float = 1.0
     speech_pitch: float = 0.0
     speech_loudness: float = 1.0
@@ -1231,7 +1233,7 @@ class RenderJob(BaseModel):
     auto_shift: bool = False
 
 
-def project_master_volume(project: "Project") -> float:
+def project_master_volume(project: Project) -> float:
     raw = (project.metadata or {}).get("master_volume", 1.0)
     try:
         value = float(raw)
@@ -1242,7 +1244,7 @@ def project_master_volume(project: "Project") -> float:
     return max(0.0, min(2.0, value))
 
 
-def set_project_room_size(project: "Project", room_size: str) -> str:
+def set_project_room_size(project: Project, room_size: str) -> str:
     if room_size not in {"studio_8", "choir_16", "church_30"}:
         raise ValueError("room_size must be studio_8, choir_16, or church_30")
     project.room_size = room_size  # type: ignore[assignment]
@@ -1250,7 +1252,7 @@ def set_project_room_size(project: "Project", room_size: str) -> str:
     return room_size
 
 
-def set_project_master_volume(project: "Project", volume: float) -> float:
+def set_project_master_volume(project: Project, volume: float) -> float:
     value = float(volume)
     if not math.isfinite(value) or value < 0.0 or value > 2.0:
         raise ValueError("master volume must be finite within 0.0–2.0")
