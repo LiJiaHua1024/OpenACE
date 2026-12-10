@@ -166,10 +166,12 @@ def _windows_msvc_env() -> dict[str, str] | None:
     return env
 
 
-def pip_install(requirements: Path, mirror: str = "") -> None:
-    cmd = [sys.executable, "-m", "pip", "install", "-r", str(_requirements_for_local_hardware(requirements))]
-    if mirror:
-        cmd += ["-i", mirror]
+def _pip_mirror_args(mirror: str) -> list[str]:
+    return ["-i", mirror] if mirror else []
+
+
+def pip_install_packages(packages: list[str], mirror: str = "") -> None:
+    cmd = [sys.executable, "-m", "pip", "install", *packages, *_pip_mirror_args(mirror)]
     msvc_env = _windows_msvc_env()
     try:
         run(cmd, env=msvc_env)
@@ -180,6 +182,10 @@ def pip_install(requirements: Path, mirror: str = "") -> None:
                 f"Install them and retry: {windows_msvc_install_hint()}"
             )
         raise
+
+
+def pip_install(requirements: Path, mirror: str = "") -> None:
+    pip_install_packages(["-r", str(_requirements_for_local_hardware(requirements))], mirror)
 
 
 # Pinned to the torch build ACE-Step pins for win32; bleeding-edge torch has shipped
@@ -319,6 +325,11 @@ def main() -> int:
         run(install_cmd, cwd=ROOT)
         pip_install(soulx / "requirements.txt", args.pypi_mirror)
         pip_install(acestep / "requirements.txt", args.pypi_mirror)
+        # ACE-Step's pyproject declares these inference modules, but its pip
+        # requirements.txt currently omits them. OpenACE runs the source-tree CLI
+        # rather than installing the Python<3.13-constrained upstream package,
+        # so install the missing runtime dependencies explicitly.
+        pip_install_packages(["diskcache", "pytorch-wavelets>=1.3.0", "pywavelets>=1.9.0"], args.pypi_mirror)
         ensure_nltk_g2p_data()
 
     download_hf("Soul-AILab/SoulX-Singer", soulx / "pretrained_models/SoulX-Singer", endpoint=args.hf_endpoint or None)

@@ -164,6 +164,18 @@ def test_windows_fluidsynth_library_falls_back_to_libfluidsynth3_dll(monkeypatch
     assert tried == ["libfluidsynth-3.dll"]
 
 
+def test_windows_fluidsynth_candidates_include_chocolatey_dll_layout(monkeypatch):
+    from openace.engines import fluidsynth as fs_mod
+
+    monkeypatch.setattr(fs_mod, "is_windows", lambda: True)
+    monkeypatch.delenv("OPENACE_FLUIDSYNTH_DLL", raising=False)
+    monkeypatch.setenv("ProgramFiles", r"C:\Program Files")
+    monkeypatch.setenv("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    candidates = [item.replace("\\", "/") for item in fs_mod._windows_library_candidates()]
+    assert "C:/tools/fluidsynth/bin/libfluidsynth-3.dll" in candidates
+    assert "C:/Program Files/fluidsynth/bin/libfluidsynth-3.dll" in candidates
+
+
 def test_windows_soundfont_candidates_include_appdata_and_default_paths(monkeypatch, tmp_path):
     from openace.engines import fluidsynth as fs_mod
 

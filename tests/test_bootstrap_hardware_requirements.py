@@ -155,6 +155,21 @@ def test_windows_prebuilt_wheel_substitutions_and_marker_preservation(tmp_path: 
     assert "numpy>=1.24" in text
 
 
+def test_pip_install_packages_preserves_mirror_and_package_order():
+    with patch.object(bootstrap, "run") as run, patch.object(
+        bootstrap, "_windows_msvc_env", return_value=None
+    ):
+        bootstrap.pip_install_packages(
+            ["diskcache", "pytorch-wavelets>=1.3.0"], "https://mirror.invalid/simple"
+        )
+
+    cmd = run.call_args.args[0]
+    assert cmd[1:4] == ["-m", "pip", "install"]
+    assert "diskcache" in cmd
+    assert "pytorch-wavelets>=1.3.0" in cmd
+    assert cmd[-2:] == ["-i", "https://mirror.invalid/simple"]
+
+
 def test_pip_install_prints_msvc_winget_hint_on_windows_failure_without_msvc(tmp_path: Path, capsys):
     import subprocess
 
