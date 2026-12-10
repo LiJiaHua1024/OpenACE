@@ -712,6 +712,7 @@ function undoSemanticSignature(project: Project): string {
     for (const clip of (track as any).vocal_clips || []) {
       delete (clip as any).render_path
       delete (clip as any).render_fingerprint
+      delete (clip as any).render_preroll_seconds
       ;(clip as any).render_revision = 0
     }
     for (const breath of (track as any).breaths || []) {
@@ -744,6 +745,7 @@ type VocalPlaybackSource = {
   gainDb: number
   clip: AudioClip | null
   vocalIndependent?: boolean
+  prerollSeconds?: number
 }
 
 function independentVocalPlaybackSources(project: Project, track: Track, independentMixPath?: string): VocalPlaybackSource[] | null {
@@ -789,6 +791,7 @@ function independentVocalPlaybackSources(project: Project, track: Track, indepen
       gainDb: 0,
       clip: null,
       vocalIndependent: true,
+      prerollSeconds: Math.max(0, Number(clip.render_preroll_seconds || 0)),
     })
   }
   return sources.length ? sources : null
@@ -2455,7 +2458,7 @@ export default function App() {
       if (!url || !ctx) return null
       try {
         const buffer = await decodePlaybackBuffer(ctx, url)
-        return { track, buffer, sourceStartTicks: sourceSpec.startTicks, sourceOffsetTicks: sourceSpec.offsetTicks, sourceDurationTicks: sourceSpec.durationTicks, fadeInTicks: sourceSpec.fadeInTicks, fadeOutTicks: sourceSpec.fadeOutTicks, gainDb: sourceSpec.gainDb, clip: sourceSpec.clip, vocalIndependent: sourceSpec.vocalIndependent }
+        return { track, buffer, sourceStartTicks: sourceSpec.startTicks, sourceOffsetTicks: sourceSpec.offsetTicks, sourceDurationTicks: sourceSpec.durationTicks, fadeInTicks: sourceSpec.fadeInTicks, fadeOutTicks: sourceSpec.fadeOutTicks, gainDb: sourceSpec.gainDb, clip: sourceSpec.clip, vocalIndependent: sourceSpec.vocalIndependent, prerollSeconds: sourceSpec.prerollSeconds || 0 }
       } catch { return null }
     })))
     if (playback.current.generation !== generation) return false
@@ -2571,8 +2574,11 @@ export default function App() {
       const baseGain = clipGain
       gain.gain.value = baseGain
       source.connect(transitionGain).connect(gain).connect(inputForTrack(item.track))
-      const sourceStartSeconds = ticksToSeconds(targetProject, item.sourceStartTicks)
-      const sourceOffsetSeconds = secondsBetweenTicks(targetProject, item.sourceStartTicks - item.sourceOffsetTicks, item.sourceStartTicks)
+      const rawStartSeconds = ticksToSeconds(targetProject, item.sourceStartTicks)
+      const prerollSeconds = Math.max(0, Number(item.prerollSeconds || 0))
+      const prerollClipped = Math.max(0, prerollSeconds - rawStartSeconds)
+      const sourceStartSeconds = Math.max(0, rawStartSeconds - prerollSeconds)
+      const sourceOffsetSeconds = secondsBetweenTicks(targetProject, item.sourceStartTicks - item.sourceOffsetTicks, item.sourceStartTicks) + prerollClipped
       const clipDurationSeconds = item.sourceDurationTicks
         ? tickDurationSeconds(targetProject, item.sourceStartTicks, item.sourceDurationTicks)
         : Math.max(0, item.buffer.duration - sourceOffsetSeconds)

@@ -41,7 +41,7 @@ def write_fixture_wav(path: Path, samples: np.ndarray, sample_rate: int = 24000)
 
 
 class FixtureVocalEngine:
-    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice=None, cancellation=None, progress=None, continuation_seed=None) -> Path:
+    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice=None, cancellation=None, progress=None, continuation_seed=None, keep_preroll_s: float = 0.0) -> Path:
         require_fixture_enabled()
         delay = float(os.environ.get("OPENACE_CI_FIXTURE_DELAY_SECONDS", "0") or 0)
         if progress:
@@ -56,8 +56,10 @@ class FixtureVocalEngine:
                     raise JobCancelled("render job cancelled")
                 time.sleep(min(0.05, deadline - time.time()))
         sr = 24000
+        kept = max(0.0, min(0.1, float(keep_preroll_s)))
+        preroll_samples = int(round(kept * sr))
         total = max(1, int(project.ticks_to_seconds(project.duration_ticks() + project.ppq) * sr))
-        out = np.zeros(total, dtype=np.float32)
+        out = np.zeros(preroll_samples + total, dtype=np.float32)
         automation_points = sorted(track.automation.pitch_cents, key=lambda point: point.ticks)
         for note in track.sorted_notes():
             start = int(project.ticks_to_seconds(note.start_ticks) * sr)
@@ -95,7 +97,7 @@ class FixtureVocalEngine:
                 + 0.14 * np.sin(2.0 * phase)
                 + 0.06 * np.sin(3.0 * phase)
             ) * env * voiced_mask
-            out[start:end] += signal.astype(np.float32)
+            out[preroll_samples + start:preroll_samples + end] += signal.astype(np.float32)
         if progress:
             progress(0.82, "writing fixture vocal output")
         return write_fixture_wav(output_path, out, sr)

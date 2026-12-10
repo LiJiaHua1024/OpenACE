@@ -385,3 +385,34 @@ def test_continuation_seed_pair_uses_source_language_and_representable_override(
     seed = {"lyric": "hello", "language": "en", "phoneme_symbols": ["HH", "AH0", "L", "OW1"]}
     assert continuation_seed_pair(seed, "zh", phoneset) == ("en_HH-AH0-L-OW1", "hello")
 
+
+def test_trim_score_preroll_can_keep_leading_consonant_audio(tmp_path):
+    import numpy as np
+    import soundfile as sf
+
+    from openace.engines.soulx import _trim_score_preroll
+
+    sr = 24000
+    t = np.arange(int(0.5 * sr), dtype=np.float64) / sr
+    signal = np.zeros((len(t), 1), dtype=np.float32)
+    # Pre-onset consonant burst inside [0.055s, 0.095s), vowel starting at 0.100s.
+    c_start, c_end = int(0.055 * sr), int(0.095 * sr)
+    signal[c_start:c_end, 0] = 0.35
+    v_start, v_end = int(0.100 * sr), int(0.450 * sr)
+    signal[v_start:v_end, 0] = (0.5 * np.sin(2 * np.pi * 440.0 * t[:v_end - v_start])).astype(np.float32)
+
+    generated = tmp_path / "generated.wav"
+    sf.write(generated, signal, sr)
+
+    trimmed_default = tmp_path / "default.wav"
+    _trim_score_preroll(generated, trimmed_default, preroll_s=0.1, keep_preroll_s=0.0)
+    out_default, _ = sf.read(trimmed_default, always_2d=True)
+    assert out_default.shape[0] == int(round(0.4 * sr))
+
+    trimmed_kept = tmp_path / "kept.wav"
+    _trim_score_preroll(generated, trimmed_kept, preroll_s=0.1, keep_preroll_s=0.1)
+    out_kept, _ = sf.read(trimmed_kept, always_2d=True)
+    assert out_kept.shape[0] == int(round(0.5 * sr))
+    assert abs(float(out_kept[0, 0])) < 1e-5
+    assert float(np.sqrt(np.mean(np.square(out_kept[int(0.06 * sr):int(0.09 * sr), 0])))) > 0.25
+

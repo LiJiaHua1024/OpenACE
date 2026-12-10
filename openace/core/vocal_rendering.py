@@ -43,6 +43,32 @@ class ClipLocalRenderUnsupported(ValueError):
     """Raised when a vocal clip cannot be rendered independently without changing meaning."""
 
 
+CLIP_RENDER_PREROLL_SECONDS = 0.1
+
+
+def vocal_clip_render_preroll_seconds(project: Project, spec: VocalClipRenderSpec) -> float:
+    """Return lead-in pre-roll retained before clip start_ticks so initial consonants survive."""
+    start_s = float(project.ticks_to_seconds(int(spec.clip.start_ticks)))
+    if start_s <= 1e-6:
+        return 0.0
+    return min(CLIP_RENDER_PREROLL_SECONDS, start_s)
+
+
+def position_vocal_clip_audio(
+    project: Project,
+    start_ticks: int,
+    preroll_seconds: float,
+    data: np.ndarray,
+    sample_rate: int,
+) -> tuple[int, np.ndarray]:
+    """Shift clip start earlier by pre-roll, clipping negative timeline lead-in if needed."""
+    shifted_s = float(project.ticks_to_seconds(int(start_ticks))) - max(0.0, float(preroll_seconds or 0.0))
+    if shifted_s < 0.0:
+        skip_samples = int(round((-shifted_s) * sample_rate))
+        return 0, data[skip_samples:] if skip_samples < len(data) else data[:0]
+    return int(round(shifted_s * sample_rate)), data
+
+
 @dataclass
 class VocalClipRenderSpec:
     """Self-contained local render input for one durable vocal clip."""
@@ -439,8 +465,14 @@ def _assemble_independent_vocal_mix_audio(project: Project, track: Track, decode
     for clip, _path, audio, _sample_rate in decoded:
         if audio.ndim == 1:
             audio = audio[:, None]
+        offset, audio = position_vocal_clip_audio(
+            project,
+            int(clip.start_ticks),
+            float(getattr(clip, "render_preroll_seconds", 0.0) or 0.0),
+            audio,
+            sample_rate,
+        )
         channels = max(channels, audio.shape[1])
-        offset = int(round(project.ticks_to_seconds(int(clip.start_ticks)) * sample_rate))
         length = max(length, offset + len(audio))
         prepared.append((offset, audio))
     mixed = np.zeros((length, channels), dtype=np.float32)
@@ -510,7 +542,7 @@ def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path)
         payload.pop("id", None)
         breath_payloads.append(payload)
     key_payload = {
-        "schema": "independent-vocal-mix-v3",
+        "schema": "independent-vocal-mix-v4",
         "ppq": project.ppq,
         "tempo_map": [point.model_dump(mode="json") for point in project.normalized_tempo_map()],
         "outside_breaths": breath_payloads,
@@ -519,6 +551,7 @@ def build_independent_vocal_mix(project: Project, track: Track, cache_dir: Path)
             {
                 "clip_id": clip.id,
                 "fingerprint": clip.render_fingerprint,
+                "preroll_seconds": round(float(getattr(clip, "render_preroll_seconds", 0.0) or 0.0), 6),
                 "sha256": _file_sha256(path),
                 "start_ticks": int(clip.start_ticks),
             }

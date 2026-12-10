@@ -275,6 +275,11 @@ def duplicate_track(project: Project, track_id: str, name: str | None = None) ->
     duplicate.render_path = None
     duplicate.render_revision = 0
     duplicate.render_fingerprint = None
+    for vocal_clip in duplicate.vocal_clips or []:
+        vocal_clip.render_path = None
+        vocal_clip.render_revision = 0
+        vocal_clip.render_fingerprint = None
+        vocal_clip.render_preroll_seconds = 0.0
     for note in duplicate.notes:
         note.id = new_id("note")
     for breath in duplicate.breaths:

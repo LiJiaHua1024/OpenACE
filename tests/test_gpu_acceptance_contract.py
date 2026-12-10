@@ -189,3 +189,48 @@ def test_gpu_longform_report_marks_zero_duration_delta_pass_and_documents_skippe
     assert "| MP4 duration delta | 0.0 s | <= 0.08 | PASS |" in text
     assert "`--skip-memory-audit`" in text
     assert "`None MiB`" not in text
+
+
+def test_studio_demo_project_meets_pure_vocal_ballad_contract():
+    import importlib.util
+
+    from openace.core.editing import validate_project
+    from openace.server.app import validate_project_editing_invariants
+
+    spec = importlib.util.spec_from_file_location("render_gpu_studio_demo", Path("scripts/render_gpu_studio_demo.py"))
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    project = module.build_studio_demo_project("dry-run")
+    validate_project(project)
+    validate_project_editing_invariants(project)
+
+    assert len(project.tracks) == 1
+    vocal = project.tracks[0]
+    assert vocal.unison_enabled is False
+    assert [clip.start_ticks for clip in vocal.vocal_clips] == [
+        module.BAR,
+        module.BAR + module.CLIP_TICKS,
+        module.BAR + module.CLIP_TICKS * 2,
+    ]
+    notes = sorted(vocal.notes, key=lambda n: n.start_ticks)
+    assert len(notes) == 84
+    assert all(note.duration_ticks >= 360 for note in notes)
+    assert "".join(note.lyric for note in notes) == module.DEMO_LYRICS
+
+    phrases = []
+    cur = [notes[0]]
+    for prev, nxt in zip(notes, notes[1:], strict=False):
+        gap_s = project.ticks_to_seconds(nxt.start_ticks) - project.ticks_to_seconds(prev.end_ticks)
+        if gap_s > 0.02:
+            phrases.append("".join(item.lyric for item in cur))
+            cur = [nxt]
+        else:
+            cur.append(nxt)
+    phrases.append("".join(item.lyric for item in cur))
+    assert phrases == module.DEMO_LYRIC_PHRASES
+
+    for breath in vocal.breaths:
+        br_end = breath.start_ticks + breath.duration_ticks
+        assert all(br_end <= n.start_ticks or breath.start_ticks >= n.end_ticks for n in notes)

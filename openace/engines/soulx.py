@@ -575,14 +575,21 @@ def build_soulx_target_metadata(project: Project, track: Track, phoneset_path: P
     ]
 
 
-def _trim_score_preroll(generated: Path, output_path: Path, preroll_s: float = SCORE_PREROLL_S) -> None:
+def _trim_score_preroll(generated: Path, output_path: Path, preroll_s: float = SCORE_PREROLL_S, keep_preroll_s: float = 0.0) -> None:
     import soundfile as sf
 
     audio, sample_rate = sf.read(str(generated), always_2d=True)
-    trim_samples = int(round(preroll_s * sample_rate))
+    kept = max(0.0, min(float(preroll_s), float(keep_preroll_s)))
+    trim_samples = int(round(max(0.0, float(preroll_s) - kept) * sample_rate))
     if audio.shape[0] <= trim_samples:
         raise EngineUnavailable("SoulX-Singer output is shorter than the score pre-roll")
-    sf.write(str(output_path), audio[trim_samples:], sample_rate)
+    trimmed = audio[trim_samples:]
+    if kept > 0.0 and len(trimmed) > 1:
+        fade = min(len(trimmed), max(1, int(round(0.004 * sample_rate))))
+        if fade > 1:
+            trimmed = trimmed.copy()
+            trimmed[:fade] *= np.linspace(0.0, 1.0, fade, dtype=trimmed.dtype)[:, None]
+    sf.write(str(output_path), trimmed, sample_rate)
 
 
 class SoulXSingerEngine:
@@ -645,7 +652,7 @@ class SoulXSingerEngine:
             raise EngineUnavailable(f"preprocess did not produce expected metadata: {metadata_path}")
         return _best_effort_atomic_copy(metadata_path, cache_path)
 
-    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice: Path | None = None, cancellation: CancellationToken | None = None, progress=None, continuation_seed: dict | None = None) -> Path:
+    def render_score(self, project: Project, track: Track, output_path: Path, reference_voice: Path | None = None, cancellation: CancellationToken | None = None, progress=None, continuation_seed: dict | None = None, keep_preroll_s: float = 0.0) -> Path:
         self._require()
         model = self._model_path(svc=False)
         reference = reference_voice or (Path(track.reference_voice_path) if track.reference_voice_path else None)
@@ -704,7 +711,7 @@ class SoulXSingerEngine:
             generated = save_dir / "generated.wav"
             if not generated.exists():
                 raise EngineUnavailable(f"SoulX-Singer completed without output: {generated}")
-            _trim_score_preroll(generated, output_path)
+            _trim_score_preroll(generated, output_path, keep_preroll_s=max(0.0, min(SCORE_PREROLL_S, float(keep_preroll_s))))
         return output_path
 
     def _extract_f0_with_preprocess(self, audio: Path, work_dir: Path, cancellation: CancellationToken | None = None, progress=None) -> Path:

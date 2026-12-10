@@ -112,6 +112,7 @@ export interface VocalClip {
   render_path?: string | null
   render_revision?: number
   render_fingerprint?: string | null
+  render_preroll_seconds?: number
   automation?: VocalAutomation
 }
 

@@ -500,3 +500,44 @@ def test_restart_recovery_rebuilds_payload_corrupted_independent_mix(monkeypatch
     asyncio.run(recovered_service.recovery_coro(recovered[0]))
     assert calls and calls[0][1] == str(path)
     assert path.read_bytes() == original_bytes
+
+
+def test_clip_local_preroll_preserves_initial_consonant_and_aligns_after_move(monkeypatch, tmp_path):
+    import shutil
+
+    from openace.core.vocal_rendering import CLIP_RENDER_PREROLL_SECONDS, position_vocal_clip_audio
+    from openace.exporters.master import _track_audio_buffers
+
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    store = ProjectStore(tmp_path / "projects")
+    project, track, first, second = make_two_clip_project(store)
+    service = RenderService(store, tmp_path / "renders")
+    job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
+    result = asyncio.run(service.run_vocal_render(job.id))
+    assert result.status == "completed", result.error
+
+    stored = store.get(project.id)
+    clips = {clip.id: clip for clip in stored.track(track.id).vocal_clips}
+    assert clips[first.id].render_preroll_seconds == 0.0
+    assert clips[second.id].render_preroll_seconds == pytest.approx(CLIP_RENDER_PREROLL_SECONDS)
+
+    # Exporter buffer assembly uses independent clip sources with negative preroll offset.
+    buffers = _track_audio_buffers(stored, stored.track(track.id), 48000)
+    assert len(buffers) == 1
+    rendered, sr = buffers[0]
+    pre_clip2 = rendered[int(2.86 * sr):int(2.89 * sr)]
+    clip2_note = rendered[int(3.05 * sr):int(3.35 * sr)]
+    assert float(np.max(np.abs(pre_clip2))) < 1e-5
+    assert float(np.max(np.abs(clip2_note))) > 0.01
+
+    if shutil.which("ffmpeg"):
+        master_wav = tmp_path / "master_preroll.wav"
+        export_master_wav(stored, master_wav)
+        master, master_sr = read_audio(master_wav)
+        assert float(np.max(np.abs(master[int(2.86 * master_sr):int(2.89 * master_sr)]))) < 1e-5
+        assert float(np.max(np.abs(master[int(3.05 * master_sr):int(3.35 * master_sr)]))) > 0.01
+
+    clip2_data, clip2_sr = read_audio(Path(clips[second.id].render_path))
+    offset, aligned = position_vocal_clip_audio(stored, 0, clips[second.id].render_preroll_seconds, clip2_data, clip2_sr)
+    assert offset == 0
+    assert float(np.max(np.abs(aligned[int(0.05 * clip2_sr):int(0.35 * clip2_sr)]))) > 0.01

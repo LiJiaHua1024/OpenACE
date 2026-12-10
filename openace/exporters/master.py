@@ -31,6 +31,7 @@ from openace.core.platform_utils import (
 from openace.core.vocal_rendering import (
     independent_vocal_clip_render_sources,
     independent_vocal_mix_audio,
+    position_vocal_clip_audio,
 )
 
 
@@ -555,12 +556,12 @@ def _apply_disabled_vocal_clip_mutes(data: np.ndarray, project: Project, track, 
     return (data * gain).astype(data.dtype, copy=False)
 
 
-def _independent_vocal_clip_sources(project: Project, track) -> list[tuple[Path, int]] | None:
+def _independent_vocal_clip_sources(project: Project, track) -> list[tuple[Path, int, float]] | None:
     """Return fresh independently rendered vocal clips, or None when any input is stale/unsupported."""
     sources = independent_vocal_clip_render_sources(project, track)
     if sources is None:
         return None
-    return [(path, int(clip.start_ticks)) for clip, path in sources]
+    return [(path, int(clip.start_ticks), float(getattr(clip, "render_preroll_seconds", 0.0) or 0.0)) for clip, path in sources]
 
 def _widen_audio_channels(data: np.ndarray, target_channels: int) -> np.ndarray:
     if data.shape[1] == target_channels:
@@ -612,11 +613,11 @@ def _track_audio_buffers(
         independent_overlay_mix = independent_vocal_mix_audio(project, track)
     combined: np.ndarray | None = None
     if independent_vocal_sources is not None:
-        for path, start_ticks in independent_vocal_sources:
+        for path, start_ticks, preroll_s in independent_vocal_sources:
             data, sr = read_audio(path)
             if sr != sample_rate:
                 data = resample_linear(data, sr, sample_rate)
-            timeline_offset = int(round(project.ticks_to_seconds(start_ticks) * sample_rate))
+            timeline_offset, data = position_vocal_clip_audio(project, start_ticks, preroll_s, data, sample_rate)
             combined = _accumulate_timeline_buffer(combined, data, timeline_offset)
     elif independent_overlay_mix is not None:
         data, source_rate = independent_overlay_mix

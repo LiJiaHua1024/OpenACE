@@ -501,6 +501,7 @@ class VocalClip(BaseModel):
     render_path: str | None = None
     render_revision: int = 0
     render_fingerprint: str | None = None
+    render_preroll_seconds: float = Field(default=0.0, ge=0.0)
     # Vocal Control points owned by this durable clip. Ticks are absolute arrangement
     # ticks for compatibility with the existing track-global editor/render model.
     automation: VocalAutomation = Field(default_factory=VocalAutomation)

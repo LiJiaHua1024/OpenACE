@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -61,6 +62,8 @@ from openace.core.vocal_rendering import (
     breaths_outside_clip_render_spans,
     build_independent_vocal_mix,
     build_vocal_clip_render_plan,
+    position_vocal_clip_audio,
+    vocal_clip_render_preroll_seconds,
 )
 from openace.engines.acestep import (
     ACEStepEngine,
@@ -974,7 +977,26 @@ class RenderService:
         self._publish_job(job)
         return job
 
-    async def _render_vocal_source(self, job_id: str, project: Project, track: Track, wav: Path, progress=None, continuation_seed: dict | None = None) -> None:
+    def _vocal_engine_supports_preroll(self) -> bool:
+        try:
+            sig = inspect.signature(self.vocal_engine.render_score)
+        except (TypeError, ValueError):
+            return False
+        return any(
+            name == "keep_preroll_s" or param.kind == inspect.Parameter.VAR_KEYWORD
+            for name, param in sig.parameters.items()
+        )
+
+    async def _render_vocal_source(
+        self,
+        job_id: str,
+        project: Project,
+        track: Track,
+        wav: Path,
+        progress=None,
+        continuation_seed: dict | None = None,
+        keep_preroll_s: float = 0.0,
+    ) -> None:
         """Render one vocal or independently synthesized unison layers, then mix layers.
 
         ACE does not document its internal unison renderer or exact Offset/Spread
@@ -982,7 +1004,11 @@ class RenderService:
         uses the explicit bounded mixing approximation documented in core.unison.
         """
         progress_callback = progress or self._progress_callback(job_id)
-        engine_kwargs = {"continuation_seed": continuation_seed} if continuation_seed is not None else {}
+        engine_kwargs: dict[str, object] = {}
+        if continuation_seed is not None:
+            engine_kwargs["continuation_seed"] = continuation_seed
+        if keep_preroll_s > 0.0 and self._vocal_engine_supports_preroll():
+            engine_kwargs["keep_preroll_s"] = float(keep_preroll_s)
         if not track.unison_enabled:
             await asyncio.to_thread(
                 self.vocal_engine.render_score,
@@ -1039,7 +1065,7 @@ class RenderService:
         wav.parent.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(sf.write, str(wav), mixed, sr, subtype="PCM_24")
 
-    async def _postprocess_vocal_audio(self, project: Project, track: Track, audio: np.ndarray, sample_rate: int, wav: Path) -> tuple[np.ndarray, list[str], BreathProcessingResult]:
+    async def _postprocess_vocal_audio(self, project: Project, track: Track, audio: np.ndarray, sample_rate: int, wav: Path, *, write_output: bool = True) -> tuple[np.ndarray, list[str], BreathProcessingResult]:
         """Apply truthful post-render vocal performance processing to one audio file."""
         reference_audio, reference_sr = await asyncio.to_thread(load_reference_audio, track.reference_voice_path)
         audio, breath_result = await asyncio.to_thread(
@@ -1069,16 +1095,23 @@ class RenderService:
             )
             if applied
         ]
-        if applied_lanes or breath_result.applied:
+        if write_output and (applied_lanes or breath_result.applied):
             await asyncio.to_thread(sf.write, str(wav), audio, sample_rate, subtype="PCM_24")
         return audio, applied_lanes, breath_result
 
-    def _assemble_vocal_clip_timeline(self, project: Project, entries: list[tuple[str, int, Path, str]], wav: Path) -> int:
+    def _assemble_vocal_clip_timeline(
+        self,
+        project: Project,
+        entries: list[tuple[str, int, Path, str] | tuple[str, int, Path, str, float]],
+        wav: Path,
+    ) -> int:
         """Mix independently rendered clip files at their arrangement positions."""
         sample_rate = 0
         decoded = []
         channels = 1
-        for _clip_id, start_ticks, path, _fingerprint in entries:
+        for entry in entries:
+            _clip_id, start_ticks, path, _fingerprint = entry[:4]
+            preroll_s = float(entry[4]) if len(entry) >= 5 else 0.0
             data, sr = read_audio(path)
             if not sample_rate:
                 sample_rate = sr
@@ -1087,15 +1120,15 @@ class RenderService:
             if data.ndim == 1:
                 data = data[:, None]
             channels = max(channels, data.shape[1])
-            decoded.append((start_ticks, data))
+            decoded.append((start_ticks, preroll_s, data))
         if not decoded or not sample_rate:
             raise RuntimeError("clip-local vocal render produced no audio")
         length = 1
         positioned = []
-        for start_ticks, data in decoded:
-            start_sample = max(0, int(round(project.ticks_to_seconds(start_ticks) * sample_rate)))
-            positioned.append((start_sample, data))
-            length = max(length, start_sample + len(data))
+        for start_ticks, preroll_s, data in decoded:
+            start_sample, chunk = position_vocal_clip_audio(project, int(start_ticks), preroll_s, data, sample_rate)
+            positioned.append((start_sample, chunk))
+            length = max(length, start_sample + len(chunk))
         assembled = np.zeros((length, channels), dtype=np.float32)
         for start_sample, data in positioned:
             if data.shape[1] < channels:
@@ -1137,21 +1170,27 @@ class RenderService:
     async def _render_vocal_clip_cached(
         self,
         job_id: str,
+        project: Project,
         spec: VocalClipRenderSpec,
         cache_dir: Path,
         outdir: Path,
         progress,
-    ) -> tuple[Path, bool, list[str], int, int, bool]:
+    ) -> tuple[Path, bool, list[str], int, int, bool, float]:
         """Render one clip-local input or reuse its content-addressed postprocessed cache."""
         cache_dir.mkdir(parents=True, exist_ok=True)
+        requested_preroll = vocal_clip_render_preroll_seconds(project, spec) if self._vocal_engine_supports_preroll() else 0.0
+        preroll_ms = int(round(requested_preroll * 1000.0))
         reference_token = self._vocal_reference_cache_token(spec.track)
-        cache_key = hashlib.sha256(f"vocal-clip-v2:{self.vocal_engine_name}:{spec.fingerprint}:{reference_token}".encode()).hexdigest()[:32]
-        cache_path = cache_dir / f"vocal-clip-v2-{cache_key}.wav"
-        metadata_path = cache_dir / f"vocal-clip-v2-{cache_key}.json"
+        cache_key = hashlib.sha256(
+            f"vocal-clip-v3:{self.vocal_engine_name}:pr{preroll_ms}:{spec.fingerprint}:{reference_token}".encode()
+        ).hexdigest()[:32]
+        cache_path = cache_dir / f"vocal-clip-v3-{cache_key}.wav"
+        metadata_path = cache_dir / f"vocal-clip-v3-{cache_key}.json"
         if cache_path.exists() and metadata_path.exists():
             try:
                 metadata = json.loads(read_text_shared(metadata_path, encoding="utf-8"))
                 breath_applied_count = int(metadata.get("breath_applied") or 0)
+                cached_preroll = float(metadata.get("preroll_seconds") or 0.0)
                 return (
                     cache_path,
                     True,
@@ -1159,6 +1198,7 @@ class RenderService:
                     breath_applied_count,
                     int(metadata.get("breath_skipped") or 0),
                     bool(metadata.get("breath_donor_available") or breath_applied_count),
+                    cached_preroll,
                 )
             except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
                 pass
@@ -1170,18 +1210,44 @@ class RenderService:
             temporary_render,
             progress=progress,
             continuation_seed=spec.continuation_seed,
+            keep_preroll_s=requested_preroll,
         )
         self.raise_if_cancelled(job_id)
         audio, sample_rate = await asyncio.to_thread(read_audio, temporary_render)
         if progress:
             progress(0.86, "applying expression and breath post-processing")
-        audio, applied_lanes, breath_result = await self._postprocess_vocal_audio(
-            spec.project,
-            spec.track,
-            audio,
-            sample_rate,
-            temporary_render,
-        )
+        preroll_samples = int(round(requested_preroll * sample_rate)) if requested_preroll > 0.0 else 0
+        if preroll_samples > 0 and len(audio) > preroll_samples:
+            preroll_head = np.array(audio[:preroll_samples], dtype=np.float32, copy=True)
+            body = audio[preroll_samples:]
+            processed_body, applied_lanes, breath_result = await self._postprocess_vocal_audio(
+                spec.project,
+                spec.track,
+                body,
+                sample_rate,
+                temporary_render,
+                write_output=False,
+            )
+            if applied_lanes or breath_result.applied:
+                if preroll_head.ndim == 1 and processed_body.ndim == 2:
+                    preroll_head = np.repeat(preroll_head[:, None], processed_body.shape[1], axis=1)
+                elif preroll_head.ndim == 2 and processed_body.ndim == 1:
+                    processed_body = processed_body[:, None]
+                if preroll_head.ndim == 2 and processed_body.ndim == 2 and preroll_head.shape[1] != processed_body.shape[1]:
+                    if preroll_head.shape[1] == 1:
+                        preroll_head = np.repeat(preroll_head, processed_body.shape[1], axis=1)
+                    else:
+                        preroll_head = preroll_head[:, :processed_body.shape[1]]
+                combined = np.concatenate([preroll_head, processed_body], axis=0)
+                await asyncio.to_thread(sf.write, str(temporary_render), combined, sample_rate, subtype="PCM_24")
+        else:
+            audio, applied_lanes, breath_result = await self._postprocess_vocal_audio(
+                spec.project,
+                spec.track,
+                audio,
+                sample_rate,
+                temporary_render,
+            )
         temporary_cache = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
         await asyncio.to_thread(shutil.copyfile, temporary_render, temporary_cache)
         await asyncio.to_thread(atomic_replace, temporary_cache, cache_path)
@@ -1191,9 +1257,10 @@ class RenderService:
             "breath_applied": breath_applied_count,
             "breath_skipped": len(breath_result.skipped),
             "breath_donor_available": bool(breath_result.donor_source),
+            "preroll_seconds": requested_preroll,
         }
         await asyncio.to_thread(atomic_write_text, metadata_path, json.dumps(metadata, sort_keys=True))
-        return cache_path, False, applied_lanes, breath_applied_count, len(breath_result.skipped), bool(breath_result.donor_source)
+        return cache_path, False, applied_lanes, breath_applied_count, len(breath_result.skipped), bool(breath_result.donor_source), requested_preroll
 
     async def run_vocal_render(self, job_id: str) -> RenderJob:
         job = self.jobs[job_id]
@@ -1282,7 +1349,7 @@ class RenderService:
             breath_applied = 0
             breath_skipped = 0
             breath_donor_available = False
-            clip_entries: list[tuple[str, int, Path, str]] = []
+            clip_entries: list[tuple[str, int, Path, str, float]] = []
             cache_hits = 0
             if clip_specs is not None:
                 cache_dir = self.render_root / project.id / "vocal_clip_cache"
@@ -1297,8 +1364,9 @@ class RenderService:
                     def clip_progress(progress: float, message: str, *, clip_index=index + 1, base_progress=base, progress_span=span) -> None:
                         outer_progress(base_progress + max(0.0, min(1.0, progress)) * progress_span, f"vocal clip {clip_index}/{total}: {message}")
 
-                    path, cache_hit, clip_lanes, clip_breaths, clip_breaths_skipped, clip_breath_donor = await self._render_vocal_clip_cached(
+                    path, cache_hit, clip_lanes, clip_breaths, clip_breaths_skipped, clip_breath_donor, clip_preroll_s = await self._render_vocal_clip_cached(
                         job_id,
+                        project,
                         spec,
                         cache_dir,
                         outdir,
@@ -1309,7 +1377,7 @@ class RenderService:
                     breath_applied += clip_breaths
                     breath_skipped += clip_breaths_skipped
                     breath_donor_available = breath_donor_available or clip_breath_donor
-                    clip_entries.append((spec.clip.id, int(spec.clip.start_ticks), path, spec.fingerprint))
+                    clip_entries.append((spec.clip.id, int(spec.clip.start_ticks), path, spec.fingerprint, clip_preroll_s))
                 lane_order = ("Velocity", "Dynamic", "Air", "Energy", "Tension", "Falsetto")
                 applied_lanes = [name for name in lane_order if name in applied_lane_names]
                 self._report_job_progress(job_id, 0.82, f"assembling {total} clip-local vocal render(s)")
@@ -1428,16 +1496,21 @@ class RenderService:
             latest_track.render_fingerprint = completed_fingerprint
             latest_track.vocal_render_mode = "clip_local" if clip_specs is not None else "whole_track"
             if clip_specs is not None:
-                clip_outputs = {clip_id: (str(path), fingerprint) for clip_id, _start, path, fingerprint in clip_entries}
+                clip_outputs = {
+                    clip_id: (str(path), fingerprint, preroll_s)
+                    for clip_id, _start, path, fingerprint, preroll_s in clip_entries
+                }
                 for latest_clip in latest_track.vocal_clips or []:
                     output = clip_outputs.get(latest_clip.id)
                     if output is None:
                         continue
-                    output_path, fingerprint = output
-                    if latest_clip.render_path != output_path or latest_clip.render_fingerprint != fingerprint:
+                    output_path, fingerprint, preroll_s = output
+                    prev_preroll = float(getattr(latest_clip, "render_preroll_seconds", 0.0) or 0.0)
+                    if latest_clip.render_path != output_path or latest_clip.render_fingerprint != fingerprint or abs(prev_preroll - preroll_s) > 1e-6:
                         latest_clip.render_revision += 1
                     latest_clip.render_path = output_path
                     latest_clip.render_fingerprint = fingerprint
+                    latest_clip.render_preroll_seconds = preroll_s
             self.store.save(latest_project)
             self._publish_project(latest_project)
             job.output_path = str(wav)
