@@ -1,4 +1,5 @@
 import math
+
 import pytest
 
 from openace.core.editing import insert_melismatic_note, split_note
@@ -79,7 +80,7 @@ def test_insert_melismatic_note_splits_vowel_and_replaces_interior_pitch():
     assert [item.symbol for item in melisma.phonemes] == ["i"]
     assert melisma.phonemes[0].duration_ms == pytest.approx(250)
     assert notes[2].phonemes[0].duration_ms == pytest.approx(500)
-    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(notes, notes[1:]))
+    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(notes, notes[1:], strict=False))
 
 
 def test_insert_melismatic_note_rejects_outside_host_and_rolls_back():
@@ -98,6 +99,7 @@ def test_insert_melismatic_note_rejects_outside_host_and_rolls_back():
 
 def test_split_note_endpoint_persists_and_reports_invalid_tail(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+
     import openace.server.app as app_module
     from openace.core.project_store import ProjectStore
 
@@ -141,7 +143,7 @@ def test_merge_notes_preserves_lyrics_phonemes_and_pitch_steps():
     assert [phoneme.symbol for phoneme in merged.phonemes] == ["n", "i", "x", "au"]
     starts = [phoneme.start_ms for phoneme in merged.phonemes]
     assert starts == sorted(starts)
-    for left, right in zip(merged.phonemes, merged.phonemes[1:]):
+    for left, right in zip(merged.phonemes, merged.phonemes[1:], strict=False):
         assert left.start_ms + left.duration_ms == pytest.approx(right.start_ms)
     curve = [(round(point.offset_ms, 2), round(point.cents, 2)) for point in merged.pitch_curve]
     assert (250.0, 20.0) in curve
@@ -206,6 +208,7 @@ def test_merge_notes_rejects_custom_phoneme_override_instead_of_losing_it():
 
 def test_merge_notes_endpoint_persists_and_validates(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+
     import openace.server.app as app_module
     from openace.core.project_store import ProjectStore
 

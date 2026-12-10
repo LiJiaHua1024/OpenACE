@@ -3,7 +3,6 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -109,7 +108,7 @@ def test_musicxml_backup_voices_are_positioned_and_explicitly_converted(tmp_path
     path.write_text(xml, encoding='utf-8')
     vocal = import_musicxml(path).tracks[0]
     assert vocal.type.value == 'vocal'
-    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(vocal.notes, vocal.notes[1:]))
+    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(vocal.notes, vocal.notes[1:], strict=False))
     assert any(note.lyric == '-' for note in vocal.notes)
     midi = import_musicxml(path, mode='midi').tracks[0].midi_clips[0].notes
     assert any(note.pitch == 55 and note.start_ticks == 480 and note.duration_ticks == 960 for note in midi)

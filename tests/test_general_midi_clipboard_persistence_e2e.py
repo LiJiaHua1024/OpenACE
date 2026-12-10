@@ -136,7 +136,7 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
             assert ebox
-            lane_y = ebox["y"] + ebox["height"] - 32
+            ebox["y"] + ebox["height"] - 32
             page.mouse.move(editor_x(120) - 12, ebox["y"] + ebox["height"] - 75)
             page.mouse.down()
             page.mouse.move(editor_x(360) + 12, ebox["y"] + ebox["height"] - 4, steps=6)

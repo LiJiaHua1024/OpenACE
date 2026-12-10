@@ -32,8 +32,7 @@ def test_compressed_master_formats_use_master_pipeline_and_real_codecs(tmp_path,
         assert output.stat().st_size > 100
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name:format=duration", "-of", "json", str(output)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             encoding="utf-8",
             check=True,
         )
@@ -41,7 +40,7 @@ def test_compressed_master_formats_use_master_pipeline_and_real_codecs(tmp_path,
         assert info["streams"][0]["codec_name"] == codec
         duration = float(info["format"].get("duration", 0))
         assert 0.7 < duration < 1.5
-        assert not (tmp_path / f"openace-encode-test").exists()
+        assert not (tmp_path / "openace-encode-test").exists()
     flac, flac_sr = sf.read(tmp_path / "master.flac", always_2d=True)
     assert flac_sr == sr
     assert float(np.sqrt(np.mean(np.square(flac)))) > 0.05

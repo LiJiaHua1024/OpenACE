@@ -78,8 +78,9 @@ def test_air_envelope_is_transparent_when_empty():
 
 
 def test_energy_envelope_increases_existing_harmonic_density():
-    from openace.core.expression import apply_energy_envelope
     from scipy import signal
+
+    from openace.core.expression import apply_energy_envelope
 
     sr = 48000
     t = np.arange(sr) / sr
@@ -123,8 +124,9 @@ def test_empty_energy_and_tension_are_transparent():
 
 
 def test_falsetto_envelope_tilts_spectrum_without_shifting_pitch():
-    from openace.core.expression import apply_falsetto_envelope
     from scipy import signal
+
+    from openace.core.expression import apply_falsetto_envelope
 
     sr = 48000
     t = np.arange(sr) / sr
@@ -153,8 +155,9 @@ def test_falsetto_envelope_tilts_spectrum_without_shifting_pitch():
 
 
 def test_negative_falsetto_increases_chest_tilt():
-    from openace.core.expression import apply_falsetto_envelope
     from scipy import signal
+
+    from openace.core.expression import apply_falsetto_envelope
 
     sr = 48000
     t = np.arange(sr) / sr

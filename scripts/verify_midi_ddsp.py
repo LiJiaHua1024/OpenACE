@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -45,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="openace-midi-ddsp-verify-") as temporar
     work = Path(temporary)
     midi = subprocess.check_output([str(PYTHON), "-c", probe, str(work)], text=True, encoding="utf-8", errors="replace").strip().splitlines()[-1]
     output = work / "out"
-    completed = subprocess.run([str(SYNTHESIZE), "--midi_path", midi, "--output_dir", str(output)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    completed = subprocess.run([str(SYNTHESIZE), "--midi_path", midi, "--output_dir", str(output)], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if completed.returncode != 0:
         details = (completed.stderr or completed.stdout or "")[-1600:]
         raise SystemExit(f"MIDI-DDSP synthesis failed ({completed.returncode}): {details}")

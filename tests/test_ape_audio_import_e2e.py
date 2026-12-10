@@ -13,17 +13,21 @@ from openace.core.models import Project, Track, TrackType
 from openace.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable
 
-ROOT=Path(__file__).resolve().parent.parent
-ARTIFACTS=ROOT/'artifacts/e2e_screenshots/ape_audio_import_qa'
-FIXTURE=ROOT/'tests/fixtures/openace-sine.ape'
+ROOT = Path(__file__).resolve().parent.parent
+ARTIFACTS = ROOT / 'artifacts/e2e_screenshots/ape_audio_import_qa'
+FIXTURE = ROOT / 'tests/fixtures/openace-sine.ape'
+
 
 def wait_health(base):
-    end=time.time()+10
-    while time.time()<end:
+    end = time.time() + 10
+    while time.time() < end:
         try:
-            if httpx.get(base+'/api/health',timeout=.5).status_code==200:return
-        except Exception:time.sleep(.1)
+            if httpx.get(base + '/api/health', timeout=0.5).status_code == 200:
+                return
+        except Exception:
+            time.sleep(0.1)
     raise RuntimeError('server did not start')
+
 
 def drop_script():
     return """({files,x,y})=>{
@@ -36,23 +40,32 @@ def drop_script():
       canvas.dispatchEvent(new DragEvent('dragover',init));canvas.dispatchEvent(new DragEvent('drop',init))
     }"""
 
-@pytest.mark.skipif(not (ROOT/'frontend/dist/index.html').exists(),reason='frontend production build required')
+
+@pytest.mark.skipif(not (ROOT / 'frontend/dist/index.html').exists(), reason='frontend production build required')
 def test_ape_drag_import_decodes_for_browser_waveform_and_playback_url(tmp_path):
-    playwright=pytest.importorskip('playwright.sync_api')
-    chrome=Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
-    if not chrome.exists():pytest.skip('system Chrome not available')
-    data=tmp_path/'data';project=Project(title='APE drag QA',ppq=480);project.add_track(Track(name='Vocal',type=TrackType.VOCAL,language='en'))
-    store=ProjectStore(data/'projects');store.save(project)
-    env=os.environ.copy();env['OPENACE_DATA_DIR']=str(data);env['OPENACE_PORT']='8849'
-    server=subprocess.Popen([sys.executable,'-m','openace.server.app'],cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    base='http://127.0.0.1:8849'
+    playwright = pytest.importorskip('playwright.sync_api')
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip('system Chrome not available')
+    data = tmp_path / 'data'
+    project = Project(title='APE drag QA', ppq=480)
+    project.add_track(Track(name='Vocal', type=TrackType.VOCAL, language='en'))
+    store = ProjectStore(data / 'projects')
+    store.save(project)
+    env = os.environ.copy()
+    env['OPENACE_DATA_DIR'] = str(data)
+    env['OPENACE_PORT'] = '8849'
+    server = subprocess.Popen([sys.executable, '-m', 'openace.server.app'], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = 'http://127.0.0.1:8849'
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser=p.chromium.launch(headless=True,executable_path=str(chrome),args=['--no-sandbox'])
-            page=browser.new_page(viewport={'width':1400,'height':900});errors=[];decoded=[]
-            page.on('console',lambda m:errors.append(m.text) if m.type=='error' else None)
-            page.on('response',lambda r:decoded.append((r.status,r.url)) if '/decoded-audio' in r.url else None)
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=['--no-sandbox'])
+            page = browser.new_page(viewport={'width': 1400, 'height': 900})
+            errors = []
+            decoded = []
+            page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+            page.on('response', lambda r: decoded.append((r.status, r.url)) if '/decoded-audio' in r.url else None)
             page.add_init_script("""(() => {
               window.__decodedAudioFetches=[]
               const originalFetch=window.fetch.bind(window)
@@ -62,56 +75,69 @@ def test_ape_drag_import_decodes_for_browser_waveform_and_playback_url(tmp_path)
                 return originalFetch(...args)
               }
             })()""")
-            page.goto(base+'/?qa=ape-audio',wait_until='networkidle');page.wait_for_selector('.arrangement-view canvas',timeout=5000);page.wait_for_timeout(700)
-            payload=[{'b64':base64.b64encode(FIXTURE.read_bytes()).decode(),'name':'openace-sine.ape','type':'audio/ape'}]
-            page.evaluate(drop_script(),{'files':payload,'x':288,'y':140})
-            end=time.time()+7
-            while time.time()<end:
-                saved=httpx.get(f"{base}/api/projects/{project.id}").json()
-                if len(saved['tracks'])==2:break
-                time.sleep(.15)
-            saved=httpx.get(f"{base}/api/projects/{project.id}").json()
-            assert [t['name'] for t in saved['tracks']]==['Vocal','Audio — openace-sine']
-            clip=saved['tracks'][1]['clips'][0]
-            assert clip['start_ticks']==960;assert clip['duration_ticks']==355
+            page.goto(base + '/?qa=ape-audio', wait_until='networkidle')
+            page.wait_for_selector('.arrangement-view canvas', timeout=5000)
+            page.wait_for_timeout(700)
+            payload = [{'b64': base64.b64encode(FIXTURE.read_bytes()).decode(), 'name': 'openace-sine.ape', 'type': 'audio/ape'}]
+            page.evaluate(drop_script(), {'files': payload, 'x': 288, 'y': 140})
+            end = time.time() + 7
+            while time.time() < end:
+                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                if len(saved['tracks']) == 2:
+                    break
+                time.sleep(0.15)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert [t['name'] for t in saved['tracks']] == ['Vocal', 'Audio — openace-sine']
+            clip = saved['tracks'][1]['clips'][0]
+            assert clip['start_ticks'] == 960
+            assert clip['duration_ticks'] == 355
             assert clip['path'].endswith('openace-sine.ape') and Path(clip['path']).exists()
-            page.wait_for_selector('input[value="Audio — openace-sine"]',timeout=5000)
+            page.wait_for_selector('input[value="Audio — openace-sine"]', timeout=5000)
             # The same render URL used by transport audio is transformed to a cached PCM decode;
             # waveform decoding must consume it successfully because Chrome cannot decode APE natively.
-            media_name=clip['path'].replace(chr(92),'/').split('/uploads/')[-1]
-            decoded_url=base+'/api/uploads/'+media_name+'/decoded-audio'
-            end=time.time()+5
-            while time.time()<end:
-                resource_hit=page.evaluate("() => window.__decodedAudioFetches.length > 0")
-                if resource_hit:break
-                time.sleep(.1)
-            assert resource_hit,'frontend waveform/playback layer did not request decoded audio'
-            decode_info=page.evaluate("""async url => {
+            media_name = clip['path'].replace(chr(92), '/').split('/uploads/')[-1]
+            decoded_url = base + '/api/uploads/' + media_name + '/decoded-audio'
+            end = time.time() + 5
+            while time.time() < end:
+                resource_hit = page.evaluate("() => window.__decodedAudioFetches.length > 0")
+                if resource_hit:
+                    break
+                time.sleep(0.1)
+            assert resource_hit, 'frontend waveform/playback layer did not request decoded audio'
+            decode_info = page.evaluate(
+                """async url => {
               const response=await fetch(url)
               const bytes=await response.arrayBuffer()
               const context=new AudioContext()
               const buffer=await context.decodeAudioData(bytes.slice(0))
               await context.close()
               return {status:response.status,bytes:bytes.byteLength,duration:buffer.duration,sampleRate:buffer.sampleRate,channels:buffer.numberOfChannels}
-            }""",decoded_url)
-            assert decode_info['status']==200
-            assert decode_info['bytes']>44
-            assert abs(decode_info['duration']-.37)<.01
-            assert decode_info['sampleRate']==44100
-            assert decode_info['channels']==1
+            }""",
+                decoded_url,
+            )
+            assert decode_info['status'] == 200
+            assert decode_info['bytes'] > 44
+            assert abs(decode_info['duration'] - 0.37) < 0.01
+            assert decode_info['sampleRate'] == 44100
+            assert decode_info['channels'] == 1
             page.wait_for_timeout(700)
-            ARTIFACTS.mkdir(parents=True,exist_ok=True);page.screenshot(path=str(ARTIFACTS/'01_ape_waveform.png'),full_page=True)
-            page.reload(wait_until='networkidle');page.wait_for_timeout(900)
-            saved=httpx.get(f"{base}/api/projects/{project.id}").json()
-            assert len(saved['tracks'])==2 and len(saved['tracks'][1]['clips'])==1
-            assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")==0
-            page.screenshot(path=str(ARTIFACTS/'02_ape_reloaded.png'),full_page=True)
-            media=httpx.get(base+'/api/media').json();item=next(x for x in media if x['name']=='openace-sine.ape')
-            assert abs(item['duration_seconds']-.37)<.002
-            (ARTIFACTS/'results.json').write_text(json.dumps({'clip':clip,'decoded_audio_responses':decoded,'browser_decode':decode_info,'media_duration':item['duration_seconds'],'console_errors':errors},indent=2))
-            assert not errors,errors[:3]
+            ARTIFACTS.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(ARTIFACTS / '01_ape_waveform.png'), full_page=True)
+            page.reload(wait_until='networkidle')
+            page.wait_for_timeout(900)
+            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            assert len(saved['tracks']) == 2 and len(saved['tracks'][1]['clips']) == 1
+            assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
+            page.screenshot(path=str(ARTIFACTS / '02_ape_reloaded.png'), full_page=True)
+            media = httpx.get(base + '/api/media').json()
+            item = next(x for x in media if x['name'] == 'openace-sine.ape')
+            assert abs(item['duration_seconds'] - 0.37) < 0.002
+            (ARTIFACTS / 'results.json').write_text(json.dumps({'clip': clip, 'decoded_audio_responses': decoded, 'browser_decode': decode_info, 'media_duration': item['duration_seconds'], 'console_errors': errors}, indent=2))
+            assert not errors, errors[:3]
             browser.close()
     finally:
         server.terminate()
-        try:server.wait(timeout=4)
-        except subprocess.TimeoutExpired:server.kill()
+        try:
+            server.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            server.kill()

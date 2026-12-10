@@ -73,7 +73,7 @@ def test_ufdata_absolute_pitch_overlap_and_validation(tmp_path):
     track = import_ufdata(path).tracks[0]
     assert [(p.ticks, p.absolute_pitch) for p in track.automation.pitch_cents] == [(0, 60.5), (240, None), (480, 61.0)]
     assert any(note.lyric == "-" for note in track.notes)
-    assert all(left.end_ticks <= right.start_ticks for left, right in zip(track.notes, track.notes[1:]))
+    assert all(left.end_ticks <= right.start_ticks for left, right in zip(track.notes, track.notes[1:], strict=False))
 
     bad = json.loads(json.dumps(SAMPLE))
     bad["formatVersion"] = 2

@@ -4,9 +4,29 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.audio import read_audio, write_wav
-from openace.core.audio_editing import analyze_clip_tempo, process_audio_clip, reset_clip_warp_markers, retarget_warp_markers_for_tempo_change, set_clip_start_at_warp_position, slide_clip_warp, set_clip_warp_enabled, set_clip_warp_mode, sync_clip_warp_to_project, update_clip_warp_markers, visible_clip_audio
-from openace.core.models import AudioClip, Project, TempoPoint, TimedLyric, Track, TrackType, WarpMarker
+from openace.core.audio import read_audio
+from openace.core.audio_editing import (
+    analyze_clip_tempo,
+    process_audio_clip,
+    reset_clip_warp_markers,
+    retarget_warp_markers_for_tempo_change,
+    set_clip_start_at_warp_position,
+    set_clip_warp_enabled,
+    set_clip_warp_mode,
+    slide_clip_warp,
+    sync_clip_warp_to_project,
+    update_clip_warp_markers,
+    visible_clip_audio,
+)
+from openace.core.models import (
+    AudioClip,
+    Project,
+    TempoPoint,
+    TimedLyric,
+    Track,
+    TrackType,
+    WarpMarker,
+)
 
 
 def write_input(path: Path, samples: np.ndarray, sr: int = 24000) -> None:
@@ -33,7 +53,7 @@ def test_visible_clip_audio_extracts_exact_offset_segment(tmp_path):
     assert offset == pytest.approx(0.25)
     assert visible == pytest.approx(0.5)
     assert len(segment) == sr // 2
-    np.testing.assert_allclose(segment[:8, 0], samples[int(.25 * sr):int(.25 * sr) + 8, 0], atol=2e-4)
+    np.testing.assert_allclose(segment[:8, 0], samples[int(0.25 * sr) : int(0.25 * sr) + 8, 0], atol=2e-4)
 
 
 def test_normalize_bakes_minus_three_db_peak_without_touching_original(tmp_path):
@@ -65,8 +85,8 @@ def test_reverse_active_warp_mirrors_audio_markers_fades_and_crop(tmp_path):
         length = int(0.02 * sr)
         t = np.arange(length) / sr
         click = 0.8 * np.sin(2 * np.pi * 1800 * t) * np.exp(-t * 150)
-        samples[start:start + length, 0] = click
-        samples[start:start + length, 1] = click
+        samples[start : start + length, 0] = click
+        samples[start : start + length, 1] = click
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=1920)
     clip.analyzed_bpm = 117.5
     clip.fade_in_ticks = 100
@@ -121,24 +141,31 @@ def test_reverse_active_warp_mirrors_audio_markers_fades_and_crop(tmp_path):
 
     post_proxy, _ = read_audio(updated.path)
     assert len(post_proxy) == int(round(2.5 * sr))
+
     def transient_centers(audio):
         envelope = np.max(np.abs(audio), axis=1)
         indices = np.where(envelope > 0.15)[0]
         groups = np.split(indices, np.where(np.diff(indices) > sr // 20)[0] + 1)
         return sorted(float(np.mean(group)) / sr for group in groups if len(group))
+
     pre_centers = transient_centers(pre_proxy)
     post_centers = transient_centers(post_proxy)
     assert len(pre_centers) == len(post_centers) == 2
-    for before, after in zip(pre_centers, reversed(post_centers)):
+    for before, after in zip(pre_centers, reversed(post_centers), strict=False):
         assert after == pytest.approx(2.5 - before, abs=0.03)
 
     # The reversed clip remains a live warp object rather than a frozen print: its
     # mirrored markers can still be edited and re-rendered.
-    continued, continued_output = update_clip_warp_markers(project, updated, [
-        updated.warp_markers[0],
-        updated.warp_markers[1].model_copy(update={"target_seconds": 1.2}),
-        updated.warp_markers[2],
-    ], tmp_path / "uploads")
+    continued, continued_output = update_clip_warp_markers(
+        project,
+        updated,
+        [
+            updated.warp_markers[0],
+            updated.warp_markers[1].model_copy(update={"target_seconds": 1.2}),
+            updated.warp_markers[2],
+        ],
+        tmp_path / "uploads",
+    )
     assert continued_output is not None and continued.warp_active is True
     assert continued.warp_markers[1].target_seconds == pytest.approx(1.2)
     assert any(item.get("operation") == "reverse" and item.get("trim_range") == "mirrored" for item in updated.processing_history)
@@ -171,9 +198,9 @@ def test_pitch_shift_uses_rubberband_and_preserves_duration(tmp_path):
     processed, _ = read_audio(output)
     assert len(processed) == sr
     assert updated.duration_ticks == 960
-    mono = processed[int(.1 * sr):int(.9 * sr), 0]
+    mono = processed[int(0.1 * sr) : int(0.9 * sr), 0]
     centered = mono - float(np.mean(mono))
-    autocorrelation = np.correlate(centered, centered, "full")[len(centered) - 1:]
+    autocorrelation = np.correlate(centered, centered, "full")[len(centered) - 1 :]
     lo, hi = int(sr / 300), int(sr / 200)
     lag = lo + int(np.argmax(autocorrelation[lo:hi]))
     peak_frequency = sr / lag
@@ -208,8 +235,8 @@ def test_analyze_tempo_detects_click_rate_and_rejects_silence(tmp_path):
     interval = 60 / 100
     for index in range(int(4 / interval)):
         start = int(index * interval * sr)
-        length = int(.02 * sr)
-        click[start:start + length] = np.hanning(length) * .8
+        length = int(0.02 * sr)
+        click[start : start + length] = np.hanning(length) * 0.8
     project, clip = clip_project(tmp_path, click[:, None].repeat(2, axis=1), sr=sr, duration_ticks=1920)
     bpm = analyze_clip_tempo(project, clip)
     assert bpm == pytest.approx(100, abs=2.5)
@@ -217,8 +244,6 @@ def test_analyze_tempo_detects_click_rate_and_rejects_silence(tmp_path):
     silent_project, silent_clip = clip_project(tmp_path / "silent", np.zeros((sr * 2, 2), dtype=np.float32), sr=sr)
     with pytest.raises(ValueError, match="rhythmic onsets"):
         analyze_clip_tempo(silent_project, silent_clip)
-
-
 
 
 def test_fixed_boundary_warp_retimes_audio_words_and_restores_original(tmp_path):
@@ -254,7 +279,7 @@ def test_fixed_boundary_warp_retimes_audio_words_and_restores_original(tmp_path)
 
     def envelope_peak(center_seconds: float) -> float:
         center = int(center_seconds * sr)
-        return float(np.max(mono[max(0, center - int(.035 * sr)):min(len(mono), center + int(.08 * sr))]))
+        return float(np.max(mono[max(0, center - int(0.035 * sr)) : min(len(mono), center + int(0.08 * sr))]))
 
     # The first segment is slowed by 0.7/1.2, moving the 0.2s click later;
     # the final segment is compressed by 1.3/0.8, pulling the 1.5s click earlier.
@@ -292,7 +317,7 @@ def test_boundary_changing_warp_end_marker_updates_clip_duration_and_reset_resto
     samples = np.zeros((sr * 2, 2), dtype=np.float32)
     for at in (0.5, 1.5):
         center = int(at * sr)
-        samples[center:center + 48] = 0.7 * np.sin(2 * np.pi * 900 * np.arange(48) / sr)[:, None]
+        samples[center : center + 48] = 0.7 * np.sin(2 * np.pi * 900 * np.arange(48) / sr)[:, None]
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=duration_ticks)
     original_path = str(clip.path)
     clip.transcribed_lyrics = [TimedLyric(text="hey", start=1.5, end=1.8)]
@@ -407,7 +432,7 @@ def test_single_marker_slide_translates_audio_without_stretching_or_boundary_cha
     duration_ticks = 1920  # 2s at 120 BPM
     samples = np.zeros((sr * 3, 2), dtype=np.float32)
     center = int(1.0 * sr)
-    samples[center:center + 48] = 0.8 * np.sin(2 * np.pi * 900 * np.arange(48) / sr)[:, None]
+    samples[center : center + 48] = 0.8 * np.sin(2 * np.pi * 900 * np.arange(48) / sr)[:, None]
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=duration_ticks)
     clip.warp_active = True
     clip.warp_markers = [WarpMarker(source_seconds=0.0, target_seconds=0.0), WarpMarker(source_seconds=2.0, target_seconds=2.0)]
@@ -420,8 +445,8 @@ def test_single_marker_slide_translates_audio_without_stretching_or_boundary_cha
     mono = audio[:, 0]
     peak_index = int(np.argmax(np.abs(mono)))
     assert peak_index / sr == pytest.approx(1.5, abs=0.004)
-    assert np.max(np.abs(audio[:int(1.2 * sr)])) < 0.01
-    assert np.max(np.abs(audio[int(1.7 * sr):])) < 0.01
+    assert np.max(np.abs(audio[: int(1.2 * sr)])) < 0.01
+    assert np.max(np.abs(audio[int(1.7 * sr) :])) < 0.01
     assert slid.warp_slide_seconds == pytest.approx(0.5)
 
     negative, negative_output = slide_clip_warp(project, slid, -0.5, tmp_path / "uploads")
@@ -461,7 +486,7 @@ def test_set_as_clip_start_rebases_crop_and_preserves_out_of_range_markers(tmp_p
     samples = np.zeros((sr * 4, 2), dtype=np.float32)
     for at in (0.5, 1.5, 3.0):
         center = int(at * sr)
-        samples[center:center + 48] = 0.7 * np.sin(2 * np.pi * 900 * np.arange(48) / sr)[:, None]
+        samples[center : center + 48] = 0.7 * np.sin(2 * np.pi * 900 * np.arange(48) / sr)[:, None]
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=duration_ticks)
     original_path = str(clip.path)
     markers = [
@@ -540,7 +565,7 @@ def test_sync_to_project_aligns_downbeats_and_translates_tail(tmp_path):
     samples = np.zeros((sr * 4, 2), dtype=np.float32)
     for at in (1.1, 3.1):
         center = int(at * sr)
-        samples[center:center + 48] = 0.7 * np.sin(2 * np.pi * 850 * np.arange(48) / sr)[:, None]
+        samples[center : center + 48] = 0.7 * np.sin(2 * np.pi * 850 * np.arange(48) / sr)[:, None]
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=duration_ticks)
     clip.start_ticks = 960  # clip begins at 1s; project 4/4 bars are at 0s/2s/4s/6s
     clip.downbeat_times = [1.1, 3.1]
@@ -570,24 +595,34 @@ def test_warp_marker_validation_rejects_crossing_and_unpinned_bounds(tmp_path):
     sr = 24000
     project, clip = clip_project(tmp_path, np.ones((sr, 2), dtype=np.float32) * 0.1, sr=sr, duration_ticks=960)
     with pytest.raises(ValueError, match="first warp marker"):
-        update_clip_warp_markers(project, clip, [
-            WarpMarker(source_seconds=0.1, target_seconds=0.0),
-            WarpMarker(source_seconds=1.0, target_seconds=1.0),
-        ], tmp_path / "uploads")
+        update_clip_warp_markers(
+            project,
+            clip,
+            [
+                WarpMarker(source_seconds=0.1, target_seconds=0.0),
+                WarpMarker(source_seconds=1.0, target_seconds=1.0),
+            ],
+            tmp_path / "uploads",
+        )
     with pytest.raises(ValueError, match="cannot cross"):
-        update_clip_warp_markers(project, clip, [
-            WarpMarker(source_seconds=0.0, target_seconds=0.0),
-            WarpMarker(source_seconds=0.7, target_seconds=0.8),
-            WarpMarker(source_seconds=0.6, target_seconds=0.9),
-            WarpMarker(source_seconds=1.0, target_seconds=1.0),
-        ], tmp_path / "uploads")
+        update_clip_warp_markers(
+            project,
+            clip,
+            [
+                WarpMarker(source_seconds=0.0, target_seconds=0.0),
+                WarpMarker(source_seconds=0.7, target_seconds=0.8),
+                WarpMarker(source_seconds=0.6, target_seconds=0.9),
+                WarpMarker(source_seconds=1.0, target_seconds=1.0),
+            ],
+            tmp_path / "uploads",
+        )
     with pytest.raises(ValueError, match="warp mode"):
         set_clip_warp_mode(project, clip, "invented", tmp_path / "uploads")
 
 
 def test_audio_clip_processing_schema_roundtrips(tmp_path):
     sr = 24000
-    samples = np.ones((sr // 2, 2), dtype=np.float32) * .1
+    samples = np.ones((sr // 2, 2), dtype=np.float32) * 0.1
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=480)
     process_audio_clip(project, clip, "normalize", tmp_path / "uploads")
     restored = Project.model_validate_json(project.dump_json())
@@ -596,6 +631,7 @@ def test_audio_clip_processing_schema_roundtrips(tmp_path):
 
 def test_vocal_midi_conversion_extracts_aligned_notes_without_fake_lyrics(tmp_path, monkeypatch):
     import openace.importers.audio as audio_importer
+
     monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: (_ for _ in ()).throw(RuntimeError("no test asr")))
     sr = 24000
     t = np.arange(sr) / sr
@@ -606,6 +642,7 @@ def test_vocal_midi_conversion_extracts_aligned_notes_without_fake_lyrics(tmp_pa
     clip.start_ticks = 960
     before_tracks = len(project.tracks)
     from openace.core.audio_editing import vocal_midi_track_from_clip
+
     track, provenance = vocal_midi_track_from_clip(project, clip)
     assert len(project.tracks) == before_tracks + 1
     assert track.type == "vocal"
@@ -619,6 +656,7 @@ def test_vocal_midi_conversion_extracts_aligned_notes_without_fake_lyrics(tmp_pa
 
 def test_vocal_midi_conversion_aligns_project_time_words(tmp_path, monkeypatch):
     import openace.importers.audio as audio_importer
+
     monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: ([{"text": "ah", "start": 0.0, "end": 0.9}], "en"))
     sr = 24000
     t = np.arange(sr) / sr
@@ -626,6 +664,7 @@ def test_vocal_midi_conversion_aligns_project_time_words(tmp_path, monkeypatch):
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
     clip.start_ticks = 480
     from openace.core.audio_editing import vocal_midi_track_from_clip
+
     track, provenance = vocal_midi_track_from_clip(project, clip)
     assert provenance["assigned_word_count"] == 1
     assert any(note.lyric for note in track.notes)
@@ -634,8 +673,10 @@ def test_vocal_midi_conversion_aligns_project_time_words(tmp_path, monkeypatch):
 
 def test_vocal_midi_conversion_prefers_corrected_clip_words_without_second_asr(tmp_path, monkeypatch):
     import openace.importers.audio as audio_importer
+
     def fail_asr(path):
         raise AssertionError("corrected clip words must not trigger a second ASR transcription")
+
     monkeypatch.setattr(audio_importer, "transcribe_lyric_words", fail_asr)
     sr = 24000
     t = np.arange(sr) / sr
@@ -644,6 +685,7 @@ def test_vocal_midi_conversion_prefers_corrected_clip_words_without_second_asr(t
     clip.start_ticks = 480
     clip.transcribed_lyrics = [TimedLyric(text="corrected", start=0.08, end=0.82)]
     from openace.core.audio_editing import vocal_midi_track_from_clip
+
     track, provenance = vocal_midi_track_from_clip(project, clip)
     assert provenance["lyric_source"] == "corrected_clip_words"
     assert provenance["corrected_clip_word_count"] == 1
@@ -656,6 +698,7 @@ def test_vocal_midi_conversion_prefers_corrected_clip_words_without_second_asr(t
 
 def test_vocal_midi_conversion_shifts_corrected_words_into_visible_crop(tmp_path, monkeypatch):
     import openace.importers.audio as audio_importer
+
     monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: (_ for _ in ()).throw(AssertionError("second ASR must not run")))
     sr = 24000
     t = np.arange(sr) / sr
@@ -663,6 +706,7 @@ def test_vocal_midi_conversion_shifts_corrected_words_into_visible_crop(tmp_path
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960, offset_ticks=240)
     clip.transcribed_lyrics = [TimedLyric(text="cropped", start=0.28, end=0.72)]
     from openace.core.audio_editing import vocal_midi_track_from_clip
+
     track, provenance = vocal_midi_track_from_clip(project, clip)
     assert provenance["lyric_source"] == "corrected_clip_words"
     assert provenance["assigned_word_count"] == 1
@@ -671,6 +715,7 @@ def test_vocal_midi_conversion_shifts_corrected_words_into_visible_crop(tmp_path
 
 def test_vocal_midi_conversion_falls_back_to_asr_when_corrected_words_are_outside_crop(tmp_path, monkeypatch):
     import openace.importers.audio as audio_importer
+
     monkeypatch.setattr(audio_importer, "transcribe_lyric_words", lambda path: ([{"text": "fresh", "start": 0.0, "end": 0.4}], "en"))
     sr = 24000
     t = np.arange(sr) / sr
@@ -678,6 +723,7 @@ def test_vocal_midi_conversion_falls_back_to_asr_when_corrected_words_are_outsid
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960, offset_ticks=240)
     clip.transcribed_lyrics = [TimedLyric(text="outside", start=0.0, end=0.1)]
     from openace.core.audio_editing import vocal_midi_track_from_clip
+
     track, provenance = vocal_midi_track_from_clip(project, clip)
     assert provenance["lyric_source"] == "fresh_asr"
     assert provenance["corrected_visible_word_count"] == 0
@@ -686,7 +732,9 @@ def test_vocal_midi_conversion_falls_back_to_asr_when_corrected_words_are_outsid
 
 def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp_path):
     from types import SimpleNamespace
+
     import openace.importers.audio as audio_importer
+
     audio_path = tmp_path / "tone.wav"
     import soundfile as sf
 
@@ -697,9 +745,11 @@ def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp
         avg_logprob=-0.92,
         words=[SimpleNamespace(word=" You", start=0.0, end=0.5, probability=0.03)],
     )
+
     class LowModel:
         def transcribe(self, *args, **kwargs):
             return iter([low_segment]), SimpleNamespace(language="en")
+
     monkeypatch.setattr(audio_importer, "_whisper_model", lambda *args: LowModel())
     try:
         audio_importer.transcribe_lyric_words(audio_path)
@@ -712,9 +762,11 @@ def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp
         avg_logprob=-0.2,
         words=[SimpleNamespace(word=" hello", start=0.0, end=0.5, probability=0.8)],
     )
+
     class HighModel:
         def transcribe(self, *args, **kwargs):
             return iter([high_segment]), SimpleNamespace(language="en")
+
     monkeypatch.setattr(audio_importer, "_whisper_model", lambda *args: HighModel())
     words, language = audio_importer.transcribe_lyric_words(audio_path)
     assert language == "en"
@@ -724,6 +776,7 @@ def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp
 
 def test_asr_lyrics_keep_confident_singing_despite_high_non_speech_probability(monkeypatch, tmp_path):
     from types import SimpleNamespace
+
     import openace.importers.audio as audio_importer
 
     audio_path = tmp_path / "singing.wav"
@@ -751,6 +804,7 @@ def test_manual_clip_bpm_validation_and_clear(tmp_path):
     samples = np.zeros((sr // 2, 2), dtype=np.float32)
     project, clip = clip_project(tmp_path, samples, sr=sr)
     from openace.core.audio_editing import set_clip_analyzed_bpm
+
     set_clip_analyzed_bpm(clip, 123.456)
     assert clip.analyzed_bpm == 123.456
     for invalid in (0.0, 29.999, 300.001, float("nan"), float("inf")):
@@ -773,10 +827,11 @@ def test_short_clip_placement_analysis_keeps_beats_but_not_reference_bpm(tmp_pat
         length = int(0.03 * sr)
         t = np.arange(length) / sr
         amp = 0.7 if index % 4 == 0 else 0.3
-        samples[start:start + length, 0] = amp * np.sin(2 * np.pi * 1600 * t) * np.exp(-t * 90)
-        samples[start:start + length, 1] = samples[start:start + length, 0]
+        samples[start : start + length, 0] = amp * np.sin(2 * np.pi * 1600 * t) * np.exp(-t * 90)
+        samples[start : start + length, 1] = samples[start : start + length, 0]
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960 * seconds)
     from openace.core.audio_editing import auto_analyze_clip_on_placement
+
     auto_analyze_clip_on_placement(project, clip)
     assert clip.analyzed_bpm is None
     assert len(clip.beat_times or []) >= 4
@@ -786,13 +841,17 @@ def test_short_clip_placement_analysis_keeps_beats_but_not_reference_bpm(tmp_pat
 def test_long_media_placement_auto_analyzes_bpm_threshold(tmp_path, monkeypatch):
     import openace.core.media_library as media_library
     from openace.core.project_store import ProjectStore
+
     calls = []
+
     def fake_auto(project_arg, clip):
         if clip.duration_ticks >= 57600:
             calls.append(clip.duration_ticks)
             clip.analyzed_bpm = 120.0
+
     monkeypatch.setattr(media_library, "auto_analyze_long_clip_tempo", fake_auto)
-    uploads = tmp_path / "uploads"; uploads.mkdir()
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
     sr = 8000
     sf.write(uploads / "long.wav", np.zeros(sr * 60, dtype=np.float32), sr)
     sf.write(uploads / "short.wav", np.zeros(sr * 59, dtype=np.float32), sr)
@@ -812,12 +871,13 @@ def test_formant_shift_moves_spectral_envelope_without_pitch_or_duration_change(
     samples = np.zeros_like(t)
     for harmonic in range(1, 18):
         frequency = f0 * harmonic
-        amplitude = np.exp(-((frequency - 900.0) / 420.0) ** 2) + 0.02
+        amplitude = np.exp(-(((frequency - 900.0) / 420.0) ** 2)) + 0.02
         samples += amplitude * np.sin(2 * np.pi * frequency * t)
     samples = (0.2 * samples / np.max(np.abs(samples)))[:, None].repeat(2, axis=1)
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960)
     original_path = Path(clip.path)
     from openace.core.audio_editing import process_audio_clip
+
     updated, output, _ = process_audio_clip(project, clip, "formant_shift", tmp_path / "out", formant_semitones=4.0)
     assert output and output.exists() and output != original_path
     assert updated.processing_history[-1]["operation"] == "formant_shift"
@@ -829,13 +889,15 @@ def test_formant_shift_moves_spectral_envelope_without_pitch_or_duration_change(
         spectrum = np.abs(np.fft.rfft(x[:, 0] * np.hanning(len(x))))
         freqs = np.fft.rfftfreq(len(x), 1 / sr)
         return float(np.sum(freqs * spectrum) / np.sum(spectrum))
+
     assert centroid(data) > centroid(samples) * 1.08
 
     def pitch_lag(x):
         mono = x[:, 0] - np.mean(x[:, 0])
-        corr = np.correlate(mono, mono, mode="full")[len(mono) - 1:]
+        corr = np.correlate(mono, mono, mode="full")[len(mono) - 1 :]
         lo, hi = int(sr / 300), int(sr / 150)
         return sr / (lo + int(np.argmax(corr[lo:hi])))
+
     assert abs(pitch_lag(data) - pitch_lag(samples)) < 1.0
     for invalid in (0.0, 12.5, float("nan")):
         try:
@@ -855,22 +917,27 @@ def test_tempo_analysis_persists_real_beat_and_accented_downbeat_times(tmp_path)
         length = int(0.035 * sr)
         amp = 0.7 if index % 4 == 0 else 0.25
         t = np.arange(length) / sr
-        samples[start:start + length, 0] = amp * np.sin(2 * np.pi * 1800 * t) * np.exp(-t * 90)
-        samples[start:start + length, 1] = samples[start:start + length, 0]
+        samples[start : start + length, 0] = amp * np.sin(2 * np.pi * 1800 * t) * np.exp(-t * 90)
+        samples[start : start + length, 1] = samples[start : start + length, 0]
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=960 * 8)
     from openace.core.audio_editing import analyze_clip_tempo
+
     bpm = analyze_clip_tempo(project, clip)
     assert abs(bpm - 120) < 8
     assert len(clip.beat_times) >= 10
     assert len(clip.downbeat_times) >= 2
+
     def peak_near(time):
-        center = int(time * sr); window = samples[max(0, center - 300):center + 300, 0]
+        center = int(time * sr)
+        window = samples[max(0, center - 300) : center + 300, 0]
         return float(np.max(np.abs(window))) if len(window) else 0.0
+
     downbeat_peaks = [peak_near(time) for time in clip.downbeat_times]
     beat_peaks = [peak_near(time) for time in clip.beat_times]
     assert np.mean(downbeat_peaks) > np.mean(beat_peaks) * 1.2
     spacings = np.diff(clip.downbeat_times)
     assert np.all(np.abs(spacings - 2.0) < 0.2)
+
 
 def test_tempo_change_retargets_warp_markers_musically_and_rerenders(tmp_path):
     sr = 24000
@@ -900,16 +967,22 @@ def test_tempo_change_retargets_warp_markers_musically_and_rerenders(tmp_path):
     assert warped.duration_ticks == pytest.approx(2880, abs=2)
     assert len(read_audio(outputs[0])[0]) == sr * 6
 
+
 def test_retarget_hook_preserves_marker_edits_when_timing_geometry_is_unchanged(tmp_path):
     sr = 24000
     t = np.arange(sr * 4) / sr
     samples = (0.2 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=3840)
-    warped, _ = update_clip_warp_markers(project, clip, [
-        WarpMarker(source_seconds=0.0, target_seconds=0.0),
-        WarpMarker(source_seconds=2.0, target_seconds=2.0),
-        WarpMarker(source_seconds=4.0, target_seconds=4.0),
-    ], tmp_path / "uploads")
+    warped, _ = update_clip_warp_markers(
+        project,
+        clip,
+        [
+            WarpMarker(source_seconds=0.0, target_seconds=0.0),
+            WarpMarker(source_seconds=2.0, target_seconds=2.0),
+            WarpMarker(source_seconds=4.0, target_seconds=4.0),
+        ],
+        tmp_path / "uploads",
+    )
     before = project.model_copy(deep=True)
     edited = project.model_copy(deep=True)
     edited_clip = edited.tracks[0].clips[0]
@@ -928,10 +1001,15 @@ def test_tempo_map_change_retargets_warp_markers_piecewise(tmp_path):
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=1920)
     clip.start_ticks = 0
     project.tempo_map = [TempoPoint(ticks=960, bpm=60.0)]
-    warped, _ = update_clip_warp_markers(project, clip, [
-        WarpMarker(source_seconds=0.0, target_seconds=0.0),
-        WarpMarker(source_seconds=3.0, target_seconds=3.0),
-    ], tmp_path / "uploads")
+    warped, _ = update_clip_warp_markers(
+        project,
+        clip,
+        [
+            WarpMarker(source_seconds=0.0, target_seconds=0.0),
+            WarpMarker(source_seconds=3.0, target_seconds=3.0),
+        ],
+        tmp_path / "uploads",
+    )
     assert warped.warp_markers[-1].target_ticks == pytest.approx(1920, abs=2)
     before = project.model_copy(deep=True)
     project.tempo_map = [TempoPoint(ticks=960, bpm=120.0)]
@@ -941,15 +1019,21 @@ def test_tempo_map_change_retargets_warp_markers_piecewise(tmp_path):
     assert warped.warp_markers[-1].target_ticks == pytest.approx(1920, abs=2)
     assert len(read_audio(outputs[0])[0]) == sr * 2
 
+
 def test_tempo_change_retargets_single_marker_slide_musically(tmp_path):
     sr = 24000
     t = np.arange(sr * 4) / sr
     samples = (0.2 + 0.1 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=3840)
-    warped, _ = update_clip_warp_markers(project, clip, [
-        WarpMarker(source_seconds=0.0, target_seconds=0.0),
-        WarpMarker(source_seconds=4.0, target_seconds=4.0),
-    ], tmp_path / "uploads")
+    warped, _ = update_clip_warp_markers(
+        project,
+        clip,
+        [
+            WarpMarker(source_seconds=0.0, target_seconds=0.0),
+            WarpMarker(source_seconds=4.0, target_seconds=4.0),
+        ],
+        tmp_path / "uploads",
+    )
     warped, _ = slide_clip_warp(project, warped, 1.0, tmp_path / "uploads")
     assert warped.warp_slide_ticks == pytest.approx(960, abs=2)
     before = project.model_copy(deep=True)
@@ -960,16 +1044,22 @@ def test_tempo_change_retargets_single_marker_slide_musically(tmp_path):
     assert warped.warp_slide_ticks == pytest.approx(960, abs=2)
     assert len(read_audio(outputs[0])[0]) == sr * 8
 
+
 def test_hidden_warp_markers_follow_tempo_when_reenabled(tmp_path):
     sr = 24000
     t = np.arange(sr * 4) / sr
     samples = (0.2 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=3840)
-    warped, _ = update_clip_warp_markers(project, clip, [
-        WarpMarker(source_seconds=0.0, target_seconds=0.0),
-        WarpMarker(source_seconds=2.0, target_seconds=3.0),
-        WarpMarker(source_seconds=4.0, target_seconds=4.0),
-    ], tmp_path / "uploads")
+    warped, _ = update_clip_warp_markers(
+        project,
+        clip,
+        [
+            WarpMarker(source_seconds=0.0, target_seconds=0.0),
+            WarpMarker(source_seconds=2.0, target_seconds=3.0),
+            WarpMarker(source_seconds=4.0, target_seconds=4.0),
+        ],
+        tmp_path / "uploads",
+    )
     set_clip_warp_enabled(project, warped, False, tmp_path / "uploads")
     project.bpm = 60.0
     _, output = set_clip_warp_enabled(project, warped, True, tmp_path / "uploads")
@@ -979,6 +1069,7 @@ def test_hidden_warp_markers_follow_tempo_when_reenabled(tmp_path):
     assert warped.warp_markers[-1].target_seconds == pytest.approx(8.0, abs=0.002)
     assert len(read_audio(output)[0]) == sr * 8
 
+
 def test_moving_warped_clip_across_tempo_map_rerenders_musical_targets(tmp_path):
     sr = 24000
     t = np.arange(sr * 3) / sr
@@ -986,10 +1077,15 @@ def test_moving_warped_clip_across_tempo_map_rerenders_musical_targets(tmp_path)
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=1920)
     clip.start_ticks = 0
     project.tempo_map = [TempoPoint(ticks=960, bpm=60.0)]
-    warped, first_output = update_clip_warp_markers(project, clip, [
-        WarpMarker(source_seconds=0.0, target_seconds=0.0),
-        WarpMarker(source_seconds=3.0, target_seconds=3.0),
-    ], tmp_path / "uploads")
+    warped, first_output = update_clip_warp_markers(
+        project,
+        clip,
+        [
+            WarpMarker(source_seconds=0.0, target_seconds=0.0),
+            WarpMarker(source_seconds=3.0, target_seconds=3.0),
+        ],
+        tmp_path / "uploads",
+    )
     assert warped.warp_markers[-1].target_ticks == pytest.approx(1920, abs=2)
     assert len(read_audio(first_output)[0]) == sr * 3
     before = project.model_copy(deep=True)
@@ -1008,10 +1104,15 @@ def test_moving_warped_clip_at_constant_tempo_does_not_rerender(tmp_path):
     samples = (0.2 * np.sin(2 * np.pi * 220 * t))[:, None].repeat(2, axis=1)
     project, clip = clip_project(tmp_path, samples, sr=sr, duration_ticks=1920)
     clip.start_ticks = 0
-    warped, first_output = update_clip_warp_markers(project, clip, [
-        WarpMarker(source_seconds=0.0, target_seconds=0.0),
-        WarpMarker(source_seconds=2.0, target_seconds=2.0),
-    ], tmp_path / "uploads")
+    warped, first_output = update_clip_warp_markers(
+        project,
+        clip,
+        [
+            WarpMarker(source_seconds=0.0, target_seconds=0.0),
+            WarpMarker(source_seconds=2.0, target_seconds=2.0),
+        ],
+        tmp_path / "uploads",
+    )
     before = project.model_copy(deep=True)
     warped.start_ticks = 960
     outputs = retarget_warp_markers_for_tempo_change(before, project, tmp_path / "uploads")

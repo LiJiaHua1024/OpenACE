@@ -1,9 +1,9 @@
 from fastapi.testclient import TestClient
 
-from openace.core.models import Note, Project
-from openace.importers.audio import assign_lyrics_to_notes
 import openace.importers.audio as audio_importer
 import openace.server.app as app_module
+from openace.core.models import Note, Project
+from openace.importers.audio import assign_lyrics_to_notes
 
 
 def test_asr_words_align_to_temporally_overlapping_notes():

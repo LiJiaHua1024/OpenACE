@@ -75,8 +75,10 @@ def test_vocal_note_mover_creation_workflow(tmp_path):
             cy = box["y"] + 150
             before = page.evaluate("window.__openaceOscillators")
             page.mouse.move(cx, cy)
-            page.mouse.down(); page.mouse.up()
-            page.mouse.down(); page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
             page.wait_for_timeout(650)
             notes = state_notes()
             assert len(notes) == 1
@@ -89,7 +91,8 @@ def test_vocal_note_mover_creation_workflow(tmp_path):
             cx2 = box["x"] + key_width + px_per_beat * 2
             cy2 = box["y"] + 120
             page.mouse.move(cx2, cy2)
-            page.mouse.down(); page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
             page.mouse.down()
             page.mouse.move(cx2 + px_per_beat / 2, cy2, steps=5)
             page.mouse.up()
@@ -127,12 +130,17 @@ def test_vocal_note_mover_creation_workflow(tmp_path):
             assert "active" in (mover.get_attribute("class") or "")
 
             page.screenshot(path=str(ARTIFACTS / "01_vocal_mover_creation.png"), full_page=True)
-            (ARTIFACTS / "results.json").write_text(json.dumps({
-                "plain_double_click": notes[0],
-                "dragged_double_click": dragged,
-                "brush_regression": brush_note,
-                "console_errors": errors,
-            }, indent=2))
+            (ARTIFACTS / "results.json").write_text(
+                json.dumps(
+                    {
+                        "plain_double_click": notes[0],
+                        "dragged_double_click": dragged,
+                        "brush_regression": brush_note,
+                        "console_errors": errors,
+                    },
+                    indent=2,
+                )
+            )
             assert not errors
             browser.close()
     finally:

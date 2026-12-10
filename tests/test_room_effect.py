@@ -4,11 +4,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from openace.core.audio import write_wav
-from openace.core.models import AudioClip
-
 from openace.core import editing
+from openace.core.audio import write_wav
 from openace.core.effects import apply_room_effect
+from openace.core.models import AudioClip
 from openace.core.project_store import ProjectStore
 
 
@@ -38,6 +37,7 @@ def test_room_effect_spatial_dsp_is_real_and_scoped():
 
 def test_room_validation_http_cli_and_mcp_roundtrip(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     from openace.server import app as server_app

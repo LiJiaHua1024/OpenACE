@@ -9,7 +9,12 @@ from openace.core.audio import read_audio
 from openace.core.models import Project
 from openace.core.video import import_video_clip
 from openace.exporters.master import embedded_video_audio_audible, export_master_wav
-from openace.exporters.video import VideoExportSettings, export_project_video, probe_video_export_source, validate_video_export_settings, video_export_range_ticks
+from openace.exporters.video import (
+    VideoExportSettings,
+    export_project_video,
+    validate_video_export_settings,
+    video_export_range_ticks,
+)
 from tests.test_video_track import make_fixture_video
 
 
@@ -115,8 +120,8 @@ def test_export_video_validation_webm_and_explicit_range(tmp_path):
 def test_export_video_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     fixture = make_fixture_video(tmp_path / "api-video.mp4", duration=0.5)
     monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
-    import openace.server.app as app_module
     import openace.mcp_server as mcp_module
+    import openace.server.app as app_module
     store_root = tmp_path / "stores"
     monkeypatch.setattr(app_module.store, "root", store_root)
     monkeypatch.setattr(mcp_module.store, "root", store_root)

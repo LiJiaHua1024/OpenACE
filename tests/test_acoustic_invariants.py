@@ -28,7 +28,7 @@ def test_transpose_preserves_every_semitone_interval():
     mapping = transpose_notes_preserve_intervals(notes, 5)
     shifted = [pitch for _, pitch in mapping]
     assert shifted == [65, 69, 67]
-    assert [b - a for a, b in zip(shifted, shifted[1:])] == [4, -2]
+    assert [b - a for a, b in zip(shifted, shifted[1:], strict=False)] == [4, -2]
 
 
 def test_transpose_rejects_instead_of_octave_folding_or_clamping():
@@ -114,7 +114,7 @@ def test_note_vibrato_is_written_into_soulx_f0_metadata_curve():
     vibrating.vibrato = Vibrato(start_ratio=0.0, depth_cents=40.0, frequency_hz=5.0, phase=0.0)
     base = _f0_for_notes(project, [plain], 1000)
     vibrato = _f0_for_notes(project, [vibrating], 1000)
-    assert max(abs(a - b) for a, b in zip(base, vibrato)) > 1.0
+    assert max(abs(a - b) for a, b in zip(base, vibrato, strict=False)) > 1.0
     assert len({round(x / base[0], 4) for x in vibrato[:45]}) > 4
 
 
@@ -294,7 +294,7 @@ def _soulx_timeline_items(metadata):
     types = [int(value) for value in metadata["note_type"].split()]
     items = []
     cursor = 0.0
-    for duration, phoneme, note_type in zip(durations, phonemes, types):
+    for duration, phoneme, note_type in zip(durations, phonemes, types, strict=False):
         items.append({"start": cursor - 0.1, "end": cursor + duration - 0.1, "phoneme": phoneme, "type": note_type})
         cursor += duration
     return items

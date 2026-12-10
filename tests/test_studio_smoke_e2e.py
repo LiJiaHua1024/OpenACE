@@ -91,8 +91,10 @@ def test_studio_startup_inspector_arrangement_mixer_and_reload_smoke(tmp_path):
             piano = page.locator(".piano-roll-canvas").bounding_box()
             assert piano
             page.mouse.move(piano["x"] + 330, piano["y"] + 128)
-            page.mouse.down(); page.mouse.up()
-            page.mouse.down(); page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}").json()
             assert len(saved["tracks"][0]["notes"]) == 1

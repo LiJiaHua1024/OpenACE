@@ -1,7 +1,16 @@
 import pytest
 
-from openace.core.models import Breath, EnvelopePoint, Note, Phoneme, Project, TempoPoint, Track, VocalClip
 from openace.core.expression import envelope_value
+from openace.core.models import (
+    Breath,
+    EnvelopePoint,
+    Note,
+    Phoneme,
+    Project,
+    TempoPoint,
+    Track,
+    VocalClip,
+)
 from openace.core.vocal_rendering import (
     ClipLocalRenderUnsupported,
     breaths_outside_clip_render_spans,

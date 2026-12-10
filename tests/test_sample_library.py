@@ -3,7 +3,18 @@ from pathlib import Path
 
 import pytest
 
-from openace.core.models import Breath, EnvelopePoint, MidiClip, MidiControlPoint, MidiNote, Note, Project, Track, TrackType, VocalClip
+from openace.core.models import (
+    Breath,
+    EnvelopePoint,
+    MidiClip,
+    MidiControlPoint,
+    MidiNote,
+    Note,
+    Project,
+    Track,
+    TrackType,
+    VocalClip,
+)
 from openace.core.project_store import ProjectStore
 from openace.core.sample_library import LocalSampleLibrary
 
@@ -148,7 +159,9 @@ def test_sample_api_cli_and_mcp(tmp_path, monkeypatch):
     assert saved.tracks[1].vocal_clips[0].start_ticks == 1920
 
     # CLI uses isolated OPENACE_DATA_DIR and the same core library semantics.
-    import os, subprocess, sys
+    import os
+    import subprocess
+    import sys
     env = os.environ.copy()
     env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
     cli_store = ProjectStore(tmp_path / "cli-data" / "projects")
@@ -170,7 +183,9 @@ def test_sample_api_cli_and_mcp(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_sample_mcp_tool(tmp_path):
     pytest.importorskip("mcp")
-    import os, sys
+    import os
+    import sys
+
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 

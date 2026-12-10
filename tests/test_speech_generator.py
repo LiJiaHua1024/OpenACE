@@ -178,8 +178,7 @@ def test_speech_generator_cli_and_mcp(tmp_path, monkeypatch):
         cwd=ROOT,
         env=env,
         encoding="utf-8",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     assert cli.returncode == 0, cli.stderr + cli.stdout
     payload = json.loads(cli.stdout)

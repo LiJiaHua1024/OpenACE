@@ -40,7 +40,7 @@ def test_general_midi_note_mover_creation_and_key_audition(tmp_path):
         project = httpx.post(f"{base}/api/projects", json={"title": "General MIDI Note Mover QA"}).json()
         vocal_track = next(item for item in project["tracks"] if item["type"] == "vocal")
         track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={"name": "Keys"}).json()["track"]
-        clip = httpx.post(
+        httpx.post(
             f"{base}/api/projects/{project['id']}/midi-clips",
             json={"track_id": track["id"], "start_ticks": 0, "duration_ticks": 1920, "name": "Theme"},
         ).json()["clip"]

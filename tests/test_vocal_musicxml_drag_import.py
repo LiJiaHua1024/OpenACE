@@ -10,8 +10,8 @@ from fastapi.testclient import TestClient
 import openace.mcp_server as mcp_module
 import openace.server.app as app_module
 from openace.core.models import Note, Project, Track, TrackType
-from openace.core.project_store import ProjectStore
 from openace.core.musicxml_imports import place_imported_musicxml_project
+from openace.core.project_store import ProjectStore
 from openace.core.vocal_imports import place_imported_vocal_midi_project
 from openace.importers.musicxml import import_musicxml
 

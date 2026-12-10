@@ -90,7 +90,7 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
         wait_health(base)
         project = httpx.post(f"{base}/api/projects", json={"title": "Audio Input Channel QA"}).json()
         project_id = project["id"]
-        vocal_track_id = project["tracks"][0]["id"]
+        project["tracks"][0]["id"]
         audio_track = httpx.post(f"{base}/api/projects/{project_id}/tracks", json={"name": "Input QA Audio", "type": "audio"}).json()
         track_id = audio_track["id"]
 

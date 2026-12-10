@@ -40,10 +40,12 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
     sr = 48000
     t = np.arange(sr * 2) / sr
     # Test-only fixture audio: deliberately asymmetric so decoded peaks differ across time.
-    audio = np.column_stack([
-        np.sin(2 * np.pi * 220 * t) * np.linspace(0.05, 0.9, len(t)),
-        np.sin(2 * np.pi * 220 * t) * np.linspace(0.05, 0.9, len(t)),
-    ]).astype(np.float32)
+    audio = np.column_stack(
+        [
+            np.sin(2 * np.pi * 220 * t) * np.linspace(0.05, 0.9, len(t)),
+            np.sin(2 * np.pi * 220 * t) * np.linspace(0.05, 0.9, len(t)),
+        ]
+    ).astype(np.float32)
     wav = render_dir / "clip.wav"
     sf.write(wav, audio, sr)
 
@@ -58,8 +60,11 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
     env["OPENACE_DATA_DIR"] = str(data)
     env["OPENACE_PORT"] = "8798"
     server = subprocess.Popen(
-        [sys.executable, "-m", "openace.server.app"], cwd=ROOT, env=env,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        [sys.executable, "-m", "openace.server.app"],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     base = "http://127.0.0.1:8798"
     try:
@@ -369,10 +374,13 @@ def test_vocal_clip_creation_and_editor_membership_browser_slice(tmp_path):
             page.wait_for_selector(".piano-roll-canvas", timeout=5000)
             piano = page.locator(".piano-roll-canvas").bounding_box()
             assert piano
+
             def create_note(x, y=128):
                 page.mouse.move(piano["x"] + x, piano["y"] + y)
-                page.mouse.down(); page.mouse.up()
-                page.mouse.down(); page.mouse.up()
+                page.mouse.down()
+                page.mouse.up()
+                page.mouse.down()
+                page.mouse.up()
                 page.wait_for_timeout(550)
                 page.keyboard.press("Escape")
 
@@ -439,7 +447,7 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
         wait_health(base)
         project = httpx.post(f"{base}/api/projects", json={"title": "Vocal clip ops QA"}).json()
         first_track = project["tracks"][0]
-        second_track = httpx.post(f"{base}/api/projects/{project['id']}/tracks", json={"name": "Harmony", "type": "vocal", "language": "zh", "color": "#2fb996"}).json()
+        httpx.post(f"{base}/api/projects/{project['id']}/tracks", json={"name": "Harmony", "type": "vocal", "language": "zh", "color": "#2fb996"}).json()
 
         def state():
             return httpx.get(f"{base}/api/projects/{project['id']}").json()
@@ -468,8 +476,10 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             x = piano["x"] + 330
             y = piano["y"] + 128
             page.mouse.move(x, y)
-            page.mouse.down(); page.mouse.up()
-            page.mouse.down(); page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
             page.wait_for_timeout(600)
             page.keyboard.press("Escape")
             before = state()["tracks"][0]

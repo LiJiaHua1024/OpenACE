@@ -1,6 +1,18 @@
 import pytest
+from pydantic import ValidationError
 
-from openace.core.midi_clips import create_midi_clip, create_midi_track, delete_midi_clip, duplicate_midi_clip, midi_crossfade_gain_at, midi_crossfade_intervals, replace_midi_clip_notes, split_midi_clip, update_midi_clip, visible_midi_notes
+from openace.core.midi_clips import (
+    create_midi_clip,
+    create_midi_track,
+    delete_midi_clip,
+    duplicate_midi_clip,
+    midi_crossfade_gain_at,
+    midi_crossfade_intervals,
+    replace_midi_clip_notes,
+    split_midi_clip,
+    update_midi_clip,
+    visible_midi_notes,
+)
 from openace.core.models import Project, TrackType
 
 
@@ -41,7 +53,7 @@ def test_midi_clip_core_operations_validate_and_roll_back():
     assert next(note for note in clip.notes if note.pitch == 67).duration_ticks == 480
 
     before = len(clip.notes)
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         replace_midi_clip_notes(project, clip.id, [{"start_ticks": 0, "duration_ticks": 1, "pitch": 200}])
     assert len(clip.notes) == before
     assert delete_midi_clip(project, clip.id) is True
@@ -76,6 +88,7 @@ def test_midi_clip_split_and_duplicate_preserve_boundary_notes():
 
 def test_general_midi_clip_export_preserves_polyphony_and_visibility(tmp_path):
     import mido
+
     from openace.exporters.midi_lrc import export_midi
 
     project = Project(title="midi export", ppq=480)
@@ -106,7 +119,9 @@ def test_general_midi_clip_export_preserves_polyphony_and_visibility(tmp_path):
 def test_midi_clip_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     import json
     from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -142,7 +157,7 @@ def test_midi_clip_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     assert bad.status_code == 422
     split_response = client.post(f"/api/projects/{project.id}/midi-clips/{clip['id']}/split", json={"split_ticks": 1440})
     assert split_response.status_code == 200, split_response.text
-    second_clip = split_response.json()["second"]
+    split_response.json()["second"]
     duplicate_response = client.post(f"/api/projects/{project.id}/midi-clips/{clip['id']}/duplicate")
     assert duplicate_response.status_code == 200, duplicate_response.text
     assert duplicate_response.json()["clip"]["start_ticks"] == 1440
@@ -168,7 +183,12 @@ def test_midi_crossfade_math_and_export_fade_envelope(tmp_path):
     import numpy as np
 
     from openace.core.audio import read_audio
-    from openace.exporters.master import _apply_midi_automatic_crossfades, _apply_midi_clip_fades, _project_master_mix, export_master_wav
+    from openace.exporters.master import (
+        _apply_midi_automatic_crossfades,
+        _apply_midi_clip_fades,
+        _project_master_mix,
+        export_master_wav,
+    )
 
     project = Project(title="midi fades", ppq=480)
     track = create_midi_track(project, "Keys")
@@ -225,6 +245,7 @@ def test_midi_crossfade_math_and_export_fade_envelope(tmp_path):
 
 def test_general_midi_import_preserves_polyphony_and_vocal_default_unchanged(tmp_path):
     import mido
+
     from openace.importers.midi import import_midi
 
     path = tmp_path / "poly.mid"
@@ -253,6 +274,7 @@ def test_general_midi_import_preserves_polyphony_and_vocal_default_unchanged(tmp
 def test_general_midi_notes_are_audible_in_master_and_stem_exports(tmp_path):
     import json
     import zipfile
+
     import numpy as np
 
     from openace.core.audio import read_audio
@@ -296,13 +318,9 @@ def test_general_midi_notes_are_audible_in_master_and_stem_exports(tmp_path):
 
 
 def test_midi_clip_paste_type_conversion_and_import_placement(tmp_path):
-    import json
+
     import mido
-    from types import SimpleNamespace
-    from fastapi.testclient import TestClient
-    import openace.cli as cli
-    import openace.mcp_server as mcp
-    import openace.server.app as app_module
+
     from openace.core.instruments import create_ai_instrument_track
     from openace.core.midi_clips import move_midi_clip, paste_midi_clip, place_imported_midi_project
     from openace.core.project_store import ProjectStore
@@ -365,9 +383,11 @@ def test_midi_clip_paste_type_conversion_and_import_placement(tmp_path):
 
 def test_midi_clip_paste_import_api_cli_mcp(tmp_path, monkeypatch):
     import json
-    import mido
     from types import SimpleNamespace
+
+    import mido
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -468,8 +488,10 @@ def test_midi_controller_curves_validate_split_duplicate_and_partial_copy():
 def test_midi_controller_import_export_and_agent_atoms(tmp_path, monkeypatch):
     import json
     from types import SimpleNamespace
+
     import mido
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module

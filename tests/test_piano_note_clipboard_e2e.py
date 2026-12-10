@@ -8,7 +8,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import click_tempo_signature_toggle, default_browser_executable, open_clip_editor_actions
+from tests.browser_utils import (
+    click_tempo_signature_toggle,
+    default_browser_executable,
+    open_clip_editor_actions,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/piano_note_clipboard_qa"

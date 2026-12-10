@@ -5,6 +5,7 @@ from pathlib import Path
 import mido
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from openace.core.models import Note, Project, TempoPoint, Track
 from openace.engines.soulx import build_soulx_target_metadata
@@ -73,7 +74,7 @@ def test_soulx_metadata_uses_piecewise_tempo_note_timing():
     phonemes = metadata["phoneme"].split()
     starts = []
     cursor = 0.0
-    for duration, phoneme in zip(durations, phonemes):
+    for duration, phoneme in zip(durations, phonemes, strict=False):
         starts.append((cursor - 0.1, duration, phoneme))
         cursor += duration
     sung = [item for item in starts if item[2] != "<SP>"]
@@ -102,6 +103,7 @@ def test_tempo_maps_are_written_to_ustx_svp_and_vpr(tmp_path):
 
 def test_expression_automation_interpolates_in_musical_ticks_across_tempo_changes():
     import numpy as np
+
     from openace.core.expression import apply_dynamic_envelope
     from openace.core.models import EnvelopePoint
 
@@ -146,9 +148,9 @@ def test_midi_import_uses_standard_default_tempo_before_first_late_tempo_event(t
     assert [(point.ticks, point.bpm) for point in imported.tempo_map] == [(0, 120.0), (960, 60.0)]
 
 def test_tempo_point_schema_rejects_invalid_positions_and_rates():
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         TempoPoint(ticks=-1, bpm=120)
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         TempoPoint(ticks=480, bpm=0)
 
 

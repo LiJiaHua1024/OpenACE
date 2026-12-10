@@ -2,24 +2,36 @@ import json
 import os
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import mido
 import pytest
 import yaml
-import zipfile
 from fastapi.testclient import TestClient
 
-from openace.core.models import EnvelopePoint, MidiClip, MidiControlPoint, MidiNote, Note, Project, TempoPoint, TimeSignaturePoint, Track, TrackType, VocalClip
+from openace import mcp_server as mcp_module
+from openace.core.models import (
+    EnvelopePoint,
+    MidiClip,
+    MidiControlPoint,
+    MidiNote,
+    Note,
+    Project,
+    TempoPoint,
+    TimeSignaturePoint,
+    Track,
+    TrackType,
+    VocalClip,
+)
 from openace.core.project_store import ProjectStore
 from openace.core.score_range import slice_project_score_range
 from openace.exporters.midi_lrc import export_lrc, export_midi
 from openace.exporters.svp import export_svp
+from openace.exporters.ufdata import export_ufdata
 from openace.exporters.ustx import export_ustx
 from openace.exporters.vpr import export_vpr
-from openace.exporters.ufdata import export_ufdata
 from openace.server import app as app_module
-from openace import mcp_server as mcp_module
 
 ROOT = Path(__file__).resolve().parents[1]
 

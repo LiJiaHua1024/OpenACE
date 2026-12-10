@@ -52,7 +52,7 @@ def test_ace_visual_alignment_layout_and_context_panel(tmp_path):
             for width, height, label in [(1400, 900, "wide"), (1120, 800, "narrow")]:
                 page = browser.new_page(viewport={"width": width, "height": height})
                 errors = []
-                page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+                page.on("console", lambda message, errs=errors: errs.append(message.text) if message.type == "error" else None)
                 page.goto(base, wait_until="networkidle")
                 page.wait_for_timeout(650)
                 assert page.locator(".studio-drawer").count() == 0
