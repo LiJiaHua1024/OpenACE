@@ -11,7 +11,7 @@
 | P1 | `openace/importers/ustx.py:33` | 畸形 USTX  tempo/track/voice/wave 嵌套对象可触发未受控 `AttributeError`，导入端点返回 500 而非可诊断 422。 | 增加对象/数组/有限数值校验并捕获 YAML/Unicode 错误；`tests/test_interop.py` 增加畸形嵌套回归。 |
 | P1 | `openace/engines/processes.py:44` | POSIX 子进程忽略 SIGTERM 后升级 SIGKILL，但未对升级路径再次 `wait()`，会留下 zombie。 | SIGKILL 后再次回收；`tests/test_render_cancellation.py` 用 `/proc` 状态验证无 zombie。 |
 | P1 | `openace/core/audio.py:57` | 静音输入响度为 `-inf` 时增益为 `inf`，`0 * inf` 产生 NaN；非有限输入也可能继续流入混音。 | 静音/空输入有限直通，NaN/Inf 明确拒绝，非有限增益防御；`tests/test_audio_resampling.py` 回归。 |
-| P1 | `frontend/src/components/ArrangementView.tsx:622` | Arrangement 波形解码复用的 `AudioContext` 在组件卸载后不关闭，反复进入/离开页面会泄漏浏览器音频资源。 | 卸载时关闭并清空引用；`npx tsc --noEmit` 通过。 |
+| P1 | `frontend/src/components/ArrangementView.tsx:622` | Arrangement 波形解码复用的 `AudioContext` 在组件卸载后不关闭，反复进入/离开页面会泄漏浏览器音频资源。 | 卸载时经 `closeAudioContextRef()` 关闭并清空引用；`frontend/scripts/test-arrangement-audio-context-cleanup.mjs` 验证 open/closed/null 三种生命周期。 |
 | P1 | `openace/server/render_service.py:609`、`:642` | 取消端点在线程池、FIFO worker 在事件循环；取消 token 创建与 queued→running 状态切换不是同一临界区，可能出现两个 token 或已取消任务又被置为 running。 | 以 `RLock` 保护 token/job 状态迁移，先原子 claim 再执行；确定性并发回归测试通过。 |
 | P1 | `openace/server/render_service.py:574`、`:1001` | 取消端点线程池持久化 jobs.json 时会直接遍历 `self.jobs`，事件循环同时创建/插入新 job 可能触发 dict resize 竞态，取消请求 500；虽然原子写避免半截文件，但取消可用性受损。 | 插入与持久化快照共用 `RLock`，序列化前稳定快照；`tests/test_render_cancellation.py` 增加确定性并发回归。 |
 | P1 | `openace/server/app.py:3733` | REST MP4 导出复用同名标题的旧 WAV，项目编辑后会把过期主混音烧入视频；CLI/MCP 则总是重新渲染，契约漂移。 | REST 与 CLI/MCP 一致地在每请求临时目录重渲染当前 master；`tests/test_video_export.py` 验证不使用陈旧缓存。 |
