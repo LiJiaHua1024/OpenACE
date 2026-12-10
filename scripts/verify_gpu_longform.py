@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import gc
 import json
-import math
 import os
 import shutil
 import subprocess
@@ -61,26 +60,34 @@ from openace.importers.audio import transcribe_lyric_words  # noqa: E402
 
 PPQ = 480
 BAR = PPQ * 4
-CLIP_BARS = 12
+CLIP_BARS = 8
 CLIP_TICKS = BAR * CLIP_BARS
 SONG_TICKS = CLIP_TICKS * 3
 REFERENCE_ZH = ROOT / "external/SoulX-Singer/example/audio/zh_prompt.mp3"
-REFERENCE_SECOND = ROOT / "external/SoulX-Singer/example/audio/svc_prompt_demo.mp3"
 DOCS_OUT = ROOT / "docs" / "gpu_verification_longform"
 WORK_OUT = ROOT / "artifacts" / "gpu_longform_work"
 
-LYRIC_PHRASES = [
-    "夜色穿过城市灯火",
-    "我把思念唱成一条河",
-    "风越过山海照亮轮廓",
-    "你在远方轻声应和",
-    "星光落在不眠肩头",
-    "你我以歌声拥抱自由",
-    "穿过黑夜仍有暖流",
-    "这首歌陪你到最后",
+DURS_LYRIC = (240, 240, 480, 480, 480, 480, 480, 720)
+DURS_BREATHE = (240, 240, 480, 480, 480, 240, 240, 960)
+DURS_SOAR = (240, 240, 480, 480, 480, 480, 240, 960)
+
+# 12 two-bar C-major Mandopop ballad phrases (24 bars total, 8 syllables per phrase).
+MELODY_PHRASES: list[tuple[str, tuple[int, ...], tuple[int, ...]]] = [
+    ("夜色轻轻落满窗台", (60, 62, 64, 67, 67, 64, 62, 62), DURS_LYRIC),
+    ("微光照亮沉默人海", (64, 67, 69, 69, 67, 64, 62, 64), DURS_LYRIC),
+    ("你把心事折成纸船", (65, 67, 69, 67, 65, 64, 62, 64), DURS_LYRIC),
+    ("晚风吹过江岸漂来", (62, 64, 65, 64, 62, 60, 62, 67), DURS_BREATHE),
+    ("星光落在无声肩头", (67, 69, 72, 72, 69, 67, 64, 67), DURS_SOAR),
+    ("我们把梦唱成暖流", (69, 72, 74, 72, 69, 67, 64, 67), DURS_SOAR),
+    ("就算黑夜漫长难走", (65, 67, 69, 72, 69, 67, 64, 64), DURS_SOAR),
+    ("这首歌陪你到最后", (62, 64, 65, 69, 67, 64, 62, 62), DURS_BREATHE),
+    ("穿云越海依然炙热", (69, 67, 65, 69, 67, 64, 62, 67), DURS_LYRIC),
+    ("你的名字如此清澈", (64, 67, 71, 69, 67, 64, 67, 69), DURS_LYRIC),
+    ("所有星辰为你闪烁", (69, 72, 74, 72, 69, 67, 64, 67), DURS_SOAR),
+    ("微光终会照亮银河", (64, 67, 67, 65, 62, 64, 62, 60), DURS_SOAR),
 ]
+LYRIC_PHRASES = [phrase for phrase, _, _ in MELODY_PHRASES]
 LYRICS = "".join(LYRIC_PHRASES)
-SCALE = [60, 62, 64, 65, 67, 69, 67, 65, 64, 62]
 
 
 def http_json(method: str, url: str, payload: dict[str, Any] | None = None, timeout: int = 60) -> dict[str, Any]:
@@ -307,29 +314,27 @@ def metric_failures(metrics: dict[str, Any]) -> list[str]:
 
 def make_note(start: int, duration: int, pitch: int, lyric: str, index: int) -> Note:
     kwargs: dict[str, Any] = {}
-    if duration >= 960:
-        kwargs["vibrato"] = Vibrato(start_ratio=0.28, depth_cents=42.0 + (index % 3) * 8.0, frequency_hz=5.0 + (index % 2) * 0.5, attack_ratio=0.22, release_ratio=0.18)
+    if duration >= 720:
+        kwargs["vibrato"] = Vibrato(
+            start_ratio=0.32,
+            depth_cents=22.0 + (index % 3) * 4.0,
+            frequency_hz=4.8 + (index % 2) * 0.4,
+            attack_ratio=0.25,
+            release_ratio=0.20,
+        )
     return Note(start_ticks=start, duration_ticks=duration, pitch=pitch, lyric=lyric, **kwargs)
 
 
 def add_longform_vocal(track: Track) -> None:
-    group_len = BAR * 4
-    rhythm = [
-        (0, 480), (480, 480), (960, 480), (1440, 480),
-        (1920, 960), (2880, 960),
-        (3840, 480), (4320, 480), (4800, 480), (5280, 480),
-        (5760, 960), (6720, 480),
-    ]
+    phrase_len = BAR * 2
     note_index = 0
-    lyric_index = 0
-    for group in range(9):
-        group_start = group * group_len
-        for offset, duration in rhythm:
-            lyric = LYRICS[lyric_index % len(LYRICS)]
-            pitch = SCALE[(note_index + group * 2) % len(SCALE)] + (12 if group in {4, 7} and duration < 960 else 0)
-            track.notes.append(make_note(group_start + offset, duration, pitch, lyric, note_index))
+    for phrase_idx, (phrase, pitches, durations) in enumerate(MELODY_PHRASES):
+        phrase_start = phrase_idx * phrase_len
+        cursor = phrase_start
+        for ch, pitch, dur in zip(phrase, pitches, durations, strict=True):
+            track.notes.append(make_note(cursor, dur, pitch, ch, note_index))
+            cursor += dur
             note_index += 1
-            lyric_index += 1
     for clip_index in range(3):
         start = clip_index * CLIP_TICKS
         clip = VocalClip(name=f"Longform vocal section {clip_index + 1}", start_ticks=start, duration_ticks=CLIP_TICKS)
@@ -337,42 +342,81 @@ def add_longform_vocal(track: Track) -> None:
         for note in track.notes:
             if start <= note.start_ticks < start + CLIP_TICKS:
                 note.clip_id = clip.id
-    for group in range(9):
-        breath_start = group * group_len + 7240
-        if breath_start + 180 < SONG_TICKS:
-            track.breaths.append(Breath(start_ticks=breath_start, duration_ticks=180, intensity=0.82 if group % 2 else 1.0, timbre="soft" if group % 2 else "natural"))
+    for phrase_idx in (1, 2, 4, 5, 6, 8, 9, 10):
+        phrase_start = phrase_idx * phrase_len
+        breath_start = phrase_start - (260 if phrase_idx in (4, 8) else 210)
+        track.breaths.append(
+            Breath(
+                start_ticks=breath_start,
+                duration_ticks=180,
+                intensity=0.72 if phrase_idx not in (4, 8) else 0.85,
+                timbre="soft" if phrase_idx not in (4, 8) else "natural",
+            )
+        )
     track.automation.pitch_cents = [
         EnvelopePoint(ticks=0, value=0.0),
-        EnvelopePoint(ticks=BAR * 8, value=75.0),
-        EnvelopePoint(ticks=BAR * 16, value=-55.0),
-        EnvelopePoint(ticks=BAR * 27, value=95.0),
+        EnvelopePoint(ticks=CLIP_TICKS + BAR * 2, value=8.0),
+        EnvelopePoint(ticks=CLIP_TICKS * 2, value=0.0),
+        EnvelopePoint(ticks=CLIP_TICKS * 2 + BAR * 4, value=10.0),
         EnvelopePoint(ticks=SONG_TICKS, value=0.0),
     ]
 
 
 def make_midi_clip() -> MidiClip:
     chords = [
-        (48, 52, 55), (45, 48, 52), (41, 45, 48), (43, 47, 50),
+        # Verse 1 (Bars 0-7): C - G/B - Am7 - Em7 - Fmaj7 - C/E - Dm7 - G
+        (48, 52, 55, 60),
+        (47, 50, 55, 59),
+        (45, 52, 55, 60),
+        (40, 47, 50, 55),
+        (41, 48, 52, 57),
+        (40, 48, 52, 55),
+        (50, 53, 57, 60),
+        (43, 50, 55, 59),
+        # Chorus (Bars 8-15): C - G - Am7 - Em7 - Fmaj7 - C - Dm7 - G
+        (48, 52, 55, 60),
+        (43, 50, 55, 59),
+        (45, 52, 55, 60),
+        (40, 47, 50, 55),
+        (41, 48, 52, 57),
+        (48, 52, 55, 60),
+        (50, 53, 57, 60),
+        (43, 50, 55, 59),
+        # Bridge & Final Chorus (Bars 16-23): Fmaj7 - G - Em7 - Am7 - Fmaj7 - G - Dm7/G - C
+        (41, 48, 52, 57),
+        (43, 50, 55, 59),
+        (40, 47, 50, 55),
+        (45, 52, 55, 60),
+        (41, 48, 52, 57),
+        (43, 50, 55, 59),
+        (43, 53, 57, 60),
+        (48, 52, 55, 60),
     ]
     notes: list[MidiNote] = []
     control_cc1: list[MidiControlPoint] = []
     control_cc11: list[MidiControlPoint] = []
     control_cc64: list[MidiControlPoint] = []
     pitch_bend: list[MidiControlPoint] = []
-    for bar in range(SONG_TICKS // BAR):
+    total_bars = SONG_TICKS // BAR
+    for bar in range(total_bars):
         bar_start = bar * BAR
         chord = chords[bar % len(chords)]
-        for index, pitch in enumerate(chord):
-            notes.append(MidiNote(start_ticks=bar_start, duration_ticks=BAR - 24, pitch=pitch, velocity=58 + index * 4))
-        for step in range(8):
-            pitch = chord[step % len(chord)] + 12
-            notes.append(MidiNote(start_ticks=bar_start + step * 240, duration_ticks=180, pitch=pitch, velocity=48 + (step % 2) * 14))
-        control_cc1.append(MidiControlPoint(tick=bar_start, value=28 + (bar % 4) * 12))
-        control_cc11.append(MidiControlPoint(tick=bar_start, value=72 + int(30 * math.sin(bar / 5.0))))
-        control_cc64.append(MidiControlPoint(tick=bar_start, value=96 if bar % 2 == 0 else 32))
-        pitch_bend.append(MidiControlPoint(tick=bar_start, value=int(420 * math.sin(bar / 3.0))))
+        is_final = bar == total_bars - 1
+        hold_dur = BAR - (240 if is_final else 48)
+        notes.append(MidiNote(start_ticks=bar_start, duration_ticks=hold_dur, pitch=chord[0], velocity=54))
+        if is_final:
+            for idx, pitch in enumerate(chord[1:], start=1):
+                notes.append(MidiNote(start_ticks=bar_start, duration_ticks=hold_dur, pitch=pitch + 12, velocity=48 + idx * 2))
+        else:
+            for beat, pitch in enumerate(chord):
+                notes.append(MidiNote(start_ticks=bar_start + beat * 480, duration_ticks=440, pitch=pitch + 12, velocity=46 + (2 if beat in (0, 2) else 0)))
+        control_cc1.append(MidiControlPoint(tick=bar_start, value=24 if bar < 8 else (38 if bar < 16 else 44)))
+        control_cc11.append(MidiControlPoint(tick=bar_start, value=78 if bar < 8 else 92))
+        control_cc64.append(MidiControlPoint(tick=bar_start, value=110))
+        control_cc64.append(MidiControlPoint(tick=bar_start + BAR - 60, value=0))
+        pitch_bend.append(MidiControlPoint(tick=bar_start, value=0))
     return MidiClip(
-        name="FluidSynth string accompaniment",
+        name="FluidSynth piano accompaniment",
         start_ticks=0,
         duration_ticks=SONG_TICKS,
         notes=notes,
@@ -384,14 +428,14 @@ def build_longform_project(project_id: str) -> Project:
     project = Project(
         id=project_id,
         title="GPU 长歌验收：星河归途",
-        bpm=112.0,
+        bpm=92.0,
         tempo_map=[
-            TempoPoint(ticks=0, bpm=112.0),
-            TempoPoint(ticks=CLIP_TICKS, bpm=124.0, curve="linear", curve_mid_bpm=118.0),
-            TempoPoint(ticks=CLIP_TICKS * 2, bpm=98.0, curve="linear", curve_mid_bpm=104.0),
-            TempoPoint(ticks=BAR * 30, bpm=116.0),
+            TempoPoint(ticks=0, bpm=92.0),
+            TempoPoint(ticks=CLIP_TICKS, bpm=96.0),
+            TempoPoint(ticks=CLIP_TICKS * 2, bpm=92.0),
+            TempoPoint(ticks=BAR * 22, bpm=84.0),
         ],
-        room_size="church_30",
+        room_size="choir_16",
         metadata={
             "karaoke_style": {
                 "background_theme": "midnight",
@@ -412,24 +456,24 @@ def build_longform_project(project_id: str) -> Project:
         language="zh",
         reference_voice_path=str(REFERENCE_ZH),
         unison_enabled=True,
-        unison_offset_ms=17.0,
-        unison_spread=0.62,
+        unison_offset_ms=11.0,
+        unison_spread=0.28,
         unison_voices=[
             UnisonVoice(reference_voice_path=str(REFERENCE_ZH), gain=1.0),
-            UnisonVoice(reference_voice_path=str(REFERENCE_SECOND), gain=0.72),
+            UnisonVoice(reference_voice_path=str(REFERENCE_ZH), gain=0.38),
         ],
-        volume=0.9,
-        room_x=0.28,
-        room_distance=0.64,
-        effects=[EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=23.0))],
+        volume=0.92,
+        room_x=0.12,
+        room_distance=0.22,
+        effects=[EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=18.0))],
     )
     add_longform_vocal(vocal)
     midi = Track(
-        name="FluidSynth GM Strings",
+        name="FluidSynth GM Piano",
         type=TrackType.MIDI,
-        midi_program=48,
-        volume=0.48,
-        pan=-0.12,
+        midi_program=0,
+        volume=0.26,
+        pan=-0.10,
         midi_clips=[make_midi_clip()],
     )
     project.tracks.extend([vocal, midi])
@@ -699,13 +743,31 @@ def run_longform_chain(base: str, work: Path) -> dict[str, Any]:
     result["vocal_render_path"] = vocal_render
     result["vocal_render_mode"] = vocal_state.get("vocal_render_mode")
 
+    chorus_start_s = round(project.ticks_to_seconds(CLIP_TICKS), 3)
+    chorus_end_s = round(project.ticks_to_seconds(CLIP_TICKS * 2), 3)
+    repaint_local_start_s = 8.0
+    repaint_local_end_s = 14.0
+    repaint_start_s = round(chorus_start_s + repaint_local_start_s, 3)
+    repaint_end_s = round(chorus_start_s + repaint_local_end_s, 3)
+    result["timeline"] = {
+        "chorus_start_s": chorus_start_s,
+        "chorus_end_s": chorus_end_s,
+        "repaint_arrangement_start_s": repaint_start_s,
+        "repaint_arrangement_end_s": repaint_end_s,
+        "repaint_local_start_s": repaint_local_start_s,
+        "repaint_local_end_s": repaint_local_end_s,
+        "phrase1_frame_s": round(project.ticks_to_seconds(1200), 2),
+        "chorus_frame_s": round(project.ticks_to_seconds(CLIP_TICKS + 1200), 2),
+        "final_chorus_frame_s": round(project.ticks_to_seconds(CLIP_TICKS * 2 + 5760), 2),
+    }
+
     bgm_job = submit_and_wait(
         base,
         project_id,
         "vocal2bgm",
         {
             "track_id": vocal_track.id,
-            "caption": "mandarin cinematic pop backing, warm piano, strings, deep bass, restrained drums, spacious but clear",
+            "caption": "intimate mandarin pop ballad backing, acoustic grand piano chords, warm bass guitar, soft legato strings, light brushed drums, clean studio mix leaving space for lead vocal",
             "music_track_classes": ["drums", "bass", "keyboard", "strings"],
         },
         "longform ACE-Step vocal2bgm",
@@ -718,7 +780,7 @@ def run_longform_chain(base: str, work: Path) -> dict[str, Any]:
         project_id,
         "text2music",
         {
-            "caption": "instrumental cinematic pop counterline, elegant piano and strings, no vocals, coherent long form",
+            "caption": "instrumental mandarin pop ballad piano and strings interlude, C major, warm emotional, no vocals, coherent long form",
             "lyrics": "[Instrumental]",
             "duration_seconds": 36.0,
             "arrangement_start_ticks": CLIP_TICKS,
@@ -741,9 +803,9 @@ def run_longform_chain(base: str, work: Path) -> dict[str, Any]:
         "instrument-layer",
         {
             "clip_id": bgm_clip["id"],
-            "start_s": 20.0,
-            "end_s": 34.0,
-            "caption": "soaring legato strings layer that supports the Mandarin vocal",
+            "start_s": chorus_start_s,
+            "end_s": chorus_end_s,
+            "caption": "warm legato chamber strings pad entering softly on the chorus in C major",
             "music_track": "strings",
         },
         "ACE-Step Add a Layer strings",
@@ -757,15 +819,37 @@ def run_longform_chain(base: str, work: Path) -> dict[str, Any]:
         "repaint",
         {
             "clip_id": text_clip["id"],
-            "start_s": 31.0,
-            "end_s": 36.5,
-            "caption": "seamlessly repaint this section with brighter piano motion while preserving the surrounding cinematic pop arrangement",
+            "start_s": repaint_start_s,
+            "end_s": repaint_end_s,
+            "caption": "seamlessly repaint this section with delicate C major arpeggiated piano while preserving the surrounding ballad arrangement",
             "repaint_strength": 0.48,
         },
         "ACE-Step repaint",
         10800,
     )
     result["jobs"]["repaint"] = repaint_job
+
+    after_arr = fetch_project(base, project_id)
+
+    def _owning_track_id(proj_dict: dict[str, Any], job_id: str) -> str | None:
+        for track in proj_dict.get("tracks", []):
+            if track.get("created_by_job_id") == job_id:
+                return track["id"]
+            for clip in track.get("clips", []):
+                if clip.get("created_by_job_id") == job_id:
+                    return track["id"]
+        return None
+
+    bgm_track_id = _owning_track_id(after_arr, bgm_job["id"])
+    layer_track_id = _owning_track_id(after_arr, layer_job["id"])
+    text_track_id = _owning_track_id(after_arr, text_job["id"])
+    if bgm_track_id:
+        http_json("PATCH", f"{base}/api/projects/{project_id}/tracks/{bgm_track_id}", {"volume": 0.48}, timeout=30)
+    if layer_track_id:
+        http_json("PATCH", f"{base}/api/projects/{project_id}/tracks/{layer_track_id}", {"volume": 0.30}, timeout=30)
+    if text_track_id:
+        # Preserve text2music/repaint generation metrics without layering an unrelated interlude over the ballad master.
+        http_json("PATCH", f"{base}/api/projects/{project_id}/tracks/{text_track_id}", {"mute": True}, timeout=30)
 
     master_work = work / "master_longform.wav"
     stems_work = work / "stems_longform.zip"
@@ -816,10 +900,24 @@ def analyze_longform(chain: dict[str, Any], work: Path) -> dict[str, Any]:
     tail = tail_metrics(master, dry_end)
     failures.extend(tail.get("failures", []))
 
-    seam_times = [project.ticks_to_seconds(CLIP_TICKS), project.ticks_to_seconds(CLIP_TICKS * 2), 31.0, 36.5]
+    timeline = chain.get("timeline") or {}
+    seam_times = [project.ticks_to_seconds(CLIP_TICKS), project.ticks_to_seconds(CLIP_TICKS * 2)]
     seams = seam_metrics(master, seam_times)
     if not seams["ok"]:
-        failures.append("hard click/discontinuity detected at a clip/repaint seam")
+        failures.append("hard click/discontinuity detected at a clip/layer seam")
+
+    text_wav = Path(chain["jobs"]["text2music"]["output_path"])
+    repaint_wav = Path(chain["jobs"]["repaint"]["output_path"])
+    text_metrics = multichannel_metrics(text_wav)
+    repaint_metrics = multichannel_metrics(repaint_wav)
+    failures.extend("text2music " + item for item in metric_failures(text_metrics))
+    failures.extend("repaint " + item for item in metric_failures(repaint_metrics))
+    repaint_seams = seam_metrics(
+        repaint_wav,
+        [float(timeline.get("repaint_local_start_s", 8.0)), float(timeline.get("repaint_local_end_s", 14.0))],
+    )
+    if not repaint_seams["ok"]:
+        failures.append("hard click/discontinuity detected at repaint seam")
 
     probe = ffprobe_json(mp4)
     video_stream = next((stream for stream in probe.get("streams", []) if stream.get("codec_type") == "video"), {})
@@ -865,6 +963,9 @@ def analyze_longform(chain: dict[str, Any], work: Path) -> dict[str, Any]:
         "asr": asr,
         "tail": tail,
         "seams": seams,
+        "repaint_seams": repaint_seams,
+        "text2music": text_metrics,
+        "repaint": repaint_metrics,
         "video": video,
         "stems": stems_report,
         "demucs_vocal": demucs_metrics,
@@ -999,7 +1100,13 @@ def main() -> int:
         encode_mp3(demucs, DOCS_OUT / "demucs_vocal_192k.mp3")
         write_spectrogram(master, DOCS_OUT / "master_spectrogram.png")
         shutil.copy2(analysis["xray_path"], DOCS_OUT / "longform_vocal_xray.png")
-        keyframes = extract_video_frames(Path(chain["exports"]["karaoke_mp4"]), DOCS_OUT, [8.0, analysis["dry_vocal_end_s"] * 0.52, max(1.0, analysis["master"]["duration_s"] - 4.0)])
+        timeline = chain.get("timeline") or {}
+        frame_times = [
+            float(timeline.get("phrase1_frame_s", 2.0)),
+            float(timeline.get("chorus_frame_s", analysis["dry_vocal_end_s"] * 0.42)),
+            float(timeline.get("final_chorus_frame_s", max(1.0, analysis["master"]["duration_s"] - 10.0))),
+        ]
+        keyframes = extract_video_frames(Path(chain["exports"]["karaoke_mp4"]), DOCS_OUT, frame_times)
         report["artifacts"] = {
             "master_mp3": "master_longform_192k.mp3",
             "vocal2bgm_mp3": "vocal2bgm_192k.mp3",
