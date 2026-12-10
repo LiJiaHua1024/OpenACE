@@ -28,7 +28,8 @@ STUDIO_DEMO_TITLE = "OpenACE Studio Demo：晚风与星海"
 STUDIO_DEMO_BGM_CAPTION = (
     "warm intimate mandarin pop ballad studio accompaniment in F major, "
     "soft felt acoustic grand piano chords, gentle fingerpicked acoustic guitar, "
-    "warm round electric bass, subtle brushed drums entering smoothly in chorus, "
+    "warm round electric bass, subtle brushed drums with soft rounded attacks entering gradually in chorus, "
+    "no hard downbeat snare or cymbal transients at four-bar section boundaries, "
     "lush legato string ensemble swelling gently in chorus, clean airy studio mix "
     "leaving open midrange pocket for solo female lead vocal, no competing lead piano melody"
 )

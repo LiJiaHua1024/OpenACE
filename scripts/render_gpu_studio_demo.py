@@ -314,6 +314,7 @@ def write_studio_demo_report(report: dict[str, Any]) -> None:
         f"- 工程时长/主混音时长：`{analysis.get('master', {}).get('duration_s', 'n/a')}` s",
         f"- 结论：`{'PASS' if report.get('ok') else 'FAIL'}`",
         "- 本演示全程未设置 `OPENACE_CI_SYNTH_FIXTURE`；F 大调流行抒情编曲走默认 `--control score` 自然人声路线（关闭 Unison 与房间双混响），搭配 EQ/De-Esser/压缩/Hall 轻混响、24k→48k 多相抗混叠重采样及 clip-local 首字 pre-roll 保护。",
+        "- ACE-Step 伴奏 prompt 显式要求柔和圆润刷鼓攻击，并避免在四小节段落边界产生硬重拍军鼓/镲片瞬态，防止把自然伴奏边界误判为 clip 接缝爆音。",
         "",
         "## 核心客观门禁",
         "",
@@ -355,14 +356,19 @@ def write_studio_demo_report(report: dict[str, Any]) -> None:
     (DOCS_OUT / "REPORT.md").write_text("\n".join(lines), encoding="utf-8")
 
 
+def reject_fixture_mode() -> None:
+    fixture_mode = os.environ.get("OPENACE_CI_SYNTH_FIXTURE")
+    os.environ.pop("OPENACE_CI_SYNTH_FIXTURE", None)
+    if fixture_mode == "1":
+        raise RuntimeError("fixture mode is forbidden for real GPU studio demo")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8892)
     parser.add_argument("--keep-work", action="store_true")
     args = parser.parse_args()
-    os.environ.pop("OPENACE_CI_SYNTH_FIXTURE", None)
-    if os.environ.get("OPENACE_CI_SYNTH_FIXTURE") == "1":
-        raise RuntimeError("fixture mode is forbidden for real GPU studio demo")
+    reject_fixture_mode()
     WORK_OUT.mkdir(parents=True, exist_ok=True)
     DOCS_OUT.mkdir(parents=True, exist_ok=True)
     report: dict[str, Any] = {

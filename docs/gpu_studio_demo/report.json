@@ -1,11 +1,11 @@
 {
-  "started_at": "2026-12-10T07:54:31+0000",
+  "started_at": "2026-12-10T11:25:27+0000",
   "fixture_mode": false,
   "gpu": {
     "name": "Tesla T4",
     "memory_total": "15360 MiB",
-    "driver_version": "580.196.07",
-    "initial_memory_used_mib": 208
+    "driver_version": "596.86",
+    "initial_memory_used_mib": 95
   },
   "failures": [],
   "diagnostics_validation": {
@@ -17,7 +17,7 @@
         "id": "acestep_15",
         "name": "ACE-Step 1.5 (BGM / Stem / Cover)",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/external/ACE-Step-1.5",
+        "path": "C:\\Users\\Administrator\\repos\\OpenACE\\external\\ACE-Step-1.5",
         "missing": [],
         "detail": "Turbo & Base checkpoints and Python inference dependencies ready."
       },
@@ -41,15 +41,15 @@
         "id": "fluidsynth_gm",
         "name": "FluidSynth General MIDI",
         "status": "ready",
-        "path": "/usr/share/sounds/sf2/default-GM.sf2",
+        "path": "C:\\Users\\Administrator\\AppData\\Local\\OpenACE\\soundfonts\\FluidR3_GM.sf2",
         "missing": [],
-        "detail": "FluidSynth 2.2.5 ready with GM SoundFont."
+        "detail": "FluidSynth 2.4.7 ready with GM SoundFont."
       },
       "piper_tts": {
         "id": "piper_tts",
         "name": "Piper Neural Speech",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/speech_voices",
+        "path": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\server_data\\speech_voices",
         "installed_voices": [],
         "missing": [],
         "detail": "piper-tts installed; voices download on first Speech synthesis."
@@ -58,1225 +58,1519 @@
         "id": "soulx_singer",
         "name": "SoulX-Singer (SVS & SVC)",
         "status": "ready",
-        "path": "/home/ubuntu/repos/OpenACE/external/SoulX-Singer",
+        "path": "C:\\Users\\Administrator\\repos\\OpenACE\\external\\SoulX-Singer",
         "missing": [],
         "detail": "Source, SVS/SVC checkpoints and Python dependencies present."
       }
     }
   },
   "chain": {
-    "project_id": "project_055e4cba1ef1",
+    "project_id": "project_bd207ab0d6c5",
     "jobs": {
       "svs": {
-        "id": "job_81b949e1e38d",
-        "project_id": "project_055e4cba1ef1",
-        "track_id": "track_c78ba5113cab",
+        "id": "job_c16959992afa",
+        "project_id": "project_bd207ab0d6c5",
+        "track_id": "track_a99a239e1f9a",
         "mode": "svs_score",
         "status": "completed",
         "progress": 1.0,
-        "message": "completed with 3 real-donor breath overlay(s); 2 out-of-range/too-short breath event(s) skipped; clip-local 3 clip(s), 0 cache reuse(s)",
-        "output_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_055e4cba1ef1/job_81b949e1e38d/vocal.wav",
-        "diagnostic_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_055e4cba1ef1/job_81b949e1e38d/diagnostic.png",
-        "acoustic_metrics_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_055e4cba1ef1/job_81b949e1e38d/acoustic_metrics.json",
+        "message": "completed; clip-local 6 clip(s), 0 cache reuse(s)",
+        "output_path": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\server_data\\renders\\project_bd207ab0d6c5\\job_c16959992afa\\vocal.wav",
+        "diagnostic_path": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\server_data\\renders\\project_bd207ab0d6c5\\job_c16959992afa\\diagnostic.png",
+        "acoustic_metrics_path": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\server_data\\renders\\project_bd207ab0d6c5\\job_c16959992afa\\acoustic_metrics.json",
         "acoustic_metrics": {
           "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
           "frame_ms": 10.0,
-          "note_count": 84,
+          "note_count": 105,
           "onset": {
-            "measured_count": 76,
-            "unmeasured_count": 8,
-            "median_abs_error_ms": 30.6,
-            "max_abs_error_ms": 39.9,
+            "measured_count": 100,
+            "unmeasured_count": 5,
+            "median_abs_error_ms": 36.2,
+            "max_abs_error_ms": 220.0,
             "notes": [
               {
-                "note_id": "note_86599f70cded",
-                "expected_s": 2.9268,
-                "measured_s": 2.92,
-                "error_ms": -6.8,
+                "note_id": "note_200c058d8913",
+                "expected_s": 3.0769,
+                "measured_s": 3.18,
+                "error_ms": 103.1,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_3b984fb66439",
-                "expected_s": 3.6585,
-                "measured_s": 3.62,
-                "error_ms": -38.5,
+                "note_id": "note_b819659ec53a",
+                "expected_s": 3.4615,
+                "measured_s": 3.48,
+                "error_ms": 18.5,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_41e1c29caec2",
-                "expected_s": 4.3902,
-                "measured_s": 4.39,
-                "error_ms": -0.2,
+                "note_id": "note_aaff118bb446",
+                "expected_s": 3.8462,
+                "measured_s": 3.84,
+                "error_ms": -6.2,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_f694ca9804bb",
-                "expected_s": 5.122,
-                "measured_s": 5.12,
-                "error_ms": -2.0,
+                "note_id": "note_1decee3bc39c",
+                "expected_s": 4.2308,
+                "measured_s": 4.2,
+                "error_ms": -30.8,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_a2fd6057ac9f",
-                "expected_s": 5.8537,
-                "measured_s": 5.82,
-                "error_ms": -33.7,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_a8a309eb59f2",
-                "expected_s": 6.5854,
-                "measured_s": 6.55,
+                "note_id": "note_d3cfe8215df3",
+                "expected_s": 4.6154,
+                "measured_s": 4.58,
                 "error_ms": -35.4,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_9e82808f8d20",
-                "expected_s": 7.3171,
+                "note_id": "note_a93d4882aecd",
+                "expected_s": 5.3846,
+                "measured_s": 5.35,
+                "error_ms": -34.6,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_e96d3221aa5a",
+                "expected_s": 5.7692,
+                "measured_s": 5.86,
+                "error_ms": 90.8,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_f3e3fabd797e",
+                "expected_s": 6.1538,
+                "measured_s": 6.12,
+                "error_ms": -33.8,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_a3f640e3a74c",
+                "expected_s": 6.9231,
+                "measured_s": 6.89,
+                "error_ms": -33.1,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_a0b96ff76ed2",
+                "expected_s": 9.2308,
+                "measured_s": 9.38,
+                "error_ms": 149.2,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_345fc72e6ff9",
+                "expected_s": 9.6154,
+                "measured_s": 9.58,
+                "error_ms": -35.4,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_11687ea72d0f",
+                "expected_s": 10.0,
+                "measured_s": 10.1,
+                "error_ms": 100.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_0b35d454d8b2",
+                "expected_s": 10.3846,
+                "measured_s": 10.35,
+                "error_ms": -34.6,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_07daa0c92c1e",
+                "expected_s": 10.7692,
+                "measured_s": 10.85,
+                "error_ms": 80.8,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_ce52dc5bfd00",
+                "expected_s": 11.5385,
+                "measured_s": 11.55,
+                "error_ms": 11.5,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_eb81e12ba899",
+                "expected_s": 11.9231,
+                "measured_s": 11.89,
+                "error_ms": -33.1,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_93bf5b582bc8",
+                "expected_s": 12.3077,
                 "measured_s": null,
                 "error_ms": null,
                 "status": "unmeasured",
                 "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
               },
               {
-                "note_id": "note_f6fe33c2d411",
-                "expected_s": 8.7805,
-                "measured_s": 8.78,
-                "error_ms": -0.5,
+                "note_id": "note_f61b834507e3",
+                "expected_s": 13.0769,
+                "measured_s": 13.04,
+                "error_ms": -36.9,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_ac0a406699a0",
-                "expected_s": 9.5122,
-                "measured_s": 9.51,
-                "error_ms": -2.2,
+                "note_id": "note_aa6deb536664",
+                "expected_s": 15.3846,
+                "measured_s": 15.49,
+                "error_ms": 105.4,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_e3bd125e4fb1",
-                "expected_s": 10.2439,
-                "measured_s": 10.24,
-                "error_ms": -3.9,
+                "note_id": "note_3ec0180c3911",
+                "expected_s": 15.7692,
+                "measured_s": 15.76,
+                "error_ms": -9.2,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_01d3cd58084c",
-                "expected_s": 10.9756,
-                "measured_s": 10.94,
-                "error_ms": -35.6,
+                "note_id": "note_098b53683f43",
+                "expected_s": 16.1538,
+                "measured_s": 16.19,
+                "error_ms": 36.2,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_b3c9f35c155f",
-                "expected_s": 11.7073,
-                "measured_s": 11.67,
-                "error_ms": -37.3,
+                "note_id": "note_ff35b6be28a5",
+                "expected_s": 16.5385,
+                "measured_s": 16.53,
+                "error_ms": -8.5,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_06aab046a755",
-                "expected_s": 12.439,
-                "measured_s": 12.4,
-                "error_ms": -39.0,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_5d8e3dcc8687",
-                "expected_s": 13.1707,
-                "measured_s": 13.17,
-                "error_ms": -0.7,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_e4c82d13b745",
-                "expected_s": 14.6341,
-                "measured_s": 14.63,
-                "error_ms": -4.1,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_ae24ceaaaf5d",
-                "expected_s": 15.3659,
-                "measured_s": 15.33,
-                "error_ms": -35.9,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_66ca3af2970c",
-                "expected_s": 16.0976,
-                "measured_s": 16.06,
-                "error_ms": -37.6,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_c9cb377d6c6b",
-                "expected_s": 16.8293,
-                "measured_s": 16.79,
-                "error_ms": -39.3,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_7ecb2977ceff",
-                "expected_s": 17.561,
-                "measured_s": 17.53,
-                "error_ms": -31.0,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_eeb0f9d41121",
-                "expected_s": 18.2927,
-                "measured_s": 18.26,
-                "error_ms": -32.7,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_7da86b4a8b88",
-                "expected_s": 19.0244,
+                "note_id": "note_6540c9bbe59b",
+                "expected_s": 16.9231,
                 "measured_s": null,
                 "error_ms": null,
                 "status": "unmeasured",
                 "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
               },
               {
-                "note_id": "note_b190a7aeef7f",
-                "expected_s": 20.4878,
-                "measured_s": 20.48,
-                "error_ms": -7.8,
+                "note_id": "note_7b662dc35b70",
+                "expected_s": 17.6923,
+                "measured_s": 17.66,
+                "error_ms": -32.3,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_34466c92faeb",
-                "expected_s": 21.2195,
-                "measured_s": 21.21,
-                "error_ms": -9.5,
+                "note_id": "note_cf7416147897",
+                "expected_s": 18.0769,
+                "measured_s": 18.04,
+                "error_ms": -36.9,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_c2f670d68f94",
-                "expected_s": 21.9512,
-                "measured_s": 21.95,
-                "error_ms": -1.2,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_d3840082f48b",
-                "expected_s": 22.6829,
-                "measured_s": 22.65,
-                "error_ms": -32.9,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_7164df7437d3",
-                "expected_s": 23.4146,
-                "measured_s": 23.42,
-                "error_ms": 5.4,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_83bbc24e3936",
-                "expected_s": 24.1463,
-                "measured_s": null,
-                "error_ms": null,
-                "status": "unmeasured",
-                "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
-              },
-              {
-                "note_id": "note_9dcec4fbba8a",
-                "expected_s": 24.6951,
-                "measured_s": 24.69,
-                "error_ms": -5.1,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_c25c75a196f7",
-                "expected_s": 26.3415,
-                "measured_s": 26.34,
-                "error_ms": -1.5,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_d18358f4c631",
-                "expected_s": 27.0557,
-                "measured_s": 27.02,
-                "error_ms": -35.7,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_d4d38b7cc25a",
-                "expected_s": 27.77,
-                "measured_s": 27.79,
-                "error_ms": 20.0,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_5266f5bc94e2",
-                "expected_s": 28.4843,
-                "measured_s": 28.45,
-                "error_ms": -34.3,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_12ea3c4e047b",
-                "expected_s": 29.1986,
-                "measured_s": 29.16,
-                "error_ms": -38.6,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_0bf5c6e00854",
-                "expected_s": 29.9129,
-                "measured_s": 29.88,
-                "error_ms": -32.9,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_95182cd1b372",
-                "expected_s": 30.4486,
-                "measured_s": 30.44,
-                "error_ms": -8.6,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_d71c39935659",
-                "expected_s": 32.0557,
-                "measured_s": 32.05,
-                "error_ms": -5.7,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_1e778710d3ad",
-                "expected_s": 32.77,
-                "measured_s": 32.74,
-                "error_ms": -30.0,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_58c1c0229d96",
-                "expected_s": 33.4843,
-                "measured_s": 33.48,
-                "error_ms": -4.3,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_c8c7220834e6",
-                "expected_s": 34.1986,
-                "measured_s": 34.16,
-                "error_ms": -38.6,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_56073e0eb677",
-                "expected_s": 34.9129,
-                "measured_s": 34.88,
-                "error_ms": -32.9,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_abf50fa32f06",
-                "expected_s": 35.6272,
-                "measured_s": 35.59,
-                "error_ms": -37.2,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_3a4fd646242d",
-                "expected_s": 36.1629,
-                "measured_s": null,
-                "error_ms": null,
-                "status": "unmeasured",
-                "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
-              },
-              {
-                "note_id": "note_090efba40300",
-                "expected_s": 37.77,
-                "measured_s": 37.77,
-                "error_ms": -0.0,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_5290d64bb8b5",
-                "expected_s": 38.4843,
-                "measured_s": 38.45,
-                "error_ms": -34.3,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_00a828c09397",
-                "expected_s": 39.1986,
-                "measured_s": 39.16,
-                "error_ms": -38.6,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_e5370e75f5ca",
-                "expected_s": 39.9129,
-                "measured_s": 39.91,
-                "error_ms": -2.9,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_784fcbf2ecaf",
-                "expected_s": 40.6272,
-                "measured_s": 40.62,
-                "error_ms": -7.2,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_b3e30a127b3e",
-                "expected_s": 41.3415,
-                "measured_s": 41.31,
+                "note_id": "note_086b58ce9fb0",
+                "expected_s": 18.4615,
+                "measured_s": 18.43,
                 "error_ms": -31.5,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_0d25ea7c0c3a",
-                "expected_s": 41.8772,
-                "measured_s": 41.84,
-                "error_ms": -37.2,
+                "note_id": "note_2496b87c2fa1",
+                "expected_s": 19.2308,
+                "measured_s": 19.2,
+                "error_ms": -30.8,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_0b2dabb0add0",
-                "expected_s": 43.4843,
-                "measured_s": 43.48,
-                "error_ms": -4.3,
+                "note_id": "note_e6a9f5c069cc",
+                "expected_s": 21.5385,
+                "measured_s": 21.73,
+                "error_ms": 191.5,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_62d086257614",
-                "expected_s": 44.1986,
-                "measured_s": 44.16,
-                "error_ms": -38.6,
+                "note_id": "note_69304bd496df",
+                "expected_s": 21.9231,
+                "measured_s": 21.89,
+                "error_ms": -33.1,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_214ff53ffc19",
-                "expected_s": 44.9129,
-                "measured_s": 44.88,
-                "error_ms": -32.9,
+                "note_id": "note_eca1620823b7",
+                "expected_s": 22.3077,
+                "measured_s": 22.35,
+                "error_ms": 42.3,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_29511046cf4d",
-                "expected_s": 45.6272,
-                "measured_s": 45.62,
-                "error_ms": -7.2,
+                "note_id": "note_d45e84f1e283",
+                "expected_s": 22.6923,
+                "measured_s": 22.66,
+                "error_ms": -32.3,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_c2d53ad953e2",
-                "expected_s": 46.3415,
+                "note_id": "note_6c9fb7ff61f5",
+                "expected_s": 23.0769,
+                "measured_s": 23.07,
+                "error_ms": -6.9,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_a883e700a21e",
+                "expected_s": 23.8462,
+                "measured_s": 23.81,
+                "error_ms": -36.2,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_2b2c76406bb4",
+                "expected_s": 24.2308,
+                "measured_s": 24.36,
+                "error_ms": 129.2,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_2f0a392c20d6",
+                "expected_s": 24.6154,
+                "measured_s": 24.58,
+                "error_ms": -35.4,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_5faff04841aa",
+                "expected_s": 27.6923,
+                "measured_s": 27.69,
+                "error_ms": -2.3,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_bd820172d373",
+                "expected_s": 28.0769,
+                "measured_s": 28.18,
+                "error_ms": 103.1,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_a228b881a5db",
+                "expected_s": 28.4615,
+                "measured_s": 28.54,
+                "error_ms": 78.5,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_ef217c6dfb45",
+                "expected_s": 28.8462,
+                "measured_s": 28.81,
+                "error_ms": -36.2,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_e2ea63660edd",
+                "expected_s": 29.2308,
+                "measured_s": 29.23,
+                "error_ms": -0.8,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_18a103385651",
+                "expected_s": 30.0,
+                "measured_s": 29.96,
+                "error_ms": -40.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_92b06e4930e0",
+                "expected_s": 30.3846,
+                "measured_s": 30.43,
+                "error_ms": 45.4,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_adab981f0ba4",
+                "expected_s": 30.7692,
+                "measured_s": 30.73,
+                "error_ms": -39.2,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_d99c9baaf38f",
+                "expected_s": 31.5385,
+                "measured_s": 31.5,
+                "error_ms": -38.5,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_965b80ec38a8",
+                "expected_s": 33.8462,
+                "measured_s": 33.95,
+                "error_ms": 103.8,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_bfd49fd9581c",
+                "expected_s": 34.2308,
+                "measured_s": 34.2,
+                "error_ms": -30.8,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_e3a37bc4af44",
+                "expected_s": 34.6154,
+                "measured_s": 34.61,
+                "error_ms": -5.4,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_f9adf5737f7d",
+                "expected_s": 35.0,
+                "measured_s": 35.06,
+                "error_ms": 60.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_f57fc83c21c3",
+                "expected_s": 35.3846,
+                "measured_s": 35.38,
+                "error_ms": -4.6,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_370772b2b800",
+                "expected_s": 36.1538,
+                "measured_s": 36.15,
+                "error_ms": -3.8,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_610e57cabd3e",
+                "expected_s": 36.5385,
+                "measured_s": 36.5,
+                "error_ms": -38.5,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_6766f5285c93",
+                "expected_s": 36.9231,
+                "measured_s": 36.92,
+                "error_ms": -3.1,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_a22dff545ba7",
+                "expected_s": 37.6923,
+                "measured_s": 37.66,
+                "error_ms": -32.3,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_0961c8ad1f0b",
+                "expected_s": 40.0,
+                "measured_s": 40.12,
+                "error_ms": 120.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_5c39c893c1f4",
+                "expected_s": 40.75,
+                "measured_s": 40.87,
+                "error_ms": 120.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_cd621fd4db54",
+                "expected_s": 41.125,
+                "measured_s": 41.09,
+                "error_ms": -35.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_062f3e500d1e",
+                "expected_s": 41.5,
+                "measured_s": 41.46,
+                "error_ms": -40.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_0479cc9bdb5f",
+                "expected_s": 42.25,
+                "measured_s": 42.32,
+                "error_ms": 70.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_c4e720e33e12",
+                "expected_s": 42.625,
+                "measured_s": 42.59,
+                "error_ms": -35.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_fbbb583a54cb",
+                "expected_s": 43.0,
+                "measured_s": 42.96,
+                "error_ms": -40.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_d7980d91632f",
+                "expected_s": 43.75,
+                "measured_s": 43.93,
+                "error_ms": 180.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_5fc2081e2a5d",
+                "expected_s": 46.0,
+                "measured_s": 46.0,
+                "error_ms": 0.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_2a99d9a885ff",
+                "expected_s": 46.375,
                 "measured_s": 46.34,
-                "error_ms": -1.5,
+                "error_ms": -35.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_0138d0ef814e",
-                "expected_s": 47.0557,
-                "measured_s": 47.02,
-                "error_ms": -35.7,
+                "note_id": "note_4f653eb32dc5",
+                "expected_s": 46.75,
+                "measured_s": 46.75,
+                "error_ms": 0.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_35cde615a03f",
-                "expected_s": 47.5915,
+                "note_id": "note_049dd1bf96dd",
+                "expected_s": 47.5,
+                "measured_s": 47.46,
+                "error_ms": -40.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_2821e2e4836d",
+                "expected_s": 48.25,
+                "measured_s": 48.21,
+                "error_ms": -40.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_c998c82ca5b5",
+                "expected_s": 48.625,
+                "measured_s": 48.59,
+                "error_ms": -35.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_dbe90c72ed72",
+                "expected_s": 49.0,
                 "measured_s": null,
                 "error_ms": null,
                 "status": "unmeasured",
                 "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
               },
               {
-                "note_id": "note_852ac6cf57df",
-                "expected_s": 49.1986,
-                "measured_s": 49.19,
-                "error_ms": -8.6,
+                "note_id": "note_3c182afec16e",
+                "expected_s": 49.75,
+                "measured_s": 49.97,
+                "error_ms": 220.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_96e075177f86",
-                "expected_s": 49.9129,
-                "measured_s": 49.88,
-                "error_ms": -32.9,
+                "note_id": "note_10361c55875b",
+                "expected_s": 50.125,
+                "measured_s": 50.09,
+                "error_ms": -35.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_e0a0d26f69bb",
-                "expected_s": 50.6272,
-                "measured_s": 50.59,
-                "error_ms": -37.2,
+                "note_id": "note_dfbe1acdea62",
+                "expected_s": 52.0,
+                "measured_s": 52.07,
+                "error_ms": 70.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_49d51eaba3dd",
-                "expected_s": 51.3415,
-                "measured_s": 51.34,
-                "error_ms": -1.5,
+                "note_id": "note_b94da687a156",
+                "expected_s": 52.75,
+                "measured_s": 52.71,
+                "error_ms": -40.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_ed5ea4ca20cd",
-                "expected_s": 52.0557,
-                "measured_s": 52.02,
-                "error_ms": -35.7,
+                "note_id": "note_50494403ee4f",
+                "expected_s": 53.125,
+                "measured_s": 53.09,
+                "error_ms": -35.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_31010e459c51",
-                "expected_s": 52.77,
-                "measured_s": 52.74,
-                "error_ms": -30.0,
+                "note_id": "note_87e0fd9d9477",
+                "expected_s": 53.5,
+                "measured_s": 53.5,
+                "error_ms": 0.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_bd5b515bcb54",
-                "expected_s": 53.4843,
-                "measured_s": 53.48,
-                "error_ms": -4.3,
+                "note_id": "note_cfc05c150c38",
+                "expected_s": 54.25,
+                "measured_s": 54.21,
+                "error_ms": -40.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_c812d6dbb57a",
-                "expected_s": 54.9129,
-                "measured_s": 54.91,
-                "error_ms": -2.9,
+                "note_id": "note_92bca394164a",
+                "expected_s": 54.625,
+                "measured_s": 54.59,
+                "error_ms": -35.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_8303a7253f16",
-                "expected_s": 55.6272,
-                "measured_s": 55.62,
-                "error_ms": -7.2,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_e4c9517a7ff8",
-                "expected_s": 56.3415,
-                "measured_s": 56.35,
-                "error_ms": 8.5,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_963798449745",
-                "expected_s": 57.0557,
-                "measured_s": 57.02,
-                "error_ms": -35.7,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_e6ae5695bd41",
-                "expected_s": 57.77,
-                "measured_s": 57.74,
-                "error_ms": -30.0,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_828853cd07f3",
-                "expected_s": 58.4843,
+                "note_id": "note_1c7271e45374",
+                "expected_s": 55.0,
                 "measured_s": null,
                 "error_ms": null,
                 "status": "unmeasured",
                 "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
               },
               {
-                "note_id": "note_0f4b5dda0339",
-                "expected_s": 59.1986,
-                "measured_s": 59.16,
-                "error_ms": -38.6,
+                "note_id": "note_0f705c6f29a6",
+                "expected_s": 55.75,
+                "measured_s": 55.71,
+                "error_ms": -40.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_e32963bc3285",
-                "expected_s": 60.6272,
-                "measured_s": 60.62,
-                "error_ms": -7.2,
+                "note_id": "note_2200176789b6",
+                "expected_s": 56.125,
+                "measured_s": 56.09,
+                "error_ms": -35.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_e99532640a8f",
-                "expected_s": 61.3415,
-                "measured_s": 61.34,
-                "error_ms": -1.5,
+                "note_id": "note_72d90be30e0c",
+                "expected_s": 58.0,
+                "measured_s": 58.14,
+                "error_ms": 140.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_8f872e5eaccf",
-                "expected_s": 62.0557,
-                "measured_s": 62.02,
-                "error_ms": -35.7,
+                "note_id": "note_0e427ca5c0e1",
+                "expected_s": 58.375,
+                "measured_s": 58.34,
+                "error_ms": -35.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_82aabb6efe42",
-                "expected_s": 62.77,
-                "measured_s": 62.74,
-                "error_ms": -30.0,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_0b3c8cadbb25",
-                "expected_s": 63.4843,
-                "measured_s": 63.45,
-                "error_ms": -34.3,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_4f45c990adc4",
-                "expected_s": 64.1986,
-                "measured_s": 64.16,
-                "error_ms": -38.6,
-                "status": "measured",
-                "reason": ""
-              },
-              {
-                "note_id": "note_1f37d47988ad",
-                "expected_s": 64.7343,
+                "note_id": "note_92de4ad75f2d",
+                "expected_s": 58.75,
                 "measured_s": null,
                 "error_ms": null,
                 "status": "unmeasured",
                 "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
               },
               {
-                "note_id": "note_230079661f2c",
-                "expected_s": 66.3415,
-                "measured_s": 66.34,
-                "error_ms": -1.5,
+                "note_id": "note_65ea0221cbf1",
+                "expected_s": 59.5,
+                "measured_s": 59.46,
+                "error_ms": -40.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_6a66d1b25ae1",
-                "expected_s": 67.1309,
-                "measured_s": 67.1,
-                "error_ms": -30.9,
+                "note_id": "note_0041652e1fc5",
+                "expected_s": 59.875,
+                "measured_s": 59.84,
+                "error_ms": -35.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_2307fc53d020",
-                "expected_s": 67.9204,
-                "measured_s": 67.89,
-                "error_ms": -30.4,
+                "note_id": "note_6ef595e1d23c",
+                "expected_s": 60.25,
+                "measured_s": 60.21,
+                "error_ms": -40.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_1bbb3c05ded7",
-                "expected_s": 68.7099,
-                "measured_s": 68.67,
-                "error_ms": -39.9,
+                "note_id": "note_4d03781dda48",
+                "expected_s": 61.0,
+                "measured_s": 61.12,
+                "error_ms": 120.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_311318f18715",
-                "expected_s": 69.4994,
-                "measured_s": 69.46,
-                "error_ms": -39.4,
+                "note_id": "note_209f9dd617cc",
+                "expected_s": 61.75,
+                "measured_s": 61.71,
+                "error_ms": -40.0,
                 "status": "measured",
                 "reason": ""
               },
               {
-                "note_id": "note_9bd16f43646a",
-                "expected_s": 70.2888,
-                "measured_s": null,
-                "error_ms": null,
-                "status": "unmeasured",
-                "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
+                "note_id": "note_395313b2d968",
+                "expected_s": 62.125,
+                "measured_s": 62.09,
+                "error_ms": -35.0,
+                "status": "measured",
+                "reason": ""
               },
               {
-                "note_id": "note_2e90d5eab9e1",
-                "expected_s": 70.8809,
-                "measured_s": 70.85,
-                "error_ms": -30.9,
+                "note_id": "note_5c22051b446b",
+                "expected_s": 64.0,
+                "measured_s": 64.02,
+                "error_ms": 20.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_1d6393b10856",
+                "expected_s": 64.375,
+                "measured_s": 64.34,
+                "error_ms": -35.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_13cdbf7cd7a9",
+                "expected_s": 64.75,
+                "measured_s": 64.71,
+                "error_ms": -40.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_0e2bb3169189",
+                "expected_s": 65.5,
+                "measured_s": 65.46,
+                "error_ms": -40.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_395070f0a445",
+                "expected_s": 66.25,
+                "measured_s": 66.42,
+                "error_ms": 170.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_6fdbdc71fcc4",
+                "expected_s": 66.625,
+                "measured_s": 66.59,
+                "error_ms": -35.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_b7b36963b6e0",
+                "expected_s": 67.0,
+                "measured_s": 66.96,
+                "error_ms": -40.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_a1e783f6b08e",
+                "expected_s": 67.75,
+                "measured_s": 67.71,
+                "error_ms": -40.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_000b0b12fd8c",
+                "expected_s": 70.0,
+                "measured_s": 70.05,
+                "error_ms": 50.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_de0daed06fae",
+                "expected_s": 70.4167,
+                "measured_s": 70.38,
+                "error_ms": -36.7,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_c9ac24b66546",
+                "expected_s": 70.8333,
+                "measured_s": 70.8,
+                "error_ms": -33.3,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_e6d6ee012877",
+                "expected_s": 71.6667,
+                "measured_s": 71.63,
+                "error_ms": -36.7,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_8271d1da8718",
+                "expected_s": 72.0833,
+                "measured_s": 72.08,
+                "error_ms": -3.3,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_b74aed0cd670",
+                "expected_s": 72.5,
+                "measured_s": 72.46,
+                "error_ms": -40.0,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_f34e5ebd6b84",
+                "expected_s": 73.3333,
+                "measured_s": 73.3,
+                "error_ms": -33.3,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_5eee9965feb4",
+                "expected_s": 74.1667,
+                "measured_s": 74.13,
+                "error_ms": -36.7,
+                "status": "measured",
+                "reason": ""
+              },
+              {
+                "note_id": "note_26eac6f5fa02",
+                "expected_s": 74.7917,
+                "measured_s": 74.76,
+                "error_ms": -31.7,
                 "status": "measured",
                 "reason": ""
               }
             ]
           },
           "pitch": {
-            "measured_frame_count": 6475,
-            "median_signed_error_cents": -2.2,
-            "median_abs_error_cents": 4.5,
-            "p95_abs_error_cents": 18.0,
+            "measured_frame_count": 5470,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 20.0,
+            "p95_abs_error_cents": 160.0,
             "notes": [
               {
-                "note_id": "note_86599f70cded",
-                "frame_count": 44,
-                "median_signed_error_cents": -0.6,
-                "median_abs_error_cents": 0.6
+                "note_id": "note_200c058d8913",
+                "frame_count": 23,
+                "median_signed_error_cents": -20.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_3b984fb66439",
-                "frame_count": 44,
-                "median_signed_error_cents": 9.2,
-                "median_abs_error_cents": 9.2
+                "note_id": "note_b819659ec53a",
+                "frame_count": 23,
+                "median_signed_error_cents": 20.0,
+                "median_abs_error_cents": 30.0
               },
               {
-                "note_id": "note_41e1c29caec2",
-                "frame_count": 44,
-                "median_signed_error_cents": -0.9,
-                "median_abs_error_cents": 0.9
+                "note_id": "note_aaff118bb446",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_f694ca9804bb",
-                "frame_count": 44,
-                "median_signed_error_cents": 9.0,
-                "median_abs_error_cents": 9.0
+                "note_id": "note_1decee3bc39c",
+                "frame_count": 23,
+                "median_signed_error_cents": 30.0,
+                "median_abs_error_cents": 30.0
               },
               {
-                "note_id": "note_a2fd6057ac9f",
-                "frame_count": 44,
-                "median_signed_error_cents": -1.2,
-                "median_abs_error_cents": 1.2
+                "note_id": "note_d3cfe8215df3",
+                "frame_count": 47,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_a8a309eb59f2",
-                "frame_count": 44,
-                "median_signed_error_cents": 8.7,
-                "median_abs_error_cents": 8.7
+                "note_id": "note_a93d4882aecd",
+                "frame_count": 23,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_9e82808f8d20",
-                "frame_count": 66,
-                "median_signed_error_cents": 0.4,
-                "median_abs_error_cents": 4.5
+                "note_id": "note_e96d3221aa5a",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_f6fe33c2d411",
-                "frame_count": 44,
-                "median_signed_error_cents": -1.7,
-                "median_abs_error_cents": 1.7
+                "note_id": "note_f3e3fabd797e",
+                "frame_count": 46,
+                "median_signed_error_cents": -20.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_ac0a406699a0",
-                "frame_count": 44,
-                "median_signed_error_cents": -1.8,
-                "median_abs_error_cents": 1.9
+                "note_id": "note_a3f640e3a74c",
+                "frame_count": 46,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 0.0
               },
               {
-                "note_id": "note_e3bd125e4fb1",
-                "frame_count": 43,
-                "median_signed_error_cents": -2.0,
-                "median_abs_error_cents": 2.0
+                "note_id": "note_a0b96ff76ed2",
+                "frame_count": 23,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_01d3cd58084c",
-                "frame_count": 44,
-                "median_signed_error_cents": -2.1,
-                "median_abs_error_cents": 2.1
+                "note_id": "note_345fc72e6ff9",
+                "frame_count": 23,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 0.0
               },
               {
-                "note_id": "note_b3c9f35c155f",
-                "frame_count": 44,
-                "median_signed_error_cents": -2.3,
-                "median_abs_error_cents": 2.3
+                "note_id": "note_11687ea72d0f",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_06aab046a755",
-                "frame_count": 44,
-                "median_signed_error_cents": -2.4,
-                "median_abs_error_cents": 2.4
+                "note_id": "note_0b35d454d8b2",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_5d8e3dcc8687",
-                "frame_count": 65,
-                "median_signed_error_cents": 5.7,
-                "median_abs_error_cents": 6.5
+                "note_id": "note_07daa0c92c1e",
+                "frame_count": 46,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_e4c82d13b745",
-                "frame_count": 43,
-                "median_signed_error_cents": -2.8,
-                "median_abs_error_cents": 2.8
+                "note_id": "note_ce52dc5bfd00",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_ae24ceaaaf5d",
-                "frame_count": 44,
-                "median_signed_error_cents": -2.9,
-                "median_abs_error_cents": 2.9
+                "note_id": "note_eb81e12ba899",
+                "frame_count": 24,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 30.0
               },
               {
-                "note_id": "note_66ca3af2970c",
-                "frame_count": 44,
-                "median_signed_error_cents": -3.1,
-                "median_abs_error_cents": 3.1
-              },
-              {
-                "note_id": "note_c9cb377d6c6b",
-                "frame_count": 44,
-                "median_signed_error_cents": -3.2,
-                "median_abs_error_cents": 3.2
-              },
-              {
-                "note_id": "note_7ecb2977ceff",
-                "frame_count": 44,
-                "median_signed_error_cents": -3.3,
-                "median_abs_error_cents": 3.3
-              },
-              {
-                "note_id": "note_eeb0f9d41121",
-                "frame_count": 44,
-                "median_signed_error_cents": -3.5,
-                "median_abs_error_cents": 3.5
-              },
-              {
-                "note_id": "note_7da86b4a8b88",
-                "frame_count": 66,
-                "median_signed_error_cents": -2.7,
-                "median_abs_error_cents": 3.6
-              },
-              {
-                "note_id": "note_b190a7aeef7f",
-                "frame_count": 44,
-                "median_signed_error_cents": -3.9,
-                "median_abs_error_cents": 3.9
-              },
-              {
-                "note_id": "note_34466c92faeb",
-                "frame_count": 44,
-                "median_signed_error_cents": 6.0,
-                "median_abs_error_cents": 6.0
-              },
-              {
-                "note_id": "note_c2f670d68f94",
-                "frame_count": 44,
-                "median_signed_error_cents": -4.2,
-                "median_abs_error_cents": 4.2
-              },
-              {
-                "note_id": "note_d3840082f48b",
-                "frame_count": 44,
-                "median_signed_error_cents": -4.3,
-                "median_abs_error_cents": 4.3
-              },
-              {
-                "note_id": "note_7164df7437d3",
-                "frame_count": 44,
-                "median_signed_error_cents": -4.4,
-                "median_abs_error_cents": 4.4
-              },
-              {
-                "note_id": "note_83bbc24e3936",
-                "frame_count": 33,
-                "median_signed_error_cents": -4.6,
-                "median_abs_error_cents": 4.6
-              },
-              {
-                "note_id": "note_9dcec4fbba8a",
-                "frame_count": 55,
-                "median_signed_error_cents": -4.7,
-                "median_abs_error_cents": 4.7
-              },
-              {
-                "note_id": "note_c25c75a196f7",
-                "frame_count": 43,
+                "note_id": "note_93bf5b582bc8",
+                "frame_count": 46,
                 "median_signed_error_cents": -5.0,
-                "median_abs_error_cents": 5.0
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_d18358f4c631",
-                "frame_count": 43,
-                "median_signed_error_cents": -5.1,
-                "median_abs_error_cents": 5.1
+                "note_id": "note_f61b834507e3",
+                "frame_count": 46,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 0.0
               },
               {
-                "note_id": "note_d4d38b7cc25a",
-                "frame_count": 43,
-                "median_signed_error_cents": 4.7,
-                "median_abs_error_cents": 4.8
+                "note_id": "note_aa6deb536664",
+                "frame_count": 21,
+                "median_signed_error_cents": -20.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_5266f5bc94e2",
-                "frame_count": 43,
-                "median_signed_error_cents": 4.6,
-                "median_abs_error_cents": 4.6
+                "note_id": "note_3ec0180c3911",
+                "frame_count": 20,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_12ea3c4e047b",
-                "frame_count": 43,
-                "median_signed_error_cents": 4.5,
-                "median_abs_error_cents": 4.5
+                "note_id": "note_098b53683f43",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_0bf5c6e00854",
-                "frame_count": 32,
-                "median_signed_error_cents": -5.6,
-                "median_abs_error_cents": 5.6
+                "note_id": "note_ff35b6be28a5",
+                "frame_count": 23,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 30.0
               },
               {
-                "note_id": "note_95182cd1b372",
-                "frame_count": 75,
-                "median_signed_error_cents": -1.2,
-                "median_abs_error_cents": 4.2
+                "note_id": "note_6540c9bbe59b",
+                "frame_count": 46,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_d71c39935659",
-                "frame_count": 43,
-                "median_signed_error_cents": -5.8,
-                "median_abs_error_cents": 5.8
+                "note_id": "note_7b662dc35b70",
+                "frame_count": 24,
+                "median_signed_error_cents": 15.0,
+                "median_abs_error_cents": 30.0
               },
               {
-                "note_id": "note_1e778710d3ad",
-                "frame_count": 43,
-                "median_signed_error_cents": 4.4,
-                "median_abs_error_cents": 4.4
+                "note_id": "note_cf7416147897",
+                "frame_count": 23,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_58c1c0229d96",
-                "frame_count": 43,
-                "median_signed_error_cents": 4.6,
-                "median_abs_error_cents": 4.7
+                "note_id": "note_086b58ce9fb0",
+                "frame_count": 46,
+                "median_signed_error_cents": -0.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_c8c7220834e6",
-                "frame_count": 43,
-                "median_signed_error_cents": -5.1,
-                "median_abs_error_cents": 5.1
+                "note_id": "note_2496b87c2fa1",
+                "frame_count": 46,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_56073e0eb677",
-                "frame_count": 43,
-                "median_signed_error_cents": -4.9,
-                "median_abs_error_cents": 4.9
+                "note_id": "note_e6a9f5c069cc",
+                "frame_count": 12,
+                "median_signed_error_cents": -20.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_abf50fa32f06",
-                "frame_count": 32,
-                "median_signed_error_cents": -4.7,
-                "median_abs_error_cents": 4.7
+                "note_id": "note_69304bd496df",
+                "frame_count": 24,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_3a4fd646242d",
-                "frame_count": 75,
-                "median_signed_error_cents": -5.2,
-                "median_abs_error_cents": 5.6
+                "note_id": "note_eca1620823b7",
+                "frame_count": 23,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_090efba40300",
-                "frame_count": 43,
-                "median_signed_error_cents": -3.9,
-                "median_abs_error_cents": 3.9
+                "note_id": "note_d45e84f1e283",
+                "frame_count": 24,
+                "median_signed_error_cents": -5.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_5290d64bb8b5",
-                "frame_count": 43,
-                "median_signed_error_cents": -3.6,
-                "median_abs_error_cents": 3.6
+                "note_id": "note_6c9fb7ff61f5",
+                "frame_count": 46,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_00a828c09397",
-                "frame_count": 43,
-                "median_signed_error_cents": -3.4,
-                "median_abs_error_cents": 3.4
+                "note_id": "note_a883e700a21e",
+                "frame_count": 23,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 30.0
               },
               {
-                "note_id": "note_e5370e75f5ca",
-                "frame_count": 43,
-                "median_signed_error_cents": -3.1,
-                "median_abs_error_cents": 3.1
+                "note_id": "note_2b2c76406bb4",
+                "frame_count": 20,
+                "median_signed_error_cents": 25.0,
+                "median_abs_error_cents": 25.0
               },
               {
-                "note_id": "note_784fcbf2ecaf",
-                "frame_count": 42,
-                "median_signed_error_cents": -2.9,
-                "median_abs_error_cents": 2.9
+                "note_id": "note_2f0a392c20d6",
+                "frame_count": 92,
+                "median_signed_error_cents": -0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_b3e30a127b3e",
-                "frame_count": 33,
-                "median_signed_error_cents": 7.3,
-                "median_abs_error_cents": 7.3
+                "note_id": "note_5faff04841aa",
+                "frame_count": 24,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 15.0
               },
               {
-                "note_id": "note_0d25ea7c0c3a",
-                "frame_count": 75,
-                "median_signed_error_cents": 4.2,
-                "median_abs_error_cents": 5.6
+                "note_id": "note_bd820172d373",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_0b2dabb0add0",
-                "frame_count": 43,
-                "median_signed_error_cents": -1.9,
-                "median_abs_error_cents": 1.9
+                "note_id": "note_a228b881a5db",
+                "frame_count": 23,
+                "median_signed_error_cents": 20.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_62d086257614",
-                "frame_count": 43,
-                "median_signed_error_cents": -1.6,
-                "median_abs_error_cents": 1.6
+                "note_id": "note_ef217c6dfb45",
+                "frame_count": 23,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_214ff53ffc19",
-                "frame_count": 43,
-                "median_signed_error_cents": -1.4,
-                "median_abs_error_cents": 1.4
+                "note_id": "note_e2ea63660edd",
+                "frame_count": 46,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_29511046cf4d",
-                "frame_count": 42,
-                "median_signed_error_cents": -1.1,
-                "median_abs_error_cents": 1.1
+                "note_id": "note_18a103385651",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 30.0
               },
               {
-                "note_id": "note_c2d53ad953e2",
-                "frame_count": 43,
-                "median_signed_error_cents": -0.9,
-                "median_abs_error_cents": 0.9
+                "note_id": "note_92b06e4930e0",
+                "frame_count": 23,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_0138d0ef814e",
-                "frame_count": 32,
-                "median_signed_error_cents": -0.6,
-                "median_abs_error_cents": 0.7
+                "note_id": "note_adab981f0ba4",
+                "frame_count": 46,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_35cde615a03f",
-                "frame_count": 53,
-                "median_signed_error_cents": 9.5,
-                "median_abs_error_cents": 9.5
+                "note_id": "note_d99c9baaf38f",
+                "frame_count": 46,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_852ac6cf57df",
-                "frame_count": 43,
-                "median_signed_error_cents": -0.3,
-                "median_abs_error_cents": 0.4
+                "note_id": "note_965b80ec38a8",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_96e075177f86",
-                "frame_count": 43,
-                "median_signed_error_cents": -0.7,
-                "median_abs_error_cents": 0.8
+                "note_id": "note_bfd49fd9581c",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_e0a0d26f69bb",
-                "frame_count": 42,
-                "median_signed_error_cents": -1.3,
-                "median_abs_error_cents": 1.3
+                "note_id": "note_e3a37bc4af44",
+                "frame_count": 23,
+                "median_signed_error_cents": 30.0,
+                "median_abs_error_cents": 30.0
               },
               {
-                "note_id": "note_49d51eaba3dd",
-                "frame_count": 43,
-                "median_signed_error_cents": 8.2,
-                "median_abs_error_cents": 8.2
+                "note_id": "note_f9adf5737f7d",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_ed5ea4ca20cd",
-                "frame_count": 43,
-                "median_signed_error_cents": -12.1,
-                "median_abs_error_cents": 12.1
+                "note_id": "note_f57fc83c21c3",
+                "frame_count": 47,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 40.0
               },
               {
-                "note_id": "note_31010e459c51",
-                "frame_count": 43,
-                "median_signed_error_cents": -2.8,
-                "median_abs_error_cents": 2.8
+                "note_id": "note_370772b2b800",
+                "frame_count": 23,
+                "median_signed_error_cents": 20.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_bd5b515bcb54",
-                "frame_count": 65,
-                "median_signed_error_cents": 2.2,
-                "median_abs_error_cents": 5.1
+                "note_id": "note_610e57cabd3e",
+                "frame_count": 20,
+                "median_signed_error_cents": -35.0,
+                "median_abs_error_cents": 40.0
               },
               {
-                "note_id": "note_c812d6dbb57a",
-                "frame_count": 43,
-                "median_signed_error_cents": -4.2,
-                "median_abs_error_cents": 4.2
+                "note_id": "note_6766f5285c93",
+                "frame_count": 46,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_8303a7253f16",
-                "frame_count": 42,
-                "median_signed_error_cents": -4.8,
-                "median_abs_error_cents": 4.8
+                "note_id": "note_a22dff545ba7",
+                "frame_count": 46,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_e4c9517a7ff8",
-                "frame_count": 43,
-                "median_signed_error_cents": 4.7,
-                "median_abs_error_cents": 4.7
+                "note_id": "note_0961c8ad1f0b",
+                "frame_count": 46,
+                "median_signed_error_cents": -20.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_963798449745",
-                "frame_count": 43,
-                "median_signed_error_cents": -15.6,
-                "median_abs_error_cents": 15.6
+                "note_id": "note_5c39c893c1f4",
+                "frame_count": 23,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_e6ae5695bd41",
-                "frame_count": 43,
-                "median_signed_error_cents": 3.7,
-                "median_abs_error_cents": 3.8
+                "note_id": "note_cd621fd4db54",
+                "frame_count": 23,
+                "median_signed_error_cents": -0.0,
+                "median_abs_error_cents": 0.0
               },
               {
-                "note_id": "note_828853cd07f3",
-                "frame_count": 43,
-                "median_signed_error_cents": -6.7,
-                "median_abs_error_cents": 6.7
+                "note_id": "note_062f3e500d1e",
+                "frame_count": 46,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_0f4b5dda0339",
-                "frame_count": 64,
-                "median_signed_error_cents": -2.5,
-                "median_abs_error_cents": 5.8
+                "note_id": "note_0479cc9bdb5f",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_e32963bc3285",
-                "frame_count": 42,
-                "median_signed_error_cents": -7.7,
-                "median_abs_error_cents": 7.7
+                "note_id": "note_c4e720e33e12",
+                "frame_count": 23,
+                "median_signed_error_cents": 20.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_e99532640a8f",
-                "frame_count": 43,
-                "median_signed_error_cents": -7.2,
-                "median_abs_error_cents": 7.2
+                "note_id": "note_fbbb583a54cb",
+                "frame_count": 46,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 30.0
               },
               {
-                "note_id": "note_8f872e5eaccf",
-                "frame_count": 43,
-                "median_signed_error_cents": -6.7,
-                "median_abs_error_cents": 6.7
+                "note_id": "note_d7980d91632f",
+                "frame_count": 68,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_82aabb6efe42",
-                "frame_count": 43,
-                "median_signed_error_cents": -6.2,
-                "median_abs_error_cents": 6.2
+                "note_id": "note_5fc2081e2a5d",
+                "frame_count": 23,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_0b3c8cadbb25",
-                "frame_count": 43,
-                "median_signed_error_cents": -5.8,
-                "median_abs_error_cents": 5.8
+                "note_id": "note_2a99d9a885ff",
+                "frame_count": 23,
+                "median_signed_error_cents": -0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_4f45c990adc4",
-                "frame_count": 32,
-                "median_signed_error_cents": 4.7,
-                "median_abs_error_cents": 4.8
+                "note_id": "note_4f653eb32dc5",
+                "frame_count": 46,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_1f37d47988ad",
-                "frame_count": 75,
-                "median_signed_error_cents": -3.0,
-                "median_abs_error_cents": 4.5
+                "note_id": "note_049dd1bf96dd",
+                "frame_count": 46,
+                "median_signed_error_cents": -5.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_230079661f2c",
-                "frame_count": 48,
-                "median_signed_error_cents": -3.8,
-                "median_abs_error_cents": 3.8
+                "note_id": "note_2821e2e4836d",
+                "frame_count": 23,
+                "median_signed_error_cents": -0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_6a66d1b25ae1",
-                "frame_count": 48,
-                "median_signed_error_cents": -3.2,
-                "median_abs_error_cents": 3.3
+                "note_id": "note_c998c82ca5b5",
+                "frame_count": 23,
+                "median_signed_error_cents": 30.0,
+                "median_abs_error_cents": 30.0
               },
               {
-                "note_id": "note_2307fc53d020",
-                "frame_count": 48,
-                "median_signed_error_cents": -2.8,
-                "median_abs_error_cents": 2.8
+                "note_id": "note_dbe90c72ed72",
+                "frame_count": 46,
+                "median_signed_error_cents": 20.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_1bbb3c05ded7",
-                "frame_count": 48,
-                "median_signed_error_cents": -2.2,
-                "median_abs_error_cents": 2.2
+                "note_id": "note_3c182afec16e",
+                "frame_count": 16,
+                "median_signed_error_cents": 60.0,
+                "median_abs_error_cents": 60.0
               },
               {
-                "note_id": "note_311318f18715",
-                "frame_count": 48,
-                "median_signed_error_cents": -1.7,
-                "median_abs_error_cents": 1.7
+                "note_id": "note_10361c55875b",
+                "frame_count": 45,
+                "median_signed_error_cents": 20.0,
+                "median_abs_error_cents": 20.0
               },
               {
-                "note_id": "note_9bd16f43646a",
-                "frame_count": 36,
-                "median_signed_error_cents": -1.3,
-                "median_abs_error_cents": 1.4
+                "note_id": "note_dfbe1acdea62",
+                "frame_count": 46,
+                "median_signed_error_cents": -0.0,
+                "median_abs_error_cents": 10.0
               },
               {
-                "note_id": "note_2e90d5eab9e1",
-                "frame_count": 83,
-                "median_signed_error_cents": 9.1,
-                "median_abs_error_cents": 9.1
+                "note_id": "note_b94da687a156",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_50494403ee4f",
+                "frame_count": 23,
+                "median_signed_error_cents": 20.0,
+                "median_abs_error_cents": 20.0
+              },
+              {
+                "note_id": "note_87e0fd9d9477",
+                "frame_count": 46,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 20.0
+              },
+              {
+                "note_id": "note_cfc05c150c38",
+                "frame_count": 23,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_92bca394164a",
+                "frame_count": 23,
+                "median_signed_error_cents": 20.0,
+                "median_abs_error_cents": 20.0
+              },
+              {
+                "note_id": "note_1c7271e45374",
+                "frame_count": 46,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 15.0
+              },
+              {
+                "note_id": "note_0f705c6f29a6",
+                "frame_count": 23,
+                "median_signed_error_cents": -0.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_2200176789b6",
+                "frame_count": 45,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_72d90be30e0c",
+                "frame_count": 17,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 20.0
+              },
+              {
+                "note_id": "note_0e427ca5c0e1",
+                "frame_count": 23,
+                "median_signed_error_cents": -0.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_92de4ad75f2d",
+                "frame_count": 46,
+                "median_signed_error_cents": -20.0,
+                "median_abs_error_cents": 20.0
+              },
+              {
+                "note_id": "note_65ea0221cbf1",
+                "frame_count": 19,
+                "median_signed_error_cents": 30.0,
+                "median_abs_error_cents": 30.0
+              },
+              {
+                "note_id": "note_0041652e1fc5",
+                "frame_count": 23,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_6ef595e1d23c",
+                "frame_count": 46,
+                "median_signed_error_cents": 20.0,
+                "median_abs_error_cents": 20.0
+              },
+              {
+                "note_id": "note_4d03781dda48",
+                "frame_count": 46,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_209f9dd617cc",
+                "frame_count": 19,
+                "median_signed_error_cents": 20.0,
+                "median_abs_error_cents": 20.0
+              },
+              {
+                "note_id": "note_395313b2d968",
+                "frame_count": 45,
+                "median_signed_error_cents": -20.0,
+                "median_abs_error_cents": 20.0
+              },
+              {
+                "note_id": "note_5c22051b446b",
+                "frame_count": 23,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 0.0
+              },
+              {
+                "note_id": "note_1d6393b10856",
+                "frame_count": 23,
+                "median_signed_error_cents": -10.0,
+                "median_abs_error_cents": 20.0
+              },
+              {
+                "note_id": "note_13cdbf7cd7a9",
+                "frame_count": 46,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_0e2bb3169189",
+                "frame_count": 46,
+                "median_signed_error_cents": -20.0,
+                "median_abs_error_cents": 30.0
+              },
+              {
+                "note_id": "note_395070f0a445",
+                "frame_count": 15,
+                "median_signed_error_cents": -30.0,
+                "median_abs_error_cents": 30.0
+              },
+              {
+                "note_id": "note_6fdbdc71fcc4",
+                "frame_count": 23,
+                "median_signed_error_cents": -20.0,
+                "median_abs_error_cents": 20.0
+              },
+              {
+                "note_id": "note_b7b36963b6e0",
+                "frame_count": 46,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_a1e783f6b08e",
+                "frame_count": 46,
+                "median_signed_error_cents": -0.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_000b0b12fd8c",
+                "frame_count": 25,
+                "median_signed_error_cents": 450.0,
+                "median_abs_error_cents": 450.0
+              },
+              {
+                "note_id": "note_de0daed06fae",
+                "frame_count": 26,
+                "median_signed_error_cents": -0.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_c9ac24b66546",
+                "frame_count": 51,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 20.0
+              },
+              {
+                "note_id": "note_e6d6ee012877",
+                "frame_count": 26,
+                "median_signed_error_cents": 5.0,
+                "median_abs_error_cents": 30.0
+              },
+              {
+                "note_id": "note_8271d1da8718",
+                "frame_count": 25,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_b74aed0cd670",
+                "frame_count": 50,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 40.0
+              },
+              {
+                "note_id": "note_f34e5ebd6b84",
+                "frame_count": 51,
+                "median_signed_error_cents": 10.0,
+                "median_abs_error_cents": 10.0
+              },
+              {
+                "note_id": "note_5eee9965feb4",
+                "frame_count": 29,
+                "median_signed_error_cents": -0.0,
+                "median_abs_error_cents": 20.0
+              },
+              {
+                "note_id": "note_26eac6f5fa02",
+                "frame_count": 87,
+                "median_signed_error_cents": 0.0,
+                "median_abs_error_cents": 0.0
               }
             ]
           }
         },
-        "created_at": 1796889273.698262,
-        "finished_at": 1796889496.1997983,
+        "created_at": 1796901931.253613,
+        "finished_at": 1796902379.7590475,
         "error": null,
         "engine": "SoulX-Singer",
         "fixture": false,
@@ -1306,25 +1600,25 @@
         "auto_shift": false
       },
       "vocal2bgm": {
-        "id": "job_d13e907d2085",
-        "project_id": "project_055e4cba1ef1",
-        "track_id": "track_c78ba5113cab",
+        "id": "job_d09745fef5ad",
+        "project_id": "project_bd207ab0d6c5",
+        "track_id": "track_a99a239e1f9a",
         "mode": "vocal2bgm",
         "status": "completed",
         "progress": 1.0,
         "message": "completed",
-        "output_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_055e4cba1ef1/job_d13e907d2085/accompaniment.wav",
-        "diagnostic_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_055e4cba1ef1/job_d13e907d2085/diagnostic.png",
+        "output_path": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\server_data\\renders\\project_bd207ab0d6c5\\job_d09745fef5ad\\accompaniment.wav",
+        "diagnostic_path": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\server_data\\renders\\project_bd207ab0d6c5\\job_d09745fef5ad\\diagnostic.png",
         "acoustic_metrics_path": null,
         "acoustic_metrics": null,
-        "created_at": 1796889498.2544465,
-        "finished_at": 1796889602.564002,
+        "created_at": 1796902381.628891,
+        "finished_at": 1796902881.6359878,
         "error": null,
         "engine": "ACE-Step 1.5",
         "fixture": false,
-        "source_audio": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_055e4cba1ef1/vocal_independent_mixes/independent-vocal-mix-6a076dbee7128d14c69d2525.wav",
+        "source_audio": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\server_data\\renders\\project_bd207ab0d6c5\\vocal_independent_mixes\\independent-vocal-mix-4d485b9721bfe268e809faef.wav",
         "reference_voice": null,
-        "caption": "warm intimate mandarin pop ballad studio backing, acoustic grand piano chords, soft acoustic guitar arpeggio, warm round bass, gentle brushed drums entering softly in chorus, subtle legato strings pad, clean airy studio mix leaving generous space for solo female lead vocal",
+        "caption": "warm intimate mandarin pop ballad studio accompaniment in F major, soft felt acoustic grand piano chords, gentle fingerpicked acoustic guitar, warm round electric bass, subtle brushed drums with soft rounded attacks entering gradually in chorus, no hard downbeat snare or cymbal transients at four-bar section boundaries, lush legato string ensemble swelling gently in chorus, clean airy studio mix leaving open midrange pocket for solo female lead vocal, no competing lead piano melody",
         "lyrics": "",
         "start_s": null,
         "end_s": null,
@@ -1354,18 +1648,21 @@
       }
     },
     "timeline": {
-      "clip1_start_s": 2.927,
-      "clip2_start_s": 26.341,
-      "clip3_start_s": 49.199,
-      "phrase1_frame_s": 4.76,
-      "chorus_frame_s": 28.13,
-      "final_chorus_frame_s": 56.7
+      "clip1_start_s": 3.077,
+      "clip2_start_s": 15.385,
+      "clip3_start_s": 27.692,
+      "clip4_start_s": 40.0,
+      "clip5_start_s": 52.0,
+      "clip6_start_s": 64.0,
+      "phrase1_frame_s": 4.62,
+      "chorus_frame_s": 41.5,
+      "final_chorus_frame_s": 70.83
     },
-    "vocal_render_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_055e4cba1ef1/job_81b949e1e38d/vocal.wav",
+    "vocal_render_path": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\server_data\\renders\\project_bd207ab0d6c5\\job_c16959992afa\\vocal.wav",
     "vocal_render_mode": "clip_local",
     "exports": {
-      "master_wav": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/studio_demo_master.wav",
-      "karaoke_mp4": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/studio_demo_karaoke.mp4"
+      "master_wav": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\studio_demo_master.wav",
+      "karaoke_mp4": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\studio_demo_karaoke.mp4"
     },
     "base": "http://127.0.0.1:8892"
   },
@@ -1373,1306 +1670,1632 @@
     "ok": true,
     "failures": [],
     "master": {
-      "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/studio_demo_master.wav",
-      "duration_s": 74.5542,
+      "path": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\studio_demo_master.wav",
+      "duration_s": 77.9901,
       "sample_rate": 48000,
       "finite": true,
-      "peak": 0.880425,
-      "max_abs_dc_offset": 0.00097,
-      "dc_energy_ratio": 2.2e-05,
-      "sub20hz_energy_ratio": 0.000226,
-      "ac_rms": 0.160566,
+      "peak": 0.88103,
+      "max_abs_dc_offset": 0.001747,
+      "dc_energy_ratio": 8.9e-05,
+      "sub20hz_energy_ratio": 0.000343,
+      "ac_rms": 0.162162,
       "ffmpeg_loudness": {
-        "input_i": -14.04,
+        "input_i": -14.03,
         "input_tp": -1.1,
-        "input_lra": 3.2,
-        "input_thresh": -24.24,
-        "target_offset": -0.11
+        "input_lra": 3.5,
+        "input_thresh": -24.2,
+        "target_offset": 0.18
       }
     },
     "vocal": {
-      "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/server_data/renders/project_055e4cba1ef1/job_81b949e1e38d/vocal.wav",
-      "duration_s": 72.5126,
+      "path": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\server_data\\renders\\project_bd207ab0d6c5\\job_c16959992afa\\vocal.wav",
+      "duration_s": 76.5,
       "sample_rate": 24000,
       "finite": true,
-      "peak": 0.784882,
-      "max_abs_dc_offset": 7.1e-05,
+      "peak": 0.300629,
+      "max_abs_dc_offset": 2.5e-05,
       "dc_energy_ratio": 0.0,
-      "sub20hz_energy_ratio": 0.000134,
-      "ac_rms": 0.127628
+      "sub20hz_energy_ratio": 0.000281,
+      "ac_rms": 0.049482
     },
     "f0_acoustic": {
       "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
       "frame_ms": 10.0,
-      "note_count": 84,
+      "note_count": 105,
       "onset": {
-        "measured_count": 76,
-        "unmeasured_count": 8,
-        "median_abs_error_ms": 30.6,
-        "max_abs_error_ms": 39.9,
+        "measured_count": 100,
+        "unmeasured_count": 5,
+        "median_abs_error_ms": 36.2,
+        "max_abs_error_ms": 220.0,
         "notes": [
           {
-            "note_id": "note_86599f70cded",
-            "expected_s": 2.9268,
-            "measured_s": 2.92,
-            "error_ms": -6.8,
+            "note_id": "note_200c058d8913",
+            "expected_s": 3.0769,
+            "measured_s": 3.18,
+            "error_ms": 103.1,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_3b984fb66439",
-            "expected_s": 3.6585,
-            "measured_s": 3.62,
-            "error_ms": -38.5,
+            "note_id": "note_b819659ec53a",
+            "expected_s": 3.4615,
+            "measured_s": 3.48,
+            "error_ms": 18.5,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_41e1c29caec2",
-            "expected_s": 4.3902,
-            "measured_s": 4.39,
-            "error_ms": -0.2,
+            "note_id": "note_aaff118bb446",
+            "expected_s": 3.8462,
+            "measured_s": 3.84,
+            "error_ms": -6.2,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_f694ca9804bb",
-            "expected_s": 5.122,
-            "measured_s": 5.12,
-            "error_ms": -2.0,
+            "note_id": "note_1decee3bc39c",
+            "expected_s": 4.2308,
+            "measured_s": 4.2,
+            "error_ms": -30.8,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_a2fd6057ac9f",
-            "expected_s": 5.8537,
-            "measured_s": 5.82,
-            "error_ms": -33.7,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_a8a309eb59f2",
-            "expected_s": 6.5854,
-            "measured_s": 6.55,
+            "note_id": "note_d3cfe8215df3",
+            "expected_s": 4.6154,
+            "measured_s": 4.58,
             "error_ms": -35.4,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_9e82808f8d20",
-            "expected_s": 7.3171,
+            "note_id": "note_a93d4882aecd",
+            "expected_s": 5.3846,
+            "measured_s": 5.35,
+            "error_ms": -34.6,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_e96d3221aa5a",
+            "expected_s": 5.7692,
+            "measured_s": 5.86,
+            "error_ms": 90.8,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_f3e3fabd797e",
+            "expected_s": 6.1538,
+            "measured_s": 6.12,
+            "error_ms": -33.8,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_a3f640e3a74c",
+            "expected_s": 6.9231,
+            "measured_s": 6.89,
+            "error_ms": -33.1,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_a0b96ff76ed2",
+            "expected_s": 9.2308,
+            "measured_s": 9.38,
+            "error_ms": 149.2,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_345fc72e6ff9",
+            "expected_s": 9.6154,
+            "measured_s": 9.58,
+            "error_ms": -35.4,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_11687ea72d0f",
+            "expected_s": 10.0,
+            "measured_s": 10.1,
+            "error_ms": 100.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_0b35d454d8b2",
+            "expected_s": 10.3846,
+            "measured_s": 10.35,
+            "error_ms": -34.6,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_07daa0c92c1e",
+            "expected_s": 10.7692,
+            "measured_s": 10.85,
+            "error_ms": 80.8,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_ce52dc5bfd00",
+            "expected_s": 11.5385,
+            "measured_s": 11.55,
+            "error_ms": 11.5,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_eb81e12ba899",
+            "expected_s": 11.9231,
+            "measured_s": 11.89,
+            "error_ms": -33.1,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_93bf5b582bc8",
+            "expected_s": 12.3077,
             "measured_s": null,
             "error_ms": null,
             "status": "unmeasured",
             "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
           },
           {
-            "note_id": "note_f6fe33c2d411",
-            "expected_s": 8.7805,
-            "measured_s": 8.78,
-            "error_ms": -0.5,
+            "note_id": "note_f61b834507e3",
+            "expected_s": 13.0769,
+            "measured_s": 13.04,
+            "error_ms": -36.9,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_ac0a406699a0",
-            "expected_s": 9.5122,
-            "measured_s": 9.51,
-            "error_ms": -2.2,
+            "note_id": "note_aa6deb536664",
+            "expected_s": 15.3846,
+            "measured_s": 15.49,
+            "error_ms": 105.4,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_e3bd125e4fb1",
-            "expected_s": 10.2439,
-            "measured_s": 10.24,
-            "error_ms": -3.9,
+            "note_id": "note_3ec0180c3911",
+            "expected_s": 15.7692,
+            "measured_s": 15.76,
+            "error_ms": -9.2,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_01d3cd58084c",
-            "expected_s": 10.9756,
-            "measured_s": 10.94,
-            "error_ms": -35.6,
+            "note_id": "note_098b53683f43",
+            "expected_s": 16.1538,
+            "measured_s": 16.19,
+            "error_ms": 36.2,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_b3c9f35c155f",
-            "expected_s": 11.7073,
-            "measured_s": 11.67,
-            "error_ms": -37.3,
+            "note_id": "note_ff35b6be28a5",
+            "expected_s": 16.5385,
+            "measured_s": 16.53,
+            "error_ms": -8.5,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_06aab046a755",
-            "expected_s": 12.439,
-            "measured_s": 12.4,
-            "error_ms": -39.0,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_5d8e3dcc8687",
-            "expected_s": 13.1707,
-            "measured_s": 13.17,
-            "error_ms": -0.7,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_e4c82d13b745",
-            "expected_s": 14.6341,
-            "measured_s": 14.63,
-            "error_ms": -4.1,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_ae24ceaaaf5d",
-            "expected_s": 15.3659,
-            "measured_s": 15.33,
-            "error_ms": -35.9,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_66ca3af2970c",
-            "expected_s": 16.0976,
-            "measured_s": 16.06,
-            "error_ms": -37.6,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_c9cb377d6c6b",
-            "expected_s": 16.8293,
-            "measured_s": 16.79,
-            "error_ms": -39.3,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_7ecb2977ceff",
-            "expected_s": 17.561,
-            "measured_s": 17.53,
-            "error_ms": -31.0,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_eeb0f9d41121",
-            "expected_s": 18.2927,
-            "measured_s": 18.26,
-            "error_ms": -32.7,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_7da86b4a8b88",
-            "expected_s": 19.0244,
+            "note_id": "note_6540c9bbe59b",
+            "expected_s": 16.9231,
             "measured_s": null,
             "error_ms": null,
             "status": "unmeasured",
             "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
           },
           {
-            "note_id": "note_b190a7aeef7f",
-            "expected_s": 20.4878,
-            "measured_s": 20.48,
-            "error_ms": -7.8,
+            "note_id": "note_7b662dc35b70",
+            "expected_s": 17.6923,
+            "measured_s": 17.66,
+            "error_ms": -32.3,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_34466c92faeb",
-            "expected_s": 21.2195,
-            "measured_s": 21.21,
-            "error_ms": -9.5,
+            "note_id": "note_cf7416147897",
+            "expected_s": 18.0769,
+            "measured_s": 18.04,
+            "error_ms": -36.9,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_c2f670d68f94",
-            "expected_s": 21.9512,
-            "measured_s": 21.95,
-            "error_ms": -1.2,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_d3840082f48b",
-            "expected_s": 22.6829,
-            "measured_s": 22.65,
-            "error_ms": -32.9,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_7164df7437d3",
-            "expected_s": 23.4146,
-            "measured_s": 23.42,
-            "error_ms": 5.4,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_83bbc24e3936",
-            "expected_s": 24.1463,
-            "measured_s": null,
-            "error_ms": null,
-            "status": "unmeasured",
-            "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
-          },
-          {
-            "note_id": "note_9dcec4fbba8a",
-            "expected_s": 24.6951,
-            "measured_s": 24.69,
-            "error_ms": -5.1,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_c25c75a196f7",
-            "expected_s": 26.3415,
-            "measured_s": 26.34,
-            "error_ms": -1.5,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_d18358f4c631",
-            "expected_s": 27.0557,
-            "measured_s": 27.02,
-            "error_ms": -35.7,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_d4d38b7cc25a",
-            "expected_s": 27.77,
-            "measured_s": 27.79,
-            "error_ms": 20.0,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_5266f5bc94e2",
-            "expected_s": 28.4843,
-            "measured_s": 28.45,
-            "error_ms": -34.3,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_12ea3c4e047b",
-            "expected_s": 29.1986,
-            "measured_s": 29.16,
-            "error_ms": -38.6,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_0bf5c6e00854",
-            "expected_s": 29.9129,
-            "measured_s": 29.88,
-            "error_ms": -32.9,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_95182cd1b372",
-            "expected_s": 30.4486,
-            "measured_s": 30.44,
-            "error_ms": -8.6,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_d71c39935659",
-            "expected_s": 32.0557,
-            "measured_s": 32.05,
-            "error_ms": -5.7,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_1e778710d3ad",
-            "expected_s": 32.77,
-            "measured_s": 32.74,
-            "error_ms": -30.0,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_58c1c0229d96",
-            "expected_s": 33.4843,
-            "measured_s": 33.48,
-            "error_ms": -4.3,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_c8c7220834e6",
-            "expected_s": 34.1986,
-            "measured_s": 34.16,
-            "error_ms": -38.6,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_56073e0eb677",
-            "expected_s": 34.9129,
-            "measured_s": 34.88,
-            "error_ms": -32.9,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_abf50fa32f06",
-            "expected_s": 35.6272,
-            "measured_s": 35.59,
-            "error_ms": -37.2,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_3a4fd646242d",
-            "expected_s": 36.1629,
-            "measured_s": null,
-            "error_ms": null,
-            "status": "unmeasured",
-            "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
-          },
-          {
-            "note_id": "note_090efba40300",
-            "expected_s": 37.77,
-            "measured_s": 37.77,
-            "error_ms": -0.0,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_5290d64bb8b5",
-            "expected_s": 38.4843,
-            "measured_s": 38.45,
-            "error_ms": -34.3,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_00a828c09397",
-            "expected_s": 39.1986,
-            "measured_s": 39.16,
-            "error_ms": -38.6,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_e5370e75f5ca",
-            "expected_s": 39.9129,
-            "measured_s": 39.91,
-            "error_ms": -2.9,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_784fcbf2ecaf",
-            "expected_s": 40.6272,
-            "measured_s": 40.62,
-            "error_ms": -7.2,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_b3e30a127b3e",
-            "expected_s": 41.3415,
-            "measured_s": 41.31,
+            "note_id": "note_086b58ce9fb0",
+            "expected_s": 18.4615,
+            "measured_s": 18.43,
             "error_ms": -31.5,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_0d25ea7c0c3a",
-            "expected_s": 41.8772,
-            "measured_s": 41.84,
-            "error_ms": -37.2,
+            "note_id": "note_2496b87c2fa1",
+            "expected_s": 19.2308,
+            "measured_s": 19.2,
+            "error_ms": -30.8,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_0b2dabb0add0",
-            "expected_s": 43.4843,
-            "measured_s": 43.48,
-            "error_ms": -4.3,
+            "note_id": "note_e6a9f5c069cc",
+            "expected_s": 21.5385,
+            "measured_s": 21.73,
+            "error_ms": 191.5,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_62d086257614",
-            "expected_s": 44.1986,
-            "measured_s": 44.16,
-            "error_ms": -38.6,
+            "note_id": "note_69304bd496df",
+            "expected_s": 21.9231,
+            "measured_s": 21.89,
+            "error_ms": -33.1,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_214ff53ffc19",
-            "expected_s": 44.9129,
-            "measured_s": 44.88,
-            "error_ms": -32.9,
+            "note_id": "note_eca1620823b7",
+            "expected_s": 22.3077,
+            "measured_s": 22.35,
+            "error_ms": 42.3,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_29511046cf4d",
-            "expected_s": 45.6272,
-            "measured_s": 45.62,
-            "error_ms": -7.2,
+            "note_id": "note_d45e84f1e283",
+            "expected_s": 22.6923,
+            "measured_s": 22.66,
+            "error_ms": -32.3,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_c2d53ad953e2",
-            "expected_s": 46.3415,
+            "note_id": "note_6c9fb7ff61f5",
+            "expected_s": 23.0769,
+            "measured_s": 23.07,
+            "error_ms": -6.9,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_a883e700a21e",
+            "expected_s": 23.8462,
+            "measured_s": 23.81,
+            "error_ms": -36.2,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_2b2c76406bb4",
+            "expected_s": 24.2308,
+            "measured_s": 24.36,
+            "error_ms": 129.2,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_2f0a392c20d6",
+            "expected_s": 24.6154,
+            "measured_s": 24.58,
+            "error_ms": -35.4,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_5faff04841aa",
+            "expected_s": 27.6923,
+            "measured_s": 27.69,
+            "error_ms": -2.3,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_bd820172d373",
+            "expected_s": 28.0769,
+            "measured_s": 28.18,
+            "error_ms": 103.1,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_a228b881a5db",
+            "expected_s": 28.4615,
+            "measured_s": 28.54,
+            "error_ms": 78.5,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_ef217c6dfb45",
+            "expected_s": 28.8462,
+            "measured_s": 28.81,
+            "error_ms": -36.2,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_e2ea63660edd",
+            "expected_s": 29.2308,
+            "measured_s": 29.23,
+            "error_ms": -0.8,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_18a103385651",
+            "expected_s": 30.0,
+            "measured_s": 29.96,
+            "error_ms": -40.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_92b06e4930e0",
+            "expected_s": 30.3846,
+            "measured_s": 30.43,
+            "error_ms": 45.4,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_adab981f0ba4",
+            "expected_s": 30.7692,
+            "measured_s": 30.73,
+            "error_ms": -39.2,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_d99c9baaf38f",
+            "expected_s": 31.5385,
+            "measured_s": 31.5,
+            "error_ms": -38.5,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_965b80ec38a8",
+            "expected_s": 33.8462,
+            "measured_s": 33.95,
+            "error_ms": 103.8,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_bfd49fd9581c",
+            "expected_s": 34.2308,
+            "measured_s": 34.2,
+            "error_ms": -30.8,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_e3a37bc4af44",
+            "expected_s": 34.6154,
+            "measured_s": 34.61,
+            "error_ms": -5.4,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_f9adf5737f7d",
+            "expected_s": 35.0,
+            "measured_s": 35.06,
+            "error_ms": 60.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_f57fc83c21c3",
+            "expected_s": 35.3846,
+            "measured_s": 35.38,
+            "error_ms": -4.6,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_370772b2b800",
+            "expected_s": 36.1538,
+            "measured_s": 36.15,
+            "error_ms": -3.8,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_610e57cabd3e",
+            "expected_s": 36.5385,
+            "measured_s": 36.5,
+            "error_ms": -38.5,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_6766f5285c93",
+            "expected_s": 36.9231,
+            "measured_s": 36.92,
+            "error_ms": -3.1,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_a22dff545ba7",
+            "expected_s": 37.6923,
+            "measured_s": 37.66,
+            "error_ms": -32.3,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_0961c8ad1f0b",
+            "expected_s": 40.0,
+            "measured_s": 40.12,
+            "error_ms": 120.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_5c39c893c1f4",
+            "expected_s": 40.75,
+            "measured_s": 40.87,
+            "error_ms": 120.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_cd621fd4db54",
+            "expected_s": 41.125,
+            "measured_s": 41.09,
+            "error_ms": -35.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_062f3e500d1e",
+            "expected_s": 41.5,
+            "measured_s": 41.46,
+            "error_ms": -40.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_0479cc9bdb5f",
+            "expected_s": 42.25,
+            "measured_s": 42.32,
+            "error_ms": 70.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_c4e720e33e12",
+            "expected_s": 42.625,
+            "measured_s": 42.59,
+            "error_ms": -35.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_fbbb583a54cb",
+            "expected_s": 43.0,
+            "measured_s": 42.96,
+            "error_ms": -40.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_d7980d91632f",
+            "expected_s": 43.75,
+            "measured_s": 43.93,
+            "error_ms": 180.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_5fc2081e2a5d",
+            "expected_s": 46.0,
+            "measured_s": 46.0,
+            "error_ms": 0.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_2a99d9a885ff",
+            "expected_s": 46.375,
             "measured_s": 46.34,
-            "error_ms": -1.5,
+            "error_ms": -35.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_0138d0ef814e",
-            "expected_s": 47.0557,
-            "measured_s": 47.02,
-            "error_ms": -35.7,
+            "note_id": "note_4f653eb32dc5",
+            "expected_s": 46.75,
+            "measured_s": 46.75,
+            "error_ms": 0.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_35cde615a03f",
-            "expected_s": 47.5915,
+            "note_id": "note_049dd1bf96dd",
+            "expected_s": 47.5,
+            "measured_s": 47.46,
+            "error_ms": -40.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_2821e2e4836d",
+            "expected_s": 48.25,
+            "measured_s": 48.21,
+            "error_ms": -40.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_c998c82ca5b5",
+            "expected_s": 48.625,
+            "measured_s": 48.59,
+            "error_ms": -35.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_dbe90c72ed72",
+            "expected_s": 49.0,
             "measured_s": null,
             "error_ms": null,
             "status": "unmeasured",
             "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
           },
           {
-            "note_id": "note_852ac6cf57df",
-            "expected_s": 49.1986,
-            "measured_s": 49.19,
-            "error_ms": -8.6,
+            "note_id": "note_3c182afec16e",
+            "expected_s": 49.75,
+            "measured_s": 49.97,
+            "error_ms": 220.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_96e075177f86",
-            "expected_s": 49.9129,
-            "measured_s": 49.88,
-            "error_ms": -32.9,
+            "note_id": "note_10361c55875b",
+            "expected_s": 50.125,
+            "measured_s": 50.09,
+            "error_ms": -35.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_e0a0d26f69bb",
-            "expected_s": 50.6272,
-            "measured_s": 50.59,
-            "error_ms": -37.2,
+            "note_id": "note_dfbe1acdea62",
+            "expected_s": 52.0,
+            "measured_s": 52.07,
+            "error_ms": 70.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_49d51eaba3dd",
-            "expected_s": 51.3415,
-            "measured_s": 51.34,
-            "error_ms": -1.5,
+            "note_id": "note_b94da687a156",
+            "expected_s": 52.75,
+            "measured_s": 52.71,
+            "error_ms": -40.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_ed5ea4ca20cd",
-            "expected_s": 52.0557,
-            "measured_s": 52.02,
-            "error_ms": -35.7,
+            "note_id": "note_50494403ee4f",
+            "expected_s": 53.125,
+            "measured_s": 53.09,
+            "error_ms": -35.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_31010e459c51",
-            "expected_s": 52.77,
-            "measured_s": 52.74,
-            "error_ms": -30.0,
+            "note_id": "note_87e0fd9d9477",
+            "expected_s": 53.5,
+            "measured_s": 53.5,
+            "error_ms": 0.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_bd5b515bcb54",
-            "expected_s": 53.4843,
-            "measured_s": 53.48,
-            "error_ms": -4.3,
+            "note_id": "note_cfc05c150c38",
+            "expected_s": 54.25,
+            "measured_s": 54.21,
+            "error_ms": -40.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_c812d6dbb57a",
-            "expected_s": 54.9129,
-            "measured_s": 54.91,
-            "error_ms": -2.9,
+            "note_id": "note_92bca394164a",
+            "expected_s": 54.625,
+            "measured_s": 54.59,
+            "error_ms": -35.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_8303a7253f16",
-            "expected_s": 55.6272,
-            "measured_s": 55.62,
-            "error_ms": -7.2,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_e4c9517a7ff8",
-            "expected_s": 56.3415,
-            "measured_s": 56.35,
-            "error_ms": 8.5,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_963798449745",
-            "expected_s": 57.0557,
-            "measured_s": 57.02,
-            "error_ms": -35.7,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_e6ae5695bd41",
-            "expected_s": 57.77,
-            "measured_s": 57.74,
-            "error_ms": -30.0,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_828853cd07f3",
-            "expected_s": 58.4843,
+            "note_id": "note_1c7271e45374",
+            "expected_s": 55.0,
             "measured_s": null,
             "error_ms": null,
             "status": "unmeasured",
             "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
           },
           {
-            "note_id": "note_0f4b5dda0339",
-            "expected_s": 59.1986,
-            "measured_s": 59.16,
-            "error_ms": -38.6,
+            "note_id": "note_0f705c6f29a6",
+            "expected_s": 55.75,
+            "measured_s": 55.71,
+            "error_ms": -40.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_e32963bc3285",
-            "expected_s": 60.6272,
-            "measured_s": 60.62,
-            "error_ms": -7.2,
+            "note_id": "note_2200176789b6",
+            "expected_s": 56.125,
+            "measured_s": 56.09,
+            "error_ms": -35.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_e99532640a8f",
-            "expected_s": 61.3415,
-            "measured_s": 61.34,
-            "error_ms": -1.5,
+            "note_id": "note_72d90be30e0c",
+            "expected_s": 58.0,
+            "measured_s": 58.14,
+            "error_ms": 140.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_8f872e5eaccf",
-            "expected_s": 62.0557,
-            "measured_s": 62.02,
-            "error_ms": -35.7,
+            "note_id": "note_0e427ca5c0e1",
+            "expected_s": 58.375,
+            "measured_s": 58.34,
+            "error_ms": -35.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_82aabb6efe42",
-            "expected_s": 62.77,
-            "measured_s": 62.74,
-            "error_ms": -30.0,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_0b3c8cadbb25",
-            "expected_s": 63.4843,
-            "measured_s": 63.45,
-            "error_ms": -34.3,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_4f45c990adc4",
-            "expected_s": 64.1986,
-            "measured_s": 64.16,
-            "error_ms": -38.6,
-            "status": "measured",
-            "reason": ""
-          },
-          {
-            "note_id": "note_1f37d47988ad",
-            "expected_s": 64.7343,
+            "note_id": "note_92de4ad75f2d",
+            "expected_s": 58.75,
             "measured_s": null,
             "error_ms": null,
             "status": "unmeasured",
             "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
           },
           {
-            "note_id": "note_230079661f2c",
-            "expected_s": 66.3415,
-            "measured_s": 66.34,
-            "error_ms": -1.5,
+            "note_id": "note_65ea0221cbf1",
+            "expected_s": 59.5,
+            "measured_s": 59.46,
+            "error_ms": -40.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_6a66d1b25ae1",
-            "expected_s": 67.1309,
-            "measured_s": 67.1,
-            "error_ms": -30.9,
+            "note_id": "note_0041652e1fc5",
+            "expected_s": 59.875,
+            "measured_s": 59.84,
+            "error_ms": -35.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_2307fc53d020",
-            "expected_s": 67.9204,
-            "measured_s": 67.89,
-            "error_ms": -30.4,
+            "note_id": "note_6ef595e1d23c",
+            "expected_s": 60.25,
+            "measured_s": 60.21,
+            "error_ms": -40.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_1bbb3c05ded7",
-            "expected_s": 68.7099,
-            "measured_s": 68.67,
-            "error_ms": -39.9,
+            "note_id": "note_4d03781dda48",
+            "expected_s": 61.0,
+            "measured_s": 61.12,
+            "error_ms": 120.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_311318f18715",
-            "expected_s": 69.4994,
-            "measured_s": 69.46,
-            "error_ms": -39.4,
+            "note_id": "note_209f9dd617cc",
+            "expected_s": 61.75,
+            "measured_s": 61.71,
+            "error_ms": -40.0,
             "status": "measured",
             "reason": ""
           },
           {
-            "note_id": "note_9bd16f43646a",
-            "expected_s": 70.2888,
-            "measured_s": null,
-            "error_ms": null,
-            "status": "unmeasured",
-            "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
+            "note_id": "note_395313b2d968",
+            "expected_s": 62.125,
+            "measured_s": 62.09,
+            "error_ms": -35.0,
+            "status": "measured",
+            "reason": ""
           },
           {
-            "note_id": "note_2e90d5eab9e1",
-            "expected_s": 70.8809,
-            "measured_s": 70.85,
-            "error_ms": -30.9,
+            "note_id": "note_5c22051b446b",
+            "expected_s": 64.0,
+            "measured_s": 64.02,
+            "error_ms": 20.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_1d6393b10856",
+            "expected_s": 64.375,
+            "measured_s": 64.34,
+            "error_ms": -35.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_13cdbf7cd7a9",
+            "expected_s": 64.75,
+            "measured_s": 64.71,
+            "error_ms": -40.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_0e2bb3169189",
+            "expected_s": 65.5,
+            "measured_s": 65.46,
+            "error_ms": -40.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_395070f0a445",
+            "expected_s": 66.25,
+            "measured_s": 66.42,
+            "error_ms": 170.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_6fdbdc71fcc4",
+            "expected_s": 66.625,
+            "measured_s": 66.59,
+            "error_ms": -35.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_b7b36963b6e0",
+            "expected_s": 67.0,
+            "measured_s": 66.96,
+            "error_ms": -40.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_a1e783f6b08e",
+            "expected_s": 67.75,
+            "measured_s": 67.71,
+            "error_ms": -40.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_000b0b12fd8c",
+            "expected_s": 70.0,
+            "measured_s": 70.05,
+            "error_ms": 50.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_de0daed06fae",
+            "expected_s": 70.4167,
+            "measured_s": 70.38,
+            "error_ms": -36.7,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_c9ac24b66546",
+            "expected_s": 70.8333,
+            "measured_s": 70.8,
+            "error_ms": -33.3,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_e6d6ee012877",
+            "expected_s": 71.6667,
+            "measured_s": 71.63,
+            "error_ms": -36.7,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_8271d1da8718",
+            "expected_s": 72.0833,
+            "measured_s": 72.08,
+            "error_ms": -3.3,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_b74aed0cd670",
+            "expected_s": 72.5,
+            "measured_s": 72.46,
+            "error_ms": -40.0,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_f34e5ebd6b84",
+            "expected_s": 73.3333,
+            "measured_s": 73.3,
+            "error_ms": -33.3,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_5eee9965feb4",
+            "expected_s": 74.1667,
+            "measured_s": 74.13,
+            "error_ms": -36.7,
+            "status": "measured",
+            "reason": ""
+          },
+          {
+            "note_id": "note_26eac6f5fa02",
+            "expected_s": 74.7917,
+            "measured_s": 74.76,
+            "error_ms": -31.7,
             "status": "measured",
             "reason": ""
           }
         ]
       },
       "pitch": {
-        "measured_frame_count": 6475,
-        "median_signed_error_cents": -2.2,
-        "median_abs_error_cents": 4.5,
-        "p95_abs_error_cents": 18.0,
+        "measured_frame_count": 5470,
+        "median_signed_error_cents": 0.0,
+        "median_abs_error_cents": 20.0,
+        "p95_abs_error_cents": 160.0,
         "notes": [
           {
-            "note_id": "note_86599f70cded",
-            "frame_count": 44,
-            "median_signed_error_cents": -0.6,
-            "median_abs_error_cents": 0.6
+            "note_id": "note_200c058d8913",
+            "frame_count": 23,
+            "median_signed_error_cents": -20.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_3b984fb66439",
-            "frame_count": 44,
-            "median_signed_error_cents": 9.2,
-            "median_abs_error_cents": 9.2
+            "note_id": "note_b819659ec53a",
+            "frame_count": 23,
+            "median_signed_error_cents": 20.0,
+            "median_abs_error_cents": 30.0
           },
           {
-            "note_id": "note_41e1c29caec2",
-            "frame_count": 44,
-            "median_signed_error_cents": -0.9,
-            "median_abs_error_cents": 0.9
+            "note_id": "note_aaff118bb446",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_f694ca9804bb",
-            "frame_count": 44,
-            "median_signed_error_cents": 9.0,
-            "median_abs_error_cents": 9.0
+            "note_id": "note_1decee3bc39c",
+            "frame_count": 23,
+            "median_signed_error_cents": 30.0,
+            "median_abs_error_cents": 30.0
           },
           {
-            "note_id": "note_a2fd6057ac9f",
-            "frame_count": 44,
-            "median_signed_error_cents": -1.2,
-            "median_abs_error_cents": 1.2
+            "note_id": "note_d3cfe8215df3",
+            "frame_count": 47,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_a8a309eb59f2",
-            "frame_count": 44,
-            "median_signed_error_cents": 8.7,
-            "median_abs_error_cents": 8.7
+            "note_id": "note_a93d4882aecd",
+            "frame_count": 23,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_9e82808f8d20",
-            "frame_count": 66,
-            "median_signed_error_cents": 0.4,
-            "median_abs_error_cents": 4.5
+            "note_id": "note_e96d3221aa5a",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_f6fe33c2d411",
-            "frame_count": 44,
-            "median_signed_error_cents": -1.7,
-            "median_abs_error_cents": 1.7
+            "note_id": "note_f3e3fabd797e",
+            "frame_count": 46,
+            "median_signed_error_cents": -20.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_ac0a406699a0",
-            "frame_count": 44,
-            "median_signed_error_cents": -1.8,
-            "median_abs_error_cents": 1.9
+            "note_id": "note_a3f640e3a74c",
+            "frame_count": 46,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 0.0
           },
           {
-            "note_id": "note_e3bd125e4fb1",
-            "frame_count": 43,
-            "median_signed_error_cents": -2.0,
-            "median_abs_error_cents": 2.0
+            "note_id": "note_a0b96ff76ed2",
+            "frame_count": 23,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_01d3cd58084c",
-            "frame_count": 44,
-            "median_signed_error_cents": -2.1,
-            "median_abs_error_cents": 2.1
+            "note_id": "note_345fc72e6ff9",
+            "frame_count": 23,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 0.0
           },
           {
-            "note_id": "note_b3c9f35c155f",
-            "frame_count": 44,
-            "median_signed_error_cents": -2.3,
-            "median_abs_error_cents": 2.3
+            "note_id": "note_11687ea72d0f",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_06aab046a755",
-            "frame_count": 44,
-            "median_signed_error_cents": -2.4,
-            "median_abs_error_cents": 2.4
+            "note_id": "note_0b35d454d8b2",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_5d8e3dcc8687",
-            "frame_count": 65,
-            "median_signed_error_cents": 5.7,
-            "median_abs_error_cents": 6.5
+            "note_id": "note_07daa0c92c1e",
+            "frame_count": 46,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_e4c82d13b745",
-            "frame_count": 43,
-            "median_signed_error_cents": -2.8,
-            "median_abs_error_cents": 2.8
+            "note_id": "note_ce52dc5bfd00",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_ae24ceaaaf5d",
-            "frame_count": 44,
-            "median_signed_error_cents": -2.9,
-            "median_abs_error_cents": 2.9
+            "note_id": "note_eb81e12ba899",
+            "frame_count": 24,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 30.0
           },
           {
-            "note_id": "note_66ca3af2970c",
-            "frame_count": 44,
-            "median_signed_error_cents": -3.1,
-            "median_abs_error_cents": 3.1
-          },
-          {
-            "note_id": "note_c9cb377d6c6b",
-            "frame_count": 44,
-            "median_signed_error_cents": -3.2,
-            "median_abs_error_cents": 3.2
-          },
-          {
-            "note_id": "note_7ecb2977ceff",
-            "frame_count": 44,
-            "median_signed_error_cents": -3.3,
-            "median_abs_error_cents": 3.3
-          },
-          {
-            "note_id": "note_eeb0f9d41121",
-            "frame_count": 44,
-            "median_signed_error_cents": -3.5,
-            "median_abs_error_cents": 3.5
-          },
-          {
-            "note_id": "note_7da86b4a8b88",
-            "frame_count": 66,
-            "median_signed_error_cents": -2.7,
-            "median_abs_error_cents": 3.6
-          },
-          {
-            "note_id": "note_b190a7aeef7f",
-            "frame_count": 44,
-            "median_signed_error_cents": -3.9,
-            "median_abs_error_cents": 3.9
-          },
-          {
-            "note_id": "note_34466c92faeb",
-            "frame_count": 44,
-            "median_signed_error_cents": 6.0,
-            "median_abs_error_cents": 6.0
-          },
-          {
-            "note_id": "note_c2f670d68f94",
-            "frame_count": 44,
-            "median_signed_error_cents": -4.2,
-            "median_abs_error_cents": 4.2
-          },
-          {
-            "note_id": "note_d3840082f48b",
-            "frame_count": 44,
-            "median_signed_error_cents": -4.3,
-            "median_abs_error_cents": 4.3
-          },
-          {
-            "note_id": "note_7164df7437d3",
-            "frame_count": 44,
-            "median_signed_error_cents": -4.4,
-            "median_abs_error_cents": 4.4
-          },
-          {
-            "note_id": "note_83bbc24e3936",
-            "frame_count": 33,
-            "median_signed_error_cents": -4.6,
-            "median_abs_error_cents": 4.6
-          },
-          {
-            "note_id": "note_9dcec4fbba8a",
-            "frame_count": 55,
-            "median_signed_error_cents": -4.7,
-            "median_abs_error_cents": 4.7
-          },
-          {
-            "note_id": "note_c25c75a196f7",
-            "frame_count": 43,
+            "note_id": "note_93bf5b582bc8",
+            "frame_count": 46,
             "median_signed_error_cents": -5.0,
-            "median_abs_error_cents": 5.0
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_d18358f4c631",
-            "frame_count": 43,
-            "median_signed_error_cents": -5.1,
-            "median_abs_error_cents": 5.1
+            "note_id": "note_f61b834507e3",
+            "frame_count": 46,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 0.0
           },
           {
-            "note_id": "note_d4d38b7cc25a",
-            "frame_count": 43,
-            "median_signed_error_cents": 4.7,
-            "median_abs_error_cents": 4.8
+            "note_id": "note_aa6deb536664",
+            "frame_count": 21,
+            "median_signed_error_cents": -20.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_5266f5bc94e2",
-            "frame_count": 43,
-            "median_signed_error_cents": 4.6,
-            "median_abs_error_cents": 4.6
+            "note_id": "note_3ec0180c3911",
+            "frame_count": 20,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_12ea3c4e047b",
-            "frame_count": 43,
-            "median_signed_error_cents": 4.5,
-            "median_abs_error_cents": 4.5
+            "note_id": "note_098b53683f43",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_0bf5c6e00854",
-            "frame_count": 32,
-            "median_signed_error_cents": -5.6,
-            "median_abs_error_cents": 5.6
+            "note_id": "note_ff35b6be28a5",
+            "frame_count": 23,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 30.0
           },
           {
-            "note_id": "note_95182cd1b372",
-            "frame_count": 75,
-            "median_signed_error_cents": -1.2,
-            "median_abs_error_cents": 4.2
+            "note_id": "note_6540c9bbe59b",
+            "frame_count": 46,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_d71c39935659",
-            "frame_count": 43,
-            "median_signed_error_cents": -5.8,
-            "median_abs_error_cents": 5.8
+            "note_id": "note_7b662dc35b70",
+            "frame_count": 24,
+            "median_signed_error_cents": 15.0,
+            "median_abs_error_cents": 30.0
           },
           {
-            "note_id": "note_1e778710d3ad",
-            "frame_count": 43,
-            "median_signed_error_cents": 4.4,
-            "median_abs_error_cents": 4.4
+            "note_id": "note_cf7416147897",
+            "frame_count": 23,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_58c1c0229d96",
-            "frame_count": 43,
-            "median_signed_error_cents": 4.6,
-            "median_abs_error_cents": 4.7
+            "note_id": "note_086b58ce9fb0",
+            "frame_count": 46,
+            "median_signed_error_cents": -0.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_c8c7220834e6",
-            "frame_count": 43,
-            "median_signed_error_cents": -5.1,
-            "median_abs_error_cents": 5.1
+            "note_id": "note_2496b87c2fa1",
+            "frame_count": 46,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_56073e0eb677",
-            "frame_count": 43,
-            "median_signed_error_cents": -4.9,
-            "median_abs_error_cents": 4.9
+            "note_id": "note_e6a9f5c069cc",
+            "frame_count": 12,
+            "median_signed_error_cents": -20.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_abf50fa32f06",
-            "frame_count": 32,
-            "median_signed_error_cents": -4.7,
-            "median_abs_error_cents": 4.7
+            "note_id": "note_69304bd496df",
+            "frame_count": 24,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_3a4fd646242d",
-            "frame_count": 75,
-            "median_signed_error_cents": -5.2,
-            "median_abs_error_cents": 5.6
+            "note_id": "note_eca1620823b7",
+            "frame_count": 23,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_090efba40300",
-            "frame_count": 43,
-            "median_signed_error_cents": -3.9,
-            "median_abs_error_cents": 3.9
+            "note_id": "note_d45e84f1e283",
+            "frame_count": 24,
+            "median_signed_error_cents": -5.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_5290d64bb8b5",
-            "frame_count": 43,
-            "median_signed_error_cents": -3.6,
-            "median_abs_error_cents": 3.6
+            "note_id": "note_6c9fb7ff61f5",
+            "frame_count": 46,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_00a828c09397",
-            "frame_count": 43,
-            "median_signed_error_cents": -3.4,
-            "median_abs_error_cents": 3.4
+            "note_id": "note_a883e700a21e",
+            "frame_count": 23,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 30.0
           },
           {
-            "note_id": "note_e5370e75f5ca",
-            "frame_count": 43,
-            "median_signed_error_cents": -3.1,
-            "median_abs_error_cents": 3.1
+            "note_id": "note_2b2c76406bb4",
+            "frame_count": 20,
+            "median_signed_error_cents": 25.0,
+            "median_abs_error_cents": 25.0
           },
           {
-            "note_id": "note_784fcbf2ecaf",
-            "frame_count": 42,
-            "median_signed_error_cents": -2.9,
-            "median_abs_error_cents": 2.9
+            "note_id": "note_2f0a392c20d6",
+            "frame_count": 92,
+            "median_signed_error_cents": -0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_b3e30a127b3e",
-            "frame_count": 33,
-            "median_signed_error_cents": 7.3,
-            "median_abs_error_cents": 7.3
+            "note_id": "note_5faff04841aa",
+            "frame_count": 24,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 15.0
           },
           {
-            "note_id": "note_0d25ea7c0c3a",
-            "frame_count": 75,
-            "median_signed_error_cents": 4.2,
-            "median_abs_error_cents": 5.6
+            "note_id": "note_bd820172d373",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_0b2dabb0add0",
-            "frame_count": 43,
-            "median_signed_error_cents": -1.9,
-            "median_abs_error_cents": 1.9
+            "note_id": "note_a228b881a5db",
+            "frame_count": 23,
+            "median_signed_error_cents": 20.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_62d086257614",
-            "frame_count": 43,
-            "median_signed_error_cents": -1.6,
-            "median_abs_error_cents": 1.6
+            "note_id": "note_ef217c6dfb45",
+            "frame_count": 23,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_214ff53ffc19",
-            "frame_count": 43,
-            "median_signed_error_cents": -1.4,
-            "median_abs_error_cents": 1.4
+            "note_id": "note_e2ea63660edd",
+            "frame_count": 46,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_29511046cf4d",
-            "frame_count": 42,
-            "median_signed_error_cents": -1.1,
-            "median_abs_error_cents": 1.1
+            "note_id": "note_18a103385651",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 30.0
           },
           {
-            "note_id": "note_c2d53ad953e2",
-            "frame_count": 43,
-            "median_signed_error_cents": -0.9,
-            "median_abs_error_cents": 0.9
+            "note_id": "note_92b06e4930e0",
+            "frame_count": 23,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_0138d0ef814e",
-            "frame_count": 32,
-            "median_signed_error_cents": -0.6,
-            "median_abs_error_cents": 0.7
+            "note_id": "note_adab981f0ba4",
+            "frame_count": 46,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_35cde615a03f",
-            "frame_count": 53,
-            "median_signed_error_cents": 9.5,
-            "median_abs_error_cents": 9.5
+            "note_id": "note_d99c9baaf38f",
+            "frame_count": 46,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_852ac6cf57df",
-            "frame_count": 43,
-            "median_signed_error_cents": -0.3,
-            "median_abs_error_cents": 0.4
+            "note_id": "note_965b80ec38a8",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_96e075177f86",
-            "frame_count": 43,
-            "median_signed_error_cents": -0.7,
-            "median_abs_error_cents": 0.8
+            "note_id": "note_bfd49fd9581c",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_e0a0d26f69bb",
-            "frame_count": 42,
-            "median_signed_error_cents": -1.3,
-            "median_abs_error_cents": 1.3
+            "note_id": "note_e3a37bc4af44",
+            "frame_count": 23,
+            "median_signed_error_cents": 30.0,
+            "median_abs_error_cents": 30.0
           },
           {
-            "note_id": "note_49d51eaba3dd",
-            "frame_count": 43,
-            "median_signed_error_cents": 8.2,
-            "median_abs_error_cents": 8.2
+            "note_id": "note_f9adf5737f7d",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_ed5ea4ca20cd",
-            "frame_count": 43,
-            "median_signed_error_cents": -12.1,
-            "median_abs_error_cents": 12.1
+            "note_id": "note_f57fc83c21c3",
+            "frame_count": 47,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 40.0
           },
           {
-            "note_id": "note_31010e459c51",
-            "frame_count": 43,
-            "median_signed_error_cents": -2.8,
-            "median_abs_error_cents": 2.8
+            "note_id": "note_370772b2b800",
+            "frame_count": 23,
+            "median_signed_error_cents": 20.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_bd5b515bcb54",
-            "frame_count": 65,
-            "median_signed_error_cents": 2.2,
-            "median_abs_error_cents": 5.1
+            "note_id": "note_610e57cabd3e",
+            "frame_count": 20,
+            "median_signed_error_cents": -35.0,
+            "median_abs_error_cents": 40.0
           },
           {
-            "note_id": "note_c812d6dbb57a",
-            "frame_count": 43,
-            "median_signed_error_cents": -4.2,
-            "median_abs_error_cents": 4.2
+            "note_id": "note_6766f5285c93",
+            "frame_count": 46,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_8303a7253f16",
-            "frame_count": 42,
-            "median_signed_error_cents": -4.8,
-            "median_abs_error_cents": 4.8
+            "note_id": "note_a22dff545ba7",
+            "frame_count": 46,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_e4c9517a7ff8",
-            "frame_count": 43,
-            "median_signed_error_cents": 4.7,
-            "median_abs_error_cents": 4.7
+            "note_id": "note_0961c8ad1f0b",
+            "frame_count": 46,
+            "median_signed_error_cents": -20.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_963798449745",
-            "frame_count": 43,
-            "median_signed_error_cents": -15.6,
-            "median_abs_error_cents": 15.6
+            "note_id": "note_5c39c893c1f4",
+            "frame_count": 23,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_e6ae5695bd41",
-            "frame_count": 43,
-            "median_signed_error_cents": 3.7,
-            "median_abs_error_cents": 3.8
+            "note_id": "note_cd621fd4db54",
+            "frame_count": 23,
+            "median_signed_error_cents": -0.0,
+            "median_abs_error_cents": 0.0
           },
           {
-            "note_id": "note_828853cd07f3",
-            "frame_count": 43,
-            "median_signed_error_cents": -6.7,
-            "median_abs_error_cents": 6.7
+            "note_id": "note_062f3e500d1e",
+            "frame_count": 46,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_0f4b5dda0339",
-            "frame_count": 64,
-            "median_signed_error_cents": -2.5,
-            "median_abs_error_cents": 5.8
+            "note_id": "note_0479cc9bdb5f",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_e32963bc3285",
-            "frame_count": 42,
-            "median_signed_error_cents": -7.7,
-            "median_abs_error_cents": 7.7
+            "note_id": "note_c4e720e33e12",
+            "frame_count": 23,
+            "median_signed_error_cents": 20.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_e99532640a8f",
-            "frame_count": 43,
-            "median_signed_error_cents": -7.2,
-            "median_abs_error_cents": 7.2
+            "note_id": "note_fbbb583a54cb",
+            "frame_count": 46,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 30.0
           },
           {
-            "note_id": "note_8f872e5eaccf",
-            "frame_count": 43,
-            "median_signed_error_cents": -6.7,
-            "median_abs_error_cents": 6.7
+            "note_id": "note_d7980d91632f",
+            "frame_count": 68,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_82aabb6efe42",
-            "frame_count": 43,
-            "median_signed_error_cents": -6.2,
-            "median_abs_error_cents": 6.2
+            "note_id": "note_5fc2081e2a5d",
+            "frame_count": 23,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_0b3c8cadbb25",
-            "frame_count": 43,
-            "median_signed_error_cents": -5.8,
-            "median_abs_error_cents": 5.8
+            "note_id": "note_2a99d9a885ff",
+            "frame_count": 23,
+            "median_signed_error_cents": -0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_4f45c990adc4",
-            "frame_count": 32,
-            "median_signed_error_cents": 4.7,
-            "median_abs_error_cents": 4.8
+            "note_id": "note_4f653eb32dc5",
+            "frame_count": 46,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_1f37d47988ad",
-            "frame_count": 75,
-            "median_signed_error_cents": -3.0,
-            "median_abs_error_cents": 4.5
+            "note_id": "note_049dd1bf96dd",
+            "frame_count": 46,
+            "median_signed_error_cents": -5.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_230079661f2c",
-            "frame_count": 48,
-            "median_signed_error_cents": -3.8,
-            "median_abs_error_cents": 3.8
+            "note_id": "note_2821e2e4836d",
+            "frame_count": 23,
+            "median_signed_error_cents": -0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_6a66d1b25ae1",
-            "frame_count": 48,
-            "median_signed_error_cents": -3.2,
-            "median_abs_error_cents": 3.3
+            "note_id": "note_c998c82ca5b5",
+            "frame_count": 23,
+            "median_signed_error_cents": 30.0,
+            "median_abs_error_cents": 30.0
           },
           {
-            "note_id": "note_2307fc53d020",
-            "frame_count": 48,
-            "median_signed_error_cents": -2.8,
-            "median_abs_error_cents": 2.8
+            "note_id": "note_dbe90c72ed72",
+            "frame_count": 46,
+            "median_signed_error_cents": 20.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_1bbb3c05ded7",
-            "frame_count": 48,
-            "median_signed_error_cents": -2.2,
-            "median_abs_error_cents": 2.2
+            "note_id": "note_3c182afec16e",
+            "frame_count": 16,
+            "median_signed_error_cents": 60.0,
+            "median_abs_error_cents": 60.0
           },
           {
-            "note_id": "note_311318f18715",
-            "frame_count": 48,
-            "median_signed_error_cents": -1.7,
-            "median_abs_error_cents": 1.7
+            "note_id": "note_10361c55875b",
+            "frame_count": 45,
+            "median_signed_error_cents": 20.0,
+            "median_abs_error_cents": 20.0
           },
           {
-            "note_id": "note_9bd16f43646a",
-            "frame_count": 36,
-            "median_signed_error_cents": -1.3,
-            "median_abs_error_cents": 1.4
+            "note_id": "note_dfbe1acdea62",
+            "frame_count": 46,
+            "median_signed_error_cents": -0.0,
+            "median_abs_error_cents": 10.0
           },
           {
-            "note_id": "note_2e90d5eab9e1",
-            "frame_count": 83,
-            "median_signed_error_cents": 9.1,
-            "median_abs_error_cents": 9.1
+            "note_id": "note_b94da687a156",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_50494403ee4f",
+            "frame_count": 23,
+            "median_signed_error_cents": 20.0,
+            "median_abs_error_cents": 20.0
+          },
+          {
+            "note_id": "note_87e0fd9d9477",
+            "frame_count": 46,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 20.0
+          },
+          {
+            "note_id": "note_cfc05c150c38",
+            "frame_count": 23,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_92bca394164a",
+            "frame_count": 23,
+            "median_signed_error_cents": 20.0,
+            "median_abs_error_cents": 20.0
+          },
+          {
+            "note_id": "note_1c7271e45374",
+            "frame_count": 46,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 15.0
+          },
+          {
+            "note_id": "note_0f705c6f29a6",
+            "frame_count": 23,
+            "median_signed_error_cents": -0.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_2200176789b6",
+            "frame_count": 45,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_72d90be30e0c",
+            "frame_count": 17,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 20.0
+          },
+          {
+            "note_id": "note_0e427ca5c0e1",
+            "frame_count": 23,
+            "median_signed_error_cents": -0.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_92de4ad75f2d",
+            "frame_count": 46,
+            "median_signed_error_cents": -20.0,
+            "median_abs_error_cents": 20.0
+          },
+          {
+            "note_id": "note_65ea0221cbf1",
+            "frame_count": 19,
+            "median_signed_error_cents": 30.0,
+            "median_abs_error_cents": 30.0
+          },
+          {
+            "note_id": "note_0041652e1fc5",
+            "frame_count": 23,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_6ef595e1d23c",
+            "frame_count": 46,
+            "median_signed_error_cents": 20.0,
+            "median_abs_error_cents": 20.0
+          },
+          {
+            "note_id": "note_4d03781dda48",
+            "frame_count": 46,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_209f9dd617cc",
+            "frame_count": 19,
+            "median_signed_error_cents": 20.0,
+            "median_abs_error_cents": 20.0
+          },
+          {
+            "note_id": "note_395313b2d968",
+            "frame_count": 45,
+            "median_signed_error_cents": -20.0,
+            "median_abs_error_cents": 20.0
+          },
+          {
+            "note_id": "note_5c22051b446b",
+            "frame_count": 23,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 0.0
+          },
+          {
+            "note_id": "note_1d6393b10856",
+            "frame_count": 23,
+            "median_signed_error_cents": -10.0,
+            "median_abs_error_cents": 20.0
+          },
+          {
+            "note_id": "note_13cdbf7cd7a9",
+            "frame_count": 46,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_0e2bb3169189",
+            "frame_count": 46,
+            "median_signed_error_cents": -20.0,
+            "median_abs_error_cents": 30.0
+          },
+          {
+            "note_id": "note_395070f0a445",
+            "frame_count": 15,
+            "median_signed_error_cents": -30.0,
+            "median_abs_error_cents": 30.0
+          },
+          {
+            "note_id": "note_6fdbdc71fcc4",
+            "frame_count": 23,
+            "median_signed_error_cents": -20.0,
+            "median_abs_error_cents": 20.0
+          },
+          {
+            "note_id": "note_b7b36963b6e0",
+            "frame_count": 46,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_a1e783f6b08e",
+            "frame_count": 46,
+            "median_signed_error_cents": -0.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_000b0b12fd8c",
+            "frame_count": 25,
+            "median_signed_error_cents": 450.0,
+            "median_abs_error_cents": 450.0
+          },
+          {
+            "note_id": "note_de0daed06fae",
+            "frame_count": 26,
+            "median_signed_error_cents": -0.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_c9ac24b66546",
+            "frame_count": 51,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 20.0
+          },
+          {
+            "note_id": "note_e6d6ee012877",
+            "frame_count": 26,
+            "median_signed_error_cents": 5.0,
+            "median_abs_error_cents": 30.0
+          },
+          {
+            "note_id": "note_8271d1da8718",
+            "frame_count": 25,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_b74aed0cd670",
+            "frame_count": 50,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 40.0
+          },
+          {
+            "note_id": "note_f34e5ebd6b84",
+            "frame_count": 51,
+            "median_signed_error_cents": 10.0,
+            "median_abs_error_cents": 10.0
+          },
+          {
+            "note_id": "note_5eee9965feb4",
+            "frame_count": 29,
+            "median_signed_error_cents": -0.0,
+            "median_abs_error_cents": 20.0
+          },
+          {
+            "note_id": "note_26eac6f5fa02",
+            "frame_count": 87,
+            "median_signed_error_cents": 0.0,
+            "median_abs_error_cents": 0.0
           }
         ]
       }
     },
     "asr": {
       "ok": true,
-      "score": 0.639,
-      "hits": 46,
-      "total": 72,
-      "transcript": "色靜落滿窗台微光照沉默人海心事這城小枝軟晚風吹江岸飄來驚光落聲箭頭把夢常乘著暖流就算黑夜太難走這歌陪你到最後轉雲越海仍炙熱的名字多清澈星辰為你而閃爍微光中照亮銀河",
+      "score": 0.973,
+      "hits": 72,
+      "total": 74,
+      "transcript": "风轻轻吹过窗台微光落在沉默人海我把思念唱给晚风陪你走过漫长时光算黑夜偶尔太长还有这首歌在身旁星海为你轻轻闪烁你的名字温柔清澈远国人海依然炙热把梦唱成一路星河无论明天走到哪里微光终会照亮银河",
       "detected_language": "zh",
       "model": "medium",
       "threshold": 0.5
     },
     "tail": {
       "ok": true,
-      "duration_after_dry_end_s": 2.292,
+      "duration_after_dry_end_s": 1.74,
       "half_second_rms": [
-        0.065539,
-        0.000324,
-        5.4e-05,
-        6e-06
+        0.002518,
+        0.000461,
+        8.2e-05,
+        2e-06
       ],
-      "final_80ms_rms": 0.0,
+      "final_80ms_rms": 1e-06,
       "failures": []
     },
     "seams": {
       "ok": true,
-      "worst_max_sample_step": 0.036008,
+      "worst_max_sample_step": 0.150831,
       "threshold": 0.22,
       "rows": [
         {
-          "time_s": 26.341,
-          "max_sample_step": 0.036008,
-          "p95_sample_step": 0.015366,
-          "ratio": 2.34
+          "time_s": 15.385,
+          "max_sample_step": 0.150831,
+          "p95_sample_step": 0.065254,
+          "ratio": 2.31
         },
         {
-          "time_s": 49.199,
-          "max_sample_step": 0.017442,
-          "p95_sample_step": 0.010453,
-          "ratio": 1.67
+          "time_s": 27.692,
+          "max_sample_step": 0.044288,
+          "p95_sample_step": 0.023599,
+          "ratio": 1.88
+        },
+        {
+          "time_s": 40.0,
+          "max_sample_step": 0.064033,
+          "p95_sample_step": 0.027718,
+          "ratio": 2.31
+        },
+        {
+          "time_s": 52.0,
+          "max_sample_step": 0.088409,
+          "p95_sample_step": 0.027394,
+          "ratio": 3.23
+        },
+        {
+          "time_s": 64.0,
+          "max_sample_step": 0.034053,
+          "p95_sample_step": 0.016594,
+          "ratio": 2.05
         }
       ]
     },
+    "soulx_control_modes": {
+      "Verse 1A": "score",
+      "Verse 1B": "score",
+      "Pre-Chorus": "score",
+      "Chorus 1": "score",
+      "Chorus 2": "score",
+      "Outro": "score"
+    },
     "clip_preroll_seconds": {
-      "Demo vocal section 1": 0.1,
-      "Demo vocal section 2": 0.1,
-      "Demo vocal section 3": 0.1
+      "Verse 1A": 0.1,
+      "Verse 1B": 0.1,
+      "Pre-Chorus": 0.1,
+      "Chorus 1": 0.1,
+      "Chorus 2": 0.1,
+      "Outro": 0.1
     },
     "clip_onset_rms_db": {
-      "Demo vocal section 1": -29.01,
-      "Demo vocal section 2": -30.5,
-      "Demo vocal section 3": -21.42
+      "Verse 1A": -28.38,
+      "Verse 1B": -27.98,
+      "Pre-Chorus": -29.62,
+      "Chorus 1": -26.61,
+      "Chorus 2": -21.6,
+      "Outro": -24.45
     },
     "vocal_12_20khz_ratio": {
       "vocal_upsampled_48k": {
         "sample_rate": 48000.0,
-        "ratio_6_12khz": 0.002913,
-        "ratio_12_20khz": 2e-06
+        "ratio_6_12khz": 0.005109,
+        "ratio_12_20khz": 6e-06
       },
       "master_48k": {
         "sample_rate": 48000.0,
-        "ratio_6_12khz": 0.001598,
-        "ratio_12_20khz": 9.3e-05
+        "ratio_6_12khz": 0.004567,
+        "ratio_12_20khz": 0.003971
       }
     },
     "video": {
-      "duration_s": 74.567,
-      "master_duration_s": 74.5542,
-      "duration_delta_s": 0.0128,
+      "duration_s": 78.0,
+      "master_duration_s": 77.9901,
+      "duration_delta_s": 0.0099,
       "width": 1920,
       "height": 1080,
       "video_codec": "h264",
       "audio_codec": "aac",
       "frame_rate": "30/1"
     },
-    "dry_vocal_end_s": 72.263,
-    "xray_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_studio_demo_work/studio_demo_vocal_xray.png"
+    "dry_vocal_end_s": 76.25,
+    "xray_path": "C:\\Users\\Administrator\\repos\\OpenACE\\artifacts\\gpu_studio_demo_work\\studio_demo_vocal_xray.png"
   },
   "artifacts": {
     "master_mp3": "studio_demo_master_192k.mp3",
@@ -2687,5 +3310,5 @@
     ]
   },
   "ok": true,
-  "finished_at": "2026-12-10T08:04:20+0000"
+  "finished_at": "2026-12-10T11:46:39+0000"
 }

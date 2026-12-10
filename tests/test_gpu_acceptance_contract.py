@@ -1,4 +1,7 @@
+import os
 from pathlib import Path
+
+import pytest
 
 
 def test_gpu_acceptance_exercises_openace_soulx_adapter_not_upstream_example_only():
@@ -241,3 +244,17 @@ def test_studio_demo_project_meets_pure_vocal_ballad_contract():
             cur.append(nxt)
     phrases.append("".join(item.lyric for item in cur if item.lyric != "-"))
     assert phrases == module.DEMO_LYRIC_PHRASES
+
+
+def test_studio_demo_renderer_rejects_fixture_before_clearing(monkeypatch):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("render_gpu_studio_demo", Path("scripts/render_gpu_studio_demo.py"))
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
+    with pytest.raises(RuntimeError, match="fixture mode is forbidden"):
+        module.reject_fixture_mode()
+    assert "OPENACE_CI_SYNTH_FIXTURE" not in os.environ
