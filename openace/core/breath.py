@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from openace.core.audio import read_audio
+from openace.core.audio import read_audio, resample_audio
 from openace.core.models import Project, Track
 
 
@@ -40,8 +40,9 @@ def _spectral_highpass(samples: np.ndarray, sample_rate: int, low_hz: float = 55
         return samples.astype(np.float32)
     spectrum = np.fft.rfft(samples)
     frequencies = np.fft.rfftfreq(len(samples), 1.0 / sample_rate)
-    gain = np.clip((frequencies - low_hz) / max(1.0, high_hz - low_hz), 0.0, 1.0)
-    filtered = np.fft.irfft(spectrum * gain, n=len(samples))
+    low_cut = np.clip((frequencies - low_hz) / max(1.0, high_hz - low_hz), 0.0, 1.0)
+    high_rolloff = 1.0 - 0.65 * np.clip((frequencies - 4800.0) / 3700.0, 0.0, 1.0)
+    filtered = np.fft.irfft(spectrum * low_cut * high_rolloff, n=len(samples))
     return np.asarray(filtered, dtype=np.float32)
 
 
@@ -77,18 +78,38 @@ def extract_breath_donor(audio: np.ndarray, sample_rate: int, max_seconds: float
         high = power[:, high_mask]
         high_power = high.sum(axis=1)
         hf_ratio = high_power / total
+        mid_mask = (frequencies >= 1000.0) & (frequencies <= 4800.0)
+        mid_ratio = power[:, mid_mask].sum(axis=1) / total
+        sibilant_mask = frequencies >= 5500.0
+        sibilant_ratio = power[:, sibilant_mask].sum(axis=1) / total
         magnitude = np.sqrt(high) + 1e-9
         flatness = np.exp(np.mean(np.log(magnitude), axis=1)) / (np.mean(magnitude, axis=1) + 1e-12)
         rms = np.sqrt(np.mean(np.square(block), axis=1))
         for index in range(len(block)):
-            metrics.append((float(rms[index]), float(flatness[index]), float(hf_ratio[index])))
+            metrics.append((
+                float(rms[index]),
+                float(flatness[index]),
+                float(hf_ratio[index]),
+                float(mid_ratio[index]),
+                float(sibilant_ratio[index]),
+            ))
     rms_values = np.asarray([item[0] for item in metrics])
     noise_floor = float(np.percentile(rms_values, 20))
     peak = float(np.max(rms_values))
     threshold = max(noise_floor * 1.8, peak * 0.012, 1e-5)
-    for index, (rms, flatness, hf_ratio) in enumerate(metrics):
+    for index, (rms, flatness, hf_ratio, mid_ratio, sibilant_ratio) in enumerate(metrics):
         suitable = rms >= threshold and flatness >= 0.16 and hf_ratio >= 0.22
-        score = rms * flatness * hf_ratio if suitable else 0.0
+        if suitable:
+            # Cap RMS bonus so loud >5.5 kHz sibilant bursts do not outscore soft breaths.
+            rms_weight = min(1.0, rms / max(threshold * 3.0, 1e-6))
+            score = (
+                rms_weight
+                * flatness
+                * max(0.05, mid_ratio + 0.35 * hf_ratio)
+                * (1.0 - 0.75 * min(1.0, sibilant_ratio))
+            )
+        else:
+            score = 0.0
         scores.append(score)
         if suitable:
             if group_start is None:
@@ -204,11 +225,7 @@ def apply_breath_events(
     if reference_audio is not None and reference_sample_rate:
         reference = np.asarray(reference_audio, dtype=np.float32)
         if reference_sample_rate != sample_rate:
-            ratio = sample_rate / reference_sample_rate
-            mono_reference = _mono(reference)
-            x_old = np.linspace(0.0, 1.0, num=len(mono_reference), endpoint=False)
-            x_new = np.linspace(0.0, 1.0, num=max(1, int(round(len(mono_reference) * ratio))), endpoint=False)
-            reference = np.interp(x_new, x_old, mono_reference).astype(np.float32)
+            reference = resample_audio(_mono(reference), int(reference_sample_rate), int(sample_rate))
         donor = extract_breath_donor(reference, sample_rate)
         if donor is not None:
             donor_source = "reference voice"
@@ -246,7 +263,7 @@ def apply_breath_events(
         envelope = np.ones(length, dtype=np.float32)
         envelope[:edge] = np.sin(np.linspace(0.0, np.pi / 2.0, edge, dtype=np.float32)) ** 0.8
         envelope[-edge:] = np.sin(np.linspace(np.pi / 2.0, 0.0, edge, dtype=np.float32)) ** 0.8
-        target_rms = max(0.004, vocal_rms * 0.20 * 0.7) * float(breath.intensity)
+        target_rms = max(0.004, vocal_rms * 0.065) * float(breath.intensity)
         fitted *= target_rms
         processed[first:last] += (fitted * envelope)[:, None]
         applied += 1

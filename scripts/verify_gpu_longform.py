@@ -738,6 +738,9 @@ def balance_longform_arrangement(project: Project, bgm_job_id: str, layer_job_id
             track.volume = 0.30
             track.mute = False
         for clip in track.clips:
+            if clip.created_by_job_id == layer_job_id:
+                clip.fade_in_ticks = 240
+                clip.fade_out_ticks = 480
             if clip.created_by_job_id == text_job_id:
                 clip.disabled = True
     project.touch()

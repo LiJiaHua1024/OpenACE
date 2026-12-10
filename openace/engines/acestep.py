@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
+from openace.core.audio import resample_audio
 from openace.core.platform_utils import utf8_subprocess_env
 
 from .base import EngineUnavailable
@@ -152,8 +153,19 @@ def composite_repaint_output(
     """Keep unrepainted audio bit-identical and punch the generated region in/out."""
     generated, generated_sr = sf.read(str(output_path), always_2d=True)
     source, source_sr = sf.read(str(source_audio), always_2d=True)
-    if generated_sr != source_sr or generated.shape[0] != source.shape[0]:
+    if source_sr != generated_sr:
+        source = np.asarray(resample_audio(source, int(source_sr), int(generated_sr)), dtype=np.float64)
+        if source.ndim == 1:
+            source = source[:, None]
+    frame_delta = abs(source.shape[0] - generated.shape[0])
+    max_delta = max(16, int(round(0.01 * generated_sr)))
+    if frame_delta > max_delta:
         raise EngineUnavailable("ACE-Step repaint output does not match the source audio timing")
+    if source.shape[0] > generated.shape[0]:
+        source = source[:generated.shape[0]]
+    elif source.shape[0] < generated.shape[0]:
+        pad = np.zeros((generated.shape[0] - source.shape[0], source.shape[1]), dtype=source.dtype)
+        source = np.vstack([source, pad])
     source = _repaint_source_channels(source, generated.shape[1])
     frame_count = generated.shape[0]
     start_frame = max(0, min(frame_count, int(round(float(start_s) * generated_sr))))

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+from scipy.signal import resample, resample_poly
 
 from openace.core.platform_utils import ffmpeg_filter_path, ffmpeg_install_hint
 
@@ -142,17 +143,35 @@ def mix_tracks(buffers: Iterable[tuple[np.ndarray, int]], sample_rate: int = 480
     return mixed
 
 
+def resample_audio(data: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
+    """Resample 1D or 2D audio with polyphase/FFT anti-aliasing filtering."""
+    if int(src_sr) == int(dst_sr) or len(data) == 0:
+        return np.asarray(data, dtype=np.float32)
+    src = int(src_sr)
+    dst = int(dst_sr)
+    if src <= 0 or dst <= 0:
+        raise ValueError("sample rates must be positive")
+    out_len = max(1, int(round(len(data) * (dst / src))))
+    g = math.gcd(src, dst)
+    up = dst // g
+    down = src // g
+    arr = np.asarray(data, dtype=np.float64)
+    if max(up, down) <= 1000:
+        padtype = "line" if len(arr) >= 2 else "constant"
+        out = resample_poly(arr, up, down, axis=0, padtype=padtype)
+    else:
+        out = resample(arr, out_len, axis=0)
+    if len(out) > out_len:
+        out = out[:out_len]
+    elif len(out) < out_len:
+        pad = np.repeat(out[-1:], out_len - len(out), axis=0)
+        out = np.concatenate([out, pad], axis=0)
+    return np.asarray(out, dtype=np.float32)
+
+
 def resample_linear(data: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
-    if src_sr == dst_sr or len(data) == 0:
-        return data
-    ratio = dst_sr / src_sr
-    out_len = max(1, int(round(len(data) * ratio)))
-    x_old = np.linspace(0.0, 1.0, num=len(data), endpoint=False)
-    x_new = np.linspace(0.0, 1.0, num=out_len, endpoint=False)
-    if data.ndim == 1:
-        return np.interp(x_new, x_old, data).astype(np.float32)
-    channels = [np.interp(x_new, x_old, data[:, ch]) for ch in range(data.shape[1])]
-    return np.stack(channels, axis=1).astype(np.float32)
+    """Backward-compatible alias delegating to anti-aliased polyphase resampling."""
+    return resample_audio(data, src_sr, dst_sr)
 
 
 def export_video_with_lyrics(audio_path: Path, lyrics_path: Path, output_path: Path, resolution: str = "1920x1080") -> None:

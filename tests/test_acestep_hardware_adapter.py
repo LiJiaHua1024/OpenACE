@@ -93,7 +93,54 @@ def test_composite_repaint_output_preserves_surrounds_and_crossfades_boundaries(
     assert np.allclose(result[600:], source[600:], atol=1e-4)
     assert np.allclose(result[250:550], generated[250:550], atol=1e-4)
     boundary = result[180:220].mean(axis=1)
-    assert np.max(np.abs(np.diff(boundary))) < np.max(np.abs(np.diff(generated[180:220].mean(axis=1))))
+    hard_cut = np.concatenate([source[:200], generated[200:]])
+    assert np.max(np.abs(np.diff(boundary))) < np.max(np.abs(np.diff(hard_cut[180:220].mean(axis=1))))
+
+
+def test_composite_repaint_output_resamples_mismatched_source_sample_rate(tmp_path):
+    import numpy as np
+    import soundfile as sf
+
+    from openace.core.audio import resample_audio
+    from openace.engines.acestep import composite_repaint_output
+
+    src_sr, gen_sr = 44100, 48000
+    t_src = np.arange(src_sr, dtype=np.float64) / src_sr
+    t_gen = np.arange(gen_sr, dtype=np.float64) / gen_sr
+    source = np.column_stack([0.2 * np.sin(2 * np.pi * 220 * t_src)] * 2)
+    generated = np.column_stack([0.4 * np.sin(2 * np.pi * 330 * t_gen)] * 2)
+    source_path = tmp_path / "source_44k.wav"
+    generated_path = tmp_path / "generated_48k.wav"
+    sf.write(source_path, source, src_sr, subtype="PCM_24")
+    sf.write(generated_path, generated, gen_sr, subtype="PCM_24")
+
+    composite_repaint_output(generated_path, source_path, 0.25, 0.75, fade_seconds=0.05)
+    result, result_rate = sf.read(generated_path, always_2d=True)
+    expected_source = resample_audio(source, src_sr, gen_sr)
+
+    assert result_rate == gen_sr
+    assert result.shape == generated.shape
+    assert np.allclose(result[:12000], expected_source[:12000], atol=1e-4)
+    assert np.allclose(result[36000:], expected_source[36000:], atol=1e-4)
+    assert np.allclose(result[16000:32000], generated[16000:32000], atol=1e-4)
+
+
+def test_composite_repaint_output_rejects_large_duration_mismatch(tmp_path):
+    import numpy as np
+    import pytest
+    import soundfile as sf
+
+    from openace.engines.acestep import composite_repaint_output
+    from openace.engines.base import EngineUnavailable
+
+    sr = 48000
+    source_path = tmp_path / "source.wav"
+    generated_path = tmp_path / "generated.wav"
+    sf.write(source_path, np.zeros((sr, 2), dtype=np.float32), sr)
+    sf.write(generated_path, np.zeros((sr * 2, 2), dtype=np.float32), sr)
+
+    with pytest.raises(EngineUnavailable, match="does not match"):
+        composite_repaint_output(generated_path, source_path, 0.2, 0.8)
 
 
 def test_safe_text2music_generation_duration_rejects_invalid_values():

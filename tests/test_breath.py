@@ -116,6 +116,33 @@ def test_breath_timbre_spectrally_shapes_real_donor_without_new_material():
     assert high_ratios["soft"] < high_ratios["natural"] < high_ratios["strong"]
 
 
+def _bandlimited_noise(sr: int, seconds: float, low_hz: float, high_hz: float, amplitude: float, seed: int) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    n = int(round(sr * seconds))
+    raw = rng.normal(0.0, 1.0, n)
+    spec = np.fft.rfft(raw)
+    freqs = np.fft.rfftfreq(n, 1.0 / sr)
+    spec[(freqs < low_hz) | (freqs > high_hz)] = 0.0
+    filtered = np.fft.irfft(spec, n=n)
+    rms = float(np.sqrt(np.mean(np.square(filtered)))) + 1e-12
+    return (filtered / rms * amplitude).astype(np.float32)
+
+
+def test_extract_breath_donor_prefers_soft_midband_breath_over_loud_sibilant():
+    sr = 24000
+    reference = np.zeros(int(sr * 2.5), dtype=np.float32)
+    reference[int(0.15 * sr):int(0.75 * sr)] = _bandlimited_noise(sr, 0.60, 6000.0, 9500.0, 0.25, seed=11)
+    reference[int(1.25 * sr):int(1.85 * sr)] = _bandlimited_noise(sr, 0.60, 1000.0, 4000.0, 0.05, seed=19)
+
+    donor = extract_breath_donor(reference, sr)
+    assert donor is not None
+    spec = np.abs(np.fft.rfft(donor * np.hanning(len(donor)))) ** 2
+    freqs = np.fft.rfftfreq(len(donor), 1.0 / sr)
+    mid_energy = float(spec[(freqs >= 1000.0) & (freqs <= 4500.0)].sum())
+    sibilant_energy = float(spec[freqs >= 5500.0].sum())
+    assert mid_energy > sibilant_energy * 2.0
+
+
 def test_breath_schema_rejects_invalid_intensity_and_timbre():
     with pytest.raises(Exception):
         Breath(start_ticks=0, intensity=-0.1)
