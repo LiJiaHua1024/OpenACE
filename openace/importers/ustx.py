@@ -30,6 +30,41 @@ _OPENUTAU_COLOR_HEX = {
 }
 
 
+def _ustx_error(label: str) -> RuntimeError:
+    return RuntimeError(f"invalid USTX project: {label}")
+
+
+def _array(value: object, label: str) -> list:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise _ustx_error(f"{label} must be an array")
+    return value
+
+
+def _mapping(value: object, label: str) -> dict:
+    if not isinstance(value, dict):
+        raise _ustx_error(f"{label} must be an object")
+    return value
+
+
+def _integer(value: object, label: str) -> int:
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise _ustx_error(f"{label} must be numeric") from exc
+
+
+def _floating(value: object, label: str) -> float:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise _ustx_error(f"{label} must be numeric") from exc
+    if not math.isfinite(number):
+        raise _ustx_error(f"{label} must be finite")
+    return number
+
+
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
@@ -44,10 +79,10 @@ def _color_hex(name: object) -> str:
 
 
 def _pitch_curve(raw_points) -> list[PitchPoint]:
-    points = [
-        PitchPoint(offset_ms=float(point.get("x", 0.0)), cents=float(point.get("y", 0.0)) * 10.0)
-        for point in raw_points or []
-    ]
+    points = []
+    for point in _array(raw_points, "pitch data"):
+        point = _mapping(point, "pitch point")
+        points.append(PitchPoint(offset_ms=_floating(point.get("x", 0.0), "pitch x"), cents=_floating(point.get("y", 0.0), "pitch y") * 10.0))
     # OpenUtau requires the two default points even for untouched notes. Do not
     # mistake those serializer defaults for intentional user-drawn pitch automation.
     if len(points) == 2 and points[0].offset_ms == -40 and points[0].cents == 0 and points[1].offset_ms == 40 and points[1].cents == 0:
@@ -56,27 +91,35 @@ def _pitch_curve(raw_points) -> list[PitchPoint]:
 
 
 def _vibrato(raw) -> Vibrato | None:
-    length = float((raw or {}).get("length", 0.0))
+    if raw is None:
+        return None
+    raw = _mapping(raw, "vibrato")
+    length = _floating(raw.get("length", 0.0), "vibrato length")
     if length <= 0.0:
         return None
-    period = _clamp(float(raw.get("period", 175.0)), 5.0, 500.0)
+    period = _clamp(_floating(raw.get("period", 175.0), "vibrato period"), 5.0, 500.0)
     return Vibrato(
         start_ratio=_clamp(1.0 - length / 100.0, 0.0, 1.0),
-        depth_cents=_clamp(float(raw.get("depth", 25.0)), 5.0, 200.0),
+        depth_cents=_clamp(_floating(raw.get("depth", 25.0), "vibrato depth"), 5.0, 200.0),
         frequency_hz=1000.0 / period,
-        phase=(float(raw.get("shift", 0.0)) / 100.0) * 2.0 * math.pi,
-        attack_ratio=_clamp(float(raw.get("in", 0.0)) / 100.0, 0.0, 1.0),
-        release_ratio=_clamp(float(raw.get("out", 0.0)) / 100.0, 0.0, 1.0),
+        phase=(_floating(raw.get("shift", 0.0), "vibrato shift") / 100.0) * 2.0 * math.pi,
+        attack_ratio=_clamp(_floating(raw.get("in", 0.0), "vibrato attack") / 100.0, 0.0, 1.0),
+        release_ratio=_clamp(_floating(raw.get("out", 0.0), "vibrato release") / 100.0, 0.0, 1.0),
     )
 
 
 def _import_note(raw, part_position: int, previous_note: Note | None = None) -> Note:
-    overrides = sorted(raw.get("phoneme_overrides") or [], key=lambda item: int(item.get("index", 0)))
-    raw_pitch = raw.get("pitch") or {}
+    raw = _mapping(raw, "note")
+    overrides = sorted(
+        (_mapping(item, "phoneme override") for item in _array(raw.get("phoneme_overrides"), "phoneme overrides")),
+        key=lambda item: _integer(item.get("index", 0), "phoneme override index"),
+    )
+    raw_pitch = raw.get("pitch")
+    raw_pitch = {} if raw_pitch is None else _mapping(raw_pitch, "note pitch")
     snap_first = bool(raw_pitch.get("snap_first", True))
     points = _pitch_curve(raw_pitch.get("data"))
-    start_ticks = part_position + int(raw.get("position", 0))
-    pitch = int(raw.get("tone", 60))
+    start_ticks = part_position + _integer(raw.get("position", 0), "note position")
+    pitch = _integer(raw.get("tone", 60), "note tone")
     if snap_first and points:
         # With snap-first enabled, OpenUtau treats the first pitch point as a
         # generated transition anchor rather than user-authored automation.
@@ -85,7 +128,7 @@ def _import_note(raw, part_position: int, previous_note: Note | None = None) -> 
         points = []
     note = Note(
         start_ticks=start_ticks,
-        duration_ticks=max(1, int(raw.get("duration", 1))),
+        duration_ticks=max(1, _integer(raw.get("duration", 1), "note duration")),
         pitch=pitch,
         lyric=str(raw.get("lyric", "") or ""),
         pitch_curve=points,
@@ -99,15 +142,16 @@ def _import_note(raw, part_position: int, previous_note: Note | None = None) -> 
 def _import_curves(raw_curves, part_position: int) -> dict[str, list[EnvelopePoint]]:
     dynamic: list[EnvelopePoint] = []
     pitch: list[EnvelopePoint] = []
-    for curve in raw_curves or []:
-        xs = curve.get("xs") or []
-        ys = curve.get("ys") or []
+    for curve in _array(raw_curves, "curves"):
+        curve = _mapping(curve, "curve")
+        xs = _array(curve.get("xs"), "curve xs")
+        ys = _array(curve.get("ys"), "curve ys")
         for x, y in zip(xs, ys, strict=False):
-            ticks = part_position + int(x)
+            ticks = part_position + _integer(x, "curve x")
             if curve.get("abbr") == "dyn":
-                dynamic.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + float(y) / 120.0, 0.0, 1.0)))
+                dynamic.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + _floating(y, "curve y") / 120.0, 0.0, 1.0)))
             elif curve.get("abbr") == "pitd":
-                pitch.append(EnvelopePoint(ticks=ticks, value=_clamp(float(y), -1200.0, 1200.0)))
+                pitch.append(EnvelopePoint(ticks=ticks, value=_clamp(_floating(y, "curve y"), -1200.0, 1200.0)))
     return {"dynamic": dynamic, "pitch_cents": pitch}
 
 
@@ -124,39 +168,55 @@ def _resolve_wave_path(ustx_path: Path, relative_path: object) -> str:
 def import_ustx(path: Path, title: str | None = None) -> Project:
     """Import a real OpenUtau 0.10 USTX project into OpenACE timeline semantics."""
     path = Path(path)
-    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise RuntimeError(f"invalid USTX project: {exc}") from exc
     if not isinstance(raw, dict) or "tracks" not in raw:
         raise RuntimeError("invalid USTX project: missing tracks")
     project = Project(title=title or str(raw.get("name") or path.stem), ppq=480)
-    tempos = raw.get("tempos") or []
+    tempos = _array(raw.get("tempos"), "tempos")
     if tempos:
-        project.tempo_map = [TempoPoint(ticks=int(item.get("position", 0)), bpm=float(item.get("bpm", 120.0)), curve="step") for item in tempos]
+        tempo_points = []
+        for item in tempos:
+            item = _mapping(item, "tempo")
+            tempo_points.append(TempoPoint(
+                ticks=_integer(item.get("position", 0), "tempo position"),
+                bpm=_floating(item.get("bpm", 120.0), "tempo bpm"),
+                curve="step",
+            ))
+        project.tempo_map = tempo_points
         project.bpm = project.tempo_map[0].bpm
-    signatures = raw.get("time_signatures") or []
+    signatures = _array(raw.get("time_signatures"), "time signatures")
     if signatures:
-        first = signatures[0]
+        first = _mapping(signatures[0], "time signature")
         project.time_signature = TimeSignature(
-            numerator=int(first.get("beat_per_bar", 4)),
-            denominator=int(first.get("beat_unit", 4)),
+            numerator=_integer(first.get("beat_per_bar", 4), "time signature beats"),
+            denominator=_integer(first.get("beat_unit", 4), "time signature unit"),
         )
-        project.signature_map = [
-            TimeSignaturePoint(
-                bar=max(1, int(item.get("bar_position", 0))),
-                numerator=int(item.get("beat_per_bar", 4)),
-                denominator=int(item.get("beat_unit", 4)),
-            )
-            for item in signatures[1:]
-            if int(item.get("bar_position", 0)) > 0
-        ]
+        signature_points = []
+        for item in signatures[1:]:
+            item = _mapping(item, "time signature")
+            bar = _integer(item.get("bar_position", 0), "time signature bar")
+            if bar > 0:
+                signature_points.append(TimeSignaturePoint(
+                    bar=max(1, bar),
+                    numerator=_integer(item.get("beat_per_bar", 4), "time signature beats"),
+                    denominator=_integer(item.get("beat_unit", 4), "time signature unit"),
+                ))
+        project.signature_map = signature_points
 
     voice_parts_by_track: dict[int, list[dict]] = {}
-    for part in raw.get("voice_parts") or []:
-        voice_parts_by_track.setdefault(int(part.get("track_no", 0)), []).append(part)
+    for part in _array(raw.get("voice_parts"), "voice parts"):
+        part = _mapping(part, "voice part")
+        voice_parts_by_track.setdefault(_integer(part.get("track_no", 0), "voice part track"), []).append(part)
     wave_parts_by_track: dict[int, list[dict]] = {}
-    for part in raw.get("wave_parts") or []:
-        wave_parts_by_track.setdefault(int(part.get("track_no", 0)), []).append(part)
+    for part in _array(raw.get("wave_parts"), "wave parts"):
+        part = _mapping(part, "wave part")
+        wave_parts_by_track.setdefault(_integer(part.get("track_no", 0), "wave part track"), []).append(part)
 
-    for index, raw_track in enumerate(raw.get("tracks") or []):
+    for index, raw_track in enumerate(_array(raw.get("tracks"), "tracks")):
+        raw_track = _mapping(raw_track, "track")
         voice_parts = voice_parts_by_track.get(index, [])
         track = Track(
             name=str(raw_track.get("track_name") or f"Track {index + 1}"),
@@ -167,15 +227,15 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
             openutau_phonemizer=str(raw_track.get("phonemizer") or ""),
             mute=bool(raw_track.get("mute", False)),
             solo=bool(raw_track.get("solo", False)),
-            volume=_linear_volume(float(raw_track.get("volume", 0.0))),
-            pan=_clamp(float(raw_track.get("pan", 0.0)) / 100.0, -1.0, 1.0),
+            volume=_linear_volume(_floating(raw_track.get("volume", 0.0), "track volume")),
+            pan=_clamp(_floating(raw_track.get("pan", 0.0), "track pan") / 100.0, -1.0, 1.0),
         )
-        for part in sorted(voice_parts, key=lambda item: int(item.get("position", 0))):
+        for part in sorted(voice_parts, key=lambda item: _integer(item.get("position", 0), "voice part position")):
             comment = str(part.get("comment") or "")
             if comment.startswith("OpenACE voice_id:"):
                 track.voice_id = comment.split(":", 1)[1].strip() or "zero-shot-reference"
-            position = int(part.get("position", 0))
-            for raw_note in sorted(part.get("notes") or [], key=lambda item: int(item.get("position", 0))):
+            position = _integer(part.get("position", 0), "voice part position")
+            for raw_note in sorted(_array(part.get("notes"), "voice part notes"), key=lambda item: _integer(_mapping(item, "note").get("position", 0), "note position")):
                 track.notes.append(_import_note(raw_note, position, track.notes[-1] if track.notes else None))
             curves = _import_curves(part.get("curves"), position)
             track.automation.dynamic.extend(curves["dynamic"])
@@ -184,11 +244,11 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
         track.automation.dynamic.sort(key=lambda point: point.ticks)
         track.automation.pitch_cents.sort(key=lambda point: point.ticks)
 
-        for part in sorted(wave_parts_by_track.get(index, []), key=lambda item: int(item.get("position", 0))):
-            file_seconds = float(part.get("file_duration_ms", 0.0)) / 1000.0
-            skip = max(0, int(part.get("skip", 0)))
-            trim = max(0, int(part.get("trim", 0)))
-            position = max(0, int(part.get("position", 0)))
+        for part in sorted(wave_parts_by_track.get(index, []), key=lambda item: _integer(item.get("position", 0), "wave part position")):
+            file_seconds = _floating(part.get("file_duration_ms", 0.0), "wave duration") / 1000.0
+            skip = max(0, _integer(part.get("skip", 0), "wave skip"))
+            trim = max(0, _integer(part.get("trim", 0), "wave trim"))
+            position = max(0, _integer(part.get("position", 0), "wave position"))
             file_start_ticks = position - skip
             file_start_seconds = project.ticks_to_seconds(file_start_ticks)
             file_end_ticks = project.seconds_to_ticks_float(file_start_seconds + file_seconds)
@@ -202,8 +262,8 @@ def import_ustx(path: Path, title: str | None = None) -> Project:
                 start_ticks=position,
                 duration_ticks=duration,
                 offset_ticks=skip,
-                fade_in_ticks=max(0, int(part.get("fadein", 0))),
-                fade_out_ticks=max(0, int(part.get("fadeout", 0))),
+                fade_in_ticks=max(0, _integer(part.get("fadein", 0), "wave fade-in")),
+                fade_out_ticks=max(0, _integer(part.get("fadeout", 0), "wave fade-out")),
                 label=str(part.get("name") or Path(source).name),
             )
             auto_analyze_clip_on_placement(project, imported_clip)

@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -47,6 +48,7 @@ from openace.core.diagnostics import (  # noqa: E402
 from openace.core.models import Project  # noqa: E402
 from openace.core.vocal_rendering import build_vocal_clip_render_plan  # noqa: E402
 from openace.engines.soulx import resolve_soulx_control_mode  # noqa: E402
+from openace.exporters.master import export_master_wav  # noqa: E402
 from openace.importers.audio import transcribe_lyric_words  # noqa: E402
 from scripts import verify_gpu_longform as longform  # noqa: E402
 
@@ -171,8 +173,68 @@ def run_studio_demo_chain(base: str, work: Path) -> dict[str, Any]:
     mp4_work = work / "studio_demo_karaoke.mp4"
     longform.http_download(f"{base}/api/projects/{project_id}/export/wav", master_work, timeout=1200)
     longform.http_download(f"{base}/api/projects/{project_id}/export/mp4", mp4_work, timeout=1800)
+    server_ass = sorted((work / "server_data" / "exports").glob("*.ass"), key=lambda path: path.stat().st_mtime, reverse=True)
+    if server_ass:
+        shutil.copy2(server_ass[0], mp4_work.with_suffix(".ass"))
     result["exports"] = {"master_wav": str(master_work), "karaoke_mp4": str(mp4_work)}
     return result
+
+
+def karaoke_melisma_ass_audit(mp4_path: Path) -> dict[str, Any]:
+    """Verify the generated ASS folds melisma continuation notes instead of printing '-'."""
+    ass_path = mp4_path.with_suffix(".ass")
+    if not ass_path.exists():
+        return {"ok": False, "ass_path": str(ass_path), "error": "missing generated ASS subtitle file"}
+    text = ass_path.read_text(encoding="utf-8")
+    lyric_chunks = re.findall(r"\{\\kf\d+\}([^,{}\r\n]*)", text)
+    hyphen_chunks = [chunk for chunk in lyric_chunks if chunk.strip() == "-"]
+    return {
+        "ok": not hyphen_chunks,
+        "ass_path": str(ass_path),
+        "lyric_chunk_count": len(lyric_chunks),
+        "hyphen_chunk_count": len(hyphen_chunks),
+    }
+
+
+def studio_mix_clarity_comparison(project: Project, bgm_track, work: Path) -> dict[str, Any]:
+    """Compare lyric intelligibility of the current pocket mix with the previous 0.66/no-EQ mix.
+
+    Both masters are re-rendered from the exact same freshly generated vocal and BGM
+    inputs, so the comparison isolates the mix change rather than stochastic ACE-Step
+    output variation. faster-whisper hit rate is an objective intelligibility proxy,
+    not a substitute for final human listening.
+    """
+    outdir = work / "clarity_compare"
+    outdir.mkdir(parents=True, exist_ok=True)
+    variants: dict[str, tuple[Project, str]] = {}
+    current = project.model_copy(deep=True)
+    variants["pocket_v056_eq"] = (current, "current 0.56 + vocal-pocket EQ")
+    previous = project.model_copy(deep=True)
+    previous_bgm = next(track for track in previous.tracks if track.id == bgm_track.id)
+    previous_bgm.volume = 0.66
+    previous_bgm.effects = []
+    variants["previous_v066_no_eq"] = (previous, "previous 0.66 without vocal-pocket EQ")
+
+    rows: dict[str, Any] = {}
+    for key, (variant, label) in variants.items():
+        wav = outdir / f"{key}.wav"
+        export_master_wav(variant, wav)
+        rows[key] = {
+            "label": label,
+            "asr": asr_studio_demo(wav),
+        }
+    current_hits = int(rows["pocket_v056_eq"]["asr"].get("hits") or 0)
+    previous_hits = int(rows["previous_v066_no_eq"]["asr"].get("hits") or 0)
+    total = int(rows["pocket_v056_eq"]["asr"].get("total") or 0)
+    hit_delta = current_hits - previous_hits
+    score_delta = round((current_hits - previous_hits) / total, 3) if total else 0.0
+    return {
+        "ok": hit_delta > 0,
+        "metric": "faster-whisper lyric-token hits on the full master mix; identical vocal/BGM inputs, only mix settings differ",
+        "hit_delta": hit_delta,
+        "score_delta": score_delta,
+        "rows": rows,
+    }
 
 
 def analyze_studio_demo(chain: dict[str, Any], work: Path) -> dict[str, Any]:
@@ -282,6 +344,47 @@ def analyze_studio_demo(chain: dict[str, Any], work: Path) -> dict[str, Any]:
     if duration_delta > 0.08:
         failures.append(f"karaoke MP4/audio duration delta {duration_delta:.3f}s >0.08s")
 
+    svs_message = str(chain.get("jobs", {}).get("svs", {}).get("message") or "")
+    cache_reuse_match = re.search(r"(\d+) cache reuse\(s\)", svs_message)
+    cache_reuses = int(cache_reuse_match.group(1)) if cache_reuse_match else None
+    if cache_reuses != 0:
+        failures.append(f"studio demo SVS cache reuse count is {cache_reuses}, expected 0")
+
+    bgm_job_id = str(chain.get("jobs", {}).get("vocal2bgm", {}).get("id") or "")
+    bgm_track = next(
+        (
+            track
+            for track in project.tracks
+            if track.created_by_job_id == bgm_job_id or any(clip.created_by_job_id == bgm_job_id for clip in track.clips)
+        ),
+        None,
+    )
+    bgm_mix_audit: dict[str, Any] = {"ok": False, "error": "vocal2bgm track not found"}
+    if bgm_track is not None:
+        eq = next((effect.eq3 for effect in bgm_track.effects if effect.type == "eq3" and effect.eq3 is not None), None)
+        bgm_mix_audit = {
+            "ok": abs(float(bgm_track.volume) - 0.56) <= 1e-6
+            and eq is not None
+            and abs(float(eq.mid.frequency_hz) - 2400.0) <= 1e-6
+            and abs(float(eq.mid.gain_db) + 2.0) <= 1e-6,
+            "track_id": bgm_track.id,
+            "volume": bgm_track.volume,
+            "mid_eq_frequency_hz": eq.mid.frequency_hz if eq is not None else None,
+            "mid_eq_gain_db": eq.mid.gain_db if eq is not None else None,
+        }
+    if not bgm_mix_audit["ok"]:
+        failures.append(f"studio demo BGM vocal-pocket mix audit failed: {bgm_mix_audit}")
+
+    mix_clarity: dict[str, Any] = {"ok": False, "error": "vocal2bgm track not found"}
+    if bgm_track is not None:
+        mix_clarity = studio_mix_clarity_comparison(project, bgm_track, work)
+    if not mix_clarity.get("ok"):
+        failures.append(f"studio demo vocal-clarity comparison did not improve over previous mix: {mix_clarity}")
+
+    ass_audit = karaoke_melisma_ass_audit(mp4)
+    if not ass_audit.get("ok"):
+        failures.append(f"karaoke ASS melisma hyphen audit failed: {ass_audit}")
+
     return {
         "ok": not failures,
         "failures": failures,
@@ -296,6 +399,10 @@ def analyze_studio_demo(chain: dict[str, Any], work: Path) -> dict[str, Any]:
         "clip_onset_rms_db": clip_onset_rms_db,
         "vocal_12_20khz_ratio": hf_audit,
         "video": video,
+        "svs_cache_reuses": cache_reuses,
+        "bgm_mix_audit": bgm_mix_audit,
+        "master_mix_clarity": mix_clarity,
+        "karaoke_ass_audit": ass_audit,
         "dry_vocal_end_s": round(dry_end, 3),
         "xray_path": str(xray),
     }
@@ -307,6 +414,10 @@ def write_studio_demo_report(report: dict[str, Any]) -> None:
     gpu = report.get("gpu", {})
     loud = analysis.get("master", {}).get("ffmpeg_loudness", {})
     video_delta = analysis.get("video", {}).get("duration_delta_s")
+    clarity = analysis.get("master_mix_clarity", {})
+    clarity_rows = clarity.get("rows", {})
+    clarity_current = clarity_rows.get("pocket_v056_eq", {}).get("asr", {})
+    clarity_previous = clarity_rows.get("previous_v066_no_eq", {}).get("asr", {})
     lines = [
         "# OpenACE Studio Demo 真实 GPU 自然演唱验收报告",
         "",
@@ -326,6 +437,10 @@ def write_studio_demo_report(report: dict[str, Any]) -> None:
         f"| ASR intelligibility | {analysis.get('asr', {}).get('score')} | >= 0.50 | {'PASS' if analysis.get('asr', {}).get('ok') else 'FAIL'} |",
         f"| Clip boundary seams | {analysis.get('seams', {}).get('worst_max_sample_step')} | < 0.22 | {'PASS' if analysis.get('seams', {}).get('ok') else 'FAIL'} |",
         f"| MP4 duration delta | {video_delta} s | <= 0.08 | {'PASS' if video_delta is not None and float(video_delta) <= 0.08 else 'FAIL'} |",
+        f"| SVS cache reuses | {analysis.get('svs_cache_reuses')} | 0 | {'PASS' if analysis.get('svs_cache_reuses') == 0 else 'FAIL'} |",
+        f"| BGM vocal-pocket mix | volume {analysis.get('bgm_mix_audit', {}).get('volume')}, 2400Hz {analysis.get('bgm_mix_audit', {}).get('mid_eq_gain_db')}dB | 0.56 / -2.0dB | {'PASS' if analysis.get('bgm_mix_audit', {}).get('ok') else 'FAIL'} |",
+        f"| Master lyric ASR clarity | {clarity_current.get('hits')}/{clarity_current.get('total')} vs previous {clarity_previous.get('hits')}/{clarity_previous.get('total')} | improved | {'PASS' if clarity.get('ok') else 'FAIL'} |",
+        f"| Karaoke melisma hyphens | {analysis.get('karaoke_ass_audit', {}).get('hyphen_chunk_count')} | 0 | {'PASS' if analysis.get('karaoke_ass_audit', {}).get('ok') else 'FAIL'} |",
         "",
         "## 音质专项诊断（Score Control + Pre-roll + 抗混叠高频能量）",
         "",
@@ -351,6 +466,7 @@ def write_studio_demo_report(report: dict[str, Any]) -> None:
         "- `studio_demo_spectrogram.png`：主混音频谱图（用于核查 `12–20 kHz` 镜像抑制）。",
         "- `studio_demo_vocal_xray.png`：人声 F0 与音素对齐诊断。",
         "- `studio_demo_karaoke_*.png`：1080p 卡拉 OK MP4 关键帧截图。",
+        "- `studio_demo_karaoke.ass`：实际烧录的卡拉 OK 字幕脚本（验证延音符折叠）。",
         "",
     ]
     (DOCS_OUT / "REPORT.md").write_text("\n".join(lines), encoding="utf-8")
@@ -400,6 +516,7 @@ def main() -> int:
         longform.encode_mp3(bgm, DOCS_OUT / "studio_demo_bgm_192k.mp3")
         longform.write_spectrogram(master, DOCS_OUT / "studio_demo_spectrogram.png")
         shutil.copy2(analysis["xray_path"], DOCS_OUT / "studio_demo_vocal_xray.png")
+        shutil.copy2(Path(chain["exports"]["karaoke_mp4"]).with_suffix(".ass"), DOCS_OUT / "studio_demo_karaoke.ass")
 
         timeline = chain.get("timeline") or {}
         frame_times = [
@@ -421,6 +538,7 @@ def main() -> int:
             "master_spectrogram": "studio_demo_spectrogram.png",
             "vocal_xray": "studio_demo_vocal_xray.png",
             "karaoke_keyframes": keyframes,
+            "karaoke_ass": "studio_demo_karaoke.ass",
         }
         report["failures"] = list(analysis.get("failures", []))
         report["ok"] = not report["failures"]

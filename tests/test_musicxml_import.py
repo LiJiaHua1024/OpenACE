@@ -239,3 +239,31 @@ def test_musicxml_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     mcp_payload = json.loads(mcp_module.import_musicxml_project(str(source), "MCP score", "auto"))
     assert mcp_payload["title"] == "MCP score"
     assert mcp_payload["tracks"][0]["notes"][1]["lyric"] == "lo"
+
+
+def test_compressed_musicxml_missing_rootfile_is_controlled(tmp_path):
+    archive_path = tmp_path / "missing-root.mxl"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr("META-INF/container.xml", "<container><rootfiles><rootfile full-path='missing.musicxml'/></rootfiles></container>")
+
+    with pytest.raises(RuntimeError, match="rootfile is missing"):
+        import_musicxml(archive_path)
+
+
+def test_project_import_endpoints_return_422_for_malformed_inputs(tmp_path, monkeypatch):
+    store = ProjectStore(tmp_path / "api-projects")
+    monkeypatch.setattr(app_module, "store", store)
+    client = TestClient(app_module.app)
+
+    bad_midi = client.post("/api/import/midi", files={"file": ("bad.mid", b"x", "audio/midi")})
+    assert bad_midi.status_code == 422
+
+    malformed_mxl = tmp_path / "malformed.mxl"
+    with zipfile.ZipFile(malformed_mxl, "w") as archive:
+        archive.writestr("META-INF/container.xml", "<container><rootfiles><rootfile full-path='missing.musicxml'/></rootfiles></container>")
+    with malformed_mxl.open("rb") as handle:
+        bad_musicxml = client.post("/api/import/musicxml", files={"file": ("malformed.mxl", handle, "application/vnd.recordare.musicxml")})
+    assert bad_musicxml.status_code == 422
+
+    bad_ustx_zip = client.post("/api/import/ustx", files={"file": ("bad.zip", b"not-a-zip", "application/zip")})
+    assert bad_ustx_zip.status_code == 422

@@ -132,6 +132,7 @@ from openace.core.runtime_diagnostics import collect_runtime_diagnostics
 from openace.core.sample_library import LocalSampleLibrary
 from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.score_range import slice_project_score_range
+from openace.core.service_discovery import loopback_server_base_url
 from openace.core.templates import LocalTemplateLibrary
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.core.unison import (
@@ -193,7 +194,7 @@ def notify_web(project) -> None:
 
         body = json.dumps(project.model_dump(mode="json")).encode("utf-8")
         req = urllib.request.Request(
-            "http://127.0.0.1:8787/api/internal/project-updated",
+            loopback_server_base_url() + "/api/internal/project-updated",
             data=body,
             headers={"Content-Type": "application/json"},
             method="POST",
@@ -209,7 +210,7 @@ def notify_project_deleted(project_id: str) -> None:
 
         body = json.dumps({"project_id": project_id}).encode("utf-8")
         req = urllib.request.Request(
-            "http://127.0.0.1:8787/api/internal/project-deleted",
+            loopback_server_base_url() + "/api/internal/project-deleted",
             data=body,
             headers={"Content-Type": "application/json"},
             method="POST",
@@ -223,7 +224,7 @@ def notify_media(media: dict, action: str) -> None:
     try:
         import urllib.request
         body = json.dumps({"action": action, "media": media}).encode("utf-8")
-        req = urllib.request.Request("http://127.0.0.1:8787/api/internal/media-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        req = urllib.request.Request(loopback_server_base_url() + "/api/internal/media-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
         urllib.request.urlopen(req, timeout=0.25).read()
     except Exception:
         pass
@@ -233,7 +234,7 @@ def notify_voice_library(payload: dict) -> None:
     try:
         import urllib.request
         body = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request("http://127.0.0.1:8787/api/internal/voice-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        req = urllib.request.Request(loopback_server_base_url() + "/api/internal/voice-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
         urllib.request.urlopen(req, timeout=0.25).read()
     except Exception:
         pass
@@ -243,7 +244,7 @@ def notify_instrument_library(payload: dict) -> None:
     try:
         import urllib.request
         body = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request("http://127.0.0.1:8787/api/internal/instrument-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        req = urllib.request.Request(loopback_server_base_url() + "/api/internal/instrument-library-updated", data=body, headers={"Content-Type": "application/json"}, method="POST")
         urllib.request.urlopen(req, timeout=0.25).read()
     except Exception:
         pass
@@ -1086,7 +1087,7 @@ def cancel_render_job(job_id: str) -> str:
     try:
         import urllib.request
 
-        request = urllib.request.Request(f"http://127.0.0.1:8787/api/jobs/{job_id}/cancel", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(f"{loopback_server_base_url()}/api/jobs/{job_id}/cancel", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(request, timeout=1.0) as response:
             return response.read().decode("utf-8")
     except Exception:

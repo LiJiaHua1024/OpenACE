@@ -618,6 +618,12 @@ export default function ArrangementView(props: Props) {
   const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
   const tickForX = (x: number) => Math.max(0, Math.round(scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq))
 
+  useEffect(() => () => {
+    const context = audioContextRef.current
+    audioContextRef.current = null
+    if (context && context.state !== 'closed') void context.close().catch(() => {})
+  }, [])
+
   useEffect(() => {
     if (!clipEditorMenu) return
     const close = () => setClipEditorMenu(null)

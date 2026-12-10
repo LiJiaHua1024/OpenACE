@@ -1,0 +1,1019 @@
+{
+  "started_at": "2026-12-10T13:51:12+0000",
+  "fixture_mode": false,
+  "gpu": {
+    "name": "Tesla T4",
+    "memory_total": "15360 MiB",
+    "driver_version": "580.196.07",
+    "initial_memory_used_mib": 208
+  },
+  "vocal_matrix": {
+    "en": {
+      "project_id": "project_0506521bcf31",
+      "job_id": "job_54dec7ed83eb",
+      "job_message": "completed",
+      "reference_voice": "/home/ubuntu/repos/OpenACE/openace/resources/premade_voices/soulx_demo_en_prompt.mp3",
+      "language": "en",
+      "expected_text": "We chase the morning light through open skies",
+      "resolved_control_mode": "score",
+      "duration_s": 13.375,
+      "audio": {
+        "mp3": "en_score_dry_192k.mp3",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_0506521bcf31/job_54dec7ed83eb/vocal.wav",
+        "duration_s": 13.375,
+        "sample_rate": 24000,
+        "finite": true,
+        "peak": 0.658081,
+        "max_abs_dc_offset": 2.5e-05,
+        "dc_energy_ratio": 0.0,
+        "sub20hz_energy_ratio": 4.4e-05,
+        "ac_rms": 0.168003,
+        "ffmpeg_loudness": {
+          "input_i": -16.33,
+          "input_tp": -3.56,
+          "input_lra": 7.6,
+          "input_thresh": -26.51,
+          "target_offset": 0.12
+        }
+      },
+      "f0_acoustic": {
+        "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
+        "frame_ms": 10.0,
+        "note_count": 8,
+        "onset": {
+          "measured_count": 8,
+          "unmeasured_count": 0,
+          "median_abs_error_ms": 35.0,
+          "max_abs_error_ms": 95.0,
+          "notes": [
+            {
+              "note_id": "note_52fea45f95f3",
+              "expected_s": 0.625,
+              "measured_s": 0.67,
+              "error_ms": 45.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_4569fc7db7f4",
+              "expected_s": 1.875,
+              "measured_s": 1.94,
+              "error_ms": 65.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_5f70b995604b",
+              "expected_s": 3.125,
+              "measured_s": 3.12,
+              "error_ms": -5.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_e85e5d5301ed",
+              "expected_s": 3.75,
+              "measured_s": 3.75,
+              "error_ms": 0.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_7062b5b0d6ef",
+              "expected_s": 5.625,
+              "measured_s": 5.59,
+              "error_ms": -35.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_661643bec956",
+              "expected_s": 8.125,
+              "measured_s": 8.12,
+              "error_ms": -5.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_09da5df6dfbd",
+              "expected_s": 9.375,
+              "measured_s": 9.34,
+              "error_ms": -35.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_960003936570",
+              "expected_s": 10.625,
+              "measured_s": 10.72,
+              "error_ms": 95.0,
+              "status": "measured",
+              "reason": ""
+            }
+          ]
+        },
+        "pitch": {
+          "measured_frame_count": 1210,
+          "median_signed_error_cents": 0.0,
+          "median_abs_error_cents": 20.0,
+          "p95_abs_error_cents": 90.0,
+          "notes": [
+            {
+              "note_id": "note_52fea45f95f3",
+              "frame_count": 75,
+              "median_signed_error_cents": -10.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_4569fc7db7f4",
+              "frame_count": 75,
+              "median_signed_error_cents": 20.0,
+              "median_abs_error_cents": 30.0
+            },
+            {
+              "note_id": "note_5f70b995604b",
+              "frame_count": 38,
+              "median_signed_error_cents": 25.0,
+              "median_abs_error_cents": 25.0
+            },
+            {
+              "note_id": "note_e85e5d5301ed",
+              "frame_count": 113,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_7062b5b0d6ef",
+              "frame_count": 150,
+              "median_signed_error_cents": 20.0,
+              "median_abs_error_cents": 20.0
+            },
+            {
+              "note_id": "note_661643bec956",
+              "frame_count": 75,
+              "median_signed_error_cents": 20.0,
+              "median_abs_error_cents": 30.0
+            },
+            {
+              "note_id": "note_09da5df6dfbd",
+              "frame_count": 75,
+              "median_signed_error_cents": 20.0,
+              "median_abs_error_cents": 30.0
+            },
+            {
+              "note_id": "note_960003936570",
+              "frame_count": 150,
+              "median_signed_error_cents": -10.0,
+              "median_abs_error_cents": 20.0
+            }
+          ]
+        }
+      },
+      "asr": {
+        "ok": true,
+        "requested_language": "en",
+        "used_language": "en",
+        "detected_language": "en",
+        "model": "medium",
+        "transcript": "We chase the morning light through open skies",
+        "hits": 8,
+        "total": 8,
+        "hit_rate": 1.0,
+        "expected_units": [
+          "we",
+          "chase",
+          "the",
+          "morning",
+          "light",
+          "through",
+          "open",
+          "skies"
+        ]
+      },
+      "silence": {
+        "longest_internal_low_energy_s": 0.0,
+        "low_energy_threshold_db": -50.0,
+        "analysis_start_s": 0.625,
+        "analysis_end_s": 13.125
+      },
+      "ok": true,
+      "failures": []
+    },
+    "yue": {
+      "project_id": "project_96d46019ff00",
+      "job_id": "job_eab3d565720f",
+      "job_message": "completed",
+      "reference_voice": "/home/ubuntu/repos/OpenACE/openace/resources/premade_voices/soulx_demo_zh_prompt.mp3",
+      "language": "yue",
+      "expected_text": "今夜星光輕輕照亮海港",
+      "resolved_control_mode": "score",
+      "duration_s": 13.9452,
+      "audio": {
+        "mp3": "yue_score_dry_192k.mp3",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_96d46019ff00/job_eab3d565720f/vocal.wav",
+        "duration_s": 13.9452,
+        "sample_rate": 24000,
+        "finite": true,
+        "peak": 0.254639,
+        "max_abs_dc_offset": 2.2e-05,
+        "dc_energy_ratio": 0.0,
+        "sub20hz_energy_ratio": 0.000109,
+        "ac_rms": 0.037406,
+        "ffmpeg_loudness": {
+          "input_i": -29.04,
+          "input_tp": -11.79,
+          "input_lra": 5.5,
+          "input_thresh": -39.17,
+          "target_offset": 1.13
+        }
+      },
+      "f0_acoustic": {
+        "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
+        "frame_ms": 10.0,
+        "note_count": 11,
+        "onset": {
+          "measured_count": 10,
+          "unmeasured_count": 1,
+          "median_abs_error_ms": 35.0,
+          "max_abs_error_ms": 103.5,
+          "notes": [
+            {
+              "note_id": "note_8a762f2b43eb",
+              "expected_s": 0.6522,
+              "measured_s": 0.72,
+              "error_ms": 67.8,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_7cedc761b222",
+              "expected_s": 1.3043,
+              "measured_s": 1.27,
+              "error_ms": -34.3,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_81622ef9404d",
+              "expected_s": 1.9565,
+              "measured_s": 2.06,
+              "error_ms": 103.5,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_1a367d242291",
+              "expected_s": 3.2609,
+              "measured_s": 3.23,
+              "error_ms": -30.9,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_fa81fba3f166",
+              "expected_s": 4.5652,
+              "measured_s": 4.53,
+              "error_ms": -35.2,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_c4fbf0e9c8ab",
+              "expected_s": 5.2174,
+              "measured_s": 5.21,
+              "error_ms": -7.4,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_af9925224ceb",
+              "expected_s": 5.8696,
+              "measured_s": 5.83,
+              "error_ms": -39.6,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_90ac4c043fa0",
+              "expected_s": 7.1739,
+              "measured_s": 7.17,
+              "error_ms": -3.9,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_047befa47c7a",
+              "expected_s": 9.1304,
+              "measured_s": null,
+              "error_ms": null,
+              "status": "unmeasured",
+              "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
+            },
+            {
+              "note_id": "note_60f12e65251a",
+              "expected_s": 10.4348,
+              "measured_s": 10.4,
+              "error_ms": -34.8,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_69fbfc590e07",
+              "expected_s": 11.7391,
+              "measured_s": 11.7,
+              "error_ms": -39.1,
+              "status": "measured",
+              "reason": ""
+            }
+          ]
+        },
+        "pitch": {
+          "measured_frame_count": 1280,
+          "median_signed_error_cents": 0.0,
+          "median_abs_error_cents": 10.0,
+          "p95_abs_error_cents": 90.0,
+          "notes": [
+            {
+              "note_id": "note_8a762f2b43eb",
+              "frame_count": 39,
+              "median_signed_error_cents": -10.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_7cedc761b222",
+              "frame_count": 39,
+              "median_signed_error_cents": -10.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_81622ef9404d",
+              "frame_count": 79,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_1a367d242291",
+              "frame_count": 78,
+              "median_signed_error_cents": -0.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_fa81fba3f166",
+              "frame_count": 39,
+              "median_signed_error_cents": 10.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_c4fbf0e9c8ab",
+              "frame_count": 39,
+              "median_signed_error_cents": 20.0,
+              "median_abs_error_cents": 20.0
+            },
+            {
+              "note_id": "note_af9925224ceb",
+              "frame_count": 78,
+              "median_signed_error_cents": 10.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_90ac4c043fa0",
+              "frame_count": 117,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 0.0
+            },
+            {
+              "note_id": "note_047befa47c7a",
+              "frame_count": 78,
+              "median_signed_error_cents": 30.0,
+              "median_abs_error_cents": 30.0
+            },
+            {
+              "note_id": "note_60f12e65251a",
+              "frame_count": 78,
+              "median_signed_error_cents": 10.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_69fbfc590e07",
+              "frame_count": 117,
+              "median_signed_error_cents": -10.0,
+              "median_abs_error_cents": 20.0
+            }
+          ]
+        }
+      },
+      "asr": {
+        "ok": true,
+        "requested_language": "yue",
+        "used_language": "auto",
+        "detected_language": "zh",
+        "model": "medium",
+        "transcript": "人 夜 星 光 輕 輕 照 亮 海 港",
+        "hits": 9,
+        "total": 10,
+        "hit_rate": 0.9,
+        "expected_units": [
+          "今",
+          "夜",
+          "星",
+          "光",
+          "輕",
+          "輕",
+          "照",
+          "亮",
+          "海",
+          "港"
+        ]
+      },
+      "silence": {
+        "longest_internal_low_energy_s": 0.1,
+        "low_energy_threshold_db": -50.0,
+        "analysis_start_s": 0.652,
+        "analysis_end_s": 13.696
+      },
+      "ok": true,
+      "failures": []
+    },
+    "mixed": {
+      "project_id": "project_53c2f51d0ac3",
+      "job_id": "job_8b6f586cba41",
+      "job_message": "completed",
+      "reference_voice": "/home/ubuntu/repos/OpenACE/openace/resources/premade_voices/soulx_demo_zh_prompt.mp3",
+      "language": "mixed",
+      "expected_text": "我们迎着晨光 sing for the light",
+      "resolved_control_mode": "score",
+      "duration_s": 12.85,
+      "audio": {
+        "mp3": "mixed_score_dry_192k.mp3",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_53c2f51d0ac3/job_8b6f586cba41/vocal.wav",
+        "duration_s": 12.85,
+        "sample_rate": 24000,
+        "finite": true,
+        "peak": 0.320709,
+        "max_abs_dc_offset": 1.6e-05,
+        "dc_energy_ratio": 0.0,
+        "sub20hz_energy_ratio": 6.1e-05,
+        "ac_rms": 0.055441,
+        "ffmpeg_loudness": {
+          "input_i": -25.67,
+          "input_tp": -9.8,
+          "input_lra": 9.0,
+          "input_thresh": -35.93,
+          "target_offset": 0.24
+        }
+      },
+      "f0_acoustic": {
+        "method": "librosa/pyin sustained target-pitch onset and target-curve deviation; 10ms-frame estimate, not sample-exact proof",
+        "frame_ms": 10.0,
+        "note_count": 10,
+        "onset": {
+          "measured_count": 10,
+          "unmeasured_count": 0,
+          "median_abs_error_ms": 40.0,
+          "max_abs_error_ms": 120.0,
+          "notes": [
+            {
+              "note_id": "note_abbba2755c47",
+              "expected_s": 0.6,
+              "measured_s": 0.71,
+              "error_ms": 110.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_6966baa37fff",
+              "expected_s": 1.2,
+              "measured_s": 1.16,
+              "error_ms": -40.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_02a1a4fdc884",
+              "expected_s": 1.8,
+              "measured_s": 1.76,
+              "error_ms": -40.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_488bb94c47a8",
+              "expected_s": 2.4,
+              "measured_s": 2.36,
+              "error_ms": -40.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_ff10fd44da0f",
+              "expected_s": 3.0,
+              "measured_s": 3.12,
+              "error_ms": 120.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_093fc3ad761c",
+              "expected_s": 4.2,
+              "measured_s": 4.16,
+              "error_ms": -40.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_ddd55d026c8c",
+              "expected_s": 6.0,
+              "measured_s": 6.12,
+              "error_ms": 120.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_051c57174d39",
+              "expected_s": 7.8,
+              "measured_s": 7.81,
+              "error_ms": 10.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_0124ed7c9744",
+              "expected_s": 9.0,
+              "measured_s": 8.97,
+              "error_ms": -30.0,
+              "status": "measured",
+              "reason": ""
+            },
+            {
+              "note_id": "note_45edfd65a9e6",
+              "expected_s": 9.6,
+              "measured_s": 9.6,
+              "error_ms": 0.0,
+              "status": "measured",
+              "reason": ""
+            }
+          ]
+        },
+        "pitch": {
+          "measured_frame_count": 1145,
+          "median_signed_error_cents": 0.0,
+          "median_abs_error_cents": 10.0,
+          "p95_abs_error_cents": 130.0,
+          "notes": [
+            {
+              "note_id": "note_abbba2755c47",
+              "frame_count": 37,
+              "median_signed_error_cents": -20.0,
+              "median_abs_error_cents": 20.0
+            },
+            {
+              "note_id": "note_6966baa37fff",
+              "frame_count": 37,
+              "median_signed_error_cents": -20.0,
+              "median_abs_error_cents": 30.0
+            },
+            {
+              "note_id": "note_02a1a4fdc884",
+              "frame_count": 37,
+              "median_signed_error_cents": 10.0,
+              "median_abs_error_cents": 20.0
+            },
+            {
+              "note_id": "note_488bb94c47a8",
+              "frame_count": 37,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_ff10fd44da0f",
+              "frame_count": 73,
+              "median_signed_error_cents": -0.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_093fc3ad761c",
+              "frame_count": 108,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_ddd55d026c8c",
+              "frame_count": 108,
+              "median_signed_error_cents": 5.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_051c57174d39",
+              "frame_count": 73,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_0124ed7c9744",
+              "frame_count": 37,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 20.0
+            },
+            {
+              "note_id": "note_45edfd65a9e6",
+              "frame_count": 181,
+              "median_signed_error_cents": 10.0,
+              "median_abs_error_cents": 10.0
+            }
+          ]
+        }
+      },
+      "asr": {
+        "ok": true,
+        "requested_language": "auto",
+        "used_language": "auto",
+        "detected_language": "zh",
+        "model": "medium",
+        "transcript": "我們 迎 著 晨 光 Sing for the light",
+        "hits": 8,
+        "total": 10,
+        "hit_rate": 0.8,
+        "expected_units": [
+          "我",
+          "们",
+          "迎",
+          "着",
+          "晨",
+          "光",
+          "sing",
+          "for",
+          "the",
+          "light"
+        ]
+      },
+      "silence": {
+        "longest_internal_low_energy_s": 0.1,
+        "low_energy_threshold_db": -50.0,
+        "analysis_start_s": 0.6,
+        "analysis_end_s": 12.6
+      },
+      "ok": true,
+      "failures": []
+    }
+  },
+  "acestep": {
+    "repaint": {
+      "project_id": "project_98d97e8e8ce4",
+      "job_id": "job_4d3aa60e8274",
+      "range_s": [
+        5.0,
+        10.0
+      ],
+      "lyrics": "晚风轻轻吹过窗台",
+      "before": {
+        "mp3": "repaint_before_192k.mp3",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/ace_validation_source_18s.wav",
+        "duration_s": 18.0,
+        "sample_rate": 48000,
+        "finite": true,
+        "peak": 0.743612,
+        "max_abs_dc_offset": 0.000676,
+        "dc_energy_ratio": 1.2e-05,
+        "sub20hz_energy_ratio": 8.2e-05,
+        "ac_rms": 0.154819,
+        "ffmpeg_loudness": {
+          "input_i": -14.28,
+          "input_tp": -2.57,
+          "input_lra": 3.2,
+          "input_thresh": -24.28,
+          "target_offset": 0.27
+        }
+      },
+      "after": {
+        "mp3": "repaint_after_192k.mp3",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_98d97e8e8ce4/job_4d3aa60e8274/accompaniment.wav",
+        "duration_s": 18.0,
+        "sample_rate": 48000,
+        "finite": true,
+        "peak": 0.743622,
+        "max_abs_dc_offset": 0.000526,
+        "dc_energy_ratio": 9e-06,
+        "sub20hz_energy_ratio": 9e-05,
+        "ac_rms": 0.127763,
+        "ffmpeg_loudness": {
+          "input_i": -14.55,
+          "input_tp": -2.57,
+          "input_lra": 8.3,
+          "input_thresh": -24.6,
+          "target_offset": 0.28
+        }
+      },
+      "boundaries": {
+        "ok": true,
+        "worst_max_sample_step": 0.037552,
+        "threshold": 0.22,
+        "rows": [
+          {
+            "time_s": 5.0,
+            "max_sample_step": 0.037552,
+            "p95_sample_step": 0.019614,
+            "ratio": 1.91
+          },
+          {
+            "time_s": 10.0,
+            "max_sample_step": 0.035736,
+            "p95_sample_step": 0.017397,
+            "ratio": 2.05
+          }
+        ],
+        "duration_delta_s": 0.0
+      },
+      "integration": {
+        "clip_id": "clip_2a2a91d39987",
+        "updated_clip_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_98d97e8e8ce4/job_4d3aa60e8274/accompaniment.wav"
+      },
+      "ok": true,
+      "failures": []
+    },
+    "instrument_layer": {
+      "project_id": "project_a169665d49df",
+      "job_id": "job_668d54765916",
+      "selection_s": [
+        3.0,
+        15.0
+      ],
+      "music_track": "strings",
+      "layer": {
+        "mp3": "lego_strings_layer_192k.mp3",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_a169665d49df/job_668d54765916/accompaniment.wav",
+        "duration_s": 12.0,
+        "sample_rate": 48000,
+        "finite": true,
+        "peak": 0.891266,
+        "max_abs_dc_offset": 0.002373,
+        "dc_energy_ratio": 0.000428,
+        "sub20hz_energy_ratio": 0.022766,
+        "ac_rms": 0.092355,
+        "ffmpeg_loudness": {
+          "input_i": -19.65,
+          "input_tp": -1.0,
+          "input_lra": 2.3,
+          "input_thresh": -29.65,
+          "target_offset": 0.35
+        }
+      },
+      "total_mix": {
+        "mp3": "lego_total_mix_192k.mp3",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/lego_total_mix.wav",
+        "duration_s": 18.0,
+        "sample_rate": 48000,
+        "finite": true,
+        "peak": 0.881094,
+        "max_abs_dc_offset": 0.001368,
+        "dc_energy_ratio": 5.6e-05,
+        "sub20hz_energy_ratio": 0.00375,
+        "ac_rms": 0.159829,
+        "ffmpeg_loudness": {
+          "input_i": -14.2,
+          "input_tp": -1.1,
+          "input_lra": 3.2,
+          "input_thresh": -24.2,
+          "target_offset": 0.19
+        }
+      },
+      "arrangement_clip": {
+        "id": "clip_f06953b9ecf1",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_a169665d49df/job_668d54765916/accompaniment.wav",
+        "start_ticks": 2880,
+        "duration_ticks": 11520,
+        "offset_ticks": 0,
+        "fade_in_ticks": 0,
+        "fade_out_ticks": 0,
+        "gain_db": 0.0,
+        "disabled": false,
+        "label": "Strings layer",
+        "color": null,
+        "transcribed_lyrics": [],
+        "analyzed_bpm": null,
+        "beat_times": [
+          0.170667,
+          0.757333,
+          1.333333,
+          1.845333,
+          2.357333,
+          2.869333,
+          3.328,
+          3.904,
+          4.330667,
+          4.778667,
+          5.301333,
+          5.813333,
+          6.282667,
+          6.784,
+          7.285333,
+          7.797333,
+          8.309333,
+          8.789333,
+          9.322667,
+          9.845333,
+          10.464,
+          10.976,
+          11.488
+        ],
+        "downbeat_times": [
+          1.333333,
+          3.328,
+          5.301333,
+          7.285333,
+          9.322667,
+          11.488
+        ],
+        "processing_history": [],
+        "warp_active": false,
+        "warp_mode": "crisp",
+        "warp_slide_seconds": 0.0,
+        "warp_slide_ticks": null,
+        "warp_markers": [],
+        "warp_source": null,
+        "created_by_job_id": "job_668d54765916",
+        "updated_by_job_id": null
+      },
+      "expected_start_ticks": 2880,
+      "ok": true,
+      "failures": [],
+      "before_total_mix": {
+        "mp3": "lego_before_total_mix_192k.mp3",
+        "path": "artifacts/gpu_v02_validation_work/lego_before_total_mix.wav",
+        "duration_s": 18.0,
+        "sample_rate": 48000,
+        "finite": true,
+        "peak": 0.768403,
+        "max_abs_dc_offset": 0.000698,
+        "dc_energy_ratio": 1.2e-05,
+        "sub20hz_energy_ratio": 8.2e-05,
+        "ac_rms": 0.15998,
+        "ffmpeg_loudness": {
+          "input_i": -14.0,
+          "input_tp": -2.29,
+          "input_lra": 3.2,
+          "input_thresh": -24.0,
+          "target_offset": 0.27
+        }
+      }
+    },
+    "music_enhance": {
+      "project_id": "project_ae0ebefec718",
+      "job_id": "job_1bce6dcf01f8",
+      "selection_s": [
+        2.0,
+        14.0
+      ],
+      "before": {
+        "mp3": "music_enhance_before_192k.mp3",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_ae0ebefec718/music_enhance_inputs/e4461abe65f68e9c.wav",
+        "duration_s": 12.0,
+        "sample_rate": 48000,
+        "finite": true,
+        "peak": 0.642926,
+        "max_abs_dc_offset": 0.000595,
+        "dc_energy_ratio": 1.2e-05,
+        "sub20hz_energy_ratio": 7.5e-05,
+        "ac_rms": 0.139,
+        "ffmpeg_loudness": {
+          "input_i": -14.92,
+          "input_tp": -3.84,
+          "input_lra": 3.2,
+          "input_thresh": -24.92,
+          "target_offset": -0.38
+        }
+      },
+      "after": {
+        "mp3": "music_enhance_after_192k.mp3",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_ae0ebefec718/job_1bce6dcf01f8/accompaniment.wav",
+        "duration_s": 12.0,
+        "sample_rate": 48000,
+        "finite": true,
+        "peak": 0.891266,
+        "max_abs_dc_offset": 0.00099,
+        "dc_energy_ratio": 5.2e-05,
+        "sub20hz_energy_ratio": 0.000267,
+        "ac_rms": 0.107082,
+        "ffmpeg_loudness": {
+          "input_i": -16.07,
+          "input_tp": -1.0,
+          "input_lra": 10.3,
+          "input_thresh": -26.92,
+          "target_offset": 0.23
+        }
+      },
+      "duration_delta_s": 0.0,
+      "arrangement_clip": {
+        "id": "clip_b45a41ef9064",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_ae0ebefec718/job_1bce6dcf01f8/accompaniment.wav",
+        "start_ticks": 1920,
+        "duration_ticks": 11520,
+        "offset_ticks": 0,
+        "fade_in_ticks": 0,
+        "fade_out_ticks": 0,
+        "gain_db": 0.0,
+        "disabled": false,
+        "label": "Enhanced selection",
+        "color": null,
+        "transcribed_lyrics": [],
+        "analyzed_bpm": null,
+        "beat_times": [
+          0.053333,
+          0.565333,
+          1.141333,
+          1.696,
+          2.261333,
+          2.826667,
+          3.392,
+          3.968,
+          4.522667,
+          5.098667,
+          5.621333,
+          6.122667,
+          6.634667,
+          7.146667,
+          7.701333,
+          8.266667,
+          8.821333,
+          9.397333
+        ],
+        "downbeat_times": [
+          0.565333,
+          2.826667,
+          5.098667,
+          7.146667,
+          9.397333
+        ],
+        "processing_history": [],
+        "warp_active": false,
+        "warp_mode": "crisp",
+        "warp_slide_seconds": 0.0,
+        "warp_slide_ticks": null,
+        "warp_markers": [],
+        "warp_source": null,
+        "created_by_job_id": "job_1bce6dcf01f8",
+        "updated_by_job_id": null
+      },
+      "ok": true,
+      "failures": []
+    }
+  },
+  "failures": [],
+  "diagnostics_validation": {
+    "ok": true,
+    "failures": [],
+    "overall_status": "ready",
+    "required": {
+      "acestep_15": {
+        "id": "acestep_15",
+        "name": "ACE-Step 1.5 (BGM / Stem / Cover)",
+        "status": "ready",
+        "path": "/home/ubuntu/repos/OpenACE/external/ACE-Step-1.5",
+        "missing": [],
+        "detail": "Turbo & Base checkpoints and Python inference dependencies ready."
+      },
+      "demucs": {
+        "id": "demucs",
+        "name": "Demucs Stem Separation",
+        "status": "ready",
+        "path": "",
+        "missing": [],
+        "detail": "demucs package installed."
+      },
+      "faster_whisper": {
+        "id": "faster_whisper",
+        "name": "faster-whisper Lyric Transcription",
+        "status": "ready",
+        "path": "",
+        "missing": [],
+        "detail": "faster-whisper package installed; transcription weights download/cache on first use."
+      },
+      "fluidsynth_gm": {
+        "id": "fluidsynth_gm",
+        "name": "FluidSynth General MIDI",
+        "status": "ready",
+        "path": "/usr/share/sounds/sf2/default-GM.sf2",
+        "missing": [],
+        "detail": "FluidSynth 2.2.5 ready with GM SoundFont."
+      },
+      "piper_tts": {
+        "id": "piper_tts",
+        "name": "Piper Neural Speech",
+        "status": "ready",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/speech_voices",
+        "installed_voices": [],
+        "missing": [],
+        "detail": "piper-tts installed; voices download on first Speech synthesis."
+      },
+      "soulx_singer": {
+        "id": "soulx_singer",
+        "name": "SoulX-Singer (SVS & SVC)",
+        "status": "ready",
+        "path": "/home/ubuntu/repos/OpenACE/external/SoulX-Singer",
+        "missing": [],
+        "detail": "Source, SVS/SVC checkpoints and Python dependencies present."
+      }
+    }
+  },
+  "ok": true,
+  "finished_at": "2026-12-10T13:57:39+0000"
+}

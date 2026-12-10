@@ -80,6 +80,12 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
                 process.kill()
             except Exception:
                 pass
+        try:
+            # Reap the escalated kill as well as the initial termination path;
+            # otherwise a POSIX child remains as a zombie even though it is dead.
+            process.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def popen_kwargs() -> dict:

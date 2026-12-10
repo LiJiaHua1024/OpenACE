@@ -8,6 +8,7 @@ import math
 import os
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -420,6 +421,7 @@ class RenderService:
         self.render_root.mkdir(parents=True, exist_ok=True)
         self.jobs_path = self.render_root / "jobs.json"
         self.instrument_engine = MidiDDSPEngine()
+        self._state_lock = threading.RLock()
         self.jobs: dict[str, RenderJob] = self._load_jobs()
         self.recovery_pending: set[str] = set()
         self._job_queue: asyncio.Queue[str] | None = None
@@ -570,7 +572,12 @@ class RenderService:
         raise ValueError(f"unsupported render job mode for recovery: {job.mode}")
 
     def _persist_jobs(self) -> None:
-        payload = json.dumps([job.model_dump(mode="json") for job in self.jobs.values()], ensure_ascii=False, indent=2)
+        # Cancellation endpoints can publish from FastAPI's threadpool while the event
+        # loop creates the next job. Snapshot under the same lock used for insertion so
+        # json serialization never walks a resizing dict.
+        with self._state_lock:
+            jobs = list(self.jobs.values())
+        payload = json.dumps([job.model_dump(mode="json") for job in jobs], ensure_ascii=False, indent=2)
         atomic_write_text(self.jobs_path, payload)
 
     def _publish_job(self, job: RenderJob) -> None:
@@ -600,35 +607,52 @@ class RenderService:
         return report
 
     def cancellation_token(self, job_id: str) -> CancellationToken:
-        token = self._cancel_tokens.get(job_id)
-        if token is None:
-            token = CancellationToken()
-            self._cancel_tokens[job_id] = token
-        return token
+        with self._state_lock:
+            token = self._cancel_tokens.get(job_id)
+            if token is None:
+                token = CancellationToken()
+                self._cancel_tokens[job_id] = token
+            return token
 
     def raise_if_cancelled(self, job_id: str) -> None:
         if self.cancellation_token(job_id).cancelled:
             raise JobCancelled("render job cancelled")
 
     def cancel_job(self, job_id: str) -> RenderJob:
-        job = self.jobs.get(job_id)
-        if job is None:
-            raise KeyError(f"render job not found: {job_id}")
-        if job.status == RenderJobStatus.QUEUED:
-            job.status = RenderJobStatus.CANCELED
-            job.progress = 0.0
-            job.message = "cancelled before engine start"
-            job.error = None
-            job.finished_at = time.time()
-            self.cancellation_token(job_id).cancel()
-            self._publish_job(job)
+        with self._state_lock:
+            job = self.jobs.get(job_id)
+            if job is None:
+                raise KeyError(f"render job not found: {job_id}")
+            if job.status == RenderJobStatus.QUEUED:
+                job.status = RenderJobStatus.CANCELED
+                job.progress = 0.0
+                job.message = "cancelled before engine start"
+                job.error = None
+                job.finished_at = time.time()
+                token = self.cancellation_token(job_id)
+            elif job.status == RenderJobStatus.RUNNING:
+                job.message = "cancellation requested; terminating engine process"
+                token = self.cancellation_token(job_id)
+            else:
+                raise ValueError(f"cannot cancel render job in state {job.status}")
+        token.cancel()
+        self._publish_job(job)
+        return job
+
+    def _claim_queued_job(self, job_id: str) -> RenderJob | None:
+        """Atomically move a queued job into RUNNING before execution starts.
+
+        Cancellation endpoints run in FastAPI's threadpool while the FIFO worker runs on
+        the event loop. Claiming under the same lock as cancellation closes the tiny
+        window where a job could be marked canceled and then overwrite itself back to
+        running.
+        """
+        with self._state_lock:
+            job = self.jobs.get(job_id)
+            if job is None or job.status != RenderJobStatus.QUEUED:
+                return None
+            job.status = RenderJobStatus.RUNNING
             return job
-        if job.status == RenderJobStatus.RUNNING:
-            self.cancellation_token(job_id).cancel()
-            job.message = "cancellation requested; terminating engine process"
-            self._publish_job(job)
-            return job
-        raise ValueError(f"cannot cancel render job in state {job.status}")
 
     def _record_job_exception(self, job: RenderJob, exc: Exception) -> None:
         if isinstance(exc, JobCancelled) or self.cancellation_token(job.id).cancelled:
@@ -663,8 +687,8 @@ class RenderService:
             job_id = await self._job_queue.get()
             self._enqueued_jobs.discard(job_id)
             try:
-                job = self.jobs.get(job_id)
-                if job is not None and job.status == RenderJobStatus.QUEUED:
+                job = self._claim_queued_job(job_id)
+                if job is not None:
                     await self.recovery_coro(job)
             except Exception as exc:
                 job = self.jobs.get(job_id)
@@ -973,7 +997,8 @@ class RenderService:
             job.engine = "Demucs"
         else:
             job.engine = self.music_engine_name
-        self.jobs[job.id] = job
+        with self._state_lock:
+            self.jobs[job.id] = job
         self._publish_job(job)
         return job
 

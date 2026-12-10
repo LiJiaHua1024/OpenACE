@@ -180,6 +180,11 @@ def test_reference_preprocess_cache_reuses_content_language_and_revision_key(tmp
     second = engine.preprocess_reference(reference, tmp_path / "second", "Mandarin")
 
     assert len(commands) == 1
+    audio_arg = Path(commands[0][commands[0].index("--audio_path") + 1])
+    assert audio_arg != reference
+    assert audio_arg.parent == tmp_path / "first"
+    assert audio_arg.read_bytes() == b"voice-bytes"
+    assert not reference.with_suffix(".json").exists()
     assert first == second
     assert first.exists()
     assert cache_root in first.parents
