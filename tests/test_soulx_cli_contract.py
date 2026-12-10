@@ -5,11 +5,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from openace.core.models import Note, Project, Track
+from openace.core.models import EnvelopePoint, Note, Project, Track, Vibrato
 from openace.engines.soulx import (
     SoulXSingerEngine,
     build_soulx_target_metadata,
     continuation_seed_pair,
+    resolve_soulx_control_mode,
 )
 
 
@@ -35,7 +36,7 @@ def _fake_repo(tmp_path: Path) -> Path:
     return repo
 
 
-def test_score_render_uses_melody_f0_control_without_auto_transpose(tmp_path, monkeypatch):
+def test_plain_score_render_defaults_to_score_control_without_auto_transpose(tmp_path, monkeypatch):
     repo = _fake_repo(tmp_path)
     engine = SoulXSingerEngine(repo_path=repo)
     project = Project(bpm=120)
@@ -66,10 +67,66 @@ def test_score_render_uses_melody_f0_control_without_auto_transpose(tmp_path, mo
 
     assert len(commands) == 1
     cmd = commands[0]
-    assert cmd[cmd.index("--control") + 1] == "melody"
+    assert cmd[cmd.index("--control") + 1] == "score"
     assert "--auto_shift" not in cmd
     assert "--fp16" not in cmd
     assert cmd[cmd.index("--pitch_shift") + 1] == "0"
+
+
+def test_pitch_edits_and_explicit_modes_select_soulx_control_mode(tmp_path, monkeypatch):
+    plain = Track(name="Plain", language="zh", notes=[Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你")])
+    assert resolve_soulx_control_mode(plain) == "score"
+
+    flat_zero = plain.model_copy(deep=True)
+    flat_zero.automation.pitch_cents = [EnvelopePoint(ticks=0, value=0.0), EnvelopePoint(ticks=480, value=0.0)]
+    assert resolve_soulx_control_mode(flat_zero) == "score"
+
+    with_cents = plain.model_copy(deep=True)
+    with_cents.automation.pitch_cents = [EnvelopePoint(ticks=0, value=25.0)]
+    assert resolve_soulx_control_mode(with_cents) == "melody"
+
+    with_voiceless = plain.model_copy(deep=True)
+    with_voiceless.automation.pitch_cents = [EnvelopePoint(ticks=0, value=0.0, voiced=False)]
+    assert resolve_soulx_control_mode(with_voiceless) == "melody"
+
+    with_abs_pitch = plain.model_copy(deep=True)
+    with_abs_pitch.automation.pitch_cents = [EnvelopePoint(ticks=0, value=0.0, absolute_pitch=62.0)]
+    assert resolve_soulx_control_mode(with_abs_pitch) == "melody"
+
+    with_vibrato = plain.model_copy(deep=True)
+    with_vibrato.notes[0].vibrato = Vibrato(start_ratio=0.3, depth_cents=25.0, frequency_hz=5.0)
+    assert resolve_soulx_control_mode(with_vibrato) == "melody"
+
+    with_mod = plain.model_copy(deep=True)
+    with_mod.notes[0].pitch_modulation = 0.5
+    assert resolve_soulx_control_mode(with_mod) == "melody"
+
+    forced_score = with_cents.model_copy(deep=True)
+    forced_score.vocal_control_mode = "score"
+    assert resolve_soulx_control_mode(forced_score) == "score"
+
+    forced_melody = plain.model_copy(deep=True)
+    forced_melody.vocal_control_mode = "melody"
+    assert resolve_soulx_control_mode(forced_melody) == "melody"
+
+    repo = _fake_repo(tmp_path)
+    engine = SoulXSingerEngine(repo_path=repo)
+    reference = tmp_path / "reference.wav"
+    reference.write_bytes(b"wav")
+    commands = []
+    monkeypatch.setattr(SoulXSingerEngine, "preprocess_reference", lambda self, *args, **kwargs: tmp_path / "prompt.json")
+
+    def fake_run(cmd, cancellation, **kwargs):
+        commands.append(cmd)
+        save_dir = Path(cmd[cmd.index("--save_dir") + 1])
+        save_dir.mkdir(parents=True, exist_ok=True)
+        _write_generated_wav(save_dir / "generated.wav")
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr("openace.engines.soulx.run_cancellable", fake_run)
+    project = Project(bpm=120, tracks=[with_cents])
+    engine.render_score(project, with_cents, tmp_path / "melody.wav", reference_voice=reference)
+    assert commands[-1][commands[-1].index("--control") + 1] == "melody"
 
 
 def test_svc_preserves_source_absolute_pitch_without_auto_transpose(tmp_path, monkeypatch):

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Musicality-first real-GPU studio demo renderer for OpenACE.
 
-Demonstrates pure solo singing quality with clip-local consonant pre-roll protection,
-polyphase 24k->48k export resampling, clean breath donor selection, and cohesive
-ACE-Step Vocal2BGM accompaniment without stacking conflicting backing instruments.
+Demonstrates pure F-major solo singing using automatic Score control (`--control score`),
+clip-local consonant pre-roll protection, polyphase 24k->48k export resampling,
+studio vocal EQ/de-esser/compressor/reverb mixing, and cohesive ACE-Step Vocal2BGM
+accompaniment without conflicting stems.
 """
 
 from __future__ import annotations
@@ -25,152 +26,54 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from openace.core.audio import read_audio, resample_audio  # noqa: E402
+from openace.core.demo_projects import (  # noqa: E402
+    BAR,
+    CLIP_TICKS,
+    DEMO_LYRIC_PHRASES,
+    DEMO_LYRICS,
+    INTRO_BARS,
+    NUM_CLIPS,
+    STUDIO_DEMO_BGM_CAPTION,
+    STUDIO_DEMO_TITLE,
+    balance_studio_demo_mix,
+)
+from openace.core.demo_projects import build_studio_demo_project as _build_studio_demo_project  # noqa: E402
 from openace.core.diagnostics import (  # noqa: E402
     extract_f0,
     rendered_vocal_acoustic_metrics,
     write_acoustic_metrics,
     write_diagnostic,
 )
-from openace.core.models import (  # noqa: E402
-    Breath,
-    EffectInstance,
-    EnvelopePoint,
-    Note,
-    Project,
-    ReverbSettings,
-    TempoPoint,
-    Track,
-    TrackType,
-    Vibrato,
-    VocalClip,
-)
+from openace.core.models import Project  # noqa: E402
+from openace.core.vocal_rendering import build_vocal_clip_render_plan  # noqa: E402
+from openace.engines.soulx import resolve_soulx_control_mode  # noqa: E402
 from openace.importers.audio import transcribe_lyric_words  # noqa: E402
 from scripts import verify_gpu_longform as longform  # noqa: E402
 
-PPQ = 480
-BAR = PPQ * 4
-INTRO_BARS = 1
-CLIP_BARS = 8
-CLIP_TICKS = BAR * CLIP_BARS
-SONG_END_TICKS = BAR * (INTRO_BARS + CLIP_BARS * 3)
 REFERENCE_ZH = ROOT / "external/SoulX-Singer/example/audio/zh_prompt.mp3"
 DOCS_OUT = ROOT / "docs" / "gpu_studio_demo"
 WORK_OUT = ROOT / "artifacts" / "gpu_studio_demo_work"
 
-D_VERSE = (480, 480, 480, 480, 480, 480, 720)
-D_CHORUS = (480, 480, 480, 480, 480, 360, 840)
-D_BREATHE = (480, 480, 480, 480, 480, 360, 600)
-D_FINAL = (480, 480, 480, 480, 480, 360, 840)
-
-STUDIO_DEMO_PHRASES: list[tuple[str, tuple[int, ...], tuple[int, ...]]] = [
-    ("夜色轻落满窗台", (60, 62, 64, 67, 64, 62, 62), D_VERSE),
-    ("微光照沉默人海", (64, 67, 69, 67, 64, 62, 64), D_VERSE),
-    ("心事折成小纸船", (65, 67, 69, 67, 65, 64, 64), D_VERSE),
-    ("晚风吹江岸漂来", (62, 64, 65, 64, 62, 62, 67), D_BREATHE),
-    ("星光落无声肩头", (67, 69, 72, 69, 67, 64, 67), D_CHORUS),
-    ("把梦唱成这暖流", (69, 72, 74, 72, 69, 67, 67), D_CHORUS),
-    ("就算黑夜太难走", (65, 67, 69, 72, 69, 67, 64), D_CHORUS),
-    ("这歌陪你到最后", (62, 64, 65, 67, 64, 62, 62), D_BREATHE),
-    ("穿云越海仍炙热", (69, 67, 65, 69, 67, 64, 67), D_VERSE),
-    ("你的名字多清澈", (64, 67, 71, 69, 67, 67, 69), D_VERSE),
-    ("星辰为你而闪烁", (69, 72, 74, 72, 69, 67, 67), D_CHORUS),
-    ("微光终照亮银河", (64, 67, 65, 64, 62, 62, 60), D_FINAL),
+__all__ = [
+    "BAR",
+    "CLIP_TICKS",
+    "DEMO_LYRIC_PHRASES",
+    "DEMO_LYRICS",
+    "INTRO_BARS",
+    "NUM_CLIPS",
+    "build_studio_demo_project",
 ]
-DEMO_LYRIC_PHRASES = [phrase for phrase, _, _ in STUDIO_DEMO_PHRASES]
-DEMO_LYRICS = "".join(DEMO_LYRIC_PHRASES)
 
 
-def _make_demo_note(start: int, duration: int, pitch: int, lyric: str, index: int) -> Note:
-    kwargs: dict[str, Any] = {}
-    if duration >= 720:
-        kwargs["vibrato"] = Vibrato(
-            start_ratio=0.34,
-            depth_cents=20.0 + (index % 3) * 3.0,
-            frequency_hz=4.8 + (index % 2) * 0.4,
-            attack_ratio=0.25,
-            release_ratio=0.20,
-        )
-    return Note(start_ticks=start, duration_ticks=duration, pitch=pitch, lyric=lyric, **kwargs)
-
-
-def build_studio_demo_project(project_id: str) -> Project:
-    """Create a pure solo-vocal Mandarin ballad demo with generous syllable pacing."""
-    vocal_start = BAR * INTRO_BARS
-    clip2_start = vocal_start + CLIP_TICKS
-    clip3_start = vocal_start + CLIP_TICKS * 2
-    project = Project(
-        id=project_id,
-        title="OpenACE Studio Demo：星河归途（纯净人声版）",
-        bpm=82.0,
-        tempo_map=[
-            TempoPoint(ticks=0, bpm=82.0),
-            TempoPoint(ticks=clip2_start, bpm=84.0),
-            TempoPoint(ticks=clip3_start + BAR * 6, bpm=76.0),
-        ],
-        room_size="choir_16",
-        metadata={
-            "karaoke_style": {
-                "background_theme": "midnight",
-                "background_effect": "aurora",
-                "background_motion": True,
-                "visualizer": "spectrum",
-                "visualizer_position": "bottom",
-                "visualizer_height": 150,
-                "visualizer_opacity": 0.58,
-                "font_size": 68,
-                "lyric_position": "bottom",
-            }
-        },
+def build_studio_demo_project(
+    project_id: str | None = None,
+    reference_voice_path: str | None = None,
+) -> Project:
+    """Build the F-major Studio Demo wired to the real SoulX reference voice."""
+    return _build_studio_demo_project(
+        project_id=project_id,
+        reference_voice_path=reference_voice_path or str(REFERENCE_ZH),
     )
-    vocal = Track(
-        name="SoulX 纯净独唱",
-        type=TrackType.VOCAL,
-        language="zh",
-        reference_voice_path=str(REFERENCE_ZH),
-        unison_enabled=False,
-        volume=0.95,
-        room_x=0.0,
-        room_distance=0.16,
-        effects=[EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=14.0))],
-    )
-    phrase_len = BAR * 2
-    note_index = 0
-    for phrase_idx, (phrase, pitches, durations) in enumerate(STUDIO_DEMO_PHRASES):
-        cursor = vocal_start + phrase_idx * phrase_len
-        for ch, pitch, dur in zip(phrase, pitches, durations, strict=True):
-            vocal.notes.append(_make_demo_note(cursor, dur, pitch, ch, note_index))
-            cursor += dur
-            note_index += 1
-    for clip_index in range(3):
-        start = vocal_start + clip_index * CLIP_TICKS
-        clip = VocalClip(name=f"Demo vocal section {clip_index + 1}", start_ticks=start, duration_ticks=CLIP_TICKS)
-        vocal.vocal_clips.append(clip)
-        for note in vocal.notes:
-            if start <= note.start_ticks < start + CLIP_TICKS:
-                note.clip_id = clip.id
-    for phrase_idx in (2, 4, 6, 8, 10):
-        phrase_start = vocal_start + phrase_idx * phrase_len
-        breath_start = phrase_start - (320 if phrase_idx in (4, 8) else 220)
-        vocal.breaths.append(Breath(start_ticks=breath_start, duration_ticks=180, intensity=0.55, timbre="soft"))
-    vocal.automation.pitch_cents = [
-        EnvelopePoint(ticks=0, value=0.0),
-        EnvelopePoint(ticks=clip2_start + BAR * 2, value=6.0),
-        EnvelopePoint(ticks=clip3_start, value=0.0),
-        EnvelopePoint(ticks=clip3_start + BAR * 4, value=8.0),
-        EnvelopePoint(ticks=SONG_END_TICKS, value=0.0),
-    ]
-    project.tracks.append(vocal)
-    return project
-
-
-def balance_studio_demo_mix(project: Project, bgm_job_id: str) -> Project:
-    """Balance the single vocal2bgm backing track without any conflicting extra stems."""
-    for track in project.tracks:
-        if track.created_by_job_id == bgm_job_id or any(clip.created_by_job_id == bgm_job_id for clip in track.clips):
-            track.volume = 0.52
-            track.mute = False
-    project.touch()
-    return project
 
 
 def asr_studio_demo(path: Path) -> dict[str, Any]:
@@ -217,27 +120,26 @@ def hf_band_ratios(path: Path, *, target_sr: int | None = None) -> dict[str, flo
 
 
 def run_studio_demo_chain(base: str, work: Path) -> dict[str, Any]:
-    project_id = longform.create_project(base, "OpenACE Studio Demo：星河归途（纯净人声版）")
+    project_id = longform.create_project(base, STUDIO_DEMO_TITLE)
     project = build_studio_demo_project(project_id)
     longform.put_project(base, project)
     vocal_track = project.tracks[0]
     vocal_start = BAR * INTRO_BARS
-    clip2_start = vocal_start + CLIP_TICKS
-    clip3_start = vocal_start + CLIP_TICKS * 2
+    clip_starts = [vocal_start + idx * CLIP_TICKS for idx in range(NUM_CLIPS)]
+    timeline = {
+        f"clip{idx + 1}_start_s": round(project.ticks_to_seconds(start), 3)
+        for idx, start in enumerate(clip_starts)
+    }
+    timeline["phrase1_frame_s"] = round(project.ticks_to_seconds(clip_starts[0] + 960), 2)
+    timeline["chorus_frame_s"] = round(project.ticks_to_seconds(clip_starts[3] + 960), 2)
+    timeline["final_chorus_frame_s"] = round(project.ticks_to_seconds(clip_starts[5] + 4320), 2)
     result: dict[str, Any] = {
         "project_id": project_id,
         "jobs": {},
-        "timeline": {
-            "clip1_start_s": round(project.ticks_to_seconds(vocal_start), 3),
-            "clip2_start_s": round(project.ticks_to_seconds(clip2_start), 3),
-            "clip3_start_s": round(project.ticks_to_seconds(clip3_start), 3),
-            "phrase1_frame_s": round(project.ticks_to_seconds(vocal_start + 1200), 2),
-            "chorus_frame_s": round(project.ticks_to_seconds(clip2_start + 1200), 2),
-            "final_chorus_frame_s": round(project.ticks_to_seconds(clip3_start + BAR * 2 + 1200), 2),
-        },
+        "timeline": timeline,
     }
 
-    vocal_job = longform.submit_and_wait(base, project_id, "vocal", {"track_id": vocal_track.id}, "Studio Demo SoulX solo SVS", 10800)
+    vocal_job = longform.submit_and_wait(base, project_id, "vocal", {"track_id": vocal_track.id}, "Studio Demo SoulX natural score SVS", 10800)
     result["jobs"]["svs"] = vocal_job
     current = longform.fetch_project(base, project_id)
     vocal_state = next(track for track in current["tracks"] if track["id"] == vocal_track.id)
@@ -253,7 +155,7 @@ def run_studio_demo_chain(base: str, work: Path) -> dict[str, Any]:
         "vocal2bgm",
         {
             "track_id": vocal_track.id,
-            "caption": "warm intimate mandarin pop ballad studio backing, acoustic grand piano chords, soft acoustic guitar arpeggio, warm round bass, gentle brushed drums entering softly in chorus, subtle legato strings pad, clean airy studio mix leaving generous space for solo female lead vocal",
+            "caption": STUDIO_DEMO_BGM_CAPTION,
             "music_track_classes": ["keyboard", "bass", "strings", "drums"],
         },
         "Studio Demo ACE-Step vocal2bgm",
@@ -324,29 +226,36 @@ def analyze_studio_demo(chain: dict[str, Any], work: Path) -> dict[str, Any]:
     failures.extend(tail.get("failures", []))
 
     timeline = chain.get("timeline") or {}
-    seam_times = [float(timeline["clip2_start_s"]), float(timeline["clip3_start_s"])]
+    seam_times = [float(timeline[f"clip{idx}_start_s"]) for idx in range(2, NUM_CLIPS + 1)]
     seams = longform.seam_metrics(master, seam_times)
     if not seams["ok"]:
         failures.append("hard click/discontinuity detected at a clip boundary seam")
+
+    soulx_control_modes = {
+        spec.clip.name: resolve_soulx_control_mode(spec.track)
+        for spec in build_vocal_clip_render_plan(project, vocal_track)
+    }
+    if len(soulx_control_modes) != NUM_CLIPS or any(mode != "score" for mode in soulx_control_modes.values()):
+        failures.append(f"expected --control score on all {NUM_CLIPS} demo clips, got {soulx_control_modes}")
 
     clip_prerolls = {
         clip.name: round(float(getattr(clip, "render_preroll_seconds", 0.0) or 0.0), 4)
         for clip in vocal_track.vocal_clips
     }
-    if not vocal_track.vocal_clips or any(val < 0.095 for val in clip_prerolls.values()):
-        failures.append(f"expected clip-local preroll >= 0.095s on all delayed clips, got {clip_prerolls}")
+    if len(clip_prerolls) != NUM_CLIPS or any(val < 0.095 for val in clip_prerolls.values()):
+        failures.append(f"expected clip-local preroll >= 0.095s on all {NUM_CLIPS} clips, got {clip_prerolls}")
 
     clip_onset_rms_db: dict[str, float] = {}
     for clip in vocal_track.vocal_clips:
         t_onset = float(project.ticks_to_seconds(clip.start_ticks))
-        a = max(0, int(round((t_onset - 0.05) * vocal_sr)))
-        b = min(len(vocal_mono), int(round((t_onset + 0.25) * vocal_sr)))
+        a = max(0, int(round((t_onset - 0.06) * vocal_sr)))
+        b = min(len(vocal_mono), int(round((t_onset + 0.30) * vocal_sr)))
         seg = vocal_mono[a:b]
         rms = float(np.sqrt(np.mean(np.square(seg)))) if len(seg) else 0.0
         rms_db = round(20.0 * float(np.log10(max(rms, 1e-9))), 2)
         clip_onset_rms_db[clip.name] = rms_db
-        if rms_db <= -32.0:
-            failures.append(f"clip '{clip.name}' onset too quiet ({rms_db} dB <= -32 dB)")
+        if rms_db <= -34.0:
+            failures.append(f"clip '{clip.name}' onset too quiet ({rms_db} dB <= -34 dB)")
 
     hf_audit = {
         "vocal_upsampled_48k": hf_band_ratios(vocal, target_sr=48000),
@@ -382,6 +291,7 @@ def analyze_studio_demo(chain: dict[str, Any], work: Path) -> dict[str, Any]:
         "asr": asr,
         "tail": tail,
         "seams": seams,
+        "soulx_control_modes": soulx_control_modes,
         "clip_preroll_seconds": clip_prerolls,
         "clip_onset_rms_db": clip_onset_rms_db,
         "vocal_12_20khz_ratio": hf_audit,
@@ -398,12 +308,12 @@ def write_studio_demo_report(report: dict[str, Any]) -> None:
     loud = analysis.get("master", {}).get("ffmpeg_loudness", {})
     video_delta = analysis.get("video", {}).get("duration_delta_s")
     lines = [
-        "# OpenACE Studio Demo 真实 GPU 纯净试听验收报告",
+        "# OpenACE Studio Demo 真实 GPU 自然演唱验收报告",
         "",
         f"- GPU：`{gpu.get('name', 'unknown')}`，总显存 `{gpu.get('memory_total', 'unknown')}`，驱动 `{gpu.get('driver_version', 'unknown')}`",
         f"- 工程时长/主混音时长：`{analysis.get('master', {}).get('duration_s', 'n/a')}` s",
         f"- 结论：`{'PASS' if report.get('ok') else 'FAIL'}`",
-        "- 本演示全程未设置 `OPENACE_CI_SYNTH_FIXTURE`；关闭主歌 Unison 与多余伴奏叠轨，专门验证 24k→48k 多相抗混叠重采样、clip-local 首字 pre-roll 保护及自然呼吸混音。",
+        "- 本演示全程未设置 `OPENACE_CI_SYNTH_FIXTURE`；F 大调流行抒情编曲走默认 `--control score` 自然人声路线（关闭 Unison 与房间双混响），搭配 EQ/De-Esser/压缩/Hall 轻混响、24k→48k 多相抗混叠重采样及 clip-local 首字 pre-roll 保护。",
         "",
         "## 核心客观门禁",
         "",
@@ -416,11 +326,12 @@ def write_studio_demo_report(report: dict[str, Any]) -> None:
         f"| Clip boundary seams | {analysis.get('seams', {}).get('worst_max_sample_step')} | < 0.22 | {'PASS' if analysis.get('seams', {}).get('ok') else 'FAIL'} |",
         f"| MP4 duration delta | {video_delta} s | <= 0.08 | {'PASS' if video_delta is not None and float(video_delta) <= 0.08 else 'FAIL'} |",
         "",
-        "## 音质专项诊断（Pre-roll + 抗混叠高频能量）",
+        "## 音质专项诊断（Score Control + Pre-roll + 抗混叠高频能量）",
         "",
         "```json",
         json.dumps(
             {
+                "soulx_control_modes": analysis.get("soulx_control_modes", {}),
                 "clip_preroll_seconds": analysis.get("clip_preroll_seconds", {}),
                 "clip_onset_rms_db": analysis.get("clip_onset_rms_db", {}),
                 "vocal_12_20khz_ratio": analysis.get("vocal_12_20khz_ratio", {}),

@@ -195,6 +195,8 @@ def test_studio_demo_project_meets_pure_vocal_ballad_contract():
     import importlib.util
 
     from openace.core.editing import validate_project
+    from openace.core.vocal_rendering import build_vocal_clip_render_plan
+    from openace.engines.soulx import resolve_soulx_control_mode
     from openace.server.app import validate_project_editing_invariants
 
     spec = importlib.util.spec_from_file_location("render_gpu_studio_demo", Path("scripts/render_gpu_studio_demo.py"))
@@ -209,28 +211,33 @@ def test_studio_demo_project_meets_pure_vocal_ballad_contract():
     assert len(project.tracks) == 1
     vocal = project.tracks[0]
     assert vocal.unison_enabled is False
+    assert vocal.room_distance == 0.0
+    assert vocal.breaths == []
     assert [clip.start_ticks for clip in vocal.vocal_clips] == [
-        module.BAR,
-        module.BAR + module.CLIP_TICKS,
-        module.BAR + module.CLIP_TICKS * 2,
+        module.BAR + module.CLIP_TICKS * idx for idx in range(module.NUM_CLIPS)
     ]
+    assert all(clip.duration_ticks == module.CLIP_TICKS for clip in vocal.vocal_clips)
+
+    specs = build_vocal_clip_render_plan(project, vocal)
+    assert len(specs) == module.NUM_CLIPS
+    assert all(resolve_soulx_control_mode(clip_spec.track) == "score" for clip_spec in specs)
+
     notes = sorted(vocal.notes, key=lambda n: n.start_ticks)
-    assert len(notes) == 84
-    assert all(note.duration_ticks >= 360 for note in notes)
-    assert "".join(note.lyric for note in notes) == module.DEMO_LYRICS
+    assert len(notes) == 105
+    assert sum(1 for note in notes if note.lyric != "-") == 96
+    assert sum(1 for note in notes if note.lyric == "-") == 9
+    assert all(note.duration_ticks >= 240 for note in notes)
+    assert all(60 <= note.pitch <= 72 for note in notes)
+    assert "".join(note.lyric for note in notes if note.lyric != "-") == module.DEMO_LYRICS
 
     phrases = []
     cur = [notes[0]]
     for prev, nxt in zip(notes, notes[1:], strict=False):
         gap_s = project.ticks_to_seconds(nxt.start_ticks) - project.ticks_to_seconds(prev.end_ticks)
         if gap_s > 0.02:
-            phrases.append("".join(item.lyric for item in cur))
+            phrases.append("".join(item.lyric for item in cur if item.lyric != "-"))
             cur = [nxt]
         else:
             cur.append(nxt)
-    phrases.append("".join(item.lyric for item in cur))
+    phrases.append("".join(item.lyric for item in cur if item.lyric != "-"))
     assert phrases == module.DEMO_LYRIC_PHRASES
-
-    for breath in vocal.breaths:
-        br_end = breath.start_ticks + breath.duration_ticks
-        assert all(br_end <= n.start_ticks or breath.start_ticks >= n.end_ticks for n in notes)

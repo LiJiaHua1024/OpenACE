@@ -96,6 +96,9 @@ def vocal_render_input_hash(project: Project, track: Track) -> str:
             for voice in track.unison_voices
         ],
     }
+    control_mode = getattr(track, "vocal_control_mode", "auto") or "auto"
+    if control_mode != "auto":
+        payload["vocal_control_mode"] = control_mode
     return fnv1a64(canonical_json(payload))
 
 

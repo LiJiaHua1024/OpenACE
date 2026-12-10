@@ -56,6 +56,7 @@ from openace.core.chords import (
     validate_chord_track,
 )
 from openace.core.consolidation import consolidate_project_clips, consolidate_track_clips
+from openace.core.demo_projects import build_studio_demo_project
 from openace.core.diagnostics import extract_f0, write_f0_json
 from openace.core.editing import add_effect as add_effect_operation
 from openace.core.editing import (
@@ -756,6 +757,31 @@ def list_projects():
 @app.post("/api/projects")
 def create_project(request: CreateProjectRequest):
     project = store.create(request.title)
+    publish_project(project)
+    return project.model_dump(mode="json")
+
+
+def _preferred_studio_demo_voice():
+    voices = voice_library.list()
+    for voice in voices:
+        if voice.origin == "premade-open-demo" and (voice.native_language or "").lower().startswith("zh"):
+            return voice
+    for voice in voices:
+        lang = (voice.native_language or "").lower()
+        name = voice.name.lower()
+        if lang.startswith("zh") or "mandarin" in name or "zh" in name:
+            return voice
+    return None
+
+
+@app.post("/api/projects/studio-demo")
+def create_studio_demo_project():
+    preferred = _preferred_studio_demo_voice()
+    project = build_studio_demo_project(reference_voice_path=preferred.path if preferred is not None else None)
+    if preferred is not None and project.tracks:
+        project.tracks[0].voice_id = preferred.id
+    validate_project_editing_invariants(project)
+    store.save(project)
     publish_project(project)
     return project.model_dump(mode="json")
 

@@ -64,3 +64,25 @@ def test_voiceless_pitch_metadata_changes_hash_but_null_matches_legacy():
 
 def test_canonical_number_ties_match_javascript_to_fixed():
     assert canonical_json({"positive": 117.7001953125, "negative": -117.7001953125}) == '{"negative":-117.700195313,"positive":117.700195313}'
+
+
+def test_vocal_control_mode_auto_preserves_legacy_hash_and_explicit_modes_invalidate():
+    project = Project(bpm=120)
+    track = project.add_track(Track(name="Lead"))
+    track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
+    base_hash = vocal_render_input_hash(project, track)
+
+    explicit_auto = track.model_copy(deep=True)
+    explicit_auto.vocal_control_mode = "auto"
+    assert vocal_render_input_hash(project, explicit_auto) == base_hash
+
+    forced_score = track.model_copy(deep=True)
+    forced_score.vocal_control_mode = "score"
+    score_hash = vocal_render_input_hash(project, forced_score)
+    assert score_hash != base_hash
+
+    forced_melody = track.model_copy(deep=True)
+    forced_melody.vocal_control_mode = "melody"
+    melody_hash = vocal_render_input_hash(project, forced_melody)
+    assert melody_hash != base_hash
+    assert melody_hash != score_hash

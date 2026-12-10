@@ -1239,6 +1239,19 @@ function RenderPanel(props: Props) {
               <button disabled={!selectedVoice || selectedVoice.origin === 'premade-open-demo'} title={selectedVoice?.origin === 'premade-open-demo' ? t('Built-in open demo voices cannot be renamed; trim a custom copy instead') : undefined} onClick={renameSelectedVoice}>{t('Rename')}</button>
               <button disabled={!selectedVoice || selectedVoice.origin === 'premade-open-demo'} title={selectedVoice?.origin === 'premade-open-demo' ? t('Built-in open demo voices cannot be deleted') : undefined} onClick={deleteSelectedVoice}>{t('Delete')}</button>
             </div>
+            <label className="field-label">{t('Pitch control')}
+              <DawSelect
+                compact
+                ariaLabel={t('Vocal pitch control mode')}
+                value={props.track.vocal_control_mode || 'auto'}
+                onChange={value => patchUnison(track => { track.vocal_control_mode = value as 'auto' | 'score' | 'melody' })}
+                options={[
+                  { value: 'auto', label: t('Auto (Natural score; F0 on pitch edits)') },
+                  { value: 'score', label: t('Score (Natural AI singing)') },
+                  { value: 'melody', label: t('Melody (Strict F0 curve)') },
+                ]}
+              />
+            </label>
             <section className="unison-panel" aria-label={t('Vocal unison controls')}>
               <DawCheckbox
                 className="unison-toggle"

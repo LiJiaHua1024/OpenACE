@@ -77,7 +77,7 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
       return copy
     })
   }
-  return fnv1a64(canonicalJson({
+  const payload: Record<string, any> = {
     automation,
     breaths,
     language: track.language,
@@ -93,7 +93,10 @@ export function vocalRenderInputHash(project: Project, track: Track): string {
       const { id: _id, ...payload } = voice
       return payload
     }),
-  }))
+  }
+  const controlMode = (track as any).vocal_control_mode || 'auto'
+  if (controlMode !== 'auto') payload.vocal_control_mode = controlMode
+  return fnv1a64(canonicalJson(payload))
 }
 
 

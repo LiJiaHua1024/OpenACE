@@ -10,6 +10,7 @@ import tempfile
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 from pypinyin import Style, lazy_pinyin
@@ -592,6 +593,38 @@ def _trim_score_preroll(generated: Path, output_path: Path, preroll_s: float = S
     sf.write(str(output_path), trimmed, sample_rate)
 
 
+def resolve_soulx_control_mode(track: Track) -> Literal["score", "melody"]:
+    """Select SoulX score vs dense-F0 melody control.
+
+    Plain MIDI scores render with upstream ``--control score`` so SoulX-Singer's
+    flow-matching decoder synthesizes natural human scoops, unvoiced consonants,
+    and vibrato instead of locking to a robotic square-wave F0 staircase. When
+    a track or clip contains explicit user pitch-curve, voiceless, or vibrato
+    edits, ``auto`` switches automatically to ``--control melody``.
+    """
+    mode = getattr(track, "vocal_control_mode", "auto") or "auto"
+    if mode == "score":
+        return "score"
+    if mode == "melody":
+        return "melody"
+    pitch_points = track.active_vocal_automation().pitch_cents
+    if any(
+        abs(float(point.value)) > 1e-6
+        or point.voiced is False
+        or point.absolute_pitch is not None
+        for point in pitch_points
+    ):
+        return "melody"
+    for note in track.active_vocal_notes():
+        if (
+            note.pitch_curve
+            or note.vibrato is not None
+            or abs(float(note.pitch_modulation) - 1.0) > 1e-6
+        ):
+            return "melody"
+    return "score"
+
+
 class SoulXSingerEngine:
     def __init__(self, repo_path: Path | None = None, device: str = "cuda", vram: VRAMManager | None = None):
         self.repo = (repo_path or soulx_repo_path()).resolve()
@@ -676,6 +709,7 @@ class SoulXSingerEngine:
                 save_dir = tmpdir / "generated"
                 env = utf8_subprocess_env()
                 env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
+                control_mode = resolve_soulx_control_mode(track)
                 # Keep upstream's FP32 default: FP16 measurably degrades dense-F0
                 # melody adherence on Turing-class GPUs even though inference completes.
                 cmd = [
@@ -701,7 +735,7 @@ class SoulXSingerEngine:
                     "--pitch_shift",
                     "0",
                     "--control",
-                    "melody",
+                    control_mode,
                 ]
                 if progress:
                     progress(0.34, "running SoulX-Singer inference")

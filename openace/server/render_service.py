@@ -1182,10 +1182,10 @@ class RenderService:
         preroll_ms = int(round(requested_preroll * 1000.0))
         reference_token = self._vocal_reference_cache_token(spec.track)
         cache_key = hashlib.sha256(
-            f"vocal-clip-v3:{self.vocal_engine_name}:pr{preroll_ms}:{spec.fingerprint}:{reference_token}".encode()
+            f"vocal-clip-v4:{self.vocal_engine_name}:pr{preroll_ms}:{spec.fingerprint}:{reference_token}".encode()
         ).hexdigest()[:32]
-        cache_path = cache_dir / f"vocal-clip-v3-{cache_key}.wav"
-        metadata_path = cache_dir / f"vocal-clip-v3-{cache_key}.json"
+        cache_path = cache_dir / f"vocal-clip-v4-{cache_key}.wav"
+        metadata_path = cache_dir / f"vocal-clip-v4-{cache_key}.json"
         if cache_path.exists() and metadata_path.exists():
             try:
                 metadata = json.loads(read_text_shared(metadata_path, encoding="utf-8"))
