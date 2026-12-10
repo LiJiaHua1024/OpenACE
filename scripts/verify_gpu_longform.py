@@ -726,6 +726,24 @@ def run_memory_audit(base: str, torch_module) -> dict[str, Any]:
     }
 
 
+def balance_longform_arrangement(project: Project, bgm_job_id: str, layer_job_id: str, text_job_id: str) -> Project:
+    """Balance BGM/layer volumes and disable only the standalone text2music/repaint clip."""
+    for track in project.tracks:
+        if any(clip.created_by_job_id == bgm_job_id for clip in track.clips):
+            track.volume = 0.48
+            track.mute = False
+        if track.created_by_job_id == layer_job_id or any(
+            clip.created_by_job_id == layer_job_id for clip in track.clips
+        ):
+            track.volume = 0.30
+            track.mute = False
+        for clip in track.clips:
+            if clip.created_by_job_id == text_job_id:
+                clip.disabled = True
+    project.touch()
+    return project
+
+
 def run_longform_chain(base: str, work: Path) -> dict[str, Any]:
     project_id = create_project(base, "GPU 长歌验收：星河归途")
     project = build_longform_project(project_id)
@@ -829,27 +847,20 @@ def run_longform_chain(base: str, work: Path) -> dict[str, Any]:
     )
     result["jobs"]["repaint"] = repaint_job
 
-    after_arr = fetch_project(base, project_id)
+    after_arr = Project.model_validate(fetch_project(base, project_id))
+    balance_longform_arrangement(after_arr, bgm_job["id"], layer_job["id"], text_job["id"])
+    put_project(base, after_arr)
 
-    def _owning_track_id(proj_dict: dict[str, Any], job_id: str) -> str | None:
-        for track in proj_dict.get("tracks", []):
-            if track.get("created_by_job_id") == job_id:
-                return track["id"]
-            for clip in track.get("clips", []):
-                if clip.get("created_by_job_id") == job_id:
-                    return track["id"]
-        return None
-
-    bgm_track_id = _owning_track_id(after_arr, bgm_job["id"])
-    layer_track_id = _owning_track_id(after_arr, layer_job["id"])
-    text_track_id = _owning_track_id(after_arr, text_job["id"])
-    if bgm_track_id:
-        http_json("PATCH", f"{base}/api/projects/{project_id}/tracks/{bgm_track_id}", {"volume": 0.48}, timeout=30)
-    if layer_track_id:
-        http_json("PATCH", f"{base}/api/projects/{project_id}/tracks/{layer_track_id}", {"volume": 0.30}, timeout=30)
-    if text_track_id:
-        # Preserve text2music/repaint generation metrics without layering an unrelated interlude over the ballad master.
-        http_json("PATCH", f"{base}/api/projects/{project_id}/tracks/{text_track_id}", {"mute": True}, timeout=30)
+    balanced = Project.model_validate(fetch_project(base, project_id))
+    bgm_matches = [(track, clip) for track in balanced.tracks for clip in track.clips if clip.created_by_job_id == bgm_job["id"]]
+    layer_matches = [(track, clip) for track in balanced.tracks for clip in track.clips if clip.created_by_job_id == layer_job["id"]]
+    text_clips = [clip for track in balanced.tracks for clip in track.clips if clip.created_by_job_id == text_job["id"]]
+    if len(bgm_matches) != 1 or bgm_matches[0][1].disabled or bgm_matches[0][0].mute or abs(bgm_matches[0][0].volume - 0.48) >= 1e-6:
+        raise RuntimeError("vocal2bgm clip/track balance check failed after arrangement update")
+    if len(layer_matches) != 1 or layer_matches[0][1].disabled or layer_matches[0][0].mute or abs(layer_matches[0][0].volume - 0.30) >= 1e-6:
+        raise RuntimeError("instrument-layer clip/track balance check failed after arrangement update")
+    if not text_clips or not all(clip.disabled is True for clip in text_clips):
+        raise RuntimeError("text2music/repaint clip failed to disable cleanly without muting shared BGM track")
 
     master_work = work / "master_longform.wav"
     stems_work = work / "stems_longform.zip"
