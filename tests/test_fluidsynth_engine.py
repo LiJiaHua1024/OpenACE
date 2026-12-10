@@ -121,7 +121,10 @@ def test_fluidsynth_render_feeds_insert_effects_and_reverb_export_tail():
     track.effects.append(EffectInstance(type="little_reverb", little_reverb=ReverbSettings(preset="hall", wet_percent=80.0)))
     wet, wet_sample_rate = _midi_track_buffer(project, track, 48000, apply_track_mixdown=False)
     assert sample_rate == wet_sample_rate == 48000
-    assert len(wet) > len(dry) + int(0.2 * sample_rate)
+    # FluidSynth's own 1.8s release is nearly silent before the convolution tail starts;
+    # after equal-power reverb normalization only the first part of that tail remains above
+    # the export noise floor, so the extension is shorter than the raw hall IR length.
+    assert len(wet) > len(dry) + int(0.1 * sample_rate)
     overlap = min(len(dry), len(wet))
     assert float(np.mean(np.abs(wet[:overlap] - dry[:overlap]))) > 1e-5
     late_tail = wet[len(dry):]

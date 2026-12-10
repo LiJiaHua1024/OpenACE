@@ -204,6 +204,16 @@ def test_cantonese_jyutping_phonemes_and_soulx_tokens_are_validated():
     assert lyric_to_soulx_tokens("我愛你", "yue", phoneset) == ["yue_ngo5", "yue_oi3", "yue_nei5"]
 
 
+@_NEEDS_SOULX_PHONESET
+def test_mandarin_neutral_tone_syllables_use_soulx_fifth_tone_tokens():
+    import json
+
+    from openace.engines.soulx import lyric_to_soulx_tokens
+
+    phoneset = set(json.loads(Path("external/SoulX-Singer/soulxsinger/utils/phoneme/phone_set.json").read_text(encoding="utf-8")))
+    assert lyric_to_soulx_tokens("我们的", "zh", phoneset) == ["zh_wo3", "zh_men5", "zh_de5"]
+
+
 def test_cantonese_unknown_or_non_cjk_lyrics_fail_loudly():
     from openace.core.phonemes import phonemes_for_text
 

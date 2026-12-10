@@ -70,6 +70,32 @@ def test_text_to_music_preserves_already_safe_duration(tmp_path):
     assert generation.call_args.kwargs["fit_duration"] == 12.0
 
 
+def test_composite_repaint_output_preserves_surrounds_and_crossfades_boundaries(tmp_path):
+    import numpy as np
+    import soundfile as sf
+
+    from openace.engines.acestep import composite_repaint_output
+
+    sample_rate = 1000
+    time = np.arange(sample_rate, dtype=np.float64) / sample_rate
+    source = np.column_stack([np.sin(2 * np.pi * 8 * time) * 0.2] * 2)
+    generated = source + 0.35
+    source_path = tmp_path / "source.wav"
+    generated_path = tmp_path / "generated.wav"
+    sf.write(source_path, source, sample_rate)
+    sf.write(generated_path, generated, sample_rate)
+
+    composite_repaint_output(generated_path, source_path, 0.2, 0.6, fade_seconds=0.05)
+    result, result_rate = sf.read(generated_path, always_2d=True)
+
+    assert result_rate == sample_rate
+    assert np.allclose(result[:200], source[:200], atol=1e-4)
+    assert np.allclose(result[600:], source[600:], atol=1e-4)
+    assert np.allclose(result[250:550], generated[250:550], atol=1e-4)
+    boundary = result[180:220].mean(axis=1)
+    assert np.max(np.abs(np.diff(boundary))) < np.max(np.abs(np.diff(generated[180:220].mean(axis=1))))
+
+
 def test_safe_text2music_generation_duration_rejects_invalid_values():
     import pytest
 

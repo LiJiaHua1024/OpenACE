@@ -151,3 +151,41 @@ def test_gpu_acceptance_exercises_production_text2music_adapter():
     assert "text2music_telemetry.start()" in source
     assert '"memory": text2music_memory' in source
 
+
+def test_gpu_longform_report_marks_zero_duration_delta_pass_and_documents_skipped_memory(tmp_path, monkeypatch):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("verify_gpu_longform", Path("scripts/verify_gpu_longform.py"))
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "DOCS_OUT", tmp_path)
+    report = {
+        "ok": True,
+        "failures": [],
+        "gpu": {"name": "Tesla T4", "memory_total": "15360 MiB", "driver_version": "580"},
+        "memory_audit": {"ok": True, "skipped": True},
+        "analysis": {
+            "master": {
+                "duration_s": 64.0,
+                "ffmpeg_loudness": {"input_i": -14.0, "input_tp": -1.1},
+                "max_abs_dc_offset": 0.0,
+                "dc_energy_ratio": 0.0,
+                "sub20hz_energy_ratio": 0.0,
+                "ac_rms": 0.2,
+            },
+            "f0_acoustic": {"pitch": {"median_abs_error_cents": 5.0}},
+            "asr": {"ok": True, "score": 0.8},
+            "seams": {"ok": True, "worst_max_sample_step": 0.05},
+            "video": {"duration_delta_s": 0.0},
+            "tail": {"ok": True},
+            "failures": [],
+        },
+    }
+
+    module.write_report(report)
+    text = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
+
+    assert "| MP4 duration delta | 0.0 s | <= 0.08 | PASS |" in text
+    assert "`--skip-memory-audit`" in text
+    assert "`None MiB`" not in text

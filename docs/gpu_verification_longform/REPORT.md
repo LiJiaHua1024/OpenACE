@@ -1,7 +1,7 @@
 # OpenACE 真实 GPU 长篇歌曲验收报告
 
 - GPU：`Tesla T4`，总显存 `15360 MiB`，驱动 `580.196.07`
-- 工程时长/主混音时长：`82.9363` s
+- 工程时长/主混音时长：`64.302` s
 - 结论：`PASS`
 - 本验收全程未设置 `OPENACE_CI_SYNTH_FIXTURE`；所有神经渲染均通过真实 HTTP Server + 队列 Worker 执行。
 
@@ -9,30 +9,30 @@
 
 | 项目 | 实测 | 门禁 | 结果 |
 |---|---:|---:|---|
-| Integrated loudness | -14.00 LUFS | -14.0 ± 0.3 | PASS |
+| Integrated loudness | -13.98 LUFS | -14.0 ± 0.3 | PASS |
 | True peak | -1.10 dBTP | < -1.0 | PASS |
-| DC offset | 4.5e-05 | <= 0.05 | PASS |
-| DC energy ratio | 0.0 | <= 0.05 | PASS |
-| Sub-20Hz energy | 8.9e-05 | <= 0.15 | PASS |
-| AC RMS | 0.135913 | >= 0.01 | PASS |
-| F0 median error | 16.7 cents | <= 45 | PASS |
-| ASR intelligibility | 0.684 | >= 0.50 | PASS |
-| Vocal/MIDI/repaint seam clicks | 0.038643 | < 0.22 | PASS |
-| MP4 duration delta | 0.0003 s | <= 0.08 | PASS |
+| DC offset | 0.002017 | <= 0.05 | PASS |
+| DC energy ratio | 0.000119 | <= 0.05 | PASS |
+| Sub-20Hz energy | 0.001008 | <= 0.15 | PASS |
+| AC RMS | 0.158431 | >= 0.01 | PASS |
+| F0 median error | 4.9 cents | <= 45 | PASS |
+| ASR intelligibility | 0.84 | >= 0.50 | PASS |
+| Vocal/MIDI/repaint seam clicks | 0.068317 | < 0.22 | PASS |
+| MP4 duration delta | 0.0 s | <= 0.08 | PASS |
 
 ## 混响/空间尾音
 
 ```json
 {
   "ok": true,
-  "duration_after_dry_end_s": 4.694,
+  "duration_after_dry_end_s": 2.423,
   "half_second_rms": [
-    0.103458,
-    0.039128,
-    0.014802,
-    0.007395
+    0.00622,
+    0.000561,
+    9.1e-05,
+    7e-06
   ],
-  "final_80ms_rms": 0.0,
+  "final_80ms_rms": 1e-06,
   "failures": []
 }
 ```
@@ -41,11 +41,9 @@
 
 | 轮次 | 开始前 nvidia-smi MiB | 峰值 MiB | 清理后 MiB | torch allocated peak bytes |
 |---:|---:|---:|---:|---:|
-| 1 | 211 | 10083 | 211 | 0 |
-| 2 | 211 | 10083 | 211 | 0 |
-| 3 | 211 | 10083 | 211 | 0 |
+| skipped | n/a | n/a | n/a | n/a |
 
-基线到最终清理显存增长：`0 MiB`（阈值 `512 MiB`）。Memory-audit rounds intentionally use a compact two-bar project so repeated engine lifecycle leakage is measured without tripling the longform runtime; every round still executes the complete HTTP SVS + ACE-Step + Demucs chain. OpenACE engine inference intentionally runs in child processes; torch.cuda counters are therefore host-process counters (usually zero), while nvidia-smi is the authoritative cross-process CUDA memory measurement.
+本轮按要求使用 `--skip-memory-audit` 重渲染长歌音频/视频产物，未重新执行显存泄漏审计。
 
 ## 证据文件索引
 
