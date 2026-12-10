@@ -162,8 +162,9 @@ def export_lrc(project: Project, output_path: Path) -> Path:
     ]
     for track in project.vocal_tracks():
         for note in track.active_vocal_notes():
-            if not note.lyric:
+            lyric = note.lyric.strip()
+            if not lyric or lyric == "-":
                 continue
-            lines.append(_lrc_time(project.ticks_to_seconds(note.start_ticks)) + note.lyric)
+            lines.append(_lrc_time(project.ticks_to_seconds(note.start_ticks)) + lyric)
     output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return output_path

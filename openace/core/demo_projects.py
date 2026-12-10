@@ -218,6 +218,20 @@ def studio_vocal_effects() -> list[EffectInstance]:
     ]
 
 
+def studio_bgm_effects() -> list[EffectInstance]:
+    """Return gentle vocal-pocket EQ so lush chorus strings/guitar sit cleanly behind lead vocals."""
+    return [
+        EffectInstance(
+            type="eq3",
+            eq3=EQ3Settings(
+                low=EQ3Band(frequency_hz=80.0, gain_db=0.0, q=0.707),
+                mid=EQ3Band(frequency_hz=2400.0, gain_db=-2.0, q=0.9),
+                high=EQ3Band(frequency_hz=9000.0, gain_db=-0.5, q=0.707),
+            ),
+        ),
+    ]
+
+
 def build_studio_demo_project(
     project_id: str | None = None,
     reference_voice_path: str | None = None,
@@ -289,7 +303,8 @@ def balance_studio_demo_mix(project: Project, bgm_job_id: str) -> Project:
     """Seat the vocal2bgm accompaniment warmly beneath the lead vocal."""
     for track in project.tracks:
         if track.created_by_job_id == bgm_job_id or any(clip.created_by_job_id == bgm_job_id for clip in track.clips):
-            track.volume = 0.66
+            track.volume = 0.56
             track.mute = False
+            track.effects = studio_bgm_effects()
     project.touch()
     return project

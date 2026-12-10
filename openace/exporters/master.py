@@ -902,34 +902,41 @@ def karaoke_style_settings(project: Project) -> dict[str, object]:
     }
 
 
-def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -> Path:
-    """Render a subtitle-burned karaoke lyric video with timed lyric sweeps."""
-    import subprocess
-
-    from openace.core.audio import read_audio
-
-    audio, sr = read_audio(master_wav)
-    duration = len(audio) / sr
-
-    phrases = []
+def karaoke_lyric_phrases(project: Project) -> list[tuple[str, list[tuple[float, float, str]]]]:
+    """Group vocal notes into timed karaoke phrases, folding '-' melisma tokens into the prior syllable."""
+    phrases: list[tuple[str, list[tuple[float, float, str]]]] = []
     for track in project.vocal_tracks():
-        current = []
-        previous_end = None
+        current: list[tuple[float, float, str]] = []
+        previous_end: float | None = None
         for note in track.active_vocal_notes():
-            if not note.lyric.strip():
+            lyric = note.lyric.strip()
+            if not lyric:
                 continue
             note_start = project.ticks_to_seconds(note.start_ticks)
             note_end = project.ticks_to_seconds(note.end_ticks)
+            if lyric == "-":
+                if current and previous_end is not None and note_start - previous_end <= 0.02:
+                    last_start, last_end, last_lyric = current[-1]
+                    extended_end = max(last_end, note_end)
+                    current[-1] = (last_start, extended_end, last_lyric)
+                    previous_end = extended_end
+                continue
             if current and previous_end is not None and note_start - previous_end <= 0.02:
-                current.append((note_start, note_end, note.lyric.strip()))
+                current.append((note_start, note_end, lyric))
             else:
                 if current:
                     phrases.append((track.id, current))
-                current = [(note_start, note_end, note.lyric.strip())]
+                current = [(note_start, note_end, lyric)]
             previous_end = note_end
         if current:
             phrases.append((track.id, current))
     phrases.sort(key=lambda item: item[1][0][0])
+    return phrases
+
+
+def build_karaoke_ass(project: Project, duration: float) -> str:
+    """Build the UTF-8 ASS karaoke subtitle script with melisma-folded \\kf sweeps."""
+    phrases = karaoke_lyric_phrases(project)
     lane_ends: list[float] = []
     laned_phrases = []
     for track_id, phrase in phrases:
@@ -945,7 +952,6 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
     style = karaoke_style_settings(project)
 
     ui_font = default_karaoke_font_family()
-    ass = output_path.with_suffix(".ass")
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -984,7 +990,21 @@ def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -
         lines.append(
             f"Dialogue: 0,{_ass_timestamp(phrase_start)},{_ass_timestamp(phrase_end)},{lyric_style_names[lane]},,0,0,0,,{''.join(chunks)}"
         )
-    ass.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return "\n".join(lines) + "\n"
+
+
+def export_lyrics_video(project: Project, master_wav: Path, output_path: Path) -> Path:
+    """Render a subtitle-burned karaoke lyric video with timed lyric sweeps."""
+    import subprocess
+
+    from openace.core.audio import read_audio
+
+    audio, sr = read_audio(master_wav)
+    duration = len(audio) / sr
+    style = karaoke_style_settings(project)
+
+    ass = output_path.with_suffix(".ass")
+    ass.write_text(build_karaoke_ass(project, duration), encoding="utf-8")
     filter_path = ffmpeg_filter_path(ass)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     c0, c1, c2 = KARAOKE_THEMES[str(style["background_theme"])]

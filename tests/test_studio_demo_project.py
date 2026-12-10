@@ -9,15 +9,18 @@ from openace.core.demo_projects import (
     DEMO_LYRICS,
     NUM_CLIPS,
     STUDIO_DEMO_BGM_CAPTION,
+    balance_studio_demo_mix,
     build_studio_demo_project,
 )
-from openace.core.models import Project
+from openace.core.models import AudioClip, Note, Project, Track, TrackType
 from openace.core.phonemes import phonemes_for_text
 from openace.core.project_store import ProjectStore
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.core.vocal_rendering import build_vocal_clip_render_plan
 from openace.core.voice_library import VoiceLibrary
 from openace.engines.soulx import resolve_soulx_control_mode
+from openace.exporters.master import build_karaoke_ass
+from openace.exporters.midi_lrc import export_lrc
 
 
 def test_studio_demo_project_is_valid_f_major_score_controlled_ballad():
@@ -83,3 +86,62 @@ def test_studio_demo_endpoint_persists_project_and_assigns_mandarin_voice(tmp_pa
     if app_module.voice_library.list():
         assert vocal.voice_id == "premade-soulx-demo-zh"
         assert vocal.reference_voice_path
+
+
+def test_balance_studio_demo_mix_lowers_bgm_and_carves_vocal_pocket():
+    project = build_studio_demo_project("demo-bgm-balance", reference_voice_path="/tmp/zh_prompt.mp3")
+    bgm = Track(
+        name="Accompaniment",
+        type=TrackType.AUDIO,
+        created_by_job_id="job-bgm-1",
+        clips=[AudioClip(path="/tmp/bgm.wav", start_ticks=0, duration_ticks=CLIP_TICKS)],
+    )
+    project.add_track(bgm)
+
+    balance_studio_demo_mix(project, "job-bgm-1")
+    editing.validate_project(project)
+    app_module.validate_project_editing_invariants(project)
+
+    assert bgm.volume == pytest.approx(0.56)
+    assert bgm.mute is False
+    assert len(bgm.effects) == 1
+    assert bgm.effects[0].type == "eq3"
+    assert bgm.effects[0].eq3 is not None
+    assert bgm.effects[0].eq3.mid.frequency_hz == pytest.approx(2400.0)
+    assert bgm.effects[0].eq3.mid.gain_db == pytest.approx(-2.0)
+
+
+def test_karaoke_ass_and_lrc_fold_melisma_hyphens_into_prior_syllable(tmp_path):
+    project = Project(title="Melisma Test", bpm=120.0)
+    track = Track(name="Vocal")
+    track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
+    track.add_note(Note(start_ticks=480, duration_ticks=480, pitch=62, lyric="-"))
+    track.add_note(Note(start_ticks=960, duration_ticks=480, pitch=64, lyric="好"))
+    # Orphan '-' after a rest gap and a legitimate hyphenated word:
+    track.add_note(Note(start_ticks=2400, duration_ticks=480, pitch=65, lyric="-"))
+    track.add_note(Note(start_ticks=2880, duration_ticks=480, pitch=67, lyric="self-made"))
+    project.add_track(track)
+
+    ass = build_karaoke_ass(project, 5.0)
+    assert "{\\kf100}你{\\kf50}好" in ass
+    assert "0:00:00.00,0:00:01.50,Lyrics" in ass
+    assert "self-made" in ass
+    lyrics_dialogues = [
+        line for line in ass.splitlines() if line.startswith("Dialogue:") and ",Lyrics," in line
+    ]
+    assert lyrics_dialogues
+    assert all("}-" not in line for line in lyrics_dialogues)
+
+    demo = build_studio_demo_project("demo-ass")
+    demo_ass = build_karaoke_ass(demo, 80.0)
+    demo_dialogues = [
+        line for line in demo_ass.splitlines() if line.startswith("Dialogue:") and ",Lyrics" in line
+    ]
+    assert len(demo_dialogues) == 12
+    assert all("}-" not in line and not line.endswith("-") for line in demo_dialogues)
+    assert any("窗" in line and "台" in line for line in demo_dialogues)
+    assert any("银" in line and "河" in line for line in demo_dialogues)
+
+    lrc = export_lrc(demo, tmp_path / "demo.lrc").read_text(encoding="utf-8")
+    assert not any(line.endswith("]-") for line in lrc.splitlines())
+    assert "晚" in lrc and "河" in lrc
