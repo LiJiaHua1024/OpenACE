@@ -5,9 +5,20 @@ import numpy as np
 import pytest
 
 from openace.core.chords import (
-    active_chord_at, chord_label, chord_pitch_classes, chord_voicing, configure_chord_track,
-    create_default_chord_clip, duplicate_chord_clip, insert_chord_after, move_chord_clip, render_chord_track_audio, resize_chord_clip,
-    resize_chord_event, set_chord_clip_loops, update_chord_event,
+    active_chord_at,
+    chord_label,
+    chord_pitch_classes,
+    chord_voicing,
+    configure_chord_track,
+    create_default_chord_clip,
+    duplicate_chord_clip,
+    insert_chord_after,
+    move_chord_clip,
+    render_chord_track_audio,
+    resize_chord_clip,
+    resize_chord_event,
+    set_chord_clip_loops,
+    update_chord_event,
 )
 from openace.core.models import Project
 from openace.exporters.master import export_master_wav
@@ -82,6 +93,7 @@ def test_chord_piano_render_and_master_export_are_real_audio(tmp_path):
 
 def test_chord_track_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module

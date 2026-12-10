@@ -1,5 +1,4 @@
 import asyncio
-import subprocess
 import sys
 import time
 
@@ -86,6 +85,7 @@ def test_render_service_cancels_running_engine_subprocess(tmp_path):
 
 def test_cancel_endpoint_and_conflict_states(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+
     import openace.server.app as app_module
 
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
@@ -103,6 +103,7 @@ def test_cancel_endpoint_and_conflict_states(tmp_path, monkeypatch):
 
 def test_cli_cancel_queued_job_without_server(tmp_path, monkeypatch, capsys):
     from types import SimpleNamespace
+
     import openace.cli as cli
 
     monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path))

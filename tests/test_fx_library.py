@@ -61,8 +61,9 @@ def test_fx_library_state_chain_crud_and_application_are_validated_and_persisten
 
 def test_fx_library_http_cli_and_mcp_atoms_roundtrip(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    import openace.server.app as app_module
+
     import openace.mcp_server as mcp_server
+    import openace.server.app as app_module
     from openace.core.project_store import ProjectStore
 
     http_store = ProjectStore(tmp_path / "http-projects")
@@ -98,7 +99,7 @@ def test_fx_library_http_cli_and_mcp_atoms_roundtrip(tmp_path, monkeypatch):
     env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
     env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
     def cli(*args):
-        result = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", capture_output=True)
         assert result.returncode == 0, result.stderr + result.stdout
         return json.loads(result.stdout)
     cli_project = cli("create-project", "--title", "FX chain CLI")

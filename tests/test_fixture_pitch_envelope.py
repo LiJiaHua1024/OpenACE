@@ -1,6 +1,6 @@
 import numpy as np
-import soundfile as sf
 import pytest
+import soundfile as sf
 
 from openace.core.models import EnvelopePoint, Note, Project, Track
 from openace.engines.fixture import FixtureVocalEngine

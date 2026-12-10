@@ -16,6 +16,7 @@ data/exports/
 models/
 external/
 artifacts/local_gpu/
+artifacts/gpu_studio_demo_work/
 *.wav
 *.mp4
 .DS_Store

@@ -5,7 +5,14 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from openace.core.models import AudioClip, EnvelopePoint, Project, Track, TrackType, set_project_master_volume
+from openace.core.models import (
+    AudioClip,
+    EnvelopePoint,
+    Project,
+    Track,
+    TrackType,
+    set_project_master_volume,
+)
 from openace.exporters.master import export_master_wav, export_stems_zip
 
 
@@ -153,12 +160,12 @@ def test_export_range_validation_requires_ordered_pair(tmp_path):
     project = Project(title="Invalid range", bpm=120)
     try:
         export_master_wav(project, tmp_path / "bad.wav", start_ticks=480, end_ticks=None)
-        assert False, "missing end should fail"
+        raise AssertionError("missing end should fail")
     except ValueError as exc:
         assert "requires both" in str(exc)
     try:
         export_master_wav(project, tmp_path / "bad.wav", start_ticks=720, end_ticks=480)
-        assert False, "reversed range should fail"
+        raise AssertionError("reversed range should fail")
     except ValueError as exc:
         assert "greater than" in str(exc)
 
@@ -205,6 +212,7 @@ def test_master_volume_http_and_cli_atoms(tmp_path, monkeypatch):
     import sys
 
     from fastapi.testclient import TestClient
+
     import openace.server.app as app_module
     from openace.core.project_store import ProjectStore
 
@@ -223,7 +231,7 @@ def test_master_volume_http_and_cli_atoms(tmp_path, monkeypatch):
     env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
     env["OPENACE_CI_SYNTH_FIXTURE"] = "1"
     def cli(*args):
-        result = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run([sys.executable, "-m", "openace.cli", *args], cwd=os.getcwd(), env=env, encoding="utf-8", capture_output=True)
         assert result.returncode == 0, result.stderr + result.stdout
         return json.loads(result.stdout)
     cli_project = cli("create-project", "--title", "Master CLI")

@@ -4,9 +4,9 @@ import sys
 from pathlib import Path
 
 import mido
-from mido.midifiles.meta import meta_charset
 import pytest
 from fastapi.testclient import TestClient
+from mido.midifiles.meta import meta_charset
 
 import openace.mcp_server as mcp_module
 import openace.server.app as app_module
@@ -242,7 +242,7 @@ def write_japanese_midi(path: Path) -> Path:
             value >>= 7
         return bytes(parts)
 
-    lyric = "あ".encode("utf-8")
+    lyric = "あ".encode()
     events = (
         b"\x00\xff\x05" + vlq(len(lyric)) + lyric
         + b"\x00\x90\x3c\x64"

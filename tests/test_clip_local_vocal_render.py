@@ -2,14 +2,20 @@ import asyncio
 from pathlib import Path
 
 import numpy as np
-import soundfile as sf
 import pytest
+import soundfile as sf
 from fastapi.testclient import TestClient
 
 import openace.server.app as app_module
-
 from openace.core.audio import read_audio
-from openace.core.models import Breath, Note, RenderJobStatus, RenderMode, TempoPoint, Track, VocalClip
+from openace.core.models import (
+    Breath,
+    Note,
+    RenderJobStatus,
+    RenderMode,
+    TempoPoint,
+    VocalClip,
+)
 from openace.core.project_store import ProjectStore
 from openace.exporters.master import export_master_wav
 from openace.server.render_service import RenderService
@@ -289,8 +295,8 @@ def test_independent_vocal_mix_respects_tempo_positions(monkeypatch, tmp_path):
 
 
 def test_independent_vocal_mix_matches_assembly_peak_and_channel_widening(monkeypatch, tmp_path):
-    from openace.core.vocal_rendering import build_independent_vocal_mix
     import openace.core.vocal_rendering as vocal_rendering
+    from openace.core.vocal_rendering import build_independent_vocal_mix
 
     store = ProjectStore(tmp_path / "projects")
     project = store.create("independent-mix-edges")
@@ -348,7 +354,10 @@ def test_independent_generation_mix_applies_gap_breath_overlay_and_invalidates_o
     assert "clip-local 2 clip(s)" in result.message
     project = store.get(project_id)
     track = project.track(track_id)
-    from openace.core.vocal_rendering import build_independent_vocal_mix, independent_vocal_clip_render_sources
+    from openace.core.vocal_rendering import (
+        build_independent_vocal_mix,
+        independent_vocal_clip_render_sources,
+    )
     assert independent_vocal_clip_render_sources(project, track) is None
 
     mix = build_independent_vocal_mix(project, track, tmp_path / "mixes")

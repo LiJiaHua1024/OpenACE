@@ -1,15 +1,22 @@
 import pytest
 
-from openace.core.models import Breath, EnvelopePoint, Note, Project, Track, ensure_track_vocal_clip_integrity
 from openace.core.editing import validate_project
+from openace.core.models import (
+    Breath,
+    EnvelopePoint,
+    Note,
+    Project,
+    Track,
+    ensure_track_vocal_clip_integrity,
+)
 from openace.core.partial_clips import (
     copy_vocal_clip,
-    paste_vocal_clip,
-    duplicate_vocal_clip,
-    delete_vocal_clip,
     copy_vocal_note_range,
+    delete_vocal_clip,
     delete_vocal_note_range,
+    duplicate_vocal_clip,
     move_vocal_note_range,
+    paste_vocal_clip,
     paste_vocal_note_ranges,
     paste_vocal_notes,
     split_vocal_note_range,
@@ -53,7 +60,7 @@ def test_split_vocal_range_isolates_boundaries_without_deleting_content():
         (1200, 240, "-"),
     ]
     assert len({note.id for note in track.notes}) == 4
-    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(track.notes, track.notes[1:]))
+    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(track.notes, track.notes[1:], strict=False))
 
 
 def test_delete_vocal_range_removes_only_selected_half_open_content():
@@ -111,7 +118,9 @@ def test_paste_vocal_notes_preserves_relative_gaps_and_rejects_overlap():
 def test_vocal_range_api_cli_and_mcp_atoms(tmp_path, monkeypatch, capsys):
     import json
     from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -198,7 +207,9 @@ def test_multi_vocal_range_move_is_group_clamped_and_atomic():
 def test_multi_vocal_range_move_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     import json
     from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -273,7 +284,9 @@ def test_multi_vocal_paste_is_atomic_and_preserves_lane_specific_destinations():
 def test_multi_vocal_paste_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     import json
     from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -362,7 +375,9 @@ def test_vertical_vocal_range_move_cross_track_clamped_and_atomic_collision():
 def test_vertical_vocal_range_move_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     import json
     from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -452,7 +467,7 @@ def test_vocal_copy_paste_assigns_fresh_durable_clip_membership():
     pasted_clip = next(clip for clip in track.vocal_clips if clip.id in pasted_clip_ids)
     assert (pasted_clip.start_ticks, pasted_clip.duration_ticks) == (2400, 960)
     ordered = sorted(track.vocal_clips, key=lambda item: item.start_ticks)
-    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(ordered, ordered[1:]))
+    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(ordered, ordered[1:], strict=False))
 
 
 def test_vocal_horizontal_range_move_splits_and_moves_durable_clip_shell():
@@ -476,7 +491,7 @@ def test_vocal_horizontal_range_move_splits_and_moves_durable_clip_shell():
     moving_notes = [note for note in track.notes if 2160 <= note.start_ticks < 3120]
     assert moving_notes
     assert {note.clip_id for note in moving_notes} == {moving_shell.id}
-    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(ordered, ordered[1:]))
+    assert all(left.start_ticks + left.duration_ticks <= right.start_ticks for left, right in zip(ordered, ordered[1:], strict=False))
 
 
 def test_vocal_vertical_range_move_transfers_covered_clip_shell_once():
@@ -588,7 +603,9 @@ def test_resize_vocal_clip_destructively_trims_edges_and_rejects_overlap():
 def test_vocal_clip_resize_split_api_cli_and_mcp_atoms(tmp_path, monkeypatch, capsys):
     import json
     from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -628,7 +645,9 @@ def test_vocal_clip_resize_split_api_cli_and_mcp_atoms(tmp_path, monkeypatch, ca
 def test_vocal_clip_disabled_api_cli_mcp_and_render_input(tmp_path, monkeypatch, capsys):
     import json
     from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -714,7 +733,9 @@ def test_whole_vocal_clip_clipboard_preserves_content_and_rejects_overlap():
 def test_whole_vocal_clip_clipboard_api_cli_mcp_atoms(tmp_path, monkeypatch, capsys):
     import json
     from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module

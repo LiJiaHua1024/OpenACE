@@ -10,7 +10,21 @@ import pytest
 import soundfile as sf
 
 from openace.core.audio import read_audio
-from openace.core.models import AudioClip, Breath, EffectInstance, EnvelopePoint, EQ3Band, EQ3Settings, Note, Project, RenderJob, RenderJobStatus, RenderMode, Track, TrackType
+from openace.core.models import (
+    AudioClip,
+    Breath,
+    EffectInstance,
+    EnvelopePoint,
+    EQ3Band,
+    EQ3Settings,
+    Note,
+    Project,
+    RenderJob,
+    RenderJobStatus,
+    RenderMode,
+    Track,
+    TrackType,
+)
 from openace.core.project_store import ProjectStore
 from openace.core.render_fingerprint import vocal_render_input_hash
 from openace.engines.fixture import FixtureMusicEngine, FixtureVocalEngine
@@ -80,7 +94,7 @@ def test_explicit_ci_fixture_renders_wav_and_diagnostic(monkeypatch, tmp_path):
 def test_acoustic_metrics_truthfully_marks_same_pitch_contiguous_onset_ambiguous():
     from openace.core.diagnostics import measure_note_onsets_from_f0
 
-    store = ProjectStore(tmp_path := Path("/tmp/openace_acoustic_unit"))
+    store = ProjectStore(_tmp_path := Path("/tmp/openace_acoustic_unit"))
     project = store.create("acoustic-unit")
     track = project.add_track(Track(name="Lead"))
     first = track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
@@ -142,7 +156,10 @@ def test_acestep_complete_track_class_normalization_contract():
 
 
 def test_acestep_lego_instrument_layer_contract():
-    from openace.engines.acestep import ACESTEP_INSTRUMENT_TRACK_NAMES, normalize_instrument_track_name
+    from openace.engines.acestep import (
+        ACESTEP_INSTRUMENT_TRACK_NAMES,
+        normalize_instrument_track_name,
+    )
 
     assert "vocals" not in ACESTEP_INSTRUMENT_TRACK_NAMES
     assert "backing_vocals" not in ACESTEP_INSTRUMENT_TRACK_NAMES
@@ -792,8 +809,7 @@ def test_repaint_lyrics_and_consistency_are_persistent_engine_inputs(tmp_path, m
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         encoding="utf-8",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     assert cli.returncode == 0, cli.stderr + cli.stdout
     cli_job = json.loads(cli.stdout)
@@ -949,8 +965,7 @@ def test_time_selection_instrument_layer_maps_source_and_arrangement_position(tm
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         encoding="utf-8",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     assert cli.returncode == 0, cli.stderr + cli.stdout
     cli_job = json.loads(cli.stdout)
@@ -972,8 +987,7 @@ def test_time_selection_instrument_layer_maps_source_and_arrangement_position(tm
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         encoding="utf-8",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     assert vocal_cli.returncode == 0, vocal_cli.stderr + vocal_cli.stdout
     vocal_cli_job = json.loads(vocal_cli.stdout)
@@ -988,8 +1002,7 @@ def test_time_selection_instrument_layer_maps_source_and_arrangement_position(tm
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         encoding="utf-8",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     assert invalid_vocal_cli.returncode != 0
     assert "vocal layer generation requires lyrics" in invalid_vocal_cli.stderr + invalid_vocal_cli.stdout
@@ -1145,8 +1158,7 @@ def test_music_enhancement_master_selection_job_and_output(tmp_path, monkeypatch
         cwd=Path(__file__).resolve().parent.parent,
         env=env,
         encoding="utf-8",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     assert cli.returncode == 0, cli.stderr + cli.stdout
     cli_job = json.loads(cli.stdout)
@@ -1673,8 +1685,8 @@ def test_cross_clip_melisma_seed_renders_clip_locally_and_invalidates_dependent_
 
 
 def test_outside_shell_breath_renders_clip_locally_and_reuses_neural_clip_cache(monkeypatch, tmp_path):
-    from openace.core.models import VocalClip
     from openace.core.editing import validate_project
+    from openace.core.models import VocalClip
 
     monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
     sr = 24000

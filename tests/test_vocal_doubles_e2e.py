@@ -93,12 +93,12 @@ def test_vocal_doubles_panel_creates_editable_humanized_tracks(tmp_path):
             assert any(
                 (copy["start_ticks"], copy["duration_ticks"]) != (source["start_ticks"], source["duration_ticks"])
                 for double in doubles
-                for copy, source in zip(double["notes"], saved["tracks"][0]["notes"])
+                for copy, source in zip(double["notes"], saved["tracks"][0]["notes"], strict=False)
             )
             assert doubles[0]["notes"][0]["pitch_curve"][0]["cents"] != 18
             for double in doubles:
                 ordered = sorted(double["notes"], key=lambda note: note["start_ticks"])
-                for left, right in zip(ordered, ordered[1:]):
+                for left, right in zip(ordered, ordered[1:], strict=False):
                     assert right["start_ticks"] >= left["start_ticks"] + left["duration_ticks"]
                 for note in ordered:
                     vowels = [phoneme for phoneme in note["phonemes"] if phoneme["is_vowel"]]

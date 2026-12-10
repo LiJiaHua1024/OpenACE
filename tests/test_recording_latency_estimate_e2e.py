@@ -46,8 +46,8 @@ def test_browser_recording_latency_auto_estimate_is_truthful_and_persistent(tmp_
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
-              window.localStorage.setItem('openace_current_project_id', %s);
-            """ % __import__('json').dumps(project["id"]))
+              window.localStorage.setItem('openace_current_project_id', {});
+            """.format(__import__('json').dumps(project["id"])))
             page.goto(base, wait_until="networkidle")
             page.wait_for_selector(".play-button")
             page.wait_for_selector(".arrangement-view canvas")

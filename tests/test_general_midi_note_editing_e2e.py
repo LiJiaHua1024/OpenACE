@@ -83,7 +83,7 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
                 # The editor keeps the initial top pitch when the fixture is already visible.
                 if 62 >= 84 - rows + 1 and 64 <= 84:
                     return 84
-                min_pitch, max_pitch, span = 62, 64, 3
+                _min_pitch, max_pitch, span = 62, 64, 3
                 margin = max(2, (rows - span) // 2)
                 return max(41 + rows - 1, min(108, max_pitch + margin))
 

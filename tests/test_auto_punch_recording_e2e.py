@@ -80,7 +80,7 @@ def test_auto_punch_crops_loop_range_and_punch_out_leaves_playback_running(tmp_p
             while time.time() < deadline and page.locator(".record-toggle.active").count():
                 page.wait_for_timeout(100)
             assert page.locator(".record-toggle.active").count() == 0, "automatic punch-out did not stop capture"
-            punch_stop_seconds = transport_seconds()
+            transport_seconds()
             assert page.locator(".play-button.playing").count() == 1, "punch-out incorrectly stopped playback"
             page.wait_for_timeout(700)
             assert page.locator(".play-button.playing").count() == 1, "playback did not continue after punch-out"

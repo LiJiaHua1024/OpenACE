@@ -1,5 +1,4 @@
 import json
-import os
 import subprocess
 from pathlib import Path
 
@@ -7,7 +6,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from openace.core.models import Project
-from openace.core.video import configure_video_track, detach_video_audio, import_video_clip, reattach_video_audio, probe_video, replace_video_clip, update_video_clip
+from openace.core.video import (
+    configure_video_track,
+    detach_video_audio,
+    import_video_clip,
+    probe_video,
+    reattach_video_audio,
+    replace_video_clip,
+    update_video_clip,
+)
 
 
 def make_fixture_video(path: Path, duration: float = 0.55, audio: bool = True) -> Path:
@@ -87,8 +94,8 @@ def test_video_track_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     fixture = make_fixture_video(tmp_path / "api-video.mp4")
     monkeypatch.setenv("OPENACE_DATA_DIR", str(tmp_path / "data"))
 
-    import openace.server.app as app_module
     import openace.mcp_server as mcp_module
+    import openace.server.app as app_module
     store_root = tmp_path / "stores"
     monkeypatch.setattr(app_module.store, "root", store_root)
     monkeypatch.setattr(mcp_module.store, "root", store_root)

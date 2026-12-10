@@ -1,5 +1,4 @@
 import base64
-import json
 import os
 import subprocess
 import sys
@@ -13,7 +12,6 @@ from openace.core.models import Project, Track, TrackType
 from openace.core.project_store import ProjectStore
 from tests.browser_utils import default_browser_executable
 from tests.test_score_file_batch_import import write_ufdata
-from tests.test_ufdata import SAMPLE
 from tests.test_vocal_musicxml_drag_import import write_vocal_musicxml
 
 ROOT = Path(__file__).resolve().parent.parent

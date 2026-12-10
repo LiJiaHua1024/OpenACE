@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 import soundfile as sf
+from pydantic import ValidationError
 
 from openace.core import editing
 from openace.core.models import Project, Track
@@ -25,7 +26,7 @@ def test_batch_note_update_delete_and_validation():
     assert editing.delete_note(project, track.id, added[0].id) is True
     assert [note.id for note in track.notes] == [added[1].id]
 
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         editing.add_notes(project, track.id, [{"start_ticks": 960, "duration_ticks": 0, "pitch": 60, "lyric": "你"}])
 
 

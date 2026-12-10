@@ -25,11 +25,11 @@ def test_vocal_doubles_create_humanized_editable_tracks():
     assert any(
         (copy.start_ticks, copy.duration_ticks) != (source.start_ticks, source.duration_ticks)
         for double in created
-        for copy, source in zip(double.notes, track.sorted_notes())
+        for copy, source in zip(double.notes, track.sorted_notes(), strict=False)
     )
     for double in created:
         ordered = double.sorted_notes()
-        for left, right in zip(ordered, ordered[1:]):
+        for left, right in zip(ordered, ordered[1:], strict=False):
             assert right.start_ticks >= left.start_ticks + left.duration_ticks
         for note in ordered:
             vowels = [phoneme for phoneme in note.phonemes if phoneme.is_vowel]
@@ -41,7 +41,7 @@ def test_vocal_doubles_create_humanized_editable_tracks():
     assert any(
         [(phoneme.start_ms, phoneme.duration_ms) for phoneme in copy.phonemes] != [(phoneme.start_ms, phoneme.duration_ms) for phoneme in source.phonemes]
         for double in created
-        for copy, source in zip(double.notes, track.sorted_notes())
+        for copy, source in zip(double.notes, track.sorted_notes(), strict=False)
         if copy.phonemes and source.phonemes
     )
 
@@ -79,6 +79,7 @@ def test_vocal_doubles_reject_invalid_source_and_range():
 
 def test_vocal_doubles_api_cli_and_mcp_atoms(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module

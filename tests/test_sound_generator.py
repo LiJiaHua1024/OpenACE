@@ -120,8 +120,7 @@ def test_sound_generator_reference_and_cli(tmp_path, monkeypatch):
         cwd=ROOT,
         env=env,
         encoding="utf-8",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     assert cli.returncode == 0, cli.stderr + cli.stdout
     payload = json.loads(cli.stdout)

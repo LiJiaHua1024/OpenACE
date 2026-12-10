@@ -1,45 +1,60 @@
-# OpenACE Studio Demo 真实 GPU 纯净试听验收报告
+# OpenACE Studio Demo 真实 GPU 自然演唱验收报告
 
-- GPU：`Tesla T4`，总显存 `15360 MiB`，驱动 `580.196.07`
-- 工程时长/主混音时长：`74.5542` s
+- GPU：`Tesla T4`，总显存 `15360 MiB`，驱动 `596.86`
+- 工程时长/主混音时长：`77.9901` s
 - 结论：`PASS`
-- 本演示全程未设置 `OPENACE_CI_SYNTH_FIXTURE`；关闭主歌 Unison 与多余伴奏叠轨，专门验证 24k→48k 多相抗混叠重采样、clip-local 首字 pre-roll 保护及自然呼吸混音。
+- 本演示全程未设置 `OPENACE_CI_SYNTH_FIXTURE`；F 大调流行抒情编曲走默认 `--control score` 自然人声路线（关闭 Unison 与房间双混响），搭配 EQ/De-Esser/压缩/Hall 轻混响、24k→48k 多相抗混叠重采样及 clip-local 首字 pre-roll 保护。
+- ACE-Step 伴奏 prompt 显式要求柔和圆润刷鼓攻击，并避免在四小节段落边界产生硬重拍军鼓/镲片瞬态，防止把自然伴奏边界误判为 clip 接缝爆音。
 
 ## 核心客观门禁
 
 | 项目 | 实测 | 门禁 | 结果 |
 |---|---:|---:|---|
-| Integrated loudness | -14.04 LUFS | -14.0 ± 0.3 | PASS |
+| Integrated loudness | -14.03 LUFS | -14.0 ± 0.3 | PASS |
 | True peak | -1.10 dBTP | < -1.0 | PASS |
-| F0 median error | 4.5 cents | <= 45 | PASS |
-| ASR intelligibility | 0.639 | >= 0.50 | PASS |
-| Clip boundary seams | 0.036008 | < 0.22 | PASS |
-| MP4 duration delta | 0.0128 s | <= 0.08 | PASS |
+| F0 median error | 20.0 cents | <= 45 | PASS |
+| ASR intelligibility | 0.973 | >= 0.50 | PASS |
+| Clip boundary seams | 0.150831 | < 0.22 | PASS |
+| MP4 duration delta | 0.0099 s | <= 0.08 | PASS |
 
-## 音质专项诊断（Pre-roll + 抗混叠高频能量）
+## 音质专项诊断（Score Control + Pre-roll + 抗混叠高频能量）
 
 ```json
 {
+  "soulx_control_modes": {
+    "Verse 1A": "score",
+    "Verse 1B": "score",
+    "Pre-Chorus": "score",
+    "Chorus 1": "score",
+    "Chorus 2": "score",
+    "Outro": "score"
+  },
   "clip_preroll_seconds": {
-    "Demo vocal section 1": 0.1,
-    "Demo vocal section 2": 0.1,
-    "Demo vocal section 3": 0.1
+    "Verse 1A": 0.1,
+    "Verse 1B": 0.1,
+    "Pre-Chorus": 0.1,
+    "Chorus 1": 0.1,
+    "Chorus 2": 0.1,
+    "Outro": 0.1
   },
   "clip_onset_rms_db": {
-    "Demo vocal section 1": -29.01,
-    "Demo vocal section 2": -30.5,
-    "Demo vocal section 3": -21.42
+    "Verse 1A": -28.38,
+    "Verse 1B": -27.98,
+    "Pre-Chorus": -29.62,
+    "Chorus 1": -26.61,
+    "Chorus 2": -21.6,
+    "Outro": -24.45
   },
   "vocal_12_20khz_ratio": {
     "vocal_upsampled_48k": {
       "sample_rate": 48000.0,
-      "ratio_6_12khz": 0.002913,
-      "ratio_12_20khz": 2e-06
+      "ratio_6_12khz": 0.005109,
+      "ratio_12_20khz": 6e-06
     },
     "master_48k": {
       "sample_rate": 48000.0,
-      "ratio_6_12khz": 0.001598,
-      "ratio_12_20khz": 9.3e-05
+      "ratio_6_12khz": 0.004567,
+      "ratio_12_20khz": 0.003971
     }
   }
 }

@@ -3,7 +3,19 @@ from pathlib import Path
 
 import pytest
 
-from openace.core.models import Breath, EnvelopePoint, MidiClip, MidiControlPoint, MidiNote, Note, Project, Track, TrackType, VocalClip, ensure_track_vocal_clip_integrity
+from openace.core.models import (
+    Breath,
+    EnvelopePoint,
+    MidiClip,
+    MidiControlPoint,
+    MidiNote,
+    Note,
+    Project,
+    Track,
+    TrackType,
+    VocalClip,
+    ensure_track_vocal_clip_integrity,
+)
 from openace.core.partial_clips import split_vocal_clip_at
 from openace.core.sample_library import LocalSampleLibrary
 
@@ -241,6 +253,7 @@ def test_arrangement_sample_api_cli_and_mcp_surface(tmp_path, monkeypatch):
     import os
     import subprocess
     import sys
+
     from fastapi.testclient import TestClient
 
     import openace.server.app as app_module
@@ -281,7 +294,9 @@ def test_arrangement_sample_api_cli_and_mcp_surface(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_arrangement_sample_mcp_tool_registered(tmp_path):
     pytest.importorskip("mcp")
-    import os, sys
+    import os
+    import sys
+
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 

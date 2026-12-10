@@ -8,6 +8,7 @@ from openace.core.demo_projects import (
     CLIP_TICKS,
     DEMO_LYRICS,
     NUM_CLIPS,
+    STUDIO_DEMO_BGM_CAPTION,
     build_studio_demo_project,
 )
 from openace.core.models import Project
@@ -45,6 +46,12 @@ def test_studio_demo_project_is_valid_f_major_score_controlled_ballad():
     assert "-" not in DEMO_LYRICS
     for ch in DEMO_LYRICS:
         assert phonemes_for_text(ch, "zh")
+
+
+def test_studio_demo_bgm_prompt_constrains_boundary_percussion():
+    assert "soft rounded attacks" in STUDIO_DEMO_BGM_CAPTION
+    assert "no hard downbeat" in STUDIO_DEMO_BGM_CAPTION
+    assert "four-bar section boundaries" in STUDIO_DEMO_BGM_CAPTION
 
 
 def test_update_track_validates_vocal_control_mode():

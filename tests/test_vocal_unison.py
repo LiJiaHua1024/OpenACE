@@ -8,14 +8,21 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+import openace.mcp_server as mcp_module
 from openace.core.audio import read_audio
-from openace.core.models import Note, RenderMode, Track, UnisonVoice
+from openace.core.models import Note, RenderMode, Track
 from openace.core.project_store import ProjectStore
 from openace.core.render_fingerprint import vocal_render_input_hash
-from openace.core.unison import add_unison_voice, configure_unison, duplicate_unison_voice, layer_positions, mix_unison_layers
-import openace.mcp_server as mcp_module
+from openace.core.unison import (
+    add_unison_voice,
+    configure_unison,
+    duplicate_unison_voice,
+    layer_positions,
+    mix_unison_layers,
+)
 from openace.mcp_server import configure_vocal_unison, edit_vocal_unison
-from openace.server.app import app, store as app_store
+from openace.server.app import app
+from openace.server.app import store as app_store
 from openace.server.render_service import RenderService
 
 
@@ -51,7 +58,8 @@ def test_unison_configuration_and_validation(tmp_path):
 def test_unison_positions_and_mixing_are_centered_and_panned():
     assert layer_positions(3, 20.0) == pytest.approx([-10.0, 0.0, 10.0])
     sr = 1000
-    impulse = np.zeros((100, 1), dtype=np.float32); impulse[10, 0] = 1.0
+    impulse = np.zeros((100, 1), dtype=np.float32)
+    impulse[10, 0] = 1.0
     layers = [impulse.copy(), impulse.copy(), impulse.copy()]
     mixed, out_sr = mix_unison_layers(layers, [sr, sr, sr], [1, 1, 1], offset_ms=20, spread=1.0)
     assert out_sr == sr
@@ -74,9 +82,11 @@ def test_unison_render_independently_renders_and_mixes_layers(monkeypatch, tmp_p
     service = RenderService(store, tmp_path / 'renders')
     calls = []
     original = service.vocal_engine.render_score
+
     def counting_render(project_arg, track_arg, output_path, **kwargs):
         calls.append((track_arg.voice_id, track_arg.reference_voice_path, bool(track_arg.unison_enabled)))
         return original(project_arg, track_arg, output_path, **kwargs)
+
     service.vocal_engine.render_score = counting_render
     job = service.create_job(project.id, RenderMode.SVS_SCORE, track.id)
     result = asyncio.run(service.run_vocal_render(job.id))
@@ -176,13 +186,13 @@ def test_unison_preset_library_snapshot_apply_and_validation(tmp_path):
     assert library.list_unison_presets() == []
 
     with pytest.raises(ValueError, match='name'):
-        library.save_unison_preset('', [], 'zh', 12, .5, snapshot['voices'])
+        library.save_unison_preset('', [], 'zh', 12, 0.5, snapshot['voices'])
     with pytest.raises(ValueError, match='language'):
-        library.save_unison_preset('bad', [], 'ja', 12, .5, snapshot['voices'])
+        library.save_unison_preset('bad', [], 'ja', 12, 0.5, snapshot['voices'])
     with pytest.raises(ValueError, match='1-8'):
-        library.save_unison_preset('bad', [], 'zh', 12, .5, [])
+        library.save_unison_preset('bad', [], 'zh', 12, 0.5, [])
     with pytest.raises(ValueError, match='gain'):
-        library.save_unison_preset('bad', [], 'zh', 12, .5, [{'voice_id': 'x', 'gain': 2.1}])
+        library.save_unison_preset('bad', [], 'zh', 12, 0.5, [{'voice_id': 'x', 'gain': 2.1}])
     third = project.add_track(Track(name='Third vocal'))
     with pytest.raises(ValueError, match='enable vocal unison'):
         unison_preset_snapshot(project, third.id)
@@ -190,9 +200,16 @@ def test_unison_preset_library_snapshot_apply_and_validation(tmp_path):
 
 def test_unison_preset_api_cli_mcp(tmp_path, monkeypatch):
     import os
-    from openace.core.voice_library import VoiceLibrary
+
     import openace.server.app as app_module
-    from openace.mcp_server import apply_unison_preset_to_track, delete_unison_preset, list_unison_presets, save_unison_preset, update_unison_preset
+    from openace.core.voice_library import VoiceLibrary
+    from openace.mcp_server import (
+        apply_unison_preset_to_track,
+        delete_unison_preset,
+        list_unison_presets,
+        save_unison_preset,
+        update_unison_preset,
+    )
 
     monkeypatch.setenv('OPENACE_DATA_DIR', str(tmp_path / 'data'))
     monkeypatch.setattr(app_store, 'root', tmp_path / 'api-projects')

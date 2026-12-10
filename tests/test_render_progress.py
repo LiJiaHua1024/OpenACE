@@ -1,6 +1,6 @@
 import asyncio
 
-from openace.core.models import Note, RenderMode, RenderJobStatus
+from openace.core.models import Note, RenderJobStatus, RenderMode
 from openace.core.project_store import ProjectStore
 from openace.server.render_service import RenderService
 

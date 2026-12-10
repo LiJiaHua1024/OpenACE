@@ -222,12 +222,12 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
             dragged_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
             assert len(dragged_cc) == 3
-            tick_deltas = [after["tick"] - before["tick"] for before, after in zip(initial_cc, dragged_cc)]
-            value_deltas = [after["value"] - before["value"] for before, after in zip(initial_cc, dragged_cc)]
+            tick_deltas = [after["tick"] - before["tick"] for before, after in zip(initial_cc, dragged_cc, strict=False)]
+            value_deltas = [after["value"] - before["value"] for before, after in zip(initial_cc, dragged_cc, strict=False)]
             assert len(set(tick_deltas)) == 1 and tick_deltas[0] > 0
             assert len(set(value_deltas)) == 1 and value_deltas[0] > 0
-            assert [b["tick"] - a["tick"] for a, b in zip(dragged_cc, dragged_cc[1:])] == [120, 120]
-            assert [b["value"] - a["value"] for a, b in zip(dragged_cc, dragged_cc[1:])] == [70, -50]
+            assert [b["tick"] - a["tick"] for a, b in zip(dragged_cc, dragged_cc[1:], strict=False)] == [120, 120]
+            assert [b["value"] - a["value"] for a, b in zip(dragged_cc, dragged_cc[1:], strict=False)] == [70, -50]
             page.keyboard.press("Control+z")
             page.wait_for_timeout(650)
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()

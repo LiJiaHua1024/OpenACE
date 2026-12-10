@@ -65,8 +65,9 @@ with VRAMManager().acquire(name, 1.0):
 
 
 def test_nvidia_smi_query_parses_memory_without_cuda_context(monkeypatch):
-    import openace.engines.vram as vram
     from types import SimpleNamespace
+
+    import openace.engines.vram as vram
 
     monkeypatch.setattr(vram.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
     calls = []
@@ -126,8 +127,9 @@ def test_empty_cache_does_not_initialize_parent_cuda_context(monkeypatch):
 
 
 def test_cuda_visible_numeric_mapping_controls_nvidia_smi_selector(monkeypatch):
-    import openace.engines.vram as vram
     from types import SimpleNamespace
+
+    import openace.engines.vram as vram
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,0")
     monkeypatch.setattr(vram.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
@@ -146,8 +148,9 @@ def test_cuda_visible_numeric_mapping_controls_nvidia_smi_selector(monkeypatch):
 
 
 def test_cuda_visible_uuid_and_empty_mapping_are_truthful(monkeypatch):
-    import openace.engines.vram as vram
     from types import SimpleNamespace
+
+    import openace.engines.vram as vram
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-test-uuid")
     monkeypatch.setattr(vram.shutil, "which", lambda name: "/usr/bin/nvidia-smi")

@@ -12,7 +12,6 @@ from openace.core.partial_clips import (
     duplicate_arrangement_time_range,
     midi_clip_piece,
     move_arrangement_time_range,
-    move_clip_time_range,
     paste_arrangement_time_range,
     split_audio_clip_range,
     split_clip_time_range,
@@ -88,6 +87,7 @@ def test_midi_partial_piece_cut_and_split_preserves_polyphony():
 
 def test_project_range_delete_split_api_cli_and_mcp(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -141,6 +141,7 @@ def test_project_range_delete_split_api_cli_and_mcp(tmp_path, monkeypatch):
 
 def test_project_range_move_atoms(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -248,7 +249,9 @@ def test_mixed_arrangement_range_move_is_atomic_and_group_clamped():
 
 def test_mixed_arrangement_range_move_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -325,6 +328,7 @@ def test_mixed_arrangement_range_duplicate_is_atomic_and_preserves_relative_posi
 
 def test_mixed_arrangement_range_duplicate_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -485,6 +489,7 @@ def test_mixed_arrangement_range_paste_is_atomic_and_preserves_relative_position
 
 def test_mixed_arrangement_range_paste_api_cli_and_mcp(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module
@@ -602,7 +607,9 @@ def test_vertical_mixed_arrangement_rejects_same_lane_audio_and_midi():
 
 def test_vertical_mixed_arrangement_move_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
+
     import openace.cli as cli
     import openace.mcp_server as mcp
     import openace.server.app as app_module

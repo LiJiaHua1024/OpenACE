@@ -131,10 +131,12 @@ def test_template_api_cli_and_mcp(tmp_path, monkeypatch):
     assert Path(instance["tracks"][0]["clips"][0]["path"]).is_file()
 
     # CLI uses the same core library and exposes machine-readable JSON.
-    import os, subprocess, sys
+    import os
+    import subprocess
+    import sys
     env = os.environ.copy()
     env["OPENACE_DATA_DIR"] = str(tmp_path / "cli-data")
-    cli_project = store.create("CLI Source")
+    store.create("CLI Source")
     # Reuse the already validated template id only to prove CLI list/instantiate behavior against isolated CLI data.
     cli_library = LocalTemplateLibrary(tmp_path / "cli-data" / "templates", tmp_path / "cli-data" / "template_instances")
     cli_metadata = cli_library.save_template(project, "CLI Template", tags=["cli"])
@@ -154,7 +156,9 @@ def test_template_api_cli_and_mcp(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_template_mcp_tool(tmp_path):
     pytest.importorskip("mcp")
-    import os, subprocess, sys
+    import os
+    import sys
+
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 

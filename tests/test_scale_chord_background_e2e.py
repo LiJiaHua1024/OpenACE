@@ -184,8 +184,10 @@ def test_instrument_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             x = ebox["x"] + 358
             y = ebox["y"] + 26 + 8 * 12 + 6
             page.mouse.move(x, y)
-            page.mouse.down(); page.mouse.up()
-            page.mouse.down(); page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
             page.wait_for_timeout(500)
             notes = state_notes()
             assert len(notes) == 1
@@ -195,10 +197,12 @@ def test_instrument_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             assert state_notes()[0]["pitch"] == 69  # A4, the next lower visible scale degree
 
             existing = state_notes()
-            existing.extend([
-                {"start_ticks": 0, "duration_ticks": 480, "pitch": 72, "velocity": 99},
-                {"start_ticks": 0, "duration_ticks": 480, "pitch": 73, "velocity": 99},
-            ])
+            existing.extend(
+                [
+                    {"start_ticks": 0, "duration_ticks": 480, "pitch": 72, "velocity": 99},
+                    {"start_ticks": 0, "duration_ticks": 480, "pitch": 73, "velocity": 99},
+                ]
+            )
             response = httpx.put(f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/notes", json={"notes": existing})
             assert response.status_code == 200, response.text
             page.wait_for_timeout(500)
@@ -281,8 +285,10 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             pre_x = box["x"] + 500
             pre_y = box["y"] + 127
             page.mouse.move(pre_x, pre_y)
-            page.mouse.down(); page.mouse.up()
-            page.mouse.down(); page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
             page.wait_for_timeout(500)
             page.keyboard.press("Escape")
 
@@ -301,8 +307,10 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             x = box["x"] + 300
             y = box["y"] + 98
             page.mouse.move(x, y)
-            page.mouse.down(); page.mouse.up()
-            page.mouse.down(); page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
             page.wait_for_timeout(600)
             notes = state_notes()
             assert len(notes) == 2
@@ -315,14 +323,17 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
             notes = state_notes()
             assert sorted(note["pitch"] for note in notes) == [71, 73]
 
-            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes", json={
-                "start_ticks": 0,
-                "duration_ticks": 240,
-                "pitch": 73,
-                "lyric": "啊",
-                "velocity": 100,
-                "clip_id": notes[0].get("clip_id"),
-            })
+            response = httpx.post(
+                f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes",
+                json={
+                    "start_ticks": 0,
+                    "duration_ticks": 240,
+                    "pitch": 73,
+                    "lyric": "啊",
+                    "velocity": 100,
+                    "clip_id": notes[0].get("clip_id"),
+                },
+            )
             assert response.status_code == 200, response.text
             page.wait_for_timeout(500)
 
@@ -389,7 +400,7 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             f"{base}/api/projects/{project['id']}/midi-clips",
             json={"track_id": midi_track["id"], "start_ticks": 0, "duration_ticks": 3840, "name": "Theme"},
         ).json()["clip"]
-        chord_clip = httpx.post(f"{base}/api/projects/{project['id']}/chord-track/clips", json={"start_ticks": 0}).json()["clip"]
+        httpx.post(f"{base}/api/projects/{project['id']}/chord-track/clips", json={"start_ticks": 0}).json()["clip"]
 
         state = httpx.get(f"{base}/api/projects/{project['id']}").json()
         clip_state = state["chord_track"]["clips"][0]
@@ -458,8 +469,10 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             x = box["x"] + 350
             y = box["y"] + 104
             page.mouse.move(x, y)
-            page.mouse.down(); page.mouse.up()
-            page.mouse.down(); page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
             page.wait_for_timeout(500)
             assert sorted(note["pitch"] for note in midi_notes()) == [71, 72]
             page.keyboard.press("ArrowDown")
@@ -498,8 +511,10 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             x = vocal_box["x"] + 300
             y = vocal_box["y"] + 98
             page.mouse.move(x, y)
-            page.mouse.down(); page.mouse.up()
-            page.mouse.down(); page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
+            page.mouse.down()
+            page.mouse.up()
             page.wait_for_timeout(600)
             assert [note["pitch"] for note in vocal_notes()] == [72]
             page.keyboard.press("Escape")
@@ -509,20 +524,22 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
 
             state = httpx.get(f"{base}/api/projects/{project['id']}").json()
             vocal_state = next(item for item in state["tracks"] if item["id"] == vocal_track["id"])
-            vocal_state["notes"].append({
-                "id": "hidden_b4",
-                "start_ticks": 0,
-                "duration_ticks": 240,
-                "pitch": 71,
-                "lyric": "啊",
-                "velocity": 90,
-                "phonemes": [],
-                "pitch_curve": [],
-                "pitch_snap_first": True,
-                "vibrato": None,
-                "techniques": [],
-                "clip_id": vocal_state["notes"][0].get("clip_id"),
-            })
+            vocal_state["notes"].append(
+                {
+                    "id": "hidden_b4",
+                    "start_ticks": 0,
+                    "duration_ticks": 240,
+                    "pitch": 71,
+                    "lyric": "啊",
+                    "velocity": 90,
+                    "phonemes": [],
+                    "pitch_curve": [],
+                    "pitch_snap_first": True,
+                    "vibrato": None,
+                    "techniques": [],
+                    "clip_id": vocal_state["notes"][0].get("clip_id"),
+                }
+            )
             response = httpx.put(f"{base}/api/projects/{project['id']}", json=state)
             assert response.status_code == 200, response.text
             page.wait_for_timeout(500)

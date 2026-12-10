@@ -1,7 +1,7 @@
 import pytest
 
 from openace.core.editing import ripple_delete_time_range
-from openace.core.models import AudioClip, Breath, EnvelopePoint, Note, Project, Track, TempoPoint
+from openace.core.models import AudioClip, Breath, EnvelopePoint, Note, Project, TempoPoint, Track
 
 
 def test_time_range_ripple_delete_splits_boundary_media_and_shifts_downstream():

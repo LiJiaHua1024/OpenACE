@@ -5,7 +5,6 @@ import soundfile as sf
 from fastapi.testclient import TestClient
 
 import openace.server.app as app_module
-from openace.core.models import Project
 from openace.core.project_store import ProjectStore
 
 

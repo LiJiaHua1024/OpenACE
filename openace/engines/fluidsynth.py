@@ -31,15 +31,38 @@ class FluidSynthUnavailable(RuntimeError):
     """Raised when FluidSynth or a usable GM SoundFont is not installed."""
 
 
+def _windows_library_candidates() -> list[str]:
+    candidates: list[str] = []
+    configured = os.environ.get("OPENACE_FLUIDSYNTH_DLL", "").strip()
+    if configured:
+        candidates.append(str(Path(configured).expanduser()))
+    for name in ("libfluidsynth-3", "libfluidsynth-2", "libfluidsynth", "fluidsynth"):
+        resolved = ctypes.util.find_library(name)
+        if resolved:
+            candidates.append(resolved)
+    candidates.extend(("libfluidsynth-3.dll", "libfluidsynth-2.dll", "libfluidsynth.dll", "fluidsynth.dll"))
+
+    # Chocolatey extracts FluidSynth to C:\tools\fluidsynth and exposes only a
+    # shim executable through PATH, which does not make the DLL discoverable by
+    # ctypes. Probe the package layout directly as well as common installer dirs.
+    program_files = [
+        os.environ.get("ProgramFiles", r"C:\Program Files"),
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+    ]
+    install_dirs = [Path("C:/tools/fluidsynth/bin")]
+    install_dirs.extend(Path(base) / "fluidsynth" / "bin" for base in program_files if base)
+    install_dirs.extend(Path(base) / "FluidSynth" / "bin" for base in program_files if base)
+    for directory in install_dirs:
+        candidates.extend(
+            str(directory / name)
+            for name in ("libfluidsynth-3.dll", "libfluidsynth-2.dll", "libfluidsynth.dll", "fluidsynth.dll")
+        )
+    return list(dict.fromkeys(candidates))
+
+
 def _library() -> ctypes.CDLL | None:
     if is_windows():
-        candidates: list[str] = []
-        for name in ("libfluidsynth-3", "libfluidsynth-2", "libfluidsynth", "fluidsynth"):
-            resolved = ctypes.util.find_library(name)
-            if resolved:
-                candidates.append(resolved)
-        candidates.extend(("libfluidsynth-3.dll", "libfluidsynth-2.dll", "libfluidsynth.dll", "fluidsynth.dll"))
-        for candidate in dict.fromkeys(candidates):
+        for candidate in _windows_library_candidates():
             try:
                 return ctypes.CDLL(candidate)
             except OSError:

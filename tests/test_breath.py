@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from openace.core.breath import apply_breath_events, extract_breath_donor
 from openace.core.models import Breath, Note, Project, TempoPoint, Track
@@ -144,9 +145,9 @@ def test_extract_breath_donor_prefers_soft_midband_breath_over_loud_sibilant():
 
 
 def test_breath_schema_rejects_invalid_intensity_and_timbre():
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         Breath(start_ticks=0, intensity=-0.1)
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         Breath(start_ticks=0, intensity=2.1)
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         Breath(start_ticks=0, timbre="airy")

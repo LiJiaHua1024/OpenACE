@@ -22,8 +22,7 @@ def run_cli(tmp_path, *args):
         cwd=os.getcwd(),
         env=env,
         encoding="utf-8",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     assert result.returncode == 0, result.stderr + result.stdout
     return json.loads(result.stdout)

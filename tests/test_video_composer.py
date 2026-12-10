@@ -1,7 +1,6 @@
 import asyncio
 import json
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -76,9 +75,10 @@ def test_video_composer_api_cli_and_mcp(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("OPENACE_CI_SYNTH_FIXTURE", "1")
     fixture = make_fixture_video(tmp_path / "fixture.mp4", duration=1.5)
 
-    import openace.server.app as app_module
-    import openace.mcp_server as mcp_module
     from fastapi.testclient import TestClient
+
+    import openace.mcp_server as mcp_module
+    import openace.server.app as app_module
     from openace.server.render_service import RenderService
 
     store_root = tmp_path / "stores"
