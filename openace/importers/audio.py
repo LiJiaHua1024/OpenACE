@@ -181,10 +181,14 @@ def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> tuple[li
     words: list[dict[str, float | str]] = []
     rejected_low_confidence = 0
     max_no_speech = float(os.environ.get("OPENACE_ASR_MAX_NO_SPEECH", "0.6"))
+    min_avg_logprob = float(os.environ.get("OPENACE_ASR_MIN_AVG_LOGPROB", "-0.8"))
     min_word_probability = float(os.environ.get("OPENACE_ASR_MIN_WORD_PROBABILITY", "0.2"))
     for segment in list(segments):
         no_speech = float(getattr(segment, "no_speech_prob", 0.0) or 0.0)
-        segment_rejected = no_speech > max_no_speech
+        avg_logprob = float(getattr(segment, "avg_logprob", 0.0) or 0.0)
+        # Sung vocals often trip Whisper's non-speech detector; reject them only
+        # when the decode confidence is weak as well.
+        segment_rejected = no_speech > max_no_speech and avg_logprob < min_avg_logprob
         for word in segment.words or []:
             text = str(word.word).strip()
             probability = getattr(word, "probability", None)

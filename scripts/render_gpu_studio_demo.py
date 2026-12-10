@@ -20,8 +20,9 @@ from typing import Any
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+# Editable installs can place ROOT after site-packages, where nemo_toolkit's
+# top-level "scripts" package would otherwise shadow this repository package.
+sys.path.insert(0, str(ROOT))
 
 from openace.core.audio import read_audio, resample_audio  # noqa: E402
 from openace.core.diagnostics import (  # noqa: E402

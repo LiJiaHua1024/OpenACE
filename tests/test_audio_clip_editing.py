@@ -722,6 +722,30 @@ def test_asr_lyrics_reject_low_confidence_non_speech_hypotheses(monkeypatch, tmp
     assert words[0]["probability"] == 0.8
 
 
+def test_asr_lyrics_keep_confident_singing_despite_high_non_speech_probability(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    import openace.importers.audio as audio_importer
+
+    audio_path = tmp_path / "singing.wav"
+    sf.write(str(audio_path), np.zeros((8000, 1), dtype=np.float32), 8000)
+    singing_segment = SimpleNamespace(
+        no_speech_prob=0.866,
+        avg_logprob=-0.4,
+        words=[SimpleNamespace(word=" 夜", start=2.2, end=2.8, probability=0.9)],
+    )
+
+    class SingingModel:
+        def transcribe(self, *args, **kwargs):
+            return iter([singing_segment]), SimpleNamespace(language="zh")
+
+    monkeypatch.setattr(audio_importer, "_whisper_model", lambda *args: SingingModel())
+    words, language = audio_importer.transcribe_lyric_words(audio_path)
+
+    assert language == "zh"
+    assert [word["text"] for word in words] == ["夜"]
+    assert words[0]["no_speech_probability"] == 0.866
+
+
 def test_manual_clip_bpm_validation_and_clear(tmp_path):
     sr = 24000
     samples = np.zeros((sr // 2, 2), dtype=np.float32)
