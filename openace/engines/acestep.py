@@ -129,6 +129,60 @@ def fit_audio_duration(path: Path, target_seconds: float | None) -> None:
     sf.write(str(path), audio, sample_rate, subtype="PCM_24")
 
 
+REPAINT_BOUNDARY_CROSSFADE_SECONDS = 0.08
+
+
+def _repaint_source_channels(source: np.ndarray, channels: int) -> np.ndarray:
+    if source.shape[1] == channels:
+        return source
+    if source.shape[1] == 1:
+        return np.repeat(source, channels, axis=1)
+    if channels == 1:
+        return source.mean(axis=1, keepdims=True)
+    return source[:, :channels]
+
+
+def composite_repaint_output(
+    output_path: Path,
+    source_audio: Path,
+    start_s: float,
+    end_s: float,
+    fade_seconds: float = REPAINT_BOUNDARY_CROSSFADE_SECONDS,
+) -> Path:
+    """Keep unrepainted audio bit-identical and punch the generated region in/out."""
+    generated, generated_sr = sf.read(str(output_path), always_2d=True)
+    source, source_sr = sf.read(str(source_audio), always_2d=True)
+    if generated_sr != source_sr or generated.shape[0] != source.shape[0]:
+        raise EngineUnavailable("ACE-Step repaint output does not match the source audio timing")
+    source = _repaint_source_channels(source, generated.shape[1])
+    frame_count = generated.shape[0]
+    start_frame = max(0, min(frame_count, int(round(float(start_s) * generated_sr))))
+    end_frame = frame_count if float(end_s) < 0 else max(start_frame, min(frame_count, int(round(float(end_s) * generated_sr))))
+    if end_frame <= start_frame:
+        raise ValueError("repaint end must be greater than start")
+
+    result = generated.astype(np.float64, copy=True)
+    source64 = source.astype(np.float64, copy=False)
+    generated64 = generated.astype(np.float64, copy=False)
+    result[:start_frame] = source64[:start_frame]
+    result[end_frame:] = source64[end_frame:]
+    repaint_frames = end_frame - start_frame
+    fade_frames = min(int(round(fade_seconds * generated_sr)), max(0, repaint_frames // 4))
+    if fade_frames > 1:
+        weights = np.linspace(0.0, 1.0, fade_frames, dtype=np.float64)[:, None]
+        wet = np.sin(weights * np.pi / 2.0)
+        dry = np.cos(weights * np.pi / 2.0)
+        if start_frame > 0:
+            stop = start_frame + fade_frames
+            result[start_frame:stop] = generated64[start_frame:stop] * wet + source64[start_frame:stop] * dry
+        if end_frame < frame_count:
+            start = end_frame - fade_frames
+            result[start:end_frame] = generated64[start:end_frame] * wet[::-1] + source64[start:end_frame] * dry[::-1]
+    subtype = sf.info(str(output_path)).subtype
+    sf.write(str(output_path), result, generated_sr, subtype=subtype or "PCM_24")
+    return output_path
+
+
 def uses_pre_ampere_cuda(device: str) -> bool:
     """Return whether an auto/CUDA request resolves to a pre-Ampere NVIDIA GPU."""
     if device not in {"auto", "cuda"}:
@@ -353,7 +407,7 @@ class ACEStepEngine:
         if not 0.0 <= strength <= 1.0:
             raise ValueError("repaint strength must be between 0.0 and 1.0")
         lyric_text = (lyrics or "").strip()
-        return self._run_generation(
+        rendered = self._run_generation(
             {
                 "task_type": "repaint",
                 "src_audio": str(source_audio),
@@ -370,6 +424,7 @@ class ACEStepEngine:
             cancellation,
             progress,
         )
+        return composite_repaint_output(rendered, source_audio, start_s, end_s)
 
     def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]", cancellation: CancellationToken | None = None, progress=None) -> Path:
         requested_duration = float(duration)

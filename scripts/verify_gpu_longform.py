@@ -1004,6 +1004,7 @@ def write_report(report: dict[str, Any]) -> None:
         "|---|---:|---:|---|",
     ]
     loud = analysis.get("master", {}).get("ffmpeg_loudness", {})
+    video_delta = analysis.get("video", {}).get("duration_delta_s")
     rows = [
         ("Integrated loudness", f"{loud.get('input_i', float('nan')):.2f} LUFS", "-14.0 ± 0.3", abs(float(loud.get("input_i", -99)) + 14.0) <= 0.3),
         ("True peak", f"{loud.get('input_tp', float('nan')):.2f} dBTP", "< -1.0", float(loud.get("input_tp", 0)) < -1.0),
@@ -1014,7 +1015,7 @@ def write_report(report: dict[str, Any]) -> None:
         ("F0 median error", f"{analysis.get('f0_acoustic', {}).get('pitch', {}).get('median_abs_error_cents')} cents", "<= 45", (analysis.get('f0_acoustic', {}).get('pitch', {}).get('median_abs_error_cents') or 999) <= 45),
         ("ASR intelligibility", str(analysis.get("asr", {}).get("score")), ">= 0.50", bool(analysis.get("asr", {}).get("ok"))),
         ("Vocal/MIDI/repaint seam clicks", str(analysis.get("seams", {}).get("worst_max_sample_step")), "< 0.22", bool(analysis.get("seams", {}).get("ok"))),
-        ("MP4 duration delta", f"{analysis.get('video', {}).get('duration_delta_s')} s", "<= 0.08", float(analysis.get("video", {}).get("duration_delta_s") or 99) <= 0.08),
+        ("MP4 duration delta", f"{video_delta} s", "<= 0.08", video_delta is not None and float(video_delta) <= 0.08),
     ]
     for name, measured, gate, ok in rows:
         lines.append(f"| {name} | {measured} | {gate} | {'PASS' if ok else 'FAIL'} |")
@@ -1035,9 +1036,14 @@ def write_report(report: dict[str, Any]) -> None:
         lines.append(
             f"| {row.get('round')} | {row.get('before', {}).get('nvidia_smi_memory_used_mib')} | {row.get('peak', {}).get('nvidia_smi_memory_used_mib')} | {row.get('cleanup', {}).get('nvidia_smi_memory_used_mib')} | {row.get('peak', {}).get('max_memory_allocated_bytes')} |"
         )
+    if memory.get("skipped"):
+        lines.append("| skipped | n/a | n/a | n/a | n/a |")
+        memory_summary = "本轮按要求使用 `--skip-memory-audit` 重渲染长歌音频/视频产物，未重新执行显存泄漏审计。"
+    else:
+        memory_summary = f"基线到最终清理显存增长：`{memory.get('baseline_to_final_cleanup_growth_mib')} MiB`（阈值 `{memory.get('growth_threshold_mib')} MiB`）。{memory.get('note', '')}"
     lines.extend([
         "",
-        f"基线到最终清理显存增长：`{memory.get('baseline_to_final_cleanup_growth_mib')} MiB`（阈值 `{memory.get('growth_threshold_mib')} MiB`）。{memory.get('note', '')}",
+        memory_summary,
         "",
         "## 证据文件索引",
         "",

@@ -173,7 +173,10 @@ def _mandarin_syllables(text: str, phoneset: set[str]) -> list[str]:
         values = lazy_pinyin(char, style=Style.TONE3, errors=lambda x: [])
         if not values or not values[0]:
             raise PhonemeError(f"no Mandarin pronunciation found for '{char}'")
-        token = "zh_" + values[0].replace("u:", "v").replace("ü", "v")
+        syllable = values[0].replace("u:", "v").replace("ü", "v")
+        if not syllable[-1].isdigit():
+            syllable += "5"
+        token = "zh_" + syllable
         if token not in phoneset:
             raise PhonemeError(f"phoneme '{token}' for '{char}' is not in SoulX-Singer phoneset")
         syllables.append(token)
