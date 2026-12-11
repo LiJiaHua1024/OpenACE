@@ -258,3 +258,80 @@ def test_studio_demo_renderer_rejects_fixture_before_clearing(monkeypatch):
     with pytest.raises(RuntimeError, match="fixture mode is forbidden"):
         module.reject_fixture_mode()
     assert "OPENACE_CI_SYNTH_FIXTURE" not in os.environ
+
+
+def test_validation_mp3_encoder_preserves_192k_contract_for_24khz_mono_sources(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import verify_gpu_longform
+
+    commands = []
+
+    def fake_run(cmd, **kwargs):
+        commands.append(cmd)
+        stdout = ""
+        if cmd[0] == "ffprobe":
+            import json
+
+            stdout = json.dumps({"streams": [{"sample_rate": "48000", "channels": 2, "bit_rate": "192000"}]})
+        return SimpleNamespace(returncode=0, stderr="", stdout=stdout)
+
+    monkeypatch.setattr(verify_gpu_longform.subprocess, "run", fake_run)
+    verify_gpu_longform.encode_mp3(Path("input.wav"), tmp_path / "out.mp3")
+
+    cmd = commands[0]
+    assert cmd[cmd.index("-ar") + 1] == "48000"
+    assert cmd[cmd.index("-ac") + 1] == "2"
+    assert cmd[cmd.index("-b:a") + 1] == "192k"
+    assert cmd.index("-ar") < cmd.index("-b:a")
+
+
+def test_validation_mp3_encoder_rejects_probe_that_violates_192k_contract(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import verify_gpu_longform
+
+    def fake_run(cmd, **kwargs):
+        stdout = ""
+        if cmd[0] == "ffprobe":
+            import json
+
+            stdout = json.dumps({"streams": [{"sample_rate": "24000", "channels": 1, "bit_rate": "160000"}]})
+        return SimpleNamespace(returncode=0, stderr="", stdout=stdout)
+
+    monkeypatch.setattr(verify_gpu_longform.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError, match="MP3 evidence contract violated"):
+        verify_gpu_longform.encode_mp3(Path("input.wav"), tmp_path / "out.mp3")
+
+
+def test_studio_mix_clarity_comparison_isolates_previous_mix_settings(tmp_path, monkeypatch):
+    import importlib.util
+
+    from openace.core.models import EffectInstance, Project, Track
+
+    spec = importlib.util.spec_from_file_location("render_gpu_studio_demo", Path("scripts/render_gpu_studio_demo.py"))
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    project = Project(title="clarity")
+    bgm = Track(name="ACE-Step BGM", type="accompaniment", volume=0.56, effects=[EffectInstance(type="eq3")])
+    project.tracks = [Track(name="Lead"), bgm]
+    rendered_versions = []
+
+    def fake_export(variant, output):
+        track = next(item for item in variant.tracks if item.id == bgm.id)
+        rendered_versions.append((output.name, track.volume, len(track.effects)))
+        output.write_bytes(b"wav")
+
+    def fake_asr(path):
+        improved = "pocket" in path.name
+        return {"ok": True, "hits": 69 if improved else 46, "total": 74, "score": 0.932 if improved else 0.622}
+
+    monkeypatch.setattr(module, "export_master_wav", fake_export)
+    monkeypatch.setattr(module, "asr_studio_demo", fake_asr)
+    result = module.studio_mix_clarity_comparison(project, bgm, tmp_path)
+
+    assert result["ok"] is True
+    assert result["hit_delta"] == 23
+    assert rendered_versions == [("pocket_v056_eq.wav", 0.56, 1), ("previous_v066_no_eq.wav", 0.66, 0)]

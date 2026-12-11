@@ -54,19 +54,46 @@ def _monophonic_notes(notes: list[Note]) -> list[Note]:
     return result
 
 
+def _array_field(owner: dict, key: str, label: str) -> list:
+    value = owner.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise RuntimeError(f"invalid Ufdata {label}: expected array")
+    return value
+
+
+def _integer(value: object, label: str) -> int:
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise RuntimeError(f"invalid Ufdata {label}") from exc
+
+
+def _floating(value: object, label: str) -> float:
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise RuntimeError(f"invalid Ufdata {label}") from exc
+
+
 def _pitch_points(raw_pitch) -> list[EnvelopePoint]:
     if raw_pitch is None or raw_pitch == {}:
         return []
     if not isinstance(raw_pitch, dict):
         raise RuntimeError("invalid Ufdata pitch object")
-    ticks = raw_pitch.get("ticks") or []
-    values = raw_pitch.get("values") or []
+    ticks = raw_pitch.get("ticks")
+    values = raw_pitch.get("values")
+    ticks = [] if ticks is None else ticks
+    values = [] if values is None else values
+    if not isinstance(ticks, list) or not isinstance(values, list):
+        raise RuntimeError("invalid Ufdata pitch: ticks/values must be arrays")
     if len(ticks) != len(values):
         raise RuntimeError("invalid Ufdata pitch: ticks/values length mismatch")
     absolute = bool(raw_pitch.get("isAbsolute", False))
     points: list[EnvelopePoint] = []
     for tick, value in zip(ticks, values, strict=False):
-        tick = int(tick)
+        tick = _integer(tick, "pitch tick")
         if tick < 0:
             raise RuntimeError("invalid Ufdata pitch: negative tick")
         if value is None:
@@ -74,12 +101,12 @@ def _pitch_points(raw_pitch) -> list[EnvelopePoint]:
                 raise RuntimeError("invalid Ufdata pitch: null values are only valid for absolute pitch")
             points.append(EnvelopePoint(ticks=tick, value=0.0, curve="step"))
         elif absolute:
-            pitch = float(value)
+            pitch = _floating(value, "absolute pitch")
             if not 0 <= pitch <= 127:
                 raise RuntimeError("invalid Ufdata pitch: absolute pitch outside MIDI range")
             points.append(EnvelopePoint(ticks=tick, value=0.0, curve="step", absolute_pitch=pitch))
         else:
-            cents = float(value) * 100.0
+            cents = _floating(value, "relative pitch") * 100.0
             if abs(cents) > 600:
                 raise RuntimeError("invalid Ufdata pitch: relative pitch exceeds OpenACE ±600-cent automation range")
             points.append(EnvelopePoint(ticks=tick, value=round(cents, 6), curve="step"))
@@ -91,15 +118,16 @@ def import_ufdata(path: Path, title: str | None = None) -> Project:
     path = Path(path)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"invalid Ufdata JSON: {exc}") from exc
-    if not isinstance(raw, dict) or int(raw.get("formatVersion", 0)) != 1:
+    format_version = _integer(raw.get("formatVersion", 0), "formatVersion") if isinstance(raw, dict) else 0
+    if not isinstance(raw, dict) or format_version != 1:
         raise RuntimeError("unsupported Ufdata document: expected formatVersion 1")
     raw_project = raw.get("project")
     if not isinstance(raw_project, dict):
         raise RuntimeError("invalid Ufdata document: missing project object")
     project = Project(title=title or str(raw_project.get("name") or path.stem), ppq=480)
-    measure_prefix = int(raw_project.get("measurePrefix", 0) or 0)
+    measure_prefix = _integer(raw_project.get("measurePrefix", 0) or 0, "measurePrefix")
     if measure_prefix < 0:
         raise RuntimeError("invalid Ufdata measurePrefix")
     project.metadata["ufdata_import"] = {
@@ -110,9 +138,11 @@ def import_ufdata(path: Path, title: str | None = None) -> Project:
     }
 
     tempos: dict[int, float] = {}
-    for item in raw_project.get("tempos") or []:
-        tick = int(item.get("tickPosition", 0))
-        bpm = float(item.get("bpm", 0))
+    for item in _array_field(raw_project, "tempos", "tempos"):
+        if not isinstance(item, dict):
+            raise RuntimeError("invalid Ufdata tempo event")
+        tick = _integer(item.get("tickPosition", 0), "tempo event")
+        bpm = _floating(item.get("bpm", 0), "tempo event")
         if tick < 0 or not 1 <= bpm <= 360:
             raise RuntimeError("invalid Ufdata tempo event")
         tempos[tick] = round(bpm, 6)
@@ -124,10 +154,12 @@ def import_ufdata(path: Path, title: str | None = None) -> Project:
         project.bpm = project.tempo_map[0].bpm
 
     signatures: dict[int, tuple[int, int]] = {}
-    for item in raw_project.get("timeSignatures") or []:
-        bar = int(item.get("measurePosition", 0))
-        numerator = int(item.get("numerator", 0))
-        denominator = int(item.get("denominator", 0))
+    for item in _array_field(raw_project, "timeSignatures", "timeSignatures"):
+        if not isinstance(item, dict):
+            raise RuntimeError("invalid Ufdata time signature")
+        bar = _integer(item.get("measurePosition", 0), "time signature")
+        numerator = _integer(item.get("numerator", 0), "time signature")
+        denominator = _integer(item.get("denominator", 0), "time signature")
         if bar < 0 or numerator <= 0 or denominator <= 0:
             raise RuntimeError("invalid Ufdata time signature")
         signatures[bar] = (numerator, denominator)
@@ -137,14 +169,16 @@ def import_ufdata(path: Path, title: str | None = None) -> Project:
         project.time_signature = TimeSignature(numerator=first[0], denominator=first[1])
         project.signature_map = [TimeSignaturePoint(bar=bar, numerator=value[0], denominator=value[1]) for bar, value in sorted(signatures.items()) if bar > first_bar]
 
-    for index, raw_track in enumerate(raw_project.get("tracks") or []):
+    for index, raw_track in enumerate(_array_field(raw_project, "tracks", "tracks")):
         if not isinstance(raw_track, dict):
             raise RuntimeError("invalid Ufdata track object")
         notes: list[Note] = []
-        for raw_note in raw_track.get("notes") or []:
-            start = int(raw_note.get("tickOn", -1))
-            end = int(raw_note.get("tickOff", -1))
-            pitch = int(raw_note.get("key", -1))
+        for raw_note in _array_field(raw_track, "notes", "track notes"):
+            if not isinstance(raw_note, dict):
+                raise RuntimeError("invalid Ufdata note object")
+            start = _integer(raw_note.get("tickOn", -1), "note timing")
+            end = _integer(raw_note.get("tickOff", -1), "note timing")
+            pitch = _integer(raw_note.get("key", -1), "note pitch")
             if start < 0 or end <= start or not 0 <= pitch <= 127:
                 raise RuntimeError("invalid Ufdata note timing or pitch")
             phoneme_text = str(raw_note.get("phoneme") or "")

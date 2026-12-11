@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from openace.core.audio import resample_audio, resample_linear
+from openace.core.audio import normalize_loudness, resample_audio, resample_linear
 
 
 def _interior_spectrum_db(samples: np.ndarray, sample_rate: int) -> tuple[np.ndarray, np.ndarray]:
@@ -11,6 +11,20 @@ def _interior_spectrum_db(samples: np.ndarray, sample_rate: int) -> tuple[np.nda
     freqs = np.fft.rfftfreq(len(interior), 1.0 / sample_rate)
     db = 20.0 * np.log10(spectrum / np.max(spectrum))
     return freqs, db
+
+
+def test_loudness_normalization_keeps_silence_finite_and_rejects_nonfinite_audio():
+    silence = np.zeros((4800, 2), dtype=np.float32)
+    normalized = normalize_loudness(silence, 48000)
+    assert normalized.dtype == np.float32
+    assert np.isfinite(normalized).all()
+    assert np.array_equal(normalized, silence)
+
+    for invalid in (np.nan, np.inf, -np.inf):
+        samples = silence.copy()
+        samples[10, 0] = invalid
+        with pytest.raises(ValueError, match="non-finite"):
+            normalize_loudness(samples, 48000)
 
 
 def test_upsample_24k_to_48k_suppresses_imaging_mirror_band():

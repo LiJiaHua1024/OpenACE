@@ -91,6 +91,46 @@ def test_export_project_video_range_codecs_and_black_padding(tmp_path):
     assert frame_mean(video_range, 0.1) > 35
 
 
+def test_rest_mp4_export_rerenders_current_master_instead_of_reusing_stale_wav(tmp_path, monkeypatch):
+    import openace.server.app as app_module
+    from openace.core.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("Fresh karaoke")
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    stale_wav = exports / "Fresh karaoke.wav"
+    stale_wav.write_bytes(b"stale cached master")
+    monkeypatch.setattr(app_module, "store", store)
+    monkeypatch.setattr(app_module, "EXPORTS", exports)
+
+    master_calls = []
+    video_calls = []
+
+    def fake_master_wav(target_project, output, **kwargs):
+        master_calls.append((target_project.id, output))
+        output.write_bytes(b"fresh master")
+
+    def fake_lyrics_video(target_project, wav, output):
+        video_calls.append((target_project.id, wav, output))
+        assert wav.read_bytes() == b"fresh master"
+        output.write_bytes(b"fresh mp4")
+        return output
+
+    monkeypatch.setattr(app_module, "export_master_wav", fake_master_wav)
+    monkeypatch.setattr(app_module, "export_lyrics_video", fake_lyrics_video)
+    client = TestClient(app_module.app)
+    response = client.get(f"/api/projects/{project.id}/export/mp4")
+
+    assert response.status_code == 200, response.text
+    assert response.content == b"fresh mp4"
+    assert len(master_calls) == 1
+    assert len(video_calls) == 1
+    used_wav = video_calls[0][1]
+    assert used_wav.parent != exports
+    assert not used_wav.exists()
+
+
 def test_export_video_validation_webm_and_explicit_range(tmp_path):
     with pytest.raises(ValueError, match="not supported"):
         validate_video_export_settings(VideoExportSettings(file_type="mp4", video_codec="vp9"))

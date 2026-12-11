@@ -649,12 +649,23 @@ class SoulXSingerEngine:
     def preprocess_reference(self, reference_voice: Path, work_dir: Path, language: str = "Mandarin", cancellation: CancellationToken | None = None, progress=None) -> Path:
         work_dir.mkdir(parents=True, exist_ok=True)
         canonical_language = _canonical_language(language)
+        cache_path = _cached_artifact(reference_voice, "reference-metadata", canonical_language, self.repo, self.device, ".json")
+        if _cache_hit(cache_path, _valid_reference_metadata_cache):
+            if progress:
+                progress(0.22, "reference voice cache hit")
+            return cache_path
+        # Upstream preprocessing blindly writes a metadata sidecar beside its input
+        # audio. Never hand it the user's/library reference path directly: copy the
+        # small prompt into the disposable work dir so bundled resources and source
+        # folders are not polluted with generated cache files.
+        local_reference = work_dir / f"reference_input{reference_voice.suffix or '.wav'}"
+        shutil.copy2(reference_voice, local_reference)
         cmd = [
             sys.executable,
             "-m",
             "preprocess.pipeline",
             "--audio_path",
-            str(reference_voice),
+            str(local_reference),
             "--save_dir",
             str(work_dir),
             "--language",
@@ -668,11 +679,6 @@ class SoulXSingerEngine:
             "--midi_transcribe",
             "True",
         ]
-        cache_path = _cached_artifact(reference_voice, "reference-metadata", canonical_language, self.repo, self.device, ".json")
-        if _cache_hit(cache_path, _valid_reference_metadata_cache):
-            if progress:
-                progress(0.22, "reference voice cache hit")
-            return cache_path
         env = utf8_subprocess_env()
         env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
         if progress:

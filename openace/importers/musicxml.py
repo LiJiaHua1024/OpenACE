@@ -85,7 +85,11 @@ def _root_from_musicxml(path: Path) -> ET.Element:
                     rootfile = next((name for name in archive.namelist() if name.lower().endswith((".musicxml", ".xml"))), "")
                 if not rootfile:
                     raise RuntimeError("compressed MusicXML archive contains no score XML rootfile")
-                return ET.fromstring(archive.read(rootfile))
+                try:
+                    root_xml = archive.read(rootfile)
+                except KeyError as exc:
+                    raise RuntimeError(f"compressed MusicXML rootfile is missing from archive: {rootfile}") from exc
+                return ET.fromstring(root_xml)
         return ET.parse(path).getroot()
     except zipfile.BadZipFile as exc:
         raise RuntimeError("invalid compressed MusicXML archive") from exc

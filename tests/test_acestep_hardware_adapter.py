@@ -175,3 +175,42 @@ def test_default_shift_matches_upstream_model_type():
     assert default_shift_for_task("text2music") == 3.0
     assert default_shift_for_task("cover") == 3.0
     assert default_shift_for_task("repaint") == 3.0
+
+
+def test_generation_reserves_physically_measured_t4_cuda_memory(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import numpy as np
+    import soundfile as sf
+    import tomllib
+
+    import openace.engines.acestep as acestep_module
+    from openace.engines.acestep import ACESTEP_CUDA_ESTIMATED_GB, ACEStepEngine
+
+    (tmp_path / "acestep").mkdir()
+    (tmp_path / "cli.py").write_text("# fake upstream cli\n", encoding="utf-8")
+    (tmp_path / "acestep" / "inference.py").write_text("# fake upstream inference\n", encoding="utf-8")
+    engine = ACEStepEngine(repo_path=tmp_path)
+    acquired = []
+
+    class RecordingVRAM:
+        @contextmanager
+        def acquire(self, engine_name, estimated_gb):
+            acquired.append((engine_name, estimated_gb))
+            yield
+
+    def fake_run_cancellable(cmd, cancellation, **kwargs):
+        config = tomllib.loads(Path(cmd[3]).read_text(encoding="utf-8"))
+        save_dir = Path(config["save_dir"])
+        sf.write(save_dir / "generated.wav", np.zeros((2000, 2), dtype=np.float32), 8000)
+        return SimpleNamespace(returncode=0, stdout="ok")
+
+    engine.vram = RecordingVRAM()
+    monkeypatch.setattr(acestep_module, "run_cancellable", fake_run_cancellable)
+    output = engine._run_generation({"task_type": "text2music", "duration": 1.0}, tmp_path / "out.wav")
+
+    assert output.exists()
+    assert acquired == [("ace-step-1.5", ACESTEP_CUDA_ESTIMATED_GB)]
+    assert ACESTEP_CUDA_ESTIMATED_GB >= 10.0

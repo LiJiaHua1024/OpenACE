@@ -88,6 +88,25 @@ def test_ufdata_absolute_pitch_overlap_and_validation(tmp_path):
         import_ufdata(bad_path)
 
 
+def test_ufdata_malformed_nested_shapes_fail_as_controlled_runtime_errors(tmp_path):
+    mutations = [
+        lambda payload: payload.update({"formatVersion": "not-a-number"}),
+        lambda payload: payload["project"].update({"tempos": [[]]}),
+        lambda payload: payload["project"].update({"tempos": 1}),
+        lambda payload: payload["project"].update({"timeSignatures": [[]]}),
+        lambda payload: payload["project"]["tracks"][0].update({"notes": [[]]}),
+        lambda payload: payload["project"]["tracks"][0].update({"pitch": {"ticks": 0, "values": []}}),
+        lambda payload: payload["project"]["tracks"][0].update({"pitch": {"ticks": ["bad"], "values": [0]}}),
+    ]
+    for index, mutate in enumerate(mutations):
+        payload = json.loads(json.dumps(SAMPLE))
+        mutate(payload)
+        path = tmp_path / f"malformed-{index}.ufdata"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(RuntimeError, match="Ufdata"):
+            import_ufdata(path)
+
+
 def test_ufdata_export_roundtrip_options_merge_and_linear_pitch_omission(tmp_path):
     project = import_ufdata(write_sample(tmp_path))
     out = export_ufdata(project, tmp_path / "out.ufdata")

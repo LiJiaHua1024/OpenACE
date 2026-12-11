@@ -172,6 +172,7 @@ from openace.core.runtime_diagnostics import collect_runtime_diagnostics
 from openace.core.sample_library import LocalSampleLibrary
 from openace.core.score_batch_imports import place_imported_score_file_batch
 from openace.core.score_range import slice_project_score_range
+from openace.core.service_discovery import clear_loopback_discovery, write_loopback_discovery
 from openace.core.templates import LocalTemplateLibrary
 from openace.core.timing import validate_absolute_beat_anchor
 from openace.core.unison import (
@@ -3565,6 +3566,8 @@ async def import_midi_file(file: Annotated[UploadFile, File(...)], general_midi:
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")
+    except (EOFError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc) or "invalid MIDI file") from exc
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -3582,6 +3585,8 @@ async def import_musicxml_file(file: Annotated[UploadFile, File(...)], mode: str
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")
+    except (EOFError, OSError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile) as exc:
+        raise HTTPException(422, str(exc) or "invalid MusicXML file") from exc
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -3633,8 +3638,8 @@ async def import_ustx_file(file: Annotated[UploadFile, File(...)]):
         store.save(project)
         publish_project(project)
         return project.model_dump(mode="json")
-    except RuntimeError as exc:
-        raise HTTPException(422, str(exc)) from exc
+    except (EOFError, OSError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile) as exc:
+        raise HTTPException(422, str(exc) or "invalid USTX file") from exc
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -3726,11 +3731,14 @@ def export_project(
         path = EXPORTS / f"{safe_title}.{fmt}"
         export_compressed_master(project, path, fmt, start_ticks=start_ticks, end_ticks=end_ticks)
     elif fmt == "mp4":
-        wav = EXPORTS / f"{safe_title}.wav"
-        if not wav.exists():
+        # CLI/MCP karaoke export always renders the current master. REST must follow
+        # the same contract: reusing a same-title cached WAV here silently burns stale
+        # audio into videos after the project is edited.
+        with tempfile.TemporaryDirectory(prefix="openace_mp4_master_") as temporary:
+            wav = Path(temporary) / "master.wav"
             export_master_wav(project, wav)
-        path = EXPORTS / f"{safe_title}.mp4"
-        export_lyrics_video(project, wav, path)
+            path = EXPORTS / f"{safe_title}.mp4"
+            export_lyrics_video(project, wav, path)
     elif fmt == "video":
         try:
             settings = VideoExportSettings(
@@ -3790,7 +3798,11 @@ def run(argv: list[str] | None = None) -> None:
         timer = threading.Timer(1.2, webbrowser.open, args=[f"http://{browser_host}:{args.port}"])
         timer.daemon = True
         timer.start()
-    uvicorn.run("openace.server.app:app", host=args.host, port=args.port, reload=False)
+    write_loopback_discovery(args.host, args.port)
+    try:
+        uvicorn.run("openace.server.app:app", host=args.host, port=args.port, reload=False)
+    finally:
+        clear_loopback_discovery()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,27 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Title,Noto Sans CJK SC,31,&H00E8EFFF,&H00E8EFFF,&HAA07101E,&H66000000,-1,0,0,0,100,100,1,0,1,2,0,7,72,72,44,1
+Style: Lyrics,Noto Sans CJK SC,68,&H0000B0FF,&H00D9D9D9,&HCC07101E,&H66000000,-1,0,0,0,100,100,1,0,1,4,1,2,100,100,96,1
+Style: Brand,Noto Sans CJK SC,23,&H00908EC8,&H00908EC8,&HAA07101E,&H66000000,0,0,0,0,100,100,1.5,0,1,1.5,0,9,72,72,42,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:01:18.10,Title,,0,0,0,,OpenACE Studio Demo：晚风与星海
+Dialogue: 0,0:00:00.00,0:01:18.10,Brand,,0,0,0,,OPENACE
+Dialogue: 0,0:00:03.08,0:00:07.69,Lyrics,,0,0,0,,{\fad(160,140)}{\kf38}晚{\kf38}风{\kf38}轻{\kf38}轻{\kf77}吹{\kf38}过{\kf38}窗{\kf154}台
+Dialogue: 0,0:00:09.23,0:00:13.85,Lyrics,,0,0,0,,{\fad(160,140)}{\kf38}微{\kf38}光{\kf38}落{\kf38}在{\kf77}沉{\kf38}默{\kf38}人{\kf154}海
+Dialogue: 0,0:00:15.38,0:00:20.00,Lyrics,,0,0,0,,{\fad(160,140)}{\kf38}我{\kf38}把{\kf38}思{\kf38}念{\kf77}唱{\kf38}给{\kf38}晚{\kf154}风
+Dialogue: 0,0:00:21.54,0:00:26.15,Lyrics,,0,0,0,,{\fad(160,140)}{\kf38}陪{\kf38}你{\kf38}走{\kf38}过{\kf77}漫{\kf38}长{\kf38}时{\kf154}光
+Dialogue: 0,0:00:27.69,0:00:32.31,Lyrics,,0,0,0,,{\fad(160,140)}{\kf38}就{\kf38}算{\kf38}黑{\kf38}夜{\kf77}偶{\kf38}尔{\kf38}太{\kf154}长
+Dialogue: 0,0:00:33.85,0:00:38.46,Lyrics,,0,0,0,,{\fad(160,140)}{\kf38}还{\kf38}有{\kf38}这{\kf38}首{\kf77}歌{\kf38}在{\kf38}身{\kf154}旁
+Dialogue: 0,0:00:40.00,0:00:44.88,Lyrics,,0,0,0,,{\fad(160,140)}{\kf75}星{\kf38}海{\kf38}为{\kf75}你{\kf38}轻{\kf38}轻{\kf75}闪{\kf112}烁
+Dialogue: 0,0:00:46.00,0:00:50.88,Lyrics,,0,0,0,,{\fad(160,140)}{\kf38}你{\kf38}的{\kf75}名{\kf75}字{\kf38}温{\kf38}柔{\kf75}清{\kf112}澈
+Dialogue: 0,0:00:52.00,0:00:56.88,Lyrics,,0,0,0,,{\fad(160,140)}{\kf75}穿{\kf38}过{\kf38}人{\kf75}海{\kf38}依{\kf38}然{\kf75}炙{\kf112}热
+Dialogue: 0,0:00:58.00,0:01:02.88,Lyrics,,0,0,0,,{\fad(160,140)}{\kf38}把{\kf38}梦{\kf75}唱{\kf38}成{\kf38}一{\kf75}路{\kf75}星{\kf112}河
+Dialogue: 0,0:01:04.00,0:01:08.50,Lyrics,,0,0,0,,{\fad(160,140)}{\kf38}无{\kf38}论{\kf75}明{\kf75}天{\kf38}走{\kf38}到{\kf75}哪{\kf75}里
+Dialogue: 0,0:01:10.00,0:01:16.25,Lyrics,,0,0,0,,{\fad(160,140)}{\kf42}微{\kf42}光{\kf83}终{\kf42}会{\kf42}照{\kf83}亮{\kf83}银{\kf208}河

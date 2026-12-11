@@ -9,6 +9,7 @@ import type { ArrangementScoreSelection, AudioClip, MidiClip, Note, Project, Tim
 import { gridStepTicks, snapTicksToStep, sliceMidiControllerCurves, type GridSnapMode } from '../types'
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
+import { closeAudioContextRef } from '../audioContextCleanup'
 
 const LABEL_WIDTH = 64
 const RULER_HEIGHT = 24
@@ -617,6 +618,8 @@ export default function ArrangementView(props: Props) {
 
   const xForTick = (ticks: number) => LABEL_WIDTH + ((ticks - scrollTicks) / ppq) * pxPerBeat
   const tickForX = (x: number) => Math.max(0, Math.round(scrollTicks + ((x - LABEL_WIDTH) / pxPerBeat) * ppq))
+
+  useEffect(() => () => closeAudioContextRef(audioContextRef), [])
 
   useEffect(() => {
     if (!clipEditorMenu) return

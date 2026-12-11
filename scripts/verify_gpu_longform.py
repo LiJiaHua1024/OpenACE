@@ -526,7 +526,10 @@ def ffprobe_json(path: Path) -> dict[str, Any]:
 def encode_mp3(source: Path, output: Path) -> Path:
     output.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-codec:a", "libmp3lame", "-b:a", "192k", str(output)],
+        # MPEG-2/2.5 MP3 cannot carry 192 kbps at SoulX's native 24 kHz mono rate.
+        # Evidence files are listening artifacts rather than bit-exact DSP inputs, so
+        # present them as standard 48 kHz stereo while keeping the 192 kbps contract.
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-ar", "48000", "-ac", "2", "-codec:a", "libmp3lame", "-b:a", "192k", str(output)],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -535,6 +538,19 @@ def encode_mp3(source: Path, output: Path) -> Path:
     )
     if result.returncode != 0:
         raise RuntimeError(f"MP3 encode failed for {source}: {result.stderr[-800:]}")
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels,bit_rate", "-of", "json", str(output)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if probe.returncode != 0:
+        raise RuntimeError(f"MP3 probe failed for {output}: {probe.stderr[-800:]}")
+    stream = (json.loads(probe.stdout or "{}").get("streams") or [{}])[0]
+    if int(stream.get("sample_rate") or 0) != 48000 or int(stream.get("channels") or 0) != 2 or int(stream.get("bit_rate") or 0) < 190000:
+        raise RuntimeError(f"MP3 evidence contract violated for {output}: {stream}")
     return output
 
 

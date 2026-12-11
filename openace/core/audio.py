@@ -55,9 +55,16 @@ def integrated_loudness_lufs(samples: np.ndarray, sample_rate: int) -> float:
 
 
 def normalize_loudness(samples: np.ndarray, sample_rate: int, target_lufs: float = TARGET_LUFS) -> np.ndarray:
-    loudness = integrated_loudness_lufs(samples, sample_rate)
+    data = np.asarray(samples)
+    if not np.isfinite(data).all():
+        raise ValueError("cannot loudness-normalize non-finite audio")
+    if data.size == 0 or not np.any(data != 0):
+        return np.asarray(data, dtype=np.float32)
+    loudness = integrated_loudness_lufs(data, sample_rate)
     gain_db = target_lufs - loudness
-    gained = samples * (10.0 ** (gain_db / 20.0))
+    if not math.isfinite(gain_db):
+        return np.asarray(data, dtype=np.float32)
+    gained = data * (10.0 ** (gain_db / 20.0))
     peak = true_peak_db(gained, sample_rate)
     if peak > TRUE_PEAK_CEILING_DBTP:
         gained *= 10.0 ** ((TRUE_PEAK_CEILING_DBTP - peak) / 20.0)

@@ -34,6 +34,10 @@ TEXT2MUSIC_MINIMUM_GENERATION_SECONDS = 10.0
 BASE_MODEL_TASK_TYPES = {"complete", "lego", "extract"}
 TURBO_INFERENCE_STEPS = 8
 BASE_MODEL_INFERENCE_STEPS = 32
+# Physical Tesla T4 validation measured a 10366 MiB CUDA process peak for a full-length
+# complete/vocal2bgm generation. Reserve a small margin instead of the old 4 GB
+# placeholder so cooperating OpenACE processes do not overcommit 12-16 GB cards.
+ACESTEP_CUDA_ESTIMATED_GB = 10.5
 
 
 def default_inference_steps_for_task(task_type: str) -> int:
@@ -280,7 +284,7 @@ class ACEStepEngine:
             cmd = [sys.executable, "cli.py", "--config", str(config_path), "--backend", "pt"]
             if progress:
                 progress(0.16, "waiting for ACE-Step VRAM slot")
-            with self.vram.acquire("ace-step-1.5", estimated_gb=4.0):
+            with self.vram.acquire("ace-step-1.5", estimated_gb=ACESTEP_CUDA_ESTIMATED_GB):
                 if progress:
                     progress(0.22, "running ACE-Step 1.5 inference")
                 proc = run_cancellable(

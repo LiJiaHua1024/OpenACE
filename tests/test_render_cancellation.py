@@ -1,12 +1,20 @@
 import asyncio
+import subprocess
 import sys
+import threading
 import time
+from pathlib import Path
 
 import pytest
 
-from openace.core.models import Note, RenderJobStatus
+from openace.core.models import Note, RenderJobStatus, RenderMode
 from openace.core.project_store import ProjectStore
-from openace.engines.processes import CancellationToken, JobCancelled, run_cancellable
+from openace.engines.processes import (
+    CancellationToken,
+    JobCancelled,
+    run_cancellable,
+    terminate_process_tree,
+)
 from openace.server.render_service import RenderService
 
 
@@ -32,6 +40,24 @@ def test_cancellable_subprocess_is_terminated():
     assert isinstance(result.get("error"), JobCancelled)
 
 
+@pytest.mark.skipif(not Path("/proc").exists(), reason="requires Linux /proc zombie state")
+def test_sigkill_escalation_reaps_process_instead_of_leaving_zombie():
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"],
+        start_new_session=True,
+    )
+    try:
+        terminate_process_tree(process)
+        assert process.returncode is not None
+        proc_stat = Path(f"/proc/{process.pid}/stat")
+        if proc_stat.exists():
+            assert proc_stat.read_text(encoding="utf-8").split()[2] != "Z"
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=2)
+
+
 def test_cancellable_subprocess_raises_job_cancelled():
     token = CancellationToken()
     token.cancel()
@@ -42,12 +68,59 @@ def test_cancellable_subprocess_raises_job_cancelled():
 def test_render_service_cancels_queued_job(tmp_path):
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     project = service.store.create("cancel queued")
-    job = service.create_job(project.id, mode=__import__("openace.core.models", fromlist=["RenderMode"]).RenderMode.SVS_SCORE, track_id=project.tracks[0].id)
+    job = service.create_job(project.id, mode=RenderMode.SVS_SCORE, track_id=project.tracks[0].id)
     cancelled = service.cancel_job(job.id)
     assert cancelled.status == RenderJobStatus.CANCELED
     assert cancelled.message == "cancelled before engine start"
     reloaded = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     assert reloaded.jobs[job.id].status == RenderJobStatus.CANCELED
+
+
+def test_concurrent_cancellation_token_creation_returns_one_shared_token(tmp_path):
+    service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
+    project = service.store.create("cancel token race")
+    job = service.create_job(project.id, mode=RenderMode.SVS_SCORE, track_id=project.tracks[0].id)
+
+    class InstrumentedTokens(dict):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+            self.entered = threading.Event()
+            self.release = threading.Event()
+            self.count_lock = threading.Lock()
+
+        def get(self, key, default=None):
+            with self.count_lock:
+                call_index = self.calls
+                self.calls += 1
+            if call_index == 0:
+                self.entered.set()
+                if not self.release.wait(2):
+                    raise AssertionError("test coordination timed out")
+            return super().get(key, default)
+
+    tokens = InstrumentedTokens()
+    service._cancel_tokens = tokens
+    results = {}
+
+    def worker(name):
+        results[name] = service.cancellation_token(job.id)
+
+    first = threading.Thread(target=worker, args=("first",))
+    second = threading.Thread(target=worker, args=("second",))
+    first.start()
+    assert tokens.entered.wait(1)
+    second.start()
+    time.sleep(0.1)
+    calls_before_release = tokens.calls
+    tokens.release.set()
+    first.join(timeout=2)
+    second.join(timeout=2)
+
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert calls_before_release == 1
+    assert results["first"] is results["second"]
 
 
 def test_render_service_cancels_running_engine_subprocess(tmp_path):
@@ -62,7 +135,7 @@ def test_render_service_cancels_running_engine_subprocess(tmp_path):
             run_cancellable([sys.executable, "-c", "import time; time.sleep(30)"], cancellation)
 
     service.vocal_engine = SlowEngine()
-    job = service.create_job(project.id, mode=__import__("openace.core.models", fromlist=["RenderMode"]).RenderMode.SVS_SCORE, track_id=track.id)
+    job = service.create_job(project.id, mode=RenderMode.SVS_SCORE, track_id=track.id)
 
     async def run_test():
         task = asyncio.create_task(service.run_vocal_render(job.id))
@@ -92,7 +165,7 @@ def test_cancel_endpoint_and_conflict_states(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "render_service", service)
     client = TestClient(app_module.app)
     project = service.store.create("cancel api")
-    job = service.create_job(project.id, mode=__import__("openace.core.models", fromlist=["RenderMode"]).RenderMode.SVS_SCORE, track_id=project.tracks[0].id)
+    job = service.create_job(project.id, mode=RenderMode.SVS_SCORE, track_id=project.tracks[0].id)
 
     response = client.post(f"/api/jobs/{job.id}/cancel")
     assert response.status_code == 200, response.text
@@ -111,10 +184,70 @@ def test_cli_cancel_queued_job_without_server(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "server_cancel_job", lambda job_id: None)
     service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     project = service.store.create("cli cancel")
-    job = service.create_job(project.id, mode=__import__("openace.core.models", fromlist=["RenderMode"]).RenderMode.SVS_SCORE, track_id=project.tracks[0].id)
+    job = service.create_job(project.id, mode=RenderMode.SVS_SCORE, track_id=project.tracks[0].id)
 
     cli.cmd_cancel_render_job(SimpleNamespace(job=job.id))
     output = capsys.readouterr().out
     assert '"status": "canceled"' in output
     reloaded = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
     assert reloaded.jobs[job.id].status == RenderJobStatus.CANCELED
+
+
+def test_job_persist_snapshot_does_not_walk_dict_while_create_inserts(tmp_path, monkeypatch):
+    service = RenderService(ProjectStore(tmp_path / "projects"), tmp_path / "renders")
+    project = service.store.create("job persist race")
+    seed = service.create_job(project.id, mode=RenderMode.TEXT2MUSIC, caption="seed", duration_seconds=3.0)
+    entered_values = threading.Event()
+    release_values = threading.Event()
+
+    class YieldingValues(dict):
+        def values(self):
+            first = True
+            for value in super().values():
+                if first:
+                    entered_values.set()
+                    if not release_values.wait(2):
+                        raise AssertionError("test coordination timed out")
+                    first = False
+                yield value
+
+    jobs = YieldingValues(service.jobs)
+    service.jobs = jobs
+    errors = []
+
+    def persist():
+        try:
+            service._persist_jobs()
+        except Exception as exc:
+            errors.append(exc)
+
+    creator_validating = threading.Event()
+    original_get = service.store.get
+
+    def slow_get(project_id):
+        creator_validating.set()
+        return original_get(project_id)
+
+    monkeypatch.setattr(service.store, "get", slow_get)
+
+    def create():
+        try:
+            service.create_job(project.id, mode=RenderMode.TEXT2MUSIC, caption="concurrent", duration_seconds=3.0)
+        except Exception as exc:
+            errors.append(exc)
+
+    persister = threading.Thread(target=persist)
+    persister.start()
+    assert entered_values.wait(1)
+    creator = threading.Thread(target=create)
+    creator.start()
+    assert creator_validating.wait(1)
+    time.sleep(0.02)
+    release_values.set()
+    persister.join(timeout=3)
+    creator.join(timeout=3)
+
+    assert not persister.is_alive()
+    assert not creator.is_alive()
+    assert errors == []
+    assert seed.id in service.jobs

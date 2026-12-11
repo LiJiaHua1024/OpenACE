@@ -292,6 +292,33 @@ def test_ustx_zip_package_rejects_path_traversal(tmp_path):
     assert "unsafe USTX package path" in response.text
 
 
+def test_ustx_malformed_nested_shapes_fail_as_controlled_runtime_errors(tmp_path):
+    base = {
+        "name": "malformed",
+        "tempos": [{"position": 0, "bpm": 120}],
+        "time_signatures": [{"bar_position": 0, "beat_per_bar": 4, "beat_unit": 4}],
+        "tracks": [{"track_name": "Lead"}],
+        "voice_parts": [],
+        "wave_parts": [],
+    }
+    mutations = [
+        lambda payload: payload.update({"tempos": [1]}),
+        lambda payload: payload.update({"tracks": [1]}),
+        lambda payload: payload.update({"voice_parts": [1]}),
+        lambda payload: payload.update({"wave_parts": [1]}),
+        lambda payload: payload.update({"tracks": 1}),
+        lambda payload: payload["voice_parts"].append({"track_no": 0, "position": 0, "notes": [1]}),
+        lambda payload: payload["voice_parts"].append({"track_no": 0, "position": 0, "notes": [{"position": "bad"}]}),
+    ]
+    for index, mutate in enumerate(mutations):
+        payload = yaml.safe_load(yaml.safe_dump(base))
+        mutate(payload)
+        path = tmp_path / f"malformed-{index}.ustx"
+        path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+        with pytest.raises(RuntimeError, match="invalid USTX project"):
+            import_ustx(path)
+
+
 def test_ustx_import_endpoint_returns_project(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
