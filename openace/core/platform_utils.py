@@ -331,6 +331,31 @@ def find_nvidia_smi() -> str | None:
     return None
 
 
+def find_git() -> str | None:
+    """Locate ``git`` on PATH or standard Windows Git installation directories."""
+    if shutil.which("git"):
+        return "git"
+    if is_windows():
+        candidates: list[Path] = [
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "cmd" / "git.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "git.exe",
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Git" / "cmd" / "git.exe",
+        ]
+        local_app_data = os.environ.get("LocalAppData")
+        if local_app_data:
+            candidates.append(Path(local_app_data) / "Programs" / "Git" / "cmd" / "git.exe")
+        user_profile = os.environ.get("USERPROFILE")
+        if user_profile:
+            candidates.append(Path(user_profile) / "scoop" / "shims" / "git.exe")
+        for candidate in candidates:
+            try:
+                if candidate.is_file():
+                    return str(candidate)
+            except OSError:
+                continue
+    return None
+
+
 def ffmpeg_install_hint(feature: str = "") -> str:
     """Return a platform-appropriate actionable hint for installing full FFmpeg."""
     detail = f" with {feature}" if feature else ""

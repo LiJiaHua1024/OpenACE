@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
-from pathlib import Path
+import tempfile
+import zipfile
+from pathlib import Path, PurePosixPath
+
+import httpx
+
+from openace.core.platform_utils import find_git, is_windows, utf8_subprocess_env
 
 from .base import EngineUnavailable
 
 SOULX_REPO = "https://github.com/Soul-AILab/SoulX-Singer.git"
 ACESTEP_REPO = "https://github.com/ace-step/ACE-Step-1.5.git"
+_GITHUB_REPO_RE = re.compile(r"^https?://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$")
 
 
 def repo_root() -> Path:
@@ -19,11 +27,107 @@ def external_dir() -> Path:
     return repo_root() / "external"
 
 
+def _github_zip_urls(url: str) -> list[str]:
+    match = _GITHUB_REPO_RE.match(url.strip())
+    if not match:
+        return []
+    owner, repo = match.group(1), match.group(2)
+    return [
+        f"https://codeload.github.com/{owner}/{repo}/zip/HEAD",
+        f"https://github.com/{owner}/{repo}/archive/refs/heads/main.zip",
+        f"https://github.com/{owner}/{repo}/archive/refs/heads/master.zip",
+    ]
+
+
+def _safe_extract_zip(archive_path: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    stage_dir = Path(tempfile.mkdtemp(prefix=f".{destination.name}-extract-", dir=destination.parent))
+    stage_root = stage_dir.resolve()
+    try:
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            for info in zf.infolist():
+                normalized = info.filename.replace("\\", "/")
+                if not normalized:
+                    continue
+                if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
+                    raise ValueError(f"Unsafe absolute path in ZIP archive: {info.filename!r}")
+                posix = PurePosixPath(normalized)
+                if ".." in posix.parts:
+                    raise ValueError(f"Unsafe parent traversal in ZIP archive: {info.filename!r}")
+                target = (stage_dir / posix.as_posix()).resolve()
+                if target != stage_root and not target.is_relative_to(stage_root):
+                    raise ValueError(f"ZIP entry escapes staging directory: {info.filename!r}")
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info, "r") as src, target.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+
+        entries = list(stage_dir.iterdir())
+        if len(entries) == 1 and entries[0].is_dir():
+            source_root = entries[0]
+        else:
+            source_root = stage_dir
+
+        if destination.exists():
+            destination.rmdir()
+        shutil.move(str(source_root), str(destination))
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+def _git_install_hint() -> str:
+    if is_windows():
+        return "Install Git for Windows (`winget install Git.Git`) or retry after network recovery."
+    return "Install `git` and retry."
+
+
+def _download_github_zip(url: str, destination: Path) -> Path:
+    candidates = _github_zip_urls(url)
+    if not candidates:
+        raise RuntimeError(f"Cannot fetch {url} without git installed. {_git_install_hint()}")
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{destination.name}-", suffix=".zip", dir=destination.parent)
+    os.close(fd)
+    archive_path = Path(tmp_name)
+    last_error: str = "no archive candidates succeeded"
+
+    try:
+        timeout = httpx.Timeout(30.0, read=120.0)
+        with httpx.Client(follow_redirects=True, timeout=timeout) as client:
+            for candidate_url in candidates:
+                try:
+                    with client.stream("GET", candidate_url) as response:
+                        if response.status_code != 200:
+                            last_error = f"HTTP {response.status_code} from {candidate_url}"
+                            continue
+                        with archive_path.open("wb") as handle:
+                            for chunk in response.iter_bytes():
+                                if chunk:
+                                    handle.write(chunk)
+                    print(f"Downloaded source archive from {candidate_url}; extracting to {destination}")
+                    _safe_extract_zip(archive_path, destination)
+                    return destination
+                except Exception as exc:
+                    last_error = f"{candidate_url}: {exc}"
+                    continue
+    finally:
+        archive_path.unlink(missing_ok=True)
+
+    raise RuntimeError(f"Failed to download source archive for {url} ({last_error}). {_git_install_hint()}")
+
+
 def clone_or_update(url: str, destination: Path) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
+    git_exe = find_git()
     if (destination / ".git").exists():
+        if git_exe is None:
+            print(f"git not found; keeping existing source tree in {destination}")
+            return destination
         status = subprocess.run(
-            ["git", "-C", str(destination), "status", "--porcelain"],
+            [git_exe, "-C", str(destination), "status", "--porcelain"],
             check=True,
             capture_output=True,
             text=True,
@@ -33,9 +137,18 @@ def clone_or_update(url: str, destination: Path) -> Path:
         if status.stdout.strip():
             print(f"Keeping local downstream patches in {destination}; skipping git pull")
         else:
-            subprocess.run(["git", "-C", str(destination), "pull", "--ff-only"], check=True)
+            subprocess.run([git_exe, "-C", str(destination), "pull", "--ff-only"], check=True)
     elif not destination.exists() or not any(destination.iterdir()):
-        subprocess.run(["git", "clone", "-c", "core.autocrlf=false", "--depth", "1", url, str(destination)], check=True)
+        if git_exe is not None:
+            print(f"+ {git_exe} clone --depth 1 {url} {destination}")
+            subprocess.run(
+                [git_exe, "clone", "-c", "core.autocrlf=false", "--depth", "1", url, str(destination)],
+                check=True,
+                env=utf8_subprocess_env(),
+            )
+        else:
+            print(f"git not found; downloading source archive for {url}...")
+            return _download_github_zip(url, destination)
     return destination
 
 

@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from openace.core.platform_utils import (  # noqa: E402
     ffmpeg_install_hint,
+    find_git,
     find_nvidia_smi,
     is_windows,
     query_windows_memory_commit,
@@ -155,11 +156,15 @@ def _windows_msvc_env() -> dict[str, str] | None:
     vcvarsall = next((c for c in candidates if c.is_file()), None)
     if vcvarsall is None:
         return None
-    proc = subprocess.run(
-        f'cmd /u /c ""{vcvarsall}" x64 >nul 2>&1 && set"',
-        capture_output=True,
-        timeout=30,
-    )
+    comspec = os.environ.get("ComSpec") or shutil.which("cmd") or r"C:\Windows\System32\cmd.exe"
+    try:
+        proc = subprocess.run(
+            f'"{comspec}" /u /c ""{vcvarsall}" x64 >nul 2>&1 && set"',
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
     if proc.returncode != 0:
         return None
     env = {}
@@ -244,8 +249,213 @@ def _ensure_windows_cuda_torch(torch_index_url: str) -> bool:
     return True
 
 
-def _git_apply_check(repo: Path, patch: Path, *, reverse: bool = False, ignore_whitespace: bool = False) -> subprocess.CompletedProcess:
-    cmd = ["git", "apply", "--check"]
+_HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+class _UnifiedHunk:
+    __slots__ = ("old_start", "new_start", "old_lines", "new_lines")
+
+    def __init__(
+        self,
+        old_start: int,
+        new_start: int,
+        old_lines: list[str],
+        new_lines: list[str],
+    ) -> None:
+        self.old_start = old_start
+        self.new_start = new_start
+        self.old_lines = old_lines
+        self.new_lines = new_lines
+
+
+class _FilePatch:
+    __slots__ = ("rel_path", "hunks")
+
+    def __init__(self, rel_path: str, hunks: list[_UnifiedHunk]) -> None:
+        self.rel_path = rel_path
+        self.hunks = hunks
+
+
+def _strip_diff_prefix(raw_header: str) -> str:
+    path_part = raw_header.split("\t", 1)[0].strip()
+    if path_part.startswith(("a/", "b/")):
+        return path_part[2:]
+    return path_part
+
+
+def _parse_unified_diff(patch_text: str) -> list[_FilePatch]:
+    lines = patch_text.splitlines()
+    file_patches: list[_FilePatch] = []
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
+        if line.startswith("--- ") and idx + 1 < len(lines) and lines[idx + 1].startswith("+++ "):
+            old_path = _strip_diff_prefix(lines[idx][4:])
+            new_path = _strip_diff_prefix(lines[idx + 1][4:])
+            rel_path = new_path if new_path != "/dev/null" else old_path
+            idx += 2
+            hunks: list[_UnifiedHunk] = []
+            while idx < len(lines):
+                header_match = _HUNK_HEADER_RE.match(lines[idx])
+                if not header_match:
+                    if lines[idx].startswith(("diff --git ", "--- ")):
+                        break
+                    idx += 1
+                    continue
+                old_start = int(header_match.group(1))
+                old_rem = int(header_match.group(2)) if header_match.group(2) is not None else 1
+                new_start = int(header_match.group(3))
+                new_rem = int(header_match.group(4)) if header_match.group(4) is not None else 1
+                idx += 1
+                old_lines: list[str] = []
+                new_lines: list[str] = []
+                while idx < len(lines) and (old_rem > 0 or new_rem > 0):
+                    hline = lines[idx]
+                    if hline.startswith("\\ No newline at end of file"):
+                        idx += 1
+                        continue
+                    prefix = hline[:1]
+                    body = hline[1:] if hline else ""
+                    if prefix == " " or hline == "":
+                        old_lines.append(body)
+                        new_lines.append(body)
+                        old_rem -= 1
+                        new_rem -= 1
+                    elif prefix == "-":
+                        old_lines.append(body)
+                        old_rem -= 1
+                    elif prefix == "+":
+                        new_lines.append(body)
+                        new_rem -= 1
+                    else:
+                        break
+                    idx += 1
+                hunks.append(_UnifiedHunk(old_start, new_start, old_lines, new_lines))
+            if rel_path and hunks:
+                file_patches.append(_FilePatch(rel_path=rel_path, hunks=hunks))
+            continue
+        idx += 1
+    return file_patches
+
+
+def _find_hunk_index(
+    file_lines: list[str],
+    src_lines: list[str],
+    hint: int,
+    min_pos: int,
+) -> int | None:
+    if not src_lines:
+        return max(min_pos, min(hint, len(file_lines)))
+    max_start = len(file_lines) - len(src_lines)
+    if max_start < min_pos:
+        return None
+    clamped_hint = max(min_pos, min(hint, max_start))
+    span = max(clamped_hint - min_pos, max_start - clamped_hint)
+    for ignore_ws in (False, True):
+        for offset in range(span + 1):
+            candidates = [clamped_hint + offset]
+            if offset > 0:
+                candidates.append(clamped_hint - offset)
+            for pos in candidates:
+                if pos < min_pos or pos > max_start:
+                    continue
+                window = file_lines[pos : pos + len(src_lines)]
+                if ignore_ws:
+                    matched = all(a.rstrip() == b.rstrip() for a, b in zip(window, src_lines, strict=True))
+                else:
+                    matched = window == src_lines
+                if matched:
+                    return pos
+    return None
+
+
+def _apply_hunks_to_lines(
+    lines: list[str],
+    hunks: list[_UnifiedHunk],
+    *,
+    reverse: bool = False,
+) -> list[str] | None:
+    result = list(lines)
+    delta = 0
+    min_pos = 0
+    for hunk in hunks:
+        src = hunk.new_lines if reverse else hunk.old_lines
+        dst = hunk.old_lines if reverse else hunk.new_lines
+        raw_start = hunk.new_start if reverse else hunk.old_start
+        hint = max(min_pos, raw_start - 1 + delta) if raw_start > 0 else min_pos
+        pos = _find_hunk_index(result, src, hint, min_pos)
+        if pos is None:
+            return None
+        result[pos : pos + len(src)] = dst
+        delta += len(dst) - len(src)
+        min_pos = pos + len(dst)
+    return result
+
+
+def _apply_unified_patch_python(repo: Path, patch: Path) -> None:
+    file_patches = _parse_unified_diff(patch.read_text(encoding="utf-8", errors="replace"))
+    if not file_patches:
+        raise RuntimeError(f"No valid diff hunks parsed from {patch}")
+
+    repo_root = repo.resolve()
+    targets: list[tuple[_FilePatch, Path]] = []
+    for entry in file_patches:
+        rel = Path(entry.rel_path)
+        if rel.is_absolute() or ".." in rel.parts or (len(entry.rel_path) >= 2 and entry.rel_path[1] == ":"):
+            raise RuntimeError(f"Unsafe patch path in {patch}: {entry.rel_path!r}")
+        target = (repo / rel).resolve()
+        if target != repo_root and not target.is_relative_to(repo_root):
+            raise RuntimeError(f"Patch target escapes {repo}: {entry.rel_path!r}")
+        targets.append((entry, target))
+
+    staged_writes: list[tuple[Path, str]] = []
+    forward_ok = True
+    for entry, target in targets:
+        if not target.is_file():
+            forward_ok = False
+            break
+        raw_text = target.read_bytes().decode("utf-8", errors="replace")
+        newline = "\r\n" if "\r\n" in raw_text else "\n"
+        had_trailing_nl = raw_text.endswith(("\n", "\r"))
+        updated = _apply_hunks_to_lines(raw_text.splitlines(), entry.hunks, reverse=False)
+        if updated is None:
+            forward_ok = False
+            break
+        serialized = newline.join(updated) + (newline if updated and had_trailing_nl else "")
+        staged_writes.append((target, serialized))
+
+    if forward_ok:
+        for target, serialized in staged_writes:
+            target.write_bytes(serialized.encode("utf-8"))
+        print(f"Applied compatibility patch (pure Python): {patch.name}")
+        return
+
+    reverse_ok = True
+    for entry, target in targets:
+        if not target.is_file():
+            reverse_ok = False
+            break
+        raw_text = target.read_bytes().decode("utf-8", errors="replace")
+        if _apply_hunks_to_lines(raw_text.splitlines(), entry.hunks, reverse=True) is None:
+            reverse_ok = False
+            break
+
+    if reverse_ok:
+        print(f"Compatibility patch already applied: {patch.name}")
+        return
+
+    raise RuntimeError(f"Cannot apply {patch} to {repo} via pure-Python patch fallback")
+
+
+def _git_apply_check(
+    repo: Path,
+    patch: Path,
+    *,
+    reverse: bool = False,
+    ignore_whitespace: bool = False,
+    git_exe: str = "git",
+) -> subprocess.CompletedProcess:
+    cmd = [git_exe, "apply", "--check"]
     if reverse:
         cmd.append("--reverse")
     if ignore_whitespace:
@@ -264,19 +474,30 @@ def _git_apply_check(repo: Path, patch: Path, *, reverse: bool = False, ignore_w
 
 def apply_git_patch(repo: Path, patch: Path) -> None:
     """Apply a downstream compatibility patch once to a cloned upstream source tree."""
-    forward = _git_apply_check(repo, patch)
-    if forward.returncode == 0:
-        run(["git", "apply", str(patch)], cwd=repo)
-        print(f"Applied compatibility patch: {patch.name}")
+    git_exe = find_git()
+    if git_exe is None:
+        _apply_unified_patch_python(repo, patch)
         return
-    forward_ws = _git_apply_check(repo, patch, ignore_whitespace=True)
-    if forward_ws.returncode == 0:
-        run(["git", "apply", "--ignore-space-change", "--ignore-whitespace", str(patch)], cwd=repo)
-        print(f"Applied compatibility patch: {patch.name}")
+    try:
+        forward = _git_apply_check(repo, patch, git_exe=git_exe)
+        if forward.returncode == 0:
+            run([git_exe, "apply", str(patch)], cwd=repo)
+            print(f"Applied compatibility patch: {patch.name}")
+            return
+        forward_ws = _git_apply_check(repo, patch, ignore_whitespace=True, git_exe=git_exe)
+        if forward_ws.returncode == 0:
+            run([git_exe, "apply", "--ignore-space-change", "--ignore-whitespace", str(patch)], cwd=repo)
+            print(f"Applied compatibility patch: {patch.name}")
+            return
+        reverse = _git_apply_check(repo, patch, reverse=True, git_exe=git_exe)
+        if reverse.returncode == 0 or _git_apply_check(repo, patch, reverse=True, ignore_whitespace=True, git_exe=git_exe).returncode == 0:
+            print(f"Compatibility patch already applied: {patch.name}")
+            return
+    except FileNotFoundError:
+        _apply_unified_patch_python(repo, patch)
         return
-    reverse = _git_apply_check(repo, patch, reverse=True)
-    if reverse.returncode == 0 or _git_apply_check(repo, patch, reverse=True, ignore_whitespace=True).returncode == 0:
-        print(f"Compatibility patch already applied: {patch.name}")
+    if not (repo / ".git").exists():
+        _apply_unified_patch_python(repo, patch)
         return
     raise RuntimeError(
         f"Cannot apply {patch} to {repo}. forward: {forward.stderr.strip()} reverse: {reverse.stderr.strip()}"

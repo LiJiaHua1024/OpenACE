@@ -62,10 +62,15 @@ class BootstrapInstallManager:
         hf_endpoint: str,
         pypi_mirror: str,
     ) -> list[str]:
+        script_path = self.repo_root / "scripts" / "bootstrap_models.py"
+        if not script_path.is_file():
+            cwd_candidate = Path.cwd() / "scripts" / "bootstrap_models.py"
+            if cwd_candidate.is_file():
+                script_path = cwd_candidate
         cmd = [
             sys.executable,
             "-u",
-            str(self.repo_root / "scripts" / "bootstrap_models.py"),
+            str(script_path),
             "--profile",
             profile,
         ]
@@ -189,7 +194,8 @@ class BootstrapInstallManager:
         install_deps: bool,
         had_torch_before: bool,
     ) -> None:
-        env = utf8_subprocess_env({"PYTHONUNBUFFERED": "1"})
+        env = utf8_subprocess_env()
+        env["PYTHONUNBUFFERED"] = "1"
         try:
             proc = subprocess.Popen(
                 [str(item) for item in cmd],

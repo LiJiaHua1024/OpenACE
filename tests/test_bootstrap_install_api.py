@@ -300,3 +300,186 @@ def test_onboarding_guide_preview_and_click_outside_e2e(tmp_path: Path):
             server.wait(timeout=5)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+def test_bootstrap_install_manager_inherits_parent_env_and_enforces_utf8(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("OPENACE_TEST_INHERITED", "inherited-ok")
+    bus = EventBus()
+    script = (
+        "import os\n"
+        "print('|'.join([\n"
+        "  os.environ.get('OPENACE_TEST_INHERITED', ''),\n"
+        "  '1' if os.environ.get('PATH') else '0',\n"
+        "  os.environ.get('PYTHONUNBUFFERED', ''),\n"
+        "  os.environ.get('PYTHONUTF8', ''),\n"
+        "  os.environ.get('PYTHONIOENCODING', ''),\n"
+        "]), flush=True)\n"
+    )
+    manager = BootstrapInstallManager(
+        tmp_path,
+        bus,
+        command_builder=lambda **_kwargs: [sys.executable, "-u", "-c", script],
+    )
+    manager.start(profile="vocal", install_deps=False)
+
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        state = manager.status_dict()
+        if state["status"] != "running":
+            break
+        time.sleep(0.03)
+    state = manager.status_dict()
+    assert state["status"] == "completed", state
+    assert "inherited-ok|1|1|1|utf-8" in state["logs"]
+
+
+def test_find_git_prefers_path_and_checks_windows_candidates(tmp_path: Path, monkeypatch):
+    from openace.core import platform_utils
+
+    with patch.object(platform_utils.shutil, "which", return_value="/usr/bin/git"):
+        assert platform_utils.find_git() == "git"
+
+    pf = tmp_path / "ProgramFiles"
+    git_exe = pf / "Git" / "cmd" / "git.exe"
+    git_exe.parent.mkdir(parents=True)
+    git_exe.write_text("", encoding="utf-8")
+
+    monkeypatch.setenv("ProgramFiles", str(pf))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "Missing86"))
+    monkeypatch.delenv("LocalAppData", raising=False)
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    with (
+        patch.object(platform_utils.shutil, "which", return_value=None),
+        patch.object(platform_utils, "is_windows", return_value=True),
+    ):
+        assert platform_utils.find_git() == str(git_exe)
+
+    git_exe.unlink()
+    with (
+        patch.object(platform_utils.shutil, "which", return_value=None),
+        patch.object(platform_utils, "is_windows", return_value=True),
+    ):
+        assert platform_utils.find_git() is None
+
+
+def test_clone_or_update_uses_github_zip_when_git_missing_and_rejects_zip_slip(tmp_path: Path):
+    import io
+    import zipfile
+
+    from openace.engines import downloader
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("SoulX-Singer-main/soulxsinger/__init__.py", "VERSION = '1.0'\n")
+        zf.writestr("SoulX-Singer-main/requirements.txt", "numpy\n")
+    archive_bytes = buf.getvalue()
+
+    class _FakeResponse:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_bytes(self):
+            yield archive_bytes[:32]
+            yield archive_bytes[32:]
+
+    class _FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def stream(self, _method: str, _url: str):
+            return _FakeResponse()
+
+    dest = tmp_path / "external" / "SoulX-Singer"
+    with (
+        patch.object(downloader, "find_git", return_value=None),
+        patch.object(downloader.httpx, "Client", _FakeClient),
+    ):
+        assert downloader.clone_or_update(downloader.SOULX_REPO, dest) == dest
+
+    assert (dest / "soulxsinger" / "__init__.py").read_text(encoding="utf-8") == "VERSION = '1.0'\n"
+    assert (dest / "requirements.txt").read_text(encoding="utf-8") == "numpy\n"
+
+    bad_zip = tmp_path / "evil.zip"
+    with zipfile.ZipFile(bad_zip, "w") as zf:
+        zf.writestr("../escape.txt", "pwned")
+    with pytest.raises(ValueError, match="Unsafe parent traversal"):
+        downloader._safe_extract_zip(bad_zip, tmp_path / "extracted")
+    assert not (tmp_path / "escape.txt").exists()
+
+
+def test_apply_git_patch_python_fallback_handles_multi_hunk_crlf_and_idempotency(tmp_path: Path, capsys):
+    bootstrap = _load_bootstrap_module()
+    (tmp_path / ".git").mkdir()
+    repo = tmp_path / "external" / "repo"
+    mod = repo / "pkg" / "module.py"
+    mod.parent.mkdir(parents=True)
+    mod.write_bytes(b"line1\r\nold_a\r\nline3\r\nline4\r\nold_b\r\nline6\r\n")
+
+    patch_file = tmp_path / "compat.patch"
+    patch_file.write_text(
+        "--- a/pkg/module.py\n"
+        "+++ b/pkg/module.py\n"
+        "@@ -1,3 +1,4 @@\n"
+        " line1\n"
+        "-old_a\n"
+        "+new_a1\n"
+        "+new_a2\n"
+        " line3\n"
+        "@@ -4,3 +5,3 @@\n"
+        " line4\n"
+        "-old_b\n"
+        "+new_b\n"
+        " line6\n",
+        encoding="utf-8",
+    )
+
+    with patch.object(bootstrap, "find_git", return_value=None):
+        bootstrap.apply_git_patch(repo, patch_file)
+    out1 = capsys.readouterr().out
+    assert "Applied compatibility patch (pure Python)" in out1
+    raw_after = mod.read_bytes()
+    assert b"\r\n" in raw_after
+    assert raw_after == b"line1\r\nnew_a1\r\nnew_a2\r\nline3\r\nline4\r\nnew_b\r\nline6\r\n"
+
+    # Even with git available and an enclosing parent .git, ZIP-extracted subrepo stays idempotent via pure-Python fallback.
+    with patch.object(bootstrap, "find_git", return_value="git"):
+        bootstrap.apply_git_patch(repo, patch_file)
+    out2 = capsys.readouterr().out
+    assert "Compatibility patch already applied" in out2
+    assert mod.read_bytes() == raw_after
+
+
+def test_windows_msvc_env_returns_none_when_comspec_missing(tmp_path: Path, monkeypatch):
+    bootstrap = _load_bootstrap_module()
+    vcvars = (
+        tmp_path
+        / "pf86"
+        / "Microsoft Visual Studio"
+        / "2022"
+        / "BuildTools"
+        / "VC"
+        / "Auxiliary"
+        / "Build"
+        / "vcvarsall.bat"
+    )
+    vcvars.parent.mkdir(parents=True)
+    vcvars.write_text("@echo off\n", encoding="utf-8")
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "pf86"))
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "pf"))
+
+    with (
+        patch.object(bootstrap, "is_windows", return_value=True),
+        patch.object(bootstrap.subprocess, "run", side_effect=FileNotFoundError("cmd missing")),
+    ):
+        assert bootstrap._windows_msvc_env() is None
