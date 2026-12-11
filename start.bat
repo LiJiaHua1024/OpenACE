@@ -67,6 +67,13 @@ if errorlevel 1 (
   echo [OpenACE]   winget install Gyan.FFmpeg
 )
 
+".venv\Scripts\python.exe" -c "import sys, numpy, scipy.stats; sys.exit(1 if numpy.__version__.startswith('1.') else 0)" >nul 2>&1
+if errorlevel 1 (
+  echo [OpenACE] Repairing NumPy 2.x / SciPy binary compatibility...
+  ".venv\Scripts\python.exe" -m pip install --upgrade "numpy>=2.0,<2.6" "scipy>=1.15.3" "numba>=0.63.1"
+  if errorlevel 1 goto :fail
+)
+
 set "OPENACE_WEB_MODE=0"
 if "%OPENACE_WEB%"=="1" set "OPENACE_WEB_MODE=1"
 for %%A in (%*) do (

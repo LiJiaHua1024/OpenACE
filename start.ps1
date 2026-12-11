@@ -144,6 +144,12 @@ if (-not $Ffmpeg) {
     }
 }
 
+if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import sys, numpy, scipy.stats; sys.exit(1 if numpy.__version__.startswith('1.') else 0)")) {
+    Write-Host "[OpenACE] Repairing NumPy 2.x / SciPy binary compatibility..."
+    & $VenvPython -m pip install --upgrade "numpy>=2.0,<2.6" "scipy>=1.15.3" "numba>=0.63.1"
+    if ($LASTEXITCODE -ne 0) { throw "NumPy/SciPy repair failed" }
+}
+
 $UseWebMode = $Web -or $OpenBrowser -or ($env:OPENACE_WEB -eq "1")
 if ($UseWebMode) {
     $ServerArgs = @("-m", "openace.server.app", "--host", $BindHost, "--port", "$Port")

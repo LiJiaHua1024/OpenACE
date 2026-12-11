@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import os
 import re
 import shutil
@@ -51,8 +52,16 @@ _REQ_LINE_RE = re.compile(
 )
 
 
+def _installed_numpy_major() -> int | None:
+    try:
+        version = importlib.metadata.version("numpy")
+        return int(version.split(".", 1)[0])
+    except Exception:
+        return None
+
+
 def _rewrite_windows_prebuilt_wheels(lines: list[str]) -> tuple[list[str], list[str]]:
-    """Prefer Windows prebuilt binary forks/relaxed pins to avoid MSVC builds."""
+    """Prefer Windows prebuilt binary forks/relaxed pins to avoid MSVC builds & NumPy 1.x downgrades."""
     rewritten: list[str] = []
     notes: list[str] = []
     for line in lines:
@@ -78,6 +87,13 @@ def _rewrite_windows_prebuilt_wheels(lines: list[str]) -> tuple[list[str], list[
         elif pkg_norm == "editdistance" and "==" in spec:
             rewritten.append(f"editdistance{marker}{comment}")
             notes.append("editdistance pin relaxed for prebuilt Windows wheel")
+        elif pkg_norm == "numpy" and "<2" in spec.replace(" ", ""):
+            rewritten.append(f"numpy>=2.0,<2.6{marker}{comment}")
+            notes.append("numpy<2 -> numpy>=2.0,<2.6 (preserve NumPy 2.x ABI on Windows)")
+        elif pkg_norm in {"scipy", "numba", "soundfile", "matplotlib"} and spec.strip().startswith("=="):
+            relaxed_spec = spec.replace("==", ">=", 1)
+            rewritten.append(f"{pkg}{relaxed_spec}{marker}{comment}")
+            notes.append(f"{pkg_norm} pin relaxed ({spec.strip()} -> {relaxed_spec.strip()}) to keep NumPy 2.x wheels intact")
         else:
             rewritten.append(line)
     return rewritten, notes
@@ -122,6 +138,18 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
             elif stripped.startswith("transformers=="):
                 relaxed.append("transformers")
                 print("Relaxing transformers pin on Python 3.13+ (pinned tokenizers chain has no cp313 wheels)")
+            else:
+                relaxed.append(line)
+        filtered = relaxed
+    elif not is_windows() and (_installed_numpy_major() or 0) >= 2:
+        relaxed = []
+        for line in filtered:
+            match = _REQ_LINE_RE.match(line.strip())
+            if match and match.group("pkg").lower() == "numpy" and "<2" in (match.group("spec") or "").replace(" ", ""):
+                marker = match.group("marker") or ""
+                comment = match.group("comment") or ""
+                relaxed.append(f"numpy>=2.0,<2.6{marker}{comment}")
+                print("Relaxing numpy<2 pin to preserve installed NumPy 2.x ABI")
             else:
                 relaxed.append(line)
         filtered = relaxed
@@ -518,6 +546,55 @@ def ensure_nltk_g2p_data() -> None:
         print(f"Downloaded NLTK resource: {resource}")
 
 
+def _verify_scientific_abi_subprocess() -> tuple[bool, str]:
+    code = (
+        "import sys, numpy, scipy, scipy.stats; "
+        "assert not numpy.__version__.startswith('1.'), f'numpy {numpy.__version__} < 2.0'; "
+        "print(numpy.__version__, scipy.__version__)"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=utf8_subprocess_env(),
+        check=False,
+    )
+    detail = (proc.stderr or proc.stdout).strip()
+    return proc.returncode == 0, detail
+
+
+def _ensure_scientific_abi_or_repair(pypi_mirror: str = "") -> None:
+    ok, detail = _verify_scientific_abi_subprocess()
+    if ok:
+        return
+    print(f"Detected NumPy/SciPy binary incompatibility ({detail}); attempting automatic repair...")
+    pip_install_packages(["--upgrade", "numpy>=2.0,<2.6", "scipy>=1.15.3", "numba>=0.63.1"], pypi_mirror)
+    ok_after, detail_after = _verify_scientific_abi_subprocess()
+    if not ok_after:
+        raise RuntimeError(
+            f"NumPy/SciPy binary compatibility check failed ({detail_after}). "
+            "Close OpenACE completely and re-run start.bat so locked Windows .pyd files can be repaired automatically."
+        )
+
+
+def _ensure_nltk_g2p_data_subprocess() -> None:
+    code = (
+        "import sys, nltk\n"
+        "resource = 'taggers/averaged_perceptron_tagger_eng'\n"
+        "try:\n"
+        "    nltk.data.find(resource)\n"
+        "    print(f'NLTK resource present: {resource}')\n"
+        "except LookupError:\n"
+        "    if not nltk.download('averaged_perceptron_tagger_eng', quiet=True):\n"
+        "        print(f'Unable to download NLTK resource: {resource}', file=sys.stderr)\n"
+        "        raise SystemExit(1)\n"
+        "    print(f'Downloaded NLTK resource: {resource}')\n"
+    )
+    run([sys.executable, "-c", code])
+
+
 def _emit_step(index: int, total: int, message: str) -> None:
     print(f"[OPENACE_STEP {index}/{total}] {message}", flush=True)
 
@@ -584,7 +661,8 @@ def main() -> int:
             # rather than installing the Python<3.13-constrained upstream package,
             # so install the missing runtime dependencies explicitly.
             pip_install_packages(["diskcache", "pytorch-wavelets>=1.3.0", "pywavelets>=1.9.0"], args.pypi_mirror)
-        ensure_nltk_g2p_data()
+        _ensure_scientific_abi_or_repair(args.pypi_mirror)
+        _ensure_nltk_g2p_data_subprocess()
 
     next_step("Downloading SoulX-Singer vocal model checkpoints")
     download_hf("Soul-AILab/SoulX-Singer", soulx / "pretrained_models/SoulX-Singer", endpoint=args.hf_endpoint or None)

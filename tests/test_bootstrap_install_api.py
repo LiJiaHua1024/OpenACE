@@ -483,3 +483,88 @@ def test_windows_msvc_env_returns_none_when_comspec_missing(tmp_path: Path, monk
         patch.object(bootstrap.subprocess, "run", side_effect=FileNotFoundError("cmd missing")),
     ):
         assert bootstrap._windows_msvc_env() is None
+
+
+def test_windows_requirements_preserve_numpy2_and_relax_active_dll_pins(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    bootstrap = _load_bootstrap_module()
+    req = tmp_path / "requirements.txt"
+    req.write_text(
+        "numpy<2.0.0\n"
+        "scipy==1.15.3\n"
+        "numba==0.63.1\n"
+        "soundfile==0.13.1\n"
+        "matplotlib==3.10.8\n"
+        "librosa==0.11.0\n"
+        "numpy>=1.24\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(bootstrap, "is_windows", lambda: True)
+    monkeypatch.setattr(bootstrap, "sys", SimpleNamespace(version_info=(3, 12, 8)))
+    monkeypatch.setattr(bootstrap.tempfile, "gettempdir", lambda: str(tmp_path))
+    with patch.object(bootstrap, "_cuda_compute_capability", return_value=(8, 6)):
+        filtered = bootstrap._requirements_for_local_hardware(req)
+
+    text = filtered.read_text(encoding="utf-8")
+    assert "numpy<2.0.0" not in text
+    assert "numpy>=2.0,<2.6\n" in text
+    assert "scipy>=1.15.3\n" in text
+    assert "numba>=0.63.1\n" in text
+    assert "soundfile>=0.13.1\n" in text
+    assert "matplotlib>=3.10.8\n" in text
+    assert "librosa==0.11.0\n" in text
+    assert "numpy>=1.24\n" in text
+
+
+def test_non_windows_py312_preserves_installed_numpy2_abi(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    bootstrap = _load_bootstrap_module()
+    req = tmp_path / "requirements.txt"
+    req.write_text("numpy<2.0.0\nscipy==1.15.3\n", encoding="utf-8")
+
+    monkeypatch.setattr(bootstrap, "is_windows", lambda: False)
+    monkeypatch.setattr(bootstrap, "sys", SimpleNamespace(version_info=(3, 12, 8)))
+    monkeypatch.setattr(bootstrap, "_installed_numpy_major", lambda: 2)
+    monkeypatch.setattr(bootstrap.tempfile, "gettempdir", lambda: str(tmp_path))
+    with patch.object(bootstrap, "_cuda_compute_capability", return_value=(8, 6)):
+        filtered = bootstrap._requirements_for_local_hardware(req)
+
+    text = filtered.read_text(encoding="utf-8")
+    assert "numpy>=2.0,<2.6\n" in text
+    assert "scipy==1.15.3\n" in text
+
+
+def test_scientific_abi_repair_recovers_or_raises_actionable_hint():
+    bootstrap = _load_bootstrap_module()
+    mismatch = "ValueError: numpy.dtype size changed, may indicate binary incompatibility. Expected 96 from C header, got 88 from PyObject"
+
+    with (
+        patch.object(bootstrap, "_verify_scientific_abi_subprocess", side_effect=[(False, mismatch), (True, "2.3.5 1.18.1")]),
+        patch.object(bootstrap, "pip_install_packages") as repair_install,
+    ):
+        bootstrap._ensure_scientific_abi_or_repair("https://mirror.invalid/simple")
+    repair_install.assert_called_once_with(
+        ["--upgrade", "numpy>=2.0,<2.6", "scipy>=1.15.3", "numba>=0.63.1"],
+        "https://mirror.invalid/simple",
+    )
+
+    with (
+        patch.object(bootstrap, "_verify_scientific_abi_subprocess", return_value=(False, mismatch)),
+        patch.object(bootstrap, "pip_install_packages"),
+        pytest.raises(RuntimeError, match="Close OpenACE completely and re-run start.bat"),
+    ):
+        bootstrap._ensure_scientific_abi_or_repair("")
+
+
+def test_nltk_g2p_data_subprocess_uses_child_python():
+    bootstrap = _load_bootstrap_module()
+    with patch.object(bootstrap, "run") as run_mock:
+        bootstrap._ensure_nltk_g2p_data_subprocess()
+
+    cmd = run_mock.call_args.args[0]
+    assert cmd[0] == sys.executable
+    assert cmd[1] == "-c"
+    assert "averaged_perceptron_tagger_eng" in cmd[2]
