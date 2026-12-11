@@ -26,7 +26,7 @@ if not exist ".venv\Scripts\python.exe" (
   if errorlevel 1 goto :fail
 )
 
-".venv\Scripts\python.exe" -c "import fastapi" >nul 2>&1
+".venv\Scripts\python.exe" -c "import fastapi, uvicorn, openace.server.app" >nul 2>&1
 if errorlevel 1 (
   if "%OPENACE_INSTALL_DEV%"=="1" (
     ".venv\Scripts\python.exe" -m pip install -e ".[dev]"

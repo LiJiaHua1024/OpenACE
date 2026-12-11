@@ -601,6 +601,32 @@
   color: var(--oa-text-primary);
 }
 
+.popover-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.studio-demo-button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(82, 116, 255, 0.45);
+  background: rgba(82, 116, 255, 0.16);
+  color: #dce5ff;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.studio-demo-button:hover {
+  background: rgba(82, 116, 255, 0.28);
+  border-color: rgba(110, 140, 255, 0.72);
+}
+
 .popover-close {
   width: 22px;
   height: 22px;

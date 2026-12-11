@@ -7,6 +7,8 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Open project': '打开工程',
   'Project manager': '工程管理器',
   'New project': '新建工程',
+  'Open Studio Demo': '打开示例工程',
+  'Create the built-in F-major Mandarin ballad demo project': '一键创建内置 F 大调抒情示例工程',
   'Project title': '工程名称',
   'Project saved locally': '工程已保存至本地',
   'Saving project…': '正在保存工程…',

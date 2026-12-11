@@ -29,6 +29,11 @@
 | ![FX Panel and Mixer](docs/screenshots/04_fx_room.png) | ![Studio Inspector Drawer](docs/screenshots/05_studio_drawer.png) |
 | 左侧 `296px` 推开式 `FX Panel`（`EQ3`、`VERB`、`EQV`、`COMP`、`DES`、`LIM` + 透视梯形 `Room Effect` 声场舞台）配合 `1:1` 行高同步混音条。 | 按需展开右侧抽屉（`Voice`、`Lyrics`、`AI`、`Library`、`Jobs`、`Export`），日常编曲让主画布保持全屏呼吸感。 |
 
+### v0.2.0 真机 GPU 试听演示与内置示例工程
+
+- **自然乐谱控制演唱（`--control score` 默认，ASR 清晰度 `0.973`）**：点击顶栏 `工程管理器` → **打开示例工程**（对接 `POST /api/projects/studio-demo`）即可一键加载 F 大调内置示例曲《`OpenACE Studio Demo：晚风与星海`》，也可在渲染面板按轨切换 **音高控制**（`自动 / 乐谱 / 旋律`）。真实 Tesla T4 成品试听见 [docs/gpu_studio_demo/REPORT.md](docs/gpu_studio_demo/REPORT.md)（[成品母带 MP3](docs/gpu_studio_demo/studio_demo_master_192k.mp3) / [自然人声干声 MP3](docs/gpu_studio_demo/studio_demo_vocal_dry_192k.mp3)）。
+- **多语种与 ACE-Step 物理显卡验证**：英语（`1.0` ASR）、粤语（`yue`，`0.8–0.9` ASR）、中英混合 `--control score` 干声，以及 `repaint`、`complete`（`Vocal2BGM`）、`lego` 弦乐分层与 `cover` 音乐增强的真实 T4 实测样本见 [docs/gpu_v02_validation/REPORT.md](docs/gpu_v02_validation/REPORT.md)。
+
 ---
 
 ## CPU 与 NVIDIA GPU 能力对照
@@ -155,7 +160,7 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1 -WithGpu -OpenBrowser
 # 如需 HuggingFace 国内镜像，追加：-HfEndpoint https://hf-mirror.com
 ```
 
-参考干声预处理结果与 SVC F0 提取会基于内容哈希原子缓存在 `external/.cache/soulx`（可通过 `OPENACE_SOULX_CACHE` 环境变量自定义路径），同一音色二次渲染无需重复分析。真实 Linux NVIDIA T4 全流程验收证据（`docs/gpu_verification_t4/`）与 Windows + T4 真机全链路验收证据（`docs/windows_verification/REPORT.md`）均已归档在仓库中。
+参考干声预处理结果与 SVC F0 提取会基于内容哈希原子缓存在 `external/.cache/soulx`（可通过 `OPENACE_SOULX_CACHE` 环境变量自定义路径），同一音色二次渲染无需重复分析。在 ~12 GB 显存显卡上同时使用 `faster-whisper` 扒词与 ACE-Step 1.5（峰值约 `10.5 GB`）时，建议设置 `OPENACE_WHISPER_DEVICE=cpu` 避免 Whisper 常驻占用约 2 GB CUDA 显存。真实 NVIDIA T4 验收证据归档在 [docs/gpu_studio_demo/](docs/gpu_studio_demo/)、[docs/gpu_v02_validation/](docs/gpu_v02_validation/)、[docs/gpu_verification_t4/](docs/gpu_verification_t4/) 与 [docs/windows_verification/REPORT.md](docs/windows_verification/REPORT.md)。
 
 ---
 
@@ -208,7 +213,7 @@ openace-mcp --transport streamable-http --host 127.0.0.1 --port 8788
 
 - **[PARITY_MATRIX.md](PARITY_MATRIX.md)** — 逐项能力对照与真实现状矩阵（含 P0~P3 各功能实际边界）
 - **[KNOWN_ISSUES.md](KNOWN_ISSUES.md)** — 已知限制、未实现项、显式 OpenACE 工程解释与合规边界
-- **[VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)** — 完整测试报告（含 Linux Tesla T4 全链验收 [docs/gpu_verification_t4/](docs/gpu_verification_t4/)、Windows Server 2022 + T4 真机全链路验收 [docs/windows_verification/REPORT.md](docs/windows_verification/REPORT.md)、V2.5 `59.26 FPS` / `59.50 FPS` 流畅度实测及浏览器 E2E 通过项）
+- **[VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)** — 完整测试报告（含 v0.2.0 Studio Demo 与多语种/ACE-Step T4 验证 [docs/gpu_studio_demo/](docs/gpu_studio_demo/)、[docs/gpu_v02_validation/](docs/gpu_v02_validation/)、基线 T4 验收 [docs/gpu_verification_t4/](docs/gpu_verification_t4/)、Windows Server 2022 + T4 真机全链路验收 [docs/windows_verification/REPORT.md](docs/windows_verification/REPORT.md)、V2.5 `59.26 FPS` / `59.50 FPS` 流畅度实测及浏览器 E2E 通过项）
 - **[docs/TECHNICAL_NOTES.md](docs/TECHNICAL_NOTES.md)** — 各模块历史技术架构与工程细节长文档
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — 开发者贡献指南、洁净室/真音频规范与双端测试命令
 - **[CHANGELOG.md](CHANGELOG.md)** — 版本更新日志

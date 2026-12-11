@@ -145,3 +145,32 @@ def test_karaoke_ass_and_lrc_fold_melisma_hyphens_into_prior_syllable(tmp_path):
     lrc = export_lrc(demo, tmp_path / "demo.lrc").read_text(encoding="utf-8")
     assert not any(line.endswith("]-") for line in lrc.splitlines())
     assert "晚" in lrc and "河" in lrc
+
+
+def test_studio_demo_frontend_wiring_and_release_version_contract():
+    import json
+    from pathlib import Path
+
+    import tomllib
+
+    import openace
+
+    root = Path(__file__).resolve().parents[1]
+    api_ts = (root / "frontend/src/api.ts").read_text(encoding="utf-8")
+    transport_tsx = (root / "frontend/src/components/TransportBar.tsx").read_text(encoding="utf-8")
+    shell_zh = (root / "frontend/src/i18n/zhCN/shell.ts").read_text(encoding="utf-8")
+
+    assert "createStudioDemo" in api_ts
+    assert "/api/projects/studio-demo" in api_ts
+    assert 'data-testid="open-studio-demo-button"' in transport_tsx
+    assert "Open Studio Demo" in transport_tsx
+    assert "'Open Studio Demo': '打开示例工程'" in shell_zh
+
+    pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    package_json = json.loads((root / "frontend/package.json").read_text(encoding="utf-8"))
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert pyproject["project"]["version"] == "0.2.0"
+    assert openace.__version__ == "0.2.0"
+    assert package_json["version"] == "0.2.0"
+    assert app_module.app.version == "0.2.0"
+    assert "## [0.2.0]" in changelog

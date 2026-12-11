@@ -29,6 +29,11 @@
 | ![FX Panel and Mixer](docs/screenshots/04_fx_room.png) | ![Studio Inspector Drawer](docs/screenshots/05_studio_drawer.png) |
 | Left-docked `FX Panel` (`Basic Effects`: `EQ3`, `VERB`, `EQV`, `COMP`, `DES`, `LIM` + perspective `Room Effect`) paired with `1:1` scroll-synced stereo faders. | On-demand inspector drawer (`Voice`, `Lyrics`, `AI`, `Library`, `Jobs`, `Export`) leaving the full arrangement canvas uncluttered at rest. |
 
+### v0.2.0 Real-GPU Listening Showcase & Studio Demo
+
+- **Natural `--control score` Singing (`0.973` ASR clarity)** — Open `Project Library` → **Open Studio Demo** (`POST /api/projects/studio-demo`) for the built-in F-major ballad `OpenACE Studio Demo：晚风与星海`, or switch per-track **Pitch control** (`Auto / Score / Melody`). Listen directly to physical Tesla T4 outputs in [docs/gpu_studio_demo/REPORT.md](docs/gpu_studio_demo/REPORT.md) ([studio_demo_master_192k.mp3](docs/gpu_studio_demo/studio_demo_master_192k.mp3), [studio_demo_vocal_dry_192k.mp3](docs/gpu_studio_demo/studio_demo_vocal_dry_192k.mp3)).
+- **Multilingual & ACE-Step Physical T4 Validation** — English (`1.0` ASR), Cantonese (`yue`, `0.8–0.9` ASR), and Mandarin/English mixed `--control score` dry vocals alongside real `repaint`, `complete` (`Vocal2BGM`), `lego` strings layering, and `cover` enhancement samples live in [docs/gpu_v02_validation/REPORT.md](docs/gpu_v02_validation/REPORT.md).
+
 ---
 
 ## CPU vs. NVIDIA GPU Capability Matrix
@@ -155,7 +160,7 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1 -WithGpu -OpenBrowser
 # Optional HF mirror: add -HfEndpoint https://hf-mirror.com
 ```
 
-Persistent SoulX reference preprocessing and SVC F0 caches are stored atomically in `external/.cache/soulx` (override with `OPENACE_SOULX_CACHE`). Real NVIDIA T4 GPU verification artifacts (`docs/gpu_verification_t4/`) and real Windows Server 2022 + T4 GPU verification artifacts (`docs/windows_verification/REPORT.md`) are tracked in the repository.
+Persistent SoulX reference preprocessing and SVC F0 caches are stored atomically in `external/.cache/soulx` (override with `OPENACE_SOULX_CACHE`). On ~12 GB GPUs when combining `faster-whisper` ASR workflows with ACE-Step 1.5 (`~10.5 GB` peak), set `OPENACE_WHISPER_DEVICE=cpu` so Whisper does not hold ~2 GB of CUDA memory resident. Real NVIDIA Tesla T4 verification artifacts live in [docs/gpu_studio_demo/](docs/gpu_studio_demo/), [docs/gpu_v02_validation/](docs/gpu_v02_validation/), [docs/gpu_verification_t4/](docs/gpu_verification_t4/), and [docs/windows_verification/REPORT.md](docs/windows_verification/REPORT.md).
 
 ---
 
@@ -208,7 +213,7 @@ External edits performed through `openace-tool` or `openace-mcp` publish loopbac
 
 - **[PARITY_MATRIX.md](PARITY_MATRIX.md)** — Capability-by-capability adversarial audit against ACE Studio workflows
 - **[KNOWN_ISSUES.md](KNOWN_ISSUES.md)** — Explicit unsupported features, approximations, and clean-room boundaries
-- **[VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)** — Full verification report (2026-12-06 Linux Tesla T4 acceptance in [docs/gpu_verification_t4/](docs/gpu_verification_t4/), 2026-12-07 Windows Server 2022 + T4 acceptance in [docs/windows_verification/REPORT.md](docs/windows_verification/REPORT.md), V2.5 `59.26 FPS` / `59.50 FPS` UI proof, and browser E2E results)
+- **[VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)** — Full verification report (v0.2.0 Studio Demo & multilingual/ACE-Step T4 validation in [docs/gpu_studio_demo/](docs/gpu_studio_demo/) and [docs/gpu_v02_validation/](docs/gpu_v02_validation/), baseline T4 acceptance in [docs/gpu_verification_t4/](docs/gpu_verification_t4/), Windows Server 2022 + T4 acceptance in [docs/windows_verification/REPORT.md](docs/windows_verification/REPORT.md), V2.5 `59.26 FPS` / `59.50 FPS` UI proof, and browser E2E results)
 - **[docs/TECHNICAL_NOTES.md](docs/TECHNICAL_NOTES.md)** — Detailed engineering architecture & per-feature implementation notes
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — Contributor guidelines, clean-room/truthfulness rules, and cross-platform test commands
 - **[CHANGELOG.md](CHANGELOG.md)** — Release notes and version history

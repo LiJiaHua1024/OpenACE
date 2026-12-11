@@ -79,7 +79,7 @@ if (-not (Test-Path $VenvPython)) {
     if ($LASTEXITCODE -ne 0) { throw "Failed to create .venv" }
 }
 
-$HasBaseDeps = Test-PythonCommand -PythonExe $VenvPython -Code "import fastapi, huggingface_hub"
+$HasBaseDeps = Test-PythonCommand -PythonExe $VenvPython -Code "import fastapi, huggingface_hub, openace.server.app"
 
 if (-not $HasBaseDeps) {
     Write-Host "[OpenACE] Installing OpenACE base package (.)..."

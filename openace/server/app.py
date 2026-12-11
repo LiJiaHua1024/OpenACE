@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
+from openace import __version__
 from openace.core.audio_editing import (
     auto_analyze_long_clip_tempo,
     process_audio_clip,
@@ -248,7 +249,7 @@ instrument_library = InstrumentLibrary(INSTRUMENTS)
 template_library = LocalTemplateLibrary(TEMPLATES, TEMPLATE_INSTANCES)
 sample_library = LocalSampleLibrary(SAMPLES)
 
-app = FastAPI(title="OpenACE", version="0.1.0")
+app = FastAPI(title="OpenACE", version=__version__)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

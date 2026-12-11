@@ -5,7 +5,7 @@ cd "$ROOT"
 if [ ! -x .venv/bin/python ]; then
   python3 -m venv .venv
 fi
-if ! .venv/bin/python -c 'import fastapi' 2>/dev/null; then
+if ! .venv/bin/python -c 'import fastapi, uvicorn, openace.server.app' 2>/dev/null || [ ! -x .venv/bin/openace-server ]; then
   if [ "${OPENACE_INSTALL_DEV:-0}" = "1" ]; then
     .venv/bin/pip install -e '.[dev]'
   else

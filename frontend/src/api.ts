@@ -36,6 +36,7 @@ export const api = {
   systemDiagnostics: () => request<RuntimeDiagnostics>('/api/system/diagnostics'),
   listProjects: () => request<any[]>('/api/projects'),
   createProject: (title: string) => request<Project>('/api/projects', json({ method: 'POST', body: JSON.stringify({ title }) })),
+  createStudioDemo: () => request<Project>('/api/projects/studio-demo', json({ method: 'POST', body: JSON.stringify({}) })),
   getProject: (id: string) => request<Project>(`/api/projects/${id}`),
   saveProject: (project: Project) => request<Project>(`/api/projects/${project.id}`, json({ method: 'PUT', body: JSON.stringify(project) })),
   duplicateProject: (projectId: string) => request<Project>(`/api/projects/${projectId}/duplicate`, json({ method: 'POST' })),

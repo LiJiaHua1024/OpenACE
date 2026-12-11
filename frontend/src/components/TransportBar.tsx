@@ -23,6 +23,7 @@ import {
   SkipBack,
   SlidersHorizontal,
   SlidersVertical,
+  Sparkles,
   Square,
   Star,
   Tag,
@@ -58,6 +59,7 @@ interface Props {
   onFollowToggle?(): void
   onMetronomeToggle?(): void
   onTitleChange(title: string): void
+  onOpenStudioDemo?(): void
   onBpmChange(bpm: number): void
   onTimeSignatureChange(numerator: number, denominator: number): void
   onUndo(): void
@@ -874,9 +876,23 @@ export default function TransportBar(props: Props) {
           <div className="project-manager-popover" role="dialog" aria-label={t('Project manager')}>
             <div className="popover-header">
               <strong>{t('Project Library')}</strong>
-              <button type="button" className="popover-close" aria-label={t('Close project manager')} onClick={() => setManagerOpen(false)}>
-                <X size={13} aria-hidden="true" />
-              </button>
+              <div className="popover-header-actions">
+                {props.onOpenStudioDemo && (
+                  <button
+                    type="button"
+                    className="studio-demo-button"
+                    data-testid="open-studio-demo-button"
+                    title={t('Create the built-in F-major Mandarin ballad demo project')}
+                    onClick={() => { props.onOpenStudioDemo?.(); setManagerOpen(false) }}
+                  >
+                    <Sparkles size={12} aria-hidden="true" />
+                    <span>{t('Open Studio Demo')}</span>
+                  </button>
+                )}
+                <button type="button" className="popover-close" aria-label={t('Close project manager')} onClick={() => setManagerOpen(false)}>
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
             </div>
             <div className="project-manager-toolbar">
               <div className="search-input-wrap">

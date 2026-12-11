@@ -1269,9 +1269,9 @@ export default function App() {
     } catch (e: any) { setError(e.message || String(e)) }
   }, [setProjectRef, applyLoopFromProject])
 
-  const createNewProject = useCallback(async () => {
+  const activateNewProject = useCallback(async (loader: () => Promise<Project>) => {
     try {
-      const next = await api.createProject('Untitled OpenACE Project')
+      const next = await loader()
       const list = await api.listProjects()
       setProjectList(list)
       setProjectRef(next)
@@ -1290,6 +1290,16 @@ export default function App() {
       locallyDeletingProjectId.current = null
     } catch (e: any) { setError(e.message || String(e)); locallyDeletingProjectId.current = null }
   }, [setProjectRef, applyLoopFromProject])
+
+  const createNewProject = useCallback(
+    () => activateNewProject(() => api.createProject('Untitled OpenACE Project')),
+    [activateNewProject],
+  )
+
+  const openStudioDemo = useCallback(
+    () => activateNewProject(() => api.createStudioDemo()),
+    [activateNewProject],
+  )
 
 
   const duplicateProjectById = useCallback(async (projectId?: string) => {
@@ -3438,6 +3448,7 @@ export default function App() {
         onRedo={redo}
         onOpenProject={openProject}
         onNewProject={createNewProject}
+        onOpenStudioDemo={openStudioDemo}
         onDuplicateProject={duplicateProjectById}
         onDeleteProject={deleteProjectById}
         onUpdateProjectOrganization={updateProjectOrganization}
