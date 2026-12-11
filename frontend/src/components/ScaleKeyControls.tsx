@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { SCALE_ROOT_NAMES, SCALE_TYPES, scaleTypeLabel } from '../scales'
+import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { DawCheckbox, DawSelect } from './daw'
 
 interface Props {
@@ -24,14 +25,7 @@ export default function ScaleKeyControls(props: Props) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
 
-  useEffect(() => {
-    if (!open) return
-    const close = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
-    }
-    window.addEventListener('pointerdown', close)
-    return () => window.removeEventListener('pointerdown', close)
-  }, [open])
+  useDismissibleLayer(open, () => setOpen(false), rootRef)
 
   const label = props.mode === 'chord' ? t('Chord') : `${SCALE_ROOT_NAMES[props.root] || 'C'} ${scaleTypeLabel(props.scaleType)}`
   return (

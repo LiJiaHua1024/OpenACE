@@ -1,0 +1,302 @@
+import importlib.util
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from openace.core.models import Note, Project, RenderJobStatus, Track, TrackType
+from openace.core.project_store import ProjectStore
+from openace.core.render_fingerprint import vocal_render_input_hash
+from openace.server.bootstrap_manager import BootstrapInstallManager
+from openace.server.events import EventBus
+from openace.server.render_service import RenderService
+from tests.browser_utils import default_browser_executable
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_bootstrap_module():
+    spec = importlib.util.spec_from_file_location(
+        "bootstrap_models",
+        ROOT / "scripts" / "bootstrap_models.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _wait_health(base: str) -> None:
+    deadline = time.time() + 12
+    while time.time() < deadline:
+        try:
+            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+                return
+        except Exception:
+            time.sleep(0.1)
+    raise RuntimeError("server did not start")
+
+
+def test_bootstrap_models_vocal_only_skips_acestep_and_emits_steps(tmp_path: Path, capsys):
+    bootstrap = _load_bootstrap_module()
+    soulx_dir = tmp_path / "external" / "SoulX-Singer"
+    soulx_dir.mkdir(parents=True)
+    downloads: list[str] = []
+    patches: list[str] = []
+
+    with (
+        patch.object(bootstrap, "ensure_soulx_source", return_value=soulx_dir) as clone_soulx,
+        patch.object(bootstrap, "ensure_acestep_source") as clone_acestep,
+        patch.object(bootstrap, "apply_git_patch", side_effect=lambda _repo, patch_path: patches.append(patch_path.name)),
+        patch.object(bootstrap, "download_hf", side_effect=lambda repo_id, _dir, endpoint=None: downloads.append(repo_id)),
+        patch.object(bootstrap.shutil, "which", return_value="/usr/bin/ffmpeg"),
+        patch.object(sys, "argv", ["bootstrap_models.py", "--vocal-only"]),
+    ):
+        assert bootstrap.main() == 0
+
+    clone_soulx.assert_called_once()
+    clone_acestep.assert_not_called()
+    assert patches == [
+        "soulx_transformers_position_embeddings.patch",
+        "soulx_english_asr_fallback.patch",
+    ]
+    assert downloads == [
+        "Soul-AILab/SoulX-Singer",
+        "Soul-AILab/SoulX-Singer-Preprocess",
+    ]
+    out = capsys.readouterr().out
+    assert "[OPENACE_STEP 1/3]" in out
+    assert "[OPENACE_STEP 3/3]" in out
+
+
+def test_bootstrap_install_manager_progress_conflict_failure_and_cancel(tmp_path: Path):
+    bus = EventBus()
+
+    def build_success_cmd(*, profile, use_china_mirror, install_deps, hf_endpoint, pypi_mirror):
+        script = (
+            "import sys, time\n"
+            "print('[OPENACE_STEP 1/2] Step one', flush=True)\n"
+            "time.sleep(0.05)\n"
+            "print('[OPENACE_STEP 2/2] Step two', flush=True)\n"
+            "print('done', flush=True)\n"
+        )
+        return [sys.executable, "-u", "-c", script]
+
+    manager = BootstrapInstallManager(tmp_path, bus, command_builder=build_success_cmd)
+    assert manager.status_dict()["status"] == "idle"
+    started = manager.start(profile="vocal", use_china_mirror=True, install_deps=False)
+    assert started["status"] == "running"
+
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        state = manager.status_dict()
+        if state["status"] == "completed":
+            break
+        time.sleep(0.03)
+    state = manager.status_dict()
+    assert state["status"] == "completed"
+    assert state["progress"] == 1.0
+    assert any("Step two" in line for line in state["logs"])
+
+    def build_slow_cmd(**_kwargs):
+        return [sys.executable, "-u", "-c", "import time; print('[OPENACE_STEP 1/3] Working', flush=True); time.sleep(10)"]
+
+    slow_manager = BootstrapInstallManager(tmp_path, bus, command_builder=build_slow_cmd)
+    slow_manager.start(profile="vocal", install_deps=False)
+    with pytest.raises(RuntimeError, match="already running"):
+        slow_manager.start(profile="vocal", install_deps=False)
+    cancelled = slow_manager.cancel()
+    assert cancelled["status"] == "cancelled"
+
+    def build_fail_cmd(**_kwargs):
+        return [sys.executable, "-u", "-c", "import sys; print('fatal download failure', flush=True); sys.exit(2)"]
+
+    fail_manager = BootstrapInstallManager(tmp_path, bus, command_builder=build_fail_cmd)
+    fail_manager.start(profile="full", install_deps=False)
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        failed = fail_manager.status_dict()
+        if failed["status"] != "running":
+            break
+        time.sleep(0.03)
+    assert failed["status"] == "failed"
+    assert failed["exit_code"] == 2
+    assert "fatal download failure" in (failed["error"] or "")
+
+
+def test_system_install_http_routes_roundtrip(tmp_path: Path, monkeypatch):
+    from openace.server import app as server_app
+
+    script = (
+        "import sys\n"
+        "print('[OPENACE_STEP 1/1] Installed ok', flush=True)\n"
+    )
+    local_manager = BootstrapInstallManager(
+        tmp_path,
+        server_app.event_bus,
+        command_builder=lambda **_kwargs: [sys.executable, "-u", "-c", script],
+    )
+    monkeypatch.setattr(server_app, "bootstrap_manager", local_manager)
+
+    with TestClient(server_app.app) as client:
+        idle = client.get("/api/system/install/status")
+        assert idle.status_code == 200
+        assert idle.json()["status"] == "idle"
+
+        bad = client.post("/api/system/install/start", json={"profile": "invalid"})
+        assert bad.status_code == 422
+
+        ok = client.post("/api/system/install/start", json={"profile": "vocal", "use_china_mirror": True})
+        assert ok.status_code == 200
+
+        deadline = time.time() + 5
+        final = ok.json()
+        while time.time() < deadline and final["status"] == "running":
+            final = client.get("/api/system/install/status").json()
+            time.sleep(0.03)
+        assert final["status"] == "completed"
+        assert final["progress"] == 1.0
+
+
+@pytest.mark.asyncio
+async def test_render_vocal_auto_resolves_bundled_demo_voice_without_breaking_fingerprint(tmp_path: Path):
+    store = ProjectStore(tmp_path / "projects")
+    project = Project(title="Auto Demo Voice")
+    track = Track(name="Lead Vocal", type=TrackType.VOCAL, language="zh")
+    track.notes.append(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
+    project.add_track(track)
+    store.save(project)
+
+    class RecordingEngine:
+        def __init__(self):
+            self.seen_paths: list[str | None] = []
+            self.seen_voice_ids: list[str | None] = []
+
+        def render_score(self, _project, synth_track, output_path: Path, **_kwargs):
+            self.seen_paths.append(synth_track.reference_voice_path)
+            self.seen_voice_ids.append(synth_track.voice_id)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            import numpy as np
+            import soundfile as sf
+
+            sr = 24000
+            t = np.arange(sr // 2) / sr
+            sf.write(str(output_path), 0.1 * np.sin(2 * np.pi * 261.63 * t), sr, subtype="PCM_16")
+            return output_path
+
+    service = RenderService(store, tmp_path / "renders")
+    service.fixture_mode = False
+    engine = RecordingEngine()
+    service.vocal_engine = engine
+    service.vocal_engine_name = "TestEngine"
+
+    job = service.create_job(project.id, "svs_score", track.id)
+    done = await service.run_vocal_render(job.id)
+    assert done.status == RenderJobStatus.COMPLETED, done.error
+    assert engine.seen_voice_ids == ["premade-soulx-demo-zh"]
+    assert engine.seen_paths and Path(engine.seen_paths[0]).exists()
+
+    reloaded = store.get(project.id)
+    reloaded_track = reloaded.track(track.id)
+    assert reloaded_track.voice_id == "zero-shot-reference"
+    assert reloaded_track.reference_voice_path is None
+    assert reloaded_track.render_fingerprint == vocal_render_input_hash(reloaded, reloaded_track)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_onboarding_guide_preview_and_click_outside_e2e(tmp_path: Path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path(os.environ.get("OPENACE_CHROME") or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+
+    port = _free_port()
+    env = os.environ.copy()
+    env["OPENACE_DATA_DIR"] = str(tmp_path / "data")
+    env["OPENACE_PORT"] = str(port)
+    env.pop("OPENACE_CI_SYNTH_FIXTURE", None)
+    server = subprocess.Popen(
+        [sys.executable, "-m", "openace.server.app"],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    base = f"http://127.0.0.1:{port}"
+    try:
+        _wait_health(base)
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                executable_path=str(chrome),
+                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
+            )
+            page = browser.new_page(viewport={"width": 1360, "height": 860})
+            errors: list[str] = []
+            page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+            page.on("pageerror", lambda err: errors.append(str(err)))
+
+            page.goto(base, wait_until="networkidle")
+            page.wait_for_selector(".v2-empty-roll-hint", timeout=10000)
+
+            # Empty voice setup nudge appears when SoulX-Singer is not installed in fresh temp data/repo.
+            diag = httpx.get(f"{base}/api/system/diagnostics").json()
+            soulx_ready = any(m["id"] == "soulx_singer" and m["status"] == "ready" for m in diag["models"])
+            if not soulx_ready:
+                page.wait_for_selector(".oa-setup-nudge", timeout=5000)
+
+            # Click-outside closes Voice Library popover cleanly.
+            page.locator(".voice-library-toggle").first.click()
+            page.wait_for_selector(".voice-library-popover", timeout=4000)
+            page.locator(".arrangement-view canvas").click(position={"x": 620, "y": 40})
+            page.wait_for_timeout(150)
+            assert page.locator(".voice-library-popover").count() == 0
+
+            # Draw one note on Lead Vocal via double-click on the PianoRoll canvas.
+            roll = page.locator(".piano-roll-canvas")
+            box = roll.bounding_box()
+            assert box is not None
+            roll.dblclick(position={"x": min(box["width"] - 40, 140), "y": box["height"] * 0.45})
+            page.wait_for_timeout(300)
+            assert page.locator(".v2-empty-roll-hint").count() == 0
+
+            # Press Play and confirm unrendered vocal guide preview triggers instead of silent noop.
+            page.locator("button.play-button").first.click()
+            page.wait_for_timeout(350)
+            preview_count = page.evaluate("window.__openaceVocalGuidePreviewCount || 0")
+            assert preview_count > 0, f"expected live vocal guide preview oscillators, got {preview_count}"
+
+            # Stop playback cleanly.
+            page.keyboard.press("Space")
+            page.wait_for_timeout(120)
+
+            # Trying to render vocal without SoulX-Singer guides cleanly to Setup + visible alert instead of silent failure.
+            if not soulx_ready:
+                page.locator(".studio-drawer-toggle").click()
+                page.wait_for_selector(".render-button", timeout=5000)
+                page.locator(".render-button").click()
+                page.wait_for_selector(".oa-render-alert", timeout=4000)
+                assert page.locator("#inspector-system").count() == 1
+
+            assert not errors, json.dumps(errors)
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()

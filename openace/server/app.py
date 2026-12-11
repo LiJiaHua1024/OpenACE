@@ -225,6 +225,7 @@ from openace.importers.musicxml import import_musicxml
 from openace.importers.ufdata import import_ufdata
 from openace.importers.ustx import import_ustx
 
+from .bootstrap_manager import BootstrapInstallManager
 from .events import event_bus
 from .render_service import RenderService
 
@@ -248,6 +249,7 @@ voice_library = VoiceLibrary(VOICES)
 instrument_library = InstrumentLibrary(INSTRUMENTS)
 template_library = LocalTemplateLibrary(TEMPLATES, TEMPLATE_INSTANCES)
 sample_library = LocalSampleLibrary(SAMPLES)
+bootstrap_manager = BootstrapInstallManager(ROOT, event_bus)
 
 app = FastAPI(title="OpenACE", version=__version__)
 app.add_middleware(
@@ -268,6 +270,14 @@ async def recover_interrupted_render_jobs():
 @app.on_event("shutdown")
 async def shutdown_render_queue():
     await render_service.shutdown()
+
+
+class SystemInstallStartRequest(BaseModel):
+    profile: str = "vocal"
+    use_china_mirror: bool = False
+    install_deps: bool = True
+    hf_endpoint: str = ""
+    pypi_mirror: str = ""
 
 
 class CreateProjectRequest(BaseModel):
@@ -733,6 +743,32 @@ def health() -> dict[str, Any]:
 @app.get("/api/system/diagnostics")
 def system_diagnostics() -> dict[str, Any]:
     return collect_runtime_diagnostics(data_dir=DATA)
+
+
+@app.get("/api/system/install/status")
+def system_install_status() -> dict[str, Any]:
+    return bootstrap_manager.status_dict()
+
+
+@app.post("/api/system/install/start")
+def system_install_start(request: SystemInstallStartRequest) -> dict[str, Any]:
+    try:
+        return bootstrap_manager.start(
+            profile=request.profile,
+            use_china_mirror=request.use_china_mirror,
+            install_deps=request.install_deps,
+            hf_endpoint=request.hf_endpoint,
+            pypi_mirror=request.pypi_mirror,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/system/install/cancel")
+def system_install_cancel() -> dict[str, Any]:
+    return bootstrap_manager.cancel()
 
 
 @app.get("/api/events")

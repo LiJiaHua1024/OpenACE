@@ -9,6 +9,7 @@ import { SCALE_ROOT_NAMES, scalePitchClasses, validScaleType } from '../scales'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import { tr, useI18n } from '../i18n'
+import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
 import { DawSelect } from './daw'
@@ -295,17 +296,10 @@ export default function GeneralMidiEditor(props: Props) {
   const [, setControlClipboardVersion] = useState(0)
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
   const actionsWrapRef = useRef<HTMLDivElement | null>(null)
+  const contextMenuRef = useRef<HTMLDivElement | null>(null)
 
-  useEffect(() => {
-    if (!actionsMenuOpen) return
-    const close = (event: PointerEvent) => {
-      if (actionsWrapRef.current && !actionsWrapRef.current.contains(event.target as Node)) setActionsMenuOpen(false)
-    }
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setActionsMenuOpen(false) }
-    window.addEventListener('pointerdown', close)
-    window.addEventListener('keydown', onKey)
-    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', onKey) }
-  }, [actionsMenuOpen])
+  useDismissibleLayer(actionsMenuOpen, () => setActionsMenuOpen(false), actionsWrapRef)
+  useDismissibleLayer(Boolean(contextMenu), () => setContextMenu(null), contextMenuRef)
 
   useEffect(() => {
     const stored = readStoredGmClipboard()
@@ -2001,7 +1995,7 @@ export default function GeneralMidiEditor(props: Props) {
         />
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={event => event.preventDefault()} />
         {contextMenu && clip && (
-          <div className="piano-context-menu general-midi-context-menu" style={{ position: 'fixed', left: contextMenu.x, top: contextMenu.y }} onContextMenu={event => event.preventDefault()}>
+          <div ref={contextMenuRef} className="piano-context-menu general-midi-context-menu" style={{ position: 'fixed', left: contextMenu.x, top: contextMenu.y }} onContextMenu={event => event.preventDefault()}>
             <button disabled={!selectedNoteIds.length} onClick={() => { copySelectedNotes(); setContextMenu(null) }}>{t('Copy notes')}</button>
             <button title={notePasteProblem() || t('Paste copied notes at the playhead')} onClick={() => { setContextMenu(null); void pasteGmNotesFromControls() }}>{t('Paste notes at playhead')}</button>
             <button disabled={!selectedControlIds.length} onClick={() => { copySelectedControlPoints(); setContextMenu(null) }}>{t('Copy anchors')}</button>

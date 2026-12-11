@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, Check, Copy, Cpu, Film, HardDrive, RefreshCw, Terminal } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertTriangle, Check, Copy, Cpu, Download, Film, HardDrive, RefreshCw, Square, Terminal } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
-import type { RuntimeDiagnostics, RuntimeModelStatus } from '../types'
+import type { BootstrapInstallState, RuntimeDiagnostics, RuntimeModelStatus } from '../types'
+
+interface Props {
+  installState?: BootstrapInstallState | null
+  onStartInstall?(options: { profile: 'vocal' | 'full'; useChinaMirror: boolean }): Promise<void> | void
+  onCancelInstall?(): Promise<void> | void
+  onDiagnosticsUpdated?(diagnostics: RuntimeDiagnostics): void
+}
 
 async function copyText(value: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
@@ -38,12 +45,25 @@ function componentDotClass(status: string): string {
   return 'is-warn'
 }
 
-export default function SystemDiagnosticsPanel() {
-  const { t } = useI18n()
+export default function SystemDiagnosticsPanel(props: Props = {}) {
+  const { locale, t } = useI18n()
   const [data, setData] = useState<RuntimeDiagnostics | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [localInstall, setLocalInstall] = useState<BootstrapInstallState | null>(null)
+  const [installActionError, setInstallActionError] = useState('')
+  const [startingProfile, setStartingProfile] = useState<'vocal' | 'full' | null>(null)
+  const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
+    const saved = window.localStorage.getItem('openace.chinaMirror')
+    if (saved === '1') return true
+    if (saved === '0') return false
+    return locale === 'zh-CN'
+  })
+  const logRef = useRef<HTMLPreElement | null>(null)
+  const prevInstallStatusRef = useRef<string | undefined>(undefined)
+
+  const effectiveInstall = props.installState !== undefined ? props.installState : localInstall
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -51,16 +71,76 @@ export default function SystemDiagnosticsPanel() {
     try {
       const next = await api.systemDiagnostics()
       setData(next)
+      props.onDiagnosticsUpdated?.(next)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [props.onDiagnosticsUpdated])
 
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  useEffect(() => {
+    window.localStorage.setItem('openace.chinaMirror', useChinaMirror ? '1' : '0')
+  }, [useChinaMirror])
+
+  useEffect(() => {
+    if (props.installState !== undefined) return
+    let active = true
+    api.systemInstallStatus().then(state => { if (active) setLocalInstall(state) }).catch(() => {})
+    const timer = window.setInterval(() => {
+      api.systemInstallStatus().then(state => { if (active) setLocalInstall(state) }).catch(() => {})
+    }, 1500)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [props.installState])
+
+  useEffect(() => {
+    const nextStatus = effectiveInstall?.status
+    if (prevInstallStatusRef.current === 'running' && nextStatus === 'completed') {
+      void refresh()
+    }
+    prevInstallStatusRef.current = nextStatus
+  }, [effectiveInstall?.status, refresh])
+
+  useEffect(() => {
+    if (logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight
+    }
+  }, [effectiveInstall?.logs?.length])
+
+  const startInstall = async (profile: 'vocal' | 'full') => {
+    setInstallActionError('')
+    setStartingProfile(profile)
+    try {
+      if (props.onStartInstall) {
+        await props.onStartInstall({ profile, useChinaMirror })
+      } else {
+        const next = await api.startSystemInstall({ profile, use_china_mirror: useChinaMirror, install_deps: true })
+        setLocalInstall(next)
+      }
+    } catch (err: any) {
+      setInstallActionError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setStartingProfile(null)
+    }
+  }
+
+  const cancelInstall = async () => {
+    setInstallActionError('')
+    try {
+      if (props.onCancelInstall) {
+        await props.onCancelInstall()
+      } else {
+        const next = await api.cancelSystemInstall()
+        setLocalInstall(next)
+      }
+    } catch (err: any) {
+      setInstallActionError(err instanceof Error ? err.message : String(err))
+    }
+  }
 
   const handleCopy = async (key: string, command: string) => {
     await copyText(command)
@@ -84,6 +164,12 @@ export default function SystemDiagnosticsPanel() {
 
   const setupEntries = data
     ? [
+        ...(data.setup_commands.vocal_official
+          ? [{ key: 'vocal_official', label: t('Vocal Only Official Bootstrap'), cmd: data.setup_commands.vocal_official }]
+          : []),
+        ...(data.setup_commands.vocal_china_mirror
+          ? [{ key: 'vocal_china_mirror', label: t('Vocal Only China Mirror'), cmd: data.setup_commands.vocal_china_mirror }]
+          : []),
         { key: 'official', label: t('Official Bootstrap'), cmd: data.setup_commands.official },
         { key: 'china_mirror', label: t('China Mirror (HF-Mirror + Tsinghua PyPI)'), cmd: data.setup_commands.china_mirror },
         { key: 'ffmpeg_install', label: t('Install FFmpeg'), cmd: data.setup_commands.ffmpeg_install },
@@ -92,6 +178,11 @@ export default function SystemDiagnosticsPanel() {
           : []),
       ]
     : []
+
+  const vocalReady = Boolean(data?.models.find(m => m.id === 'soulx_singer')?.status === 'ready')
+  const musicReady = Boolean(data?.models.find(m => m.id === 'acestep_15')?.status === 'ready')
+  const installRunning = effectiveInstall?.status === 'running'
+  const installPercent = Math.round((effectiveInstall?.progress || 0) * 100)
 
   return (
     <section id="inspector-system" className="side-section sys-diag-panel">
@@ -107,6 +198,108 @@ export default function SystemDiagnosticsPanel() {
           <RefreshCw size={12} className={loading ? 'spin' : ''} aria-hidden="true" />
           <span>{t('Refresh')}</span>
         </button>
+      </div>
+
+      <div className="sys-install-card">
+        <div className="sys-install-head">
+          <strong>{t('One-Click AI Engine Installer')}</strong>
+          {vocalReady && musicReady ? (
+            <span className="sys-diag-status-chip is-ready">{t('Full Suite Ready')}</span>
+          ) : vocalReady ? (
+            <span className="sys-diag-status-chip is-ready">{t('Vocal Engine Ready')}</span>
+          ) : null}
+        </div>
+        <div className="sys-install-desc">
+          {t('Install AI engines directly from the interface—no terminal commands needed.')}
+        </div>
+        <label className="sys-install-mirror-toggle">
+          <input
+            type="checkbox"
+            checked={useChinaMirror}
+            disabled={installRunning}
+            onChange={event => setUseChinaMirror(event.target.checked)}
+          />
+          <span>{t('Use China mirror (HF-Mirror + Tsinghua PyPI)')}</span>
+        </label>
+        <div className="sys-install-actions">
+          <button
+            type="button"
+            className="sys-install-btn is-primary"
+            disabled={installRunning || startingProfile !== null}
+            onClick={() => void startInstall('vocal')}
+          >
+            <Download size={12} aria-hidden="true" />
+            <span>{t('Install Vocal Engine (Fast)')}</span>
+            <small>{t('SoulX-Singer + Python deps (~3 GB)')}</small>
+          </button>
+          <button
+            type="button"
+            className="sys-install-btn"
+            disabled={installRunning || startingProfile !== null}
+            onClick={() => void startInstall('full')}
+          >
+            <Download size={12} aria-hidden="true" />
+            <span>{t('Install Full AI Suite')}</span>
+            <small>{t('SoulX-Singer + ACE-Step 1.5 (~12 GB+)')}</small>
+          </button>
+        </div>
+
+        {installActionError && (
+          <div className="error-banner">{t('Failed to start installation: {error}', { error: installActionError })}</div>
+        )}
+
+        {installRunning && effectiveInstall && (
+          <div className="sys-install-progress-box">
+            <div className="sys-install-progress-row">
+              <span>{effectiveInstall.stage || t('Starting installation…')}</span>
+              <strong>{installPercent}%</strong>
+            </div>
+            <div className="sys-install-progress">
+              <div style={{ width: `${Math.max(3, installPercent)}%` }} />
+            </div>
+            <button type="button" className="sys-install-cancel-btn" onClick={() => void cancelInstall()}>
+              <Square size={10} aria-hidden="true" />
+              <span>{t('Cancel Install')}</span>
+            </button>
+          </div>
+        )}
+
+        {effectiveInstall?.status === 'completed' && (
+          <div className="sys-install-feedback is-ok">
+            <div>{t('Installation complete! AI vocal rendering is now unlocked.')}</div>
+            {effectiveInstall.restart_recommended && (
+              <div className="sys-install-sub">
+                {t('PyTorch was newly installed—please restart OpenACE before first render so GPU drivers load cleanly.')}
+              </div>
+            )}
+          </div>
+        )}
+
+        {effectiveInstall?.status === 'failed' && (
+          <div className="sys-install-feedback is-err">
+            <div>{t('Installation failed: {error}', { error: effectiveInstall.error || 'unknown error' })}</div>
+            <button
+              type="button"
+              className="sys-install-retry-btn"
+              onClick={() => void startInstall(effectiveInstall.profile || 'vocal')}
+            >
+              {t('Retry Install')}
+            </button>
+          </div>
+        )}
+
+        {effectiveInstall?.status === 'cancelled' && (
+          <div className="sys-install-feedback is-muted">{t('Installation cancelled.')}</div>
+        )}
+
+        {Boolean(effectiveInstall?.logs?.length) && (
+          <div className="sys-install-log-wrap">
+            <div className="sys-install-log-title">{t('Installer Log')}</div>
+            <pre ref={logRef} className="sys-install-log">
+              {(effectiveInstall?.logs || []).join('\n')}
+            </pre>
+          </div>
+        )}
       </div>
 
       {loading && !data && <div className="sys-diag-muted">{t('Checking environment…')}</div>}

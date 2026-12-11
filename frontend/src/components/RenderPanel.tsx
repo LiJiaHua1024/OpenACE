@@ -1,10 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Copy, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, Pin, Plus, X } from 'lucide-react'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
 import { tStatus, useI18n } from '../i18n'
 import { barForTick, tickDurationSeconds, ticksToSeconds } from '../tempo'
-import type { ArrangementScoreSelection, MediaFile, Note, Project, RenderJob, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
-import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderInputHash, vocalRenderIsStale } from '../renderFingerprint'
+import type { ArrangementScoreSelection, BootstrapInstallState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
+import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderIsStale } from '../renderFingerprint'
+import { classifyRenderFailure, preferredDefaultVoiceForTrack } from '../vocalGuidePreview'
 import { DawCheckbox, DawSelect, DawSlider } from './daw'
 import type { StudioDrawerTab } from './StudioDock'
 import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
@@ -28,6 +29,17 @@ interface Props {
   activeTab?: StudioDrawerTab
   onTabChange?(tab: StudioDrawerTab): void
   onClose?(): void
+  autoRender?: boolean
+  onAutoRenderChange?(enabled: boolean): void
+  diagnostics?: RuntimeDiagnostics | null
+  vocalEngineReady?: boolean
+  installState?: BootstrapInstallState | null
+  onStartInstall?(options: { profile: 'vocal' | 'full'; useChinaMirror: boolean }): Promise<void> | void
+  onCancelInstall?(): Promise<void> | void
+  onDiagnosticsUpdated?(diagnostics: RuntimeDiagnostics): void
+  onTriggerVocalRender?(trackId: string): Promise<RenderJob | null>
+  drawerPinned?: boolean
+  onToggleDrawerPinned?(): void
 }
 
 function sourceClipForPath(project: Project, path: string, playheadTicks: number) {
@@ -154,7 +166,15 @@ function RenderPanel(props: Props) {
   const [lyricsNotice, setLyricsNotice] = useState('')
   const [lyricScrollTop, setLyricScrollTop] = useState(0)
   const [clockNow, setClockNow] = useState(() => Date.now())
-  const [autoRender, setAutoRender] = useState(() => window.localStorage.getItem('openace.autoRender') === '1')
+  const [fallbackAutoRender, setFallbackAutoRender] = useState(() => window.localStorage.getItem('openace.autoRender') === '1')
+  const autoRender = props.autoRender !== undefined ? props.autoRender : fallbackAutoRender
+  const setAutoRender = (enabled: boolean) => {
+    if (props.onAutoRenderChange) props.onAutoRenderChange(enabled)
+    else {
+      window.localStorage.setItem('openace.autoRender', enabled ? '1' : '0')
+      setFallbackAutoRender(enabled)
+    }
+  }
   const [exportRangeMode, setExportRangeMode] = useState<'full' | 'loop' | 'arrangement'>('full')
   const [ufdataIncludeLyrics, setUfdataIncludeLyrics] = useState(true)
   const [ufdataIncludePhonemes, setUfdataIncludePhonemes] = useState(true)
@@ -178,7 +198,6 @@ function RenderPanel(props: Props) {
   const [instrumentLayerLyrics, setInstrumentLayerLyrics] = useState('')
   const [extractTrack, setExtractTrack] = useState('vocals')
   const [coverStrength, setCoverStrength] = useState('1.0')
-  const autoRenderAttempts = useRef<Record<string, string>>({})
   const referenceInput = useRef<HTMLInputElement | null>(null)
   const lyricListRef = useRef<HTMLDivElement | null>(null)
   const audioInput = useRef<HTMLInputElement | null>(null)
@@ -206,6 +225,10 @@ function RenderPanel(props: Props) {
   const activeJobs = props.jobs.filter(j => j.project_id === props.project.id).slice(0, 8)
   const latestDiagnostic = activeJobs.find(j => j.diagnostic_path)?.diagnostic_path
   const hasActiveJobs = activeJobs.some(job => job.status === 'queued' || job.status === 'running')
+  const hasFailedJobs = activeJobs.some(job => job.status === 'failed')
+  const selectedTrackVocalJob = props.track?.type === 'vocal'
+    ? props.jobs.find(j => j.project_id === props.project.id && j.track_id === props.track!.id && j.mode === 'svs_score')
+    : undefined
   const queuedPositions = new Map(activeJobs.filter(job => job.status === 'queued').map((job, index) => [job.id, index + 1]))
 
   useEffect(() => {
@@ -236,39 +259,16 @@ function RenderPanel(props: Props) {
   const vocalLayerSelected = instrumentLayerTrack === 'vocals' || instrumentLayerTrack === 'backing_vocals'
   const layerLyricsMissing = vocalLayerSelected && !instrumentLayerLyrics.trim()
 
-  useEffect(() => {
-    window.localStorage.setItem('openace.autoRender', autoRender ? '1' : '0')
-  }, [autoRender])
-
-  useEffect(() => {
-    if (!autoRender) return
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        for (const track of props.project.tracks) {
-          if (track.type !== 'vocal' || !track.notes.length) continue
-          const fingerprint = vocalRenderInputHash(props.project, track)
-          const stale = !track.render_path || vocalRenderIsStale(props.project, track)
-          if (!stale || hasFreshIndependentVocalRender(props.project, track)) {
-            delete autoRenderAttempts.current[track.id]
-            continue
-          }
-          const active = props.jobs.some(job => job.project_id === props.project.id && job.track_id === track.id && job.mode === 'svs_score' && (job.status === 'queued' || job.status === 'running'))
-          if (active || autoRenderAttempts.current[track.id] === fingerprint) continue
-          autoRenderAttempts.current[track.id] = fingerprint
-          try {
-            props.onJobCreated(await api.renderVocal(props.project.id, track.id))
-          } catch (error: any) {
-            setError(t('Auto render: {error}', { error: readableError(error) }))
-          }
-        }
-      })()
-    }, 1500)
-    return () => window.clearTimeout(timer)
-  }, [autoRender, props.project, props.jobs])
-
   function renderVocalManually() {
     if (!props.track) return
-    autoRenderAttempts.current[props.track.id] = vocalRenderInputHash(props.project, props.track)
+    if (props.onTriggerVocalRender) {
+      setBusy('vocal')
+      setError('')
+      void props.onTriggerVocalRender(props.track.id)
+        .catch((e: any) => setError(readableError(e)))
+        .finally(() => setBusy(null))
+      return
+    }
     void run('vocal', () => api.renderVocal(props.project.id, props.track!.id))
   }
 
@@ -1055,6 +1055,7 @@ function RenderPanel(props: Props) {
 
   const transcribedClips = props.track?.clips.filter(clip => (clip.transcribed_lyrics || []).length) || []
   const selectedVoice = voices.find(voice => voice.id === props.track?.voice_id) || voices.find(voice => voice.path === props.track?.reference_voice_path) || null
+  const defaultFallbackVoice = props.track?.type === 'vocal' ? preferredDefaultVoiceForTrack(props.track, voices) : null
 
   useEffect(() => {
     setTrimStart(0)
@@ -1163,30 +1164,52 @@ function RenderPanel(props: Props) {
           <strong>{t('Studio Inspector')}</strong>
           {props.track && <span className="studio-drawer-track">{props.track.name}</span>}
         </div>
-        {props.onClose && (
-          <button type="button" className="studio-drawer-close" aria-label={t('Close studio drawer')} title={t('Close (Esc)')} onClick={props.onClose}>
-            <X size={14} aria-hidden="true" />
-          </button>
-        )}
+        <div className="studio-drawer-header-actions">
+          {props.onToggleDrawerPinned && (
+            <button
+              type="button"
+              className={`studio-drawer-pin ${props.drawerPinned ? 'active' : ''}`}
+              aria-pressed={Boolean(props.drawerPinned)}
+              aria-label={props.drawerPinned ? t('Unpin drawer (auto-collapse when clicking canvas)') : t('Pin drawer open when editing')}
+              title={props.drawerPinned ? t('Unpin drawer (auto-collapse when clicking canvas)') : t('Pin drawer open when editing')}
+              onClick={props.onToggleDrawerPinned}
+            >
+              <Pin size={13} aria-hidden="true" />
+            </button>
+          )}
+          {props.onClose && (
+            <button type="button" className="studio-drawer-close" aria-label={t('Close studio drawer')} title={t('Close (Esc)')} onClick={props.onClose}>
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
       <nav className="inspector-nav v2-drawer-tabs" aria-label={t('Inspector sections')}>
-        {(['voice', 'lyrics', 'ai', 'library', 'jobs', 'export', 'system'] as const).map(tab => (
-          <button key={tab} type="button" className={currentTab === tab ? 'active' : ''} onClick={() => setTab(tab)}>
-            {tab === 'voice'
-              ? t('Voice')
-              : tab === 'lyrics'
-                ? t('Lyrics')
-                : tab === 'ai'
-                  ? t('AI')
-                  : tab === 'library'
-                    ? t('Library')
-                    : tab === 'jobs'
-                      ? t('Jobs')
-                      : tab === 'export'
-                        ? t('Export')
-                        : t('Setup')}
-          </button>
-        ))}
+        {(['voice', 'lyrics', 'ai', 'library', 'jobs', 'export', 'system'] as const).map(tab => {
+          const dotClass = tab === 'jobs'
+            ? (hasActiveJobs ? 'is-running' : hasFailedJobs ? 'is-err' : '')
+            : tab === 'system'
+              ? (props.installState?.status === 'running' ? 'is-running' : props.vocalEngineReady === false ? 'is-warn' : '')
+              : ''
+          return (
+            <button key={tab} type="button" className={currentTab === tab ? 'active' : ''} onClick={() => setTab(tab)}>
+              {tab === 'voice'
+                ? t('Voice')
+                : tab === 'lyrics'
+                  ? t('Lyrics')
+                  : tab === 'ai'
+                    ? t('AI')
+                    : tab === 'library'
+                      ? t('Library')
+                      : tab === 'jobs'
+                        ? t('Jobs')
+                        : tab === 'export'
+                          ? t('Export')
+                          : t('Setup')}
+              {dotClass && <span className={`v2-tab-dot ${dotClass}`} aria-hidden="true" />}
+            </button>
+          )
+        })}
       </nav>
       <div className="studio-drawer-body">
       {currentTab === 'voice' && (
@@ -1199,7 +1222,15 @@ function RenderPanel(props: Props) {
               <div className="voice-avatar">{(selectedVoice?.name || props.track.name).slice(0, 1).toUpperCase()}</div>
               <div>
                 <div className="voice-name">{selectedVoice?.name || t('Zero-shot reference slot')}</div>
-                <div className="voice-sub">{selectedVoice ? `${selectedVoice.duration_seconds.toFixed(1)}s · ${(selectedVoice.sample_rate / 1000).toFixed(1)}kHz` : props.track.reference_voice_path ? t('project-local reference loaded') : t('no reference assigned')}</div>
+                <div className="voice-sub">
+                  {selectedVoice
+                    ? `${selectedVoice.duration_seconds.toFixed(1)}s · ${(selectedVoice.sample_rate / 1000).toFixed(1)}kHz`
+                    : props.track.reference_voice_path
+                      ? t('project-local reference loaded')
+                      : defaultFallbackVoice
+                        ? t('Auto-uses built-in demo voice ({name}) if unassigned', { name: defaultFallbackVoice.name })
+                        : t('no reference assigned')}
+                </div>
               </div>
             </div>
             <DawSelect
@@ -1210,7 +1241,12 @@ function RenderPanel(props: Props) {
               value={selectedVoice?.id || ''}
               onChange={value => assignVoice(value)}
               options={[
-                { value: '', label: t('No reference assigned') },
+                {
+                  value: '',
+                  label: defaultFallbackVoice
+                    ? t('Auto (Default: {name})', { name: defaultFallbackVoice.name })
+                    : t('No reference assigned'),
+                },
                 ...voices.map(voice => ({
                   value: voice.id,
                   label: `${voice.origin === 'premade-open-demo' ? '◎ ' : ''}${voice.name} · ${voice.duration_seconds.toFixed(1)}s`,
@@ -1364,6 +1400,42 @@ function RenderPanel(props: Props) {
               onChange={setAutoRender}
               label={t('Auto render edits')}
             />
+            {props.vocalEngineReady === false && (
+              <button
+                type="button"
+                className="v2-track-job-status is-warn"
+                onClick={() => setTab('system')}
+              >
+                {t('AI vocal engine is not installed yet — click to install in Setup')}
+              </button>
+            )}
+            {selectedTrackVocalJob && (selectedTrackVocalJob.status === 'queued' || selectedTrackVocalJob.status === 'running') && (
+              <div className="v2-track-job-status is-running" aria-label={t('Active render job')}>
+                <div className="v2-track-job-row">
+                  <span>
+                    {selectedTrackVocalJob.status === 'queued'
+                      ? t('Vocal render queued ({percent}%)…', { percent: Math.round(selectedTrackVocalJob.progress * 100) })
+                      : t('AI vocal rendering ({percent}%)…', { percent: Math.round(selectedTrackVocalJob.progress * 100) })}
+                  </span>
+                </div>
+                <div className="progress"><div style={{ width: `${Math.max(5, Math.round(selectedTrackVocalJob.progress * 100))}%` }} /></div>
+              </div>
+            )}
+            {selectedTrackVocalJob?.status === 'failed' && (() => {
+              const classified = classifyRenderFailure(selectedTrackVocalJob.error)
+              const actionTab = classified.actionKind === 'open_jobs' ? 'jobs' : 'system'
+              const actionLabel = classified.actionKind === 'install_vocal'
+                ? t('Install AI Vocal')
+                : actionTab === 'system'
+                  ? t('Open Setup')
+                  : t('View Jobs')
+              return (
+                <div className="v2-track-job-status is-error">
+                  <div>{t('Vocal render failed: {error}', { error: selectedTrackVocalJob.error || selectedTrackVocalJob.message })}</div>
+                  <button type="button" onClick={() => setTab(actionTab)}>{actionLabel}</button>
+                </div>
+              )
+            })()}
           </>
         ) : <div className="empty-state">{t('Select a vocal track')}</div>}
       </section>
@@ -2339,7 +2411,14 @@ function RenderPanel(props: Props) {
         </div>
       </section>
       )}
-      {currentTab === 'system' && <SystemDiagnosticsPanel />}
+      {currentTab === 'system' && (
+        <SystemDiagnosticsPanel
+          installState={props.installState}
+          onStartInstall={props.onStartInstall}
+          onCancelInstall={props.onCancelInstall}
+          onDiagnosticsUpdated={props.onDiagnosticsUpdated}
+        />
+      )}
       {error && <div className="error-banner">{error}</div>}
       </div>
     </aside>

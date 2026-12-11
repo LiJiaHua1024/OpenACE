@@ -386,4 +386,5 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   'drums': '鼓组',
   'backing vocals': '和声',
   'vocals': '人声',
+  'Draw notes on the grid (B or double-click), click notes to type lyrics, then press Space to preview right away': '在网格上画音符（B 画笔 / 双击格子），点击音符可输入歌词，按空格即可立即试听旋律',
 }

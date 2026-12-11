@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { X } from 'lucide-react'
+import { AlertTriangle, Sparkles, X } from 'lucide-react'
 import { api, importAudio, importMidi, importMusicXML, importUfdata, importUstx, renderFileUrl } from './api'
 import ArrangementView from './components/ArrangementView'
 import AutomationLane from './components/AutomationLane'
@@ -16,13 +16,14 @@ import VideoLane from './components/VideoLane'
 import VideoMonitor from './components/VideoMonitor'
 import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
-import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash } from './renderFingerprint'
+import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
-import type { ArrangementScoreSelection, AudioClip, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, TimelineState, Track } from './types'
+import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, TimelineState, Track, VoiceProfile } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { tr, useI18n } from './i18n'
 import { videoTrack } from './video'
+import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -454,6 +455,16 @@ function playbackAudioSnapshot(project: Project): string {
         duration_ticks: clip.duration_ticks,
         disabled: clip.disabled,
       })),
+      guide_notes: track.type === 'vocal' && !track.render_path && !hasFreshIndependentVocalRender(project, track)
+        ? activeVocalGuideNotes(track).map(note => ({
+          id: note.id,
+          start_ticks: note.start_ticks,
+          duration_ticks: note.duration_ticks,
+          pitch: note.pitch,
+          velocity: note.velocity ?? 96,
+          clip_id: note.clip_id || null,
+        }))
+        : undefined,
       clips: (track.clips || []).map(clip => ({
         id: clip.id,
         path: clip.path,
@@ -850,11 +861,48 @@ export default function App() {
   const [globalTracksVisible, setGlobalTracksVisible] = useState(() => window.localStorage.getItem('openace_global_tracks') !== 'off')
   const [clipEditorVisible, setClipEditorVisible] = useState(() => window.localStorage.getItem('openace_clip_editor') !== 'hidden')
   const [studioDrawerTab, setStudioDrawerTab] = useState<StudioDrawerTab | null>(null)
+  const [drawerPinned, setDrawerPinned] = useState(() => window.localStorage.getItem('openace.studioDrawerPinned') === '1')
   const [arrangementScoreSelection, setArrangementScoreSelection] = useState<ArrangementScoreSelection | null>(null)
+  const [diagnostics, setDiagnostics] = useState<RuntimeDiagnostics | null>(null)
+  const [installState, setInstallState] = useState<BootstrapInstallState | null>(null)
+  const [setupNudgeDismissed, setSetupNudgeDismissed] = useState(false)
+  const [defaultVoices, setDefaultVoices] = useState<VoiceProfile[]>([])
+  const [autoRenderPref, setAutoRenderPref] = useState<'auto' | 'on' | 'off'>(() => {
+    const saved = window.localStorage.getItem('openace.autoRender')
+    if (saved === '1') return 'on'
+    if (saved === '0') return 'off'
+    return 'auto'
+  })
+  const [renderAlert, setRenderAlert] = useState<{
+    jobId?: string
+    message: string
+    actionKind: ClassifiedRenderFailure['actionKind']
+  } | null>(null)
+  const autoRenderAttemptsRef = useRef<Record<string, string>>({})
+  const seenFailedJobIdsRef = useRef<Set<string>>(new Set())
+  const jobsInitializedRef = useRef(false)
+  const prevInstallStatusRef = useRef<string | undefined>(undefined)
 
   const toggleStudioTab = useCallback((tab: StudioDrawerTab) => {
     setStudioDrawerTab(current => (current === tab ? null : tab))
   }, [])
+
+  const toggleDrawerPinned = useCallback(() => {
+    setDrawerPinned(current => {
+      const next = !current
+      window.localStorage.setItem('openace.studioDrawerPinned', next ? '1' : '0')
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!renderAlert) return
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setRenderAlert(null)
+    }
+    window.addEventListener('keydown', onEscape)
+    return () => window.removeEventListener('keydown', onEscape)
+  }, [renderAlert])
 
   useEffect(() => {
     if (!studioDrawerTab) return
@@ -867,6 +915,22 @@ export default function App() {
     window.addEventListener('keydown', onEscape)
     return () => window.removeEventListener('keydown', onEscape)
   }, [studioDrawerTab])
+
+  useEffect(() => {
+    if (!studioDrawerTab || drawerPinned || studioDrawerTab === 'ai') return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target) return
+      if (target.closest('.studio-drawer-overlay, .track-list, .transport-bar, .oa-studio-dock-layer, .oa-select-menu, .oa-modal, .oa-modal-backdrop, .oa-render-alert, .oa-setup-nudge')) {
+        return
+      }
+      if (target.closest('.arrangement-view, .piano-roll-wrap, .gm-roll-wrap, .timeline-ruler')) {
+        setStudioDrawerTab(null)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [studioDrawerTab, drawerPinned])
   useEffect(() => {
     if (!voicePlacement) return
     const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setVoicePlacement(null) }
@@ -1037,7 +1101,14 @@ export default function App() {
           setSelectedTrackId(current.tracks[0]?.id)
         }
         const initialJobs = await api.jobs()
+        for (const job of initialJobs) {
+          if (job.status === 'failed') seenFailedJobIdsRef.current.add(job.id)
+        }
+        jobsInitializedRef.current = true
         if (!cancelled) setJobs(initialJobs)
+        api.systemDiagnostics().then(diag => { if (!cancelled) setDiagnostics(diag) }).catch(() => {})
+        api.systemInstallStatus().then(status => { if (!cancelled) setInstallState(status) }).catch(() => {})
+        api.listVoices().then(voices => { if (!cancelled) setDefaultVoices(voices) }).catch(() => {})
       } catch (e: any) {
         if (!cancelled) setError(e.message || String(e))
       }
@@ -1123,8 +1194,116 @@ export default function App() {
         setJobs(current => [job, ...current.filter(j => j.id !== job.id)])
       } catch {}
     })
+    source.addEventListener('system_install', event => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data)
+        if (data.payload) setInstallState(data.payload as BootstrapInstallState)
+      } catch {}
+    })
+    source.addEventListener('voice_library', () => {
+      api.listVoices().then(setDefaultVoices).catch(() => {})
+    })
     return () => source.close()
   }, [setProjectRef, applyLoopFromProject])
+
+  useEffect(() => {
+    if (installState?.status !== 'running') return
+    const timer = window.setInterval(() => {
+      api.systemInstallStatus().then(setInstallState).catch(() => {})
+    }, 1200)
+    return () => window.clearInterval(timer)
+  }, [installState?.status])
+
+  useEffect(() => {
+    const nextStatus = installState?.status
+    if (prevInstallStatusRef.current === 'running' && nextStatus === 'completed') {
+      api.systemDiagnostics().then(setDiagnostics).catch(() => {})
+      api.listVoices().then(setDefaultVoices).catch(() => {})
+    }
+    prevInstallStatusRef.current = nextStatus
+  }, [installState?.status])
+
+  const vocalEngineReady = Boolean(diagnostics?.fixture_mode || diagnostics?.models?.find(m => m.id === 'soulx_singer')?.status === 'ready')
+  const effectiveAutoRender = autoRenderPref === 'on' || (autoRenderPref === 'auto' && Boolean(diagnostics && !diagnostics.fixture_mode))
+
+  const handleAutoRenderChange = useCallback((enabled: boolean) => {
+    window.localStorage.setItem('openace.autoRender', enabled ? '1' : '0')
+    setAutoRenderPref(enabled ? 'on' : 'off')
+  }, [])
+
+  const startSystemInstall = useCallback(async ({ profile, useChinaMirror }: { profile: 'vocal' | 'full'; useChinaMirror: boolean }) => {
+    const next = await api.startSystemInstall({ profile, use_china_mirror: useChinaMirror, install_deps: true })
+    setInstallState(next)
+  }, [])
+
+  const cancelSystemInstall = useCallback(async () => {
+    const next = await api.cancelSystemInstall()
+    setInstallState(next)
+  }, [])
+
+  const triggerVocalRender = useCallback(async (trackId: string): Promise<RenderJob | null> => {
+    const current = projectRef.current
+    if (!current) return null
+    const track = current.tracks.find(item => item.id === trackId)
+    if (!track || track.type !== 'vocal') return null
+    if (diagnostics && !vocalEngineReady) {
+      setStudioDrawerTab('system')
+      setRenderAlert({
+        message: t('Vocal render requires the SoulX-Singer AI engine. Open Setup to install it in one click.'),
+        actionKind: 'install_vocal',
+      })
+      return null
+    }
+    autoRenderAttemptsRef.current[track.id] = vocalRenderInputHash(current, track)
+    const job = await api.renderVocal(current.id, track.id)
+    handleJobCreated(job)
+    setRenderAlert(null)
+    return job
+  }, [diagnostics, vocalEngineReady, handleJobCreated, t])
+
+  useEffect(() => {
+    if (!effectiveAutoRender || !vocalEngineReady || !project) return
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        for (const track of project.tracks) {
+          if (track.type !== 'vocal' || !track.notes.length) continue
+          const fingerprint = vocalRenderInputHash(project, track)
+          const stale = !track.render_path || vocalRenderIsStale(project, track)
+          if (!stale || hasFreshIndependentVocalRender(project, track)) {
+            delete autoRenderAttemptsRef.current[track.id]
+            continue
+          }
+          const active = jobs.some(job => job.project_id === project.id && job.track_id === track.id && job.mode === 'svs_score' && (job.status === 'queued' || job.status === 'running'))
+          if (active || autoRenderAttemptsRef.current[track.id] === fingerprint) continue
+          autoRenderAttemptsRef.current[track.id] = fingerprint
+          try {
+            handleJobCreated(await api.renderVocal(project.id, track.id))
+          } catch (err: any) {
+            setError(t('Auto render: {error}', { error: err?.message || String(err) }))
+          }
+        }
+      })()
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [effectiveAutoRender, vocalEngineReady, project, jobs, handleJobCreated, t])
+
+  useEffect(() => {
+    if (!jobsInitializedRef.current) return
+    const currentProjectId = project?.id
+    for (const job of jobs) {
+      if (job.status !== 'failed') continue
+      if (seenFailedJobIdsRef.current.has(job.id)) continue
+      if (job.project_id !== currentProjectId && !localRenderJobIds.current.has(job.id)) continue
+      seenFailedJobIdsRef.current.add(job.id)
+      const classified = classifyRenderFailure(job.error || job.message)
+      setRenderAlert({
+        jobId: job.id,
+        message: t(classified.messageKey, { error: job.error || job.message }),
+        actionKind: classified.actionKind,
+      })
+      break
+    }
+  }, [jobs, project?.id, t])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -2388,6 +2567,7 @@ export default function App() {
     const deferred = deferredStartClock !== undefined && Number.isFinite(deferredStartClock)
     const generation = deferred ? playback.current.generation : playback.current.generation + 1
     if (!deferred) playback.current.generation = generation
+    if (!deferred) (window as any).__openaceVocalGuidePreviewCount = 0
     const independentMixPaths = await materializeIndependentVocalPlaybackMixes(targetProject)
     if (playback.current.generation !== generation) return false
     const renderedTracks = targetProject.tracks
@@ -2440,7 +2620,7 @@ export default function App() {
         }],
       } as any)
     }
-    const rendered = renderedTracks.filter(track => !track.mute && (track.playbackSources.length || (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length))))
+    const rendered = renderedTracks.filter(track => !track.mute && (track.playbackSources.length || (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)) || vocalTrackUsesGuidePreview(track, track.playbackSources.length)))
     const anySolo = rendered.some(track => track.solo) || Boolean(targetProject.video_track?.solo)
     const audible = rendered.filter(track => !anySolo || track.solo)
     const ctx = playbackContext()
@@ -2761,6 +2941,48 @@ export default function App() {
         }
       }
     }
+    let guideNoteCount = 0
+    for (const track of audible) {
+      if (!vocalTrackUsesGuidePreview(track, track.playbackSources.length)) continue
+      for (const note of activeVocalGuideNotes(track)) {
+        const noteStartSeconds = ticksToSeconds(targetProject, note.start_ticks)
+        const noteEndSeconds = ticksToSeconds(targetProject, note.start_ticks + note.duration_ticks)
+        const startClock = baseClock + (noteStartSeconds - scheduleOffsetSeconds)
+        const endClock = baseClock + (noteEndSeconds - scheduleOffsetSeconds)
+        if (endClock <= baseClock + 0.004) continue
+        const start = Math.max(baseClock, startClock)
+        const stop = Math.max(start + 0.03, endClock + 0.06)
+        const frequency = 440 * Math.pow(2, (note.pitch - 69) / 12)
+        const osc = ctx.createOscillator()
+        osc.type = 'triangle'
+        osc.frequency.value = frequency
+        const harmonic = ctx.createOscillator()
+        harmonic.type = 'sine'
+        harmonic.frequency.value = frequency * 2
+        const harmonicGain = ctx.createGain()
+        harmonicGain.gain.value = 0.16
+        const filter = ctx.createBiquadFilter()
+        filter.type = 'lowpass'
+        filter.frequency.value = 1800
+        filter.Q.value = 0.7
+        const noteGain = ctx.createGain()
+        const velocityGain = 0.05 + (Math.max(1, Math.min(127, note.velocity ?? 96)) / 127) * 0.11
+        noteGain.gain.setValueAtTime(0.0001, start)
+        noteGain.gain.exponentialRampToValueAtTime(velocityGain, start + 0.014)
+        noteGain.gain.setTargetAtTime(Math.max(0.0002, velocityGain * 0.65), start + 0.04, 0.12)
+        noteGain.gain.setTargetAtTime(0.0001, Math.max(start + 0.018, endClock - 0.015), 0.045)
+        osc.connect(filter)
+        harmonic.connect(harmonicGain).connect(filter)
+        filter.connect(noteGain).connect(inputForTrack(track))
+        osc.start(start)
+        harmonic.start(start)
+        osc.stop(stop)
+        harmonic.stop(stop)
+        nextSources.push(osc, harmonic)
+        guideNoteCount += 1
+      }
+    }
+    ;(window as any).__openaceVocalGuidePreviewCount = guideNoteCount
     if (playback.current.generation !== generation) {
       unregisterCompressorMeters(meterOwner)
       nextTransitionGains.forEach(node => { try { node.disconnect() } catch {} })
@@ -3348,6 +3570,7 @@ export default function App() {
 
   const addTrackByType = useCallback((type: 'vocal' | 'accompaniment' | 'audio' | 'midi' | 'ai_instrument', afterTrackId?: string) => {
     const id = `track_${crypto.randomUUID().slice(0, 12)}`
+    const defaultDemoVoice = type === 'vocal' ? preferredDefaultVoiceForTrack({ language: 'zh' }, defaultVoices) : null
     updateProject(next => {
       const index = next.tracks.length + 1
       const track = {
@@ -3355,8 +3578,8 @@ export default function App() {
         name: type === 'vocal' ? `Vocal ${index}` : type === 'audio' ? `Track ${index}` : type === 'midi' ? `MIDI ${index}` : type === 'ai_instrument' ? `Violin ${index}` : `BGM ${index}`,
         type,
         color: type === 'vocal' ? '#7c5cff' : type === 'audio' ? '#ff8f5a' : type === 'midi' ? '#5aa7ff' : type === 'ai_instrument' ? '#d8a24a' : '#2fb996',
-        voice_id: 'zero-shot-reference',
-        reference_voice_path: null,
+        voice_id: defaultDemoVoice ? defaultDemoVoice.id : 'zero-shot-reference',
+        reference_voice_path: defaultDemoVoice ? defaultDemoVoice.path : null,
         language: 'zh',
         notes: [],
         clips: [],
@@ -3379,7 +3602,7 @@ export default function App() {
       else next.tracks.push(track)
     }, false, false, `insert-track-${id}`)
     setSelectedTrackId(id)
-  }, [updateProject])
+  }, [updateProject, defaultVoices])
 
   const handleDockToggleClipEditor = useCallback(() => {
     if (scoreEditorKind) setClipEditorVisibility(!clipEditorVisible)
@@ -3712,6 +3935,73 @@ export default function App() {
                       onTimelineChange={handleUserTimelineChange}
                       headerPrefix={clipHeaderPrefix}
                       headerSuffix={clipHeaderSuffix}
+                      vocalStatusControl={clipEditorTrack.type === 'vocal' ? (() => {
+                        const trackJob = jobs.find(j => j.project_id === project.id && j.track_id === clipEditorTrack.id && j.mode === 'svs_score')
+                        const activeNotes = activeVocalGuideNotes(clipEditorTrack)
+                        if (trackJob && (trackJob.status === 'queued' || trackJob.status === 'running')) {
+                          return (
+                            <button
+                              type="button"
+                              className="v2-vocal-status-pill is-running"
+                              onClick={() => setStudioDrawerTab('jobs')}
+                              title={t('View render jobs')}
+                            >
+                              <span>{t('Rendering AI…')}</span>
+                            </button>
+                          )
+                        }
+                        if (trackJob?.status === 'failed') {
+                          return (
+                            <button
+                              type="button"
+                              className="v2-vocal-status-pill is-error"
+                              onClick={() => setStudioDrawerTab(classifyRenderFailure(trackJob.error).actionKind === 'open_jobs' ? 'jobs' : 'system')}
+                              title={trackJob.error || trackJob.message}
+                            >
+                              <AlertTriangle size={11} aria-hidden="true" />
+                              <span>{t('Render Failed')}</span>
+                            </button>
+                          )
+                        }
+                        if (!activeNotes.length) return null
+                        if (diagnostics && !vocalEngineReady) {
+                          return (
+                            <button
+                              type="button"
+                              className="v2-vocal-status-pill is-preview"
+                              onClick={() => setStudioDrawerTab('system')}
+                              title={t('Live melody preview active · Install AI Vocal to sing')}
+                            >
+                              <Sparkles size={11} aria-hidden="true" />
+                              <span>{t('Preview · Install AI Vocal')}</span>
+                            </button>
+                          )
+                        }
+                        const isStale = !clipEditorTrack.render_path || vocalRenderIsStale(project, clipEditorTrack)
+                        if (isStale && !hasFreshIndependentVocalRender(project, clipEditorTrack)) {
+                          return (
+                            <button
+                              type="button"
+                              className="v2-vocal-status-pill is-action"
+                              onClick={() => void triggerVocalRender(clipEditorTrack.id)}
+                              title={t('Render vocal')}
+                            >
+                              <Sparkles size={11} aria-hidden="true" />
+                              <span>{t('Render vocal')}</span>
+                            </button>
+                          )
+                        }
+                        return (
+                          <button
+                            type="button"
+                            className="v2-vocal-status-pill is-ready"
+                            onClick={() => setStudioDrawerTab('voice')}
+                            title={t('AI Vocal Ready')}
+                          >
+                            <span>{t('AI Vocal Ready')}</span>
+                          </button>
+                        )
+                      })() : undefined}
                     />
                     <AutomationLane
                       project={project}
@@ -3786,10 +4076,79 @@ export default function App() {
               activeTab={studioDrawerTab}
               onTabChange={setStudioDrawerTab}
               onClose={() => setStudioDrawerTab(null)}
+              autoRender={effectiveAutoRender}
+              onAutoRenderChange={handleAutoRenderChange}
+              diagnostics={diagnostics}
+              vocalEngineReady={diagnostics ? vocalEngineReady : undefined}
+              installState={installState}
+              onStartInstall={startSystemInstall}
+              onCancelInstall={cancelSystemInstall}
+              onDiagnosticsUpdated={setDiagnostics}
+              onTriggerVocalRender={triggerVocalRender}
+              drawerPinned={drawerPinned}
+              onToggleDrawerPinned={toggleDrawerPinned}
             />
           </div>
         )}
       </div>
+      {diagnostics && !vocalEngineReady && !setupNudgeDismissed && studioDrawerTab === null && installState?.status !== 'running' && (
+        <div className="oa-setup-nudge" role="status" aria-live="polite">
+          <div className="oa-setup-nudge-head">
+            <Sparkles size={14} aria-hidden="true" />
+            <strong>{t('Live melody preview active · Install AI Vocal to sing')}</strong>
+          </div>
+          <p>{t('AI vocal engine is not installed yet. You can draw notes and listen to the live melody preview right away, or install SoulX-Singer in one click.')}</p>
+          <div className="oa-setup-nudge-actions">
+            <button
+              type="button"
+              className="is-primary"
+              onClick={() => {
+                setSetupNudgeDismissed(true)
+                setStudioDrawerTab('system')
+              }}
+            >
+              {t('Install AI Vocal')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSetupNudgeDismissed(true)}
+            >
+              {t('Use Preview')}
+            </button>
+          </div>
+        </div>
+      )}
+      {renderAlert && (
+        <div className="oa-render-alert" role="alert">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span className="oa-render-alert-msg">{renderAlert.message}</span>
+          <button
+            type="button"
+            className="oa-render-alert-action"
+            onClick={() => {
+              const kind = renderAlert.actionKind
+              setRenderAlert(null)
+              setStudioDrawerTab(kind === 'open_jobs' ? 'jobs' : 'system')
+            }}
+          >
+            {renderAlert.actionKind === 'install_vocal'
+              ? t('Install AI Vocal')
+              : renderAlert.actionKind === 'install_full'
+                ? t('Install Full AI Suite')
+                : renderAlert.actionKind === 'open_setup'
+                  ? t('Open Setup')
+                  : t('View Jobs')}
+          </button>
+          <button
+            type="button"
+            className="oa-render-alert-close"
+            aria-label={t('Dismiss')}
+            onClick={() => setRenderAlert(null)}
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       {videoMonitorOpen && project.video_track?.clip && (
         <VideoMonitor project={project} playing={playing} playheadTicks={playheadTicks} loopRange={loopRange} jobs={jobs} onJobCreated={handleJobCreated} onClose={() => setVideoMonitorOpen(false)} />
       )}

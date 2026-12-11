@@ -12,6 +12,7 @@ import { SCALE_ROOT_NAMES, scalePitchClasses, validScaleType } from '../scales'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import { tr, useI18n } from '../i18n'
+import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
 import { DawCheckbox, DawSelect, DawSlider, PitchCurveIcon, VibratoIcon } from './daw'
@@ -91,6 +92,7 @@ interface Props {
   onTimelineChange(timeline: TimelineState): void
   headerPrefix?: ReactNode
   headerSuffix?: ReactNode
+  vocalStatusControl?: ReactNode
 }
 
 function snap(ticks: number, step: number) {
@@ -363,17 +365,14 @@ export default function PianoRoll(props: Props) {
   const [batchLyricEditor, setBatchLyricEditor] = useState<{ value: string; skipTenuto: boolean; fillRest: boolean } | null>(null)
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
   const actionsWrapRef = useRef<HTMLDivElement | null>(null)
+  const pianoMenuRef = useRef<HTMLDivElement | null>(null)
+  const vibratoEditorRef = useRef<HTMLDivElement | null>(null)
+  const phonemeEditorRef = useRef<HTMLDivElement | null>(null)
 
-  useEffect(() => {
-    if (!actionsMenuOpen) return
-    const close = (event: PointerEvent) => {
-      if (actionsWrapRef.current && !actionsWrapRef.current.contains(event.target as Node)) setActionsMenuOpen(false)
-    }
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setActionsMenuOpen(false) }
-    window.addEventListener('pointerdown', close)
-    window.addEventListener('keydown', onKey)
-    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', onKey) }
-  }, [actionsMenuOpen])
+  useDismissibleLayer(actionsMenuOpen, () => setActionsMenuOpen(false), actionsWrapRef)
+  useDismissibleLayer(Boolean(menu), () => setMenu(null), pianoMenuRef)
+  useDismissibleLayer(Boolean(vibratoEditor), () => setVibratoEditor(null), vibratoEditorRef)
+  useDismissibleLayer(Boolean(phonemeEditor), () => setPhonemeEditor(null), phonemeEditorRef)
   const dragRef = useRef<DragState | null>(null)
   const pitchDragRef = useRef<{ noteId: string; pointIndex: number; startX: number; startY: number; originals: { noteId: string; pointIndex: number; offset_ms: number; cents: number }[] } | null>(null)
   const anchorSessionRef = useRef<{ noteId: string } | null>(null)
@@ -2905,6 +2904,7 @@ export default function PianoRoll(props: Props) {
           <button className={tool === 'pitch' ? 'tool active' : 'tool'} onClick={() => setTool('pitch')} title={t('Per-note pitch anchors (P); double-click starts a curve, clicks append, right-click/Escape ends, marquee selects, Alt+click deletes')}><PitchCurveIcon size={12} aria-hidden="true" /><span>{t('Anchor')}</span></button>
         </div>
         <div className="v2-toolbar-right">
+          {props.vocalStatusControl}
           {selectedNoteIds.length ? <div className="selection-count">{t('{count} selected', { count: selectedNoteIds.length })}</div> : <div className="selection-count" />}
           {pitchReadout ? <div className="pitch-readout">{pitchReadout}</div> : null}
           <button className="tool v2-ghost-text-btn" onClick={openLyricsPanel} disabled={!editorNotes.length} title={t('Open the ACE-style lyrics panel (Ctrl/⌘+E)')}>{t('Lyrics…')}</button>
@@ -2988,12 +2988,17 @@ export default function PianoRoll(props: Props) {
           onWheel={onWheel}
           onContextMenu={onContextMenu}
         />
+        {props.track?.type === 'vocal' && editorNotes.length === 0 && (
+          <div className="v2-empty-roll-hint" aria-hidden="true">
+            <span>{t('Draw notes on the grid (B or double-click), click notes to type lyrics, then press Space to preview right away')}</span>
+          </div>
+        )}
         {(() => {
           const px = xForTick(props.playheadTicks)
           return px >= KEY_WIDTH ? <div className="piano-playhead-overlay" style={{ transform: `translateX(${px}px)` }} aria-hidden="true" /> : null
         })()}
         {menu && (
-          <div className="piano-context-menu" style={{ left: menu.x, top: menu.y }}>
+          <div ref={pianoMenuRef} className="piano-context-menu" style={{ left: menu.x, top: menu.y }}>
             <button disabled={!menu.noteId || menu.splitTicks === undefined} onClick={() => menuAction(() => { if (menu.noteId && menu.splitTicks !== undefined) void splitNoteAtTick(menu.noteId, menu.splitTicks) })}>{t('Split here')}</button>
             <button disabled={!selectedNoteContainsPlayhead()} onClick={() => menuAction(splitSelectedAtPlayhead)}>{t('Split at playhead')}</button>
             <button disabled={!selectedNoteIds.length} onClick={() => menuAction(copySelection)}>{t('Copy')}</button>
@@ -3064,7 +3069,7 @@ export default function PianoRoll(props: Props) {
           <div className="batch-lyric-warning lyric-edit-error" style={{ left: editing.x + 2, top: editing.y + 28 }}>{lyricEditError}</div>
         )}
         {phonemeEditor && (
-          <div className="phoneme-editor" style={{ left: phonemeEditor.x, top: phonemeEditor.y }}>
+          <div ref={phonemeEditorRef} className="phoneme-editor" style={{ left: phonemeEditor.x, top: phonemeEditor.y }}>
             <div className="vibrato-header"><strong>{t('Manual phonemes')}</strong><button aria-label={t('Close phoneme editor')} onClick={() => setPhonemeEditor(null)}><X size={13} aria-hidden="true" /></button></div>
             <input
               autoFocus
@@ -3085,7 +3090,7 @@ export default function PianoRoll(props: Props) {
           if (!note) return null
           const vibrato = note.vibrato || { start_ratio: 0.35, depth_cents: 35, frequency_hz: 5.2, phase: 0, attack_ratio: 0, release_ratio: 0 }
           return (
-            <div className="vibrato-editor" style={{ left: vibratoEditor.x, top: vibratoEditor.y }}>
+            <div ref={vibratoEditorRef} className="vibrato-editor" style={{ left: vibratoEditor.x, top: vibratoEditor.y }}>
               <div className="vibrato-header">
                 <strong>{t('Vibrato')}</strong>
                 <button aria-label={t('Close vibrato editor')} onClick={closeVibratoEditor}><X size={13} aria-hidden="true" /></button>

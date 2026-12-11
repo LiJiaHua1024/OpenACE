@@ -64,10 +64,20 @@ def download_hf(repo_id: str, local_dir: Path, endpoint: str | None = None) -> P
     return local_dir
 
 
+def ensure_soulx_source(root: Path | None = None) -> Path:
+    root = root or external_dir()
+    return clone_or_update(SOULX_REPO, root / "SoulX-Singer")
+
+
+def ensure_acestep_source(root: Path | None = None) -> Path:
+    root = root or external_dir()
+    return clone_or_update(ACESTEP_REPO, root / "ACE-Step-1.5")
+
+
 def ensure_engine_sources(root: Path | None = None) -> tuple[Path, Path]:
     root = root or external_dir()
-    soulx = clone_or_update(SOULX_REPO, root / "SoulX-Singer")
-    acestep = clone_or_update(ACESTEP_REPO, root / "ACE-Step-1.5")
+    soulx = ensure_soulx_source(root)
+    acestep = ensure_acestep_source(root)
     return soulx, acestep
 
 

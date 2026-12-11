@@ -4,6 +4,7 @@ import { api } from '../api'
 import { useI18n } from '../i18n'
 import type { LoudnessReading, Project, Track, VoiceLibraryState, VoiceProfile } from '../types'
 import { vocalRenderIsStale } from '../renderFingerprint'
+import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { DawCheckbox, DawSelect, DawSlider } from './daw'
 
 interface Props {
@@ -100,6 +101,14 @@ function TrackList(props: Props) {
   const [voiceInfoId, setVoiceInfoId] = useState<string | null>(null)
   const [lanesMenuOpen, setLanesMenuOpen] = useState(false)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const voiceLibraryRef = useRef<HTMLDivElement | null>(null)
+
+  useDismissibleLayer(
+    voiceLibraryOpen && !props.voicePlacementVoiceId,
+    () => setVoiceLibraryOpen(false),
+    voiceLibraryRef,
+    { ignoreSelectors: ['.oa-select-menu', '.oa-modal', '.oa-modal-backdrop', '.voice-library-toggle', '.track-voice-entry'] },
+  )
 
   const orderedSelection = (ids: string[] = selectedTrackIds) => props.project.tracks.filter(track => ids.includes(track.id)).map(track => track.id)
 
@@ -293,6 +302,9 @@ function TrackList(props: Props) {
   function openMenu(event: React.MouseEvent, trackId: string) {
     event.preventDefault()
     event.stopPropagation()
+    setLanesMenuOpen(false)
+    setAddMenuOpen(false)
+    setVoiceLibraryOpen(false)
     if (!orderedSelection().includes(trackId)) setSelectedTrackIds([trackId])
     props.onSelect(trackId)
     setMenu({ trackId, x: event.clientX, y: event.clientY })
@@ -492,6 +504,7 @@ function TrackList(props: Props) {
           onClick={event => {
             event.stopPropagation()
             setAddMenuOpen(false)
+            setMenu(null)
             setLanesMenuOpen(open => !open)
           }}
         >
@@ -503,7 +516,12 @@ function TrackList(props: Props) {
             className={`v2-rail-icon-btn voice-library-toggle ${voiceLibraryOpen ? 'active' : ''}`}
             title={t('Open the local zero-shot Voice Library; drag voices onto vocal tracks or the canvas')}
             aria-label={t('Voices')}
-            onClick={() => setVoiceLibraryOpen(open => !open)}
+            onClick={() => {
+              setLanesMenuOpen(false)
+              setAddMenuOpen(false)
+              setMenu(null)
+              setVoiceLibraryOpen(open => !open)
+            }}
           >
             <Mic size={12} strokeWidth={1.9} aria-hidden="true" />
           </button>
@@ -517,6 +535,8 @@ function TrackList(props: Props) {
           onClick={event => {
             event.stopPropagation()
             setLanesMenuOpen(false)
+            setVoiceLibraryOpen(false)
+            setMenu(null)
             setAddMenuOpen(open => !open)
           }}
         >
@@ -615,7 +635,12 @@ function TrackList(props: Props) {
               type="button"
               className={`rail-square-btn voice-library-toggle ${voiceLibraryOpen ? 'active' : ''}`}
               title={t('Open the local zero-shot Voice Library; drag voices onto vocal tracks or the canvas')}
-              onClick={() => setVoiceLibraryOpen(open => !open)}
+              onClick={() => {
+                setLanesMenuOpen(false)
+                setAddMenuOpen(false)
+                setMenu(null)
+                setVoiceLibraryOpen(open => !open)
+              }}
             >
               <Mic size={12} aria-hidden="true" />
             </button>
@@ -642,7 +667,13 @@ function TrackList(props: Props) {
                   className="track-avatar-badge track-type-icon type-vocal track-voice-entry"
                   style={{ borderColor: track.color }}
                   title={t('Open Voice Library for this vocal track')}
-                  onClick={event => { event.stopPropagation(); setVoiceLibraryOpen(true) }}
+                  onClick={event => {
+                    event.stopPropagation()
+                    setLanesMenuOpen(false)
+                    setAddMenuOpen(false)
+                    setMenu(null)
+                    setVoiceLibraryOpen(true)
+                  }}
                 >
                   <Mic size={13} strokeWidth={1.85} aria-hidden="true" />
                 </button>
@@ -713,7 +744,7 @@ function TrackList(props: Props) {
         </div>
       </div>
       {voiceLibraryOpen && (
-        <div className="voice-library-popover" onClick={event => event.stopPropagation()}>
+        <div ref={voiceLibraryRef} className="voice-library-popover" onClick={event => event.stopPropagation()}>
           <div className="voice-library-head">
             <strong>{t('Voice Library')}</strong>
             <span>{t('local')}</span>

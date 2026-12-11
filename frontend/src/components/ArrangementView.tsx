@@ -10,6 +10,7 @@ import { gridStepTicks, snapTicksToStep, sliceMidiControllerCurves, type GridSna
 import { barForTick, barTicks as musicalBarTicks, isBeatStart, isMeasureStart, ticksForBar, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { closeAudioContextRef } from '../audioContextCleanup'
+import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 
 const LABEL_WIDTH = 64
 const RULER_HEIGHT = 24
@@ -568,6 +569,9 @@ export default function ArrangementView(props: Props) {
   const [pitchShiftDraft, setPitchShiftDraft] = useState(2)
   const [formantShiftDraft, setFormantShiftDraft] = useState(3)
   const [audioToolsOpen, setAudioToolsOpen] = useState(false)
+  const audioToolsTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const audioToolsPopoverRef = useRef<HTMLDivElement | null>(null)
+  useDismissibleLayer(audioToolsOpen, () => setAudioToolsOpen(false), [audioToolsTriggerRef, audioToolsPopoverRef])
   const pitchShiftInputRef = useRef<HTMLInputElement | null>(null)
   const formantShiftInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -4801,6 +4805,7 @@ export default function ArrangementView(props: Props) {
               </div>
               <div className="v2-audio-header-right">
                 <button
+                  ref={audioToolsTriggerRef}
                   type="button"
                   className={`v2-audio-tools-trigger ${audioToolsOpen ? 'active' : ''}`}
                   aria-expanded={audioToolsOpen}
@@ -4824,7 +4829,7 @@ export default function ArrangementView(props: Props) {
               </div>
             </div>
             {audioToolsOpen && (
-              <div className="v2-audio-tools-popover" onClick={event => event.stopPropagation()}>
+              <div ref={audioToolsPopoverRef} className="v2-audio-tools-popover" onClick={event => event.stopPropagation()}>
                 <div className="audio-clip-secondary-controls">
                   <label>
                     BPM

@@ -66,6 +66,7 @@ from openace.core.vocal_rendering import (
     position_vocal_clip_audio,
     vocal_clip_render_preroll_seconds,
 )
+from openace.core.voice_library import VoiceProfile, premade_voice_profiles
 from openace.engines.acestep import (
     ACEStepEngine,
     normalize_complete_track_classes,
@@ -1172,6 +1173,40 @@ class RenderService:
         sf.write(str(wav), assembled, sample_rate, subtype="PCM_24")
         return sample_rate
 
+    @staticmethod
+    def _default_premade_voice_for_track(track: Track) -> VoiceProfile | None:
+        profiles = premade_voice_profiles()
+        if not profiles:
+            return None
+        preferred_id = "premade-soulx-demo-en" if (track.language or "").lower() == "en" else "premade-soulx-demo-zh"
+        for profile in profiles:
+            if profile.id == preferred_id:
+                return profile
+        return profiles[0]
+
+    @classmethod
+    def _with_resolved_vocal_reference(cls, track: Track) -> Track:
+        """Resolve an effective built-in demo voice when no reference was chosen, without altering saved track identity."""
+        if track.unison_enabled:
+            return track
+        if track.reference_voice_path and Path(track.reference_voice_path).exists():
+            return track
+        profiles = premade_voice_profiles()
+        if track.voice_id:
+            matched = next((profile for profile in profiles if profile.id == track.voice_id), None)
+            if matched is not None:
+                resolved = track.model_copy(deep=True)
+                resolved.reference_voice_path = matched.path
+                return resolved
+        if not track.reference_voice_path and (not track.voice_id or track.voice_id == "zero-shot-reference"):
+            demo = cls._default_premade_voice_for_track(track)
+            if demo is not None:
+                resolved = track.model_copy(deep=True)
+                resolved.voice_id = demo.id
+                resolved.reference_voice_path = demo.path
+                return resolved
+        return track
+
     def _vocal_reference_cache_token(self, track: Track) -> str:
         """Hash reference-audio content that path-only render fingerprints cannot see."""
         paths = []
@@ -1205,7 +1240,8 @@ class RenderService:
         cache_dir.mkdir(parents=True, exist_ok=True)
         requested_preroll = vocal_clip_render_preroll_seconds(project, spec) if self._vocal_engine_supports_preroll() else 0.0
         preroll_ms = int(round(requested_preroll * 1000.0))
-        reference_token = self._vocal_reference_cache_token(spec.track)
+        synth_track = self._with_resolved_vocal_reference(spec.track)
+        reference_token = self._vocal_reference_cache_token(synth_track)
         cache_key = hashlib.sha256(
             f"vocal-clip-v4:{self.vocal_engine_name}:pr{preroll_ms}:{spec.fingerprint}:{reference_token}".encode()
         ).hexdigest()[:32]
@@ -1231,7 +1267,7 @@ class RenderService:
         await self._render_vocal_source(
             job_id,
             spec.project,
-            spec.track,
+            synth_track,
             temporary_render,
             progress=progress,
             continuation_seed=spec.continuation_seed,
@@ -1247,7 +1283,7 @@ class RenderService:
             body = audio[preroll_samples:]
             processed_body, applied_lanes, breath_result = await self._postprocess_vocal_audio(
                 spec.project,
-                spec.track,
+                synth_track,
                 body,
                 sample_rate,
                 temporary_render,
@@ -1268,7 +1304,7 @@ class RenderService:
         else:
             audio, applied_lanes, breath_result = await self._postprocess_vocal_audio(
                 spec.project,
-                spec.track,
+                synth_track,
                 audio,
                 sample_rate,
                 temporary_render,
@@ -1423,7 +1459,10 @@ class RenderService:
                         padding = required_samples - len(audio)
                         pad_shape = (padding, audio.shape[1]) if audio.ndim > 1 else (padding,)
                         audio = np.concatenate([audio, np.zeros(pad_shape, dtype=audio.dtype)], axis=0)
-                    reference_audio, reference_sr = await asyncio.to_thread(load_reference_audio, track.reference_voice_path)
+                    reference_audio, reference_sr = await asyncio.to_thread(
+                        load_reference_audio,
+                        self._with_resolved_vocal_reference(track).reference_voice_path,
+                    )
                     audio, outside_breath_result = await asyncio.to_thread(
                         apply_breath_events,
                         audio,
@@ -1440,13 +1479,14 @@ class RenderService:
                     breath_donor_available = breath_donor_available or bool(outside_breath_result.donor_source)
             else:
                 self._report_job_progress(job_id, 0.06, f"whole-track vocal render fallback: {clip_fallback_reason}")
-                await self._render_vocal_source(job_id, project, render_track, wav)
+                synth_render_track = self._with_resolved_vocal_reference(render_track)
+                await self._render_vocal_source(job_id, project, synth_render_track, wav)
                 self.raise_if_cancelled(job_id)
                 audio, sr = await asyncio.to_thread(read_audio, wav)
                 self._report_job_progress(job_id, 0.84, "applying expression and breath post-processing")
                 audio, applied_lanes, whole_breath_result = await self._postprocess_vocal_audio(
                     project,
-                    render_track,
+                    synth_render_track,
                     audio,
                     sr,
                     wav,

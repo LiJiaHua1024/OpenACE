@@ -1,4 +1,4 @@
-import type { AudioClip, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, BootstrapInstallState, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -34,6 +34,9 @@ export const api = {
   recentLocalProjectMutation,
   health: () => request<any>('/api/health'),
   systemDiagnostics: () => request<RuntimeDiagnostics>('/api/system/diagnostics'),
+  systemInstallStatus: () => request<BootstrapInstallState>('/api/system/install/status'),
+  startSystemInstall: (payload: { profile?: 'vocal' | 'full'; use_china_mirror?: boolean; install_deps?: boolean; hf_endpoint?: string; pypi_mirror?: string }) => request<BootstrapInstallState>('/api/system/install/start', json({ method: 'POST', body: JSON.stringify(payload) })),
+  cancelSystemInstall: () => request<BootstrapInstallState>('/api/system/install/cancel', json({ method: 'POST', body: JSON.stringify({}) })),
   listProjects: () => request<any[]>('/api/projects'),
   createProject: (title: string) => request<Project>('/api/projects', json({ method: 'POST', body: JSON.stringify({ title }) })),
   createStudioDemo: () => request<Project>('/api/projects/studio-demo', json({ method: 'POST', body: JSON.stringify({}) })),

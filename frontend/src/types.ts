@@ -666,9 +666,28 @@ export interface RuntimeDiagnostics {
   setup_commands: {
     official: string
     china_mirror: string
+    vocal_official?: string
+    vocal_china_mirror?: string
     ffmpeg_install: string
+    fluidsynth_install?: string
     windows_msvc: string
   }
   warnings: string[]
+}
+
+export interface BootstrapInstallState {
+  id: string | null
+  status: 'idle' | 'running' | 'completed' | 'failed' | 'cancelled'
+  profile: 'vocal' | 'full'
+  use_china_mirror: boolean
+  install_deps: boolean
+  progress: number
+  stage: string
+  started_at: number | null
+  finished_at: number | null
+  exit_code: number | null
+  error: string | null
+  logs: string[]
+  restart_recommended: boolean
 }
 

@@ -21,7 +21,12 @@ from openace.core.platform_utils import (  # noqa: E402
     utf8_subprocess_env,
     windows_msvc_install_hint,
 )
-from openace.engines.downloader import download_hf, ensure_engine_sources, sync_acestep_model_code  # noqa: E402
+from openace.engines.downloader import (  # noqa: E402
+    download_hf,
+    ensure_acestep_source,
+    ensure_soulx_source,
+    sync_acestep_model_code,
+)
 
 
 def run(cmd, cwd=None, env=None):
@@ -292,9 +297,20 @@ def ensure_nltk_g2p_data() -> None:
         print(f"Downloaded NLTK resource: {resource}")
 
 
+def _emit_step(index: int, total: int, message: str) -> None:
+    print(f"[OPENACE_STEP {index}/{total}] {message}", flush=True)
+
+
 def main() -> int:
     _warn_if_windows_commit_limit_low()
     parser = argparse.ArgumentParser(description="Clone/download the real open-source OpenACE engines")
+    parser.add_argument(
+        "--profile",
+        choices=("vocal", "full"),
+        default="full",
+        help="install scope: 'vocal' installs SoulX-Singer only; 'full' installs SoulX-Singer + ACE-Step 1.5",
+    )
+    parser.add_argument("--vocal-only", action="store_true", help="shortcut for --profile vocal")
     parser.add_argument("--install-deps", action="store_true", help="install upstream Python requirements")
     parser.add_argument("--hf-endpoint", default=os.environ.get("HF_ENDPOINT", ""), help="Hugging Face endpoint/mirror")
     parser.add_argument("--pypi-mirror", default=os.environ.get("PIP_INDEX_URL", ""))
@@ -306,17 +322,33 @@ def main() -> int:
     parser.add_argument("--skip-cuda-torch", action="store_true", help="skip automatic Windows CUDA PyTorch wheel installation")
     args = parser.parse_args()
 
+    profile = "vocal" if (args.vocal_only or args.profile == "vocal") else "full"
+    total_steps = (4 if args.install_deps else 3) if profile == "vocal" else (7 if args.install_deps else 6)
+    step = 0
+
+    def next_step(message: str) -> None:
+        nonlocal step
+        step += 1
+        _emit_step(step, total_steps, message)
+
     if args.hf_endpoint:
         os.environ["HF_ENDPOINT"] = args.hf_endpoint
 
-    soulx, acestep = ensure_engine_sources()
+    next_step("Cloning/updating SoulX-Singer engine source")
+    soulx = ensure_soulx_source()
     print(f"SoulX-Singer source: {soulx}")
-    print(f"ACE-Step source: {acestep}")
     apply_git_patch(soulx, ROOT / "scripts/patches/soulx_transformers_position_embeddings.patch")
     apply_git_patch(soulx, ROOT / "scripts/patches/soulx_english_asr_fallback.patch")
-    apply_git_patch(acestep, ROOT / "scripts/patches/acestep_cuda_dtype_override.patch")
+
+    acestep: Path | None = None
+    if profile == "full":
+        next_step("Cloning/updating ACE-Step 1.5 engine source")
+        acestep = ensure_acestep_source()
+        print(f"ACE-Step source: {acestep}")
+        apply_git_patch(acestep, ROOT / "scripts/patches/acestep_cuda_dtype_override.patch")
 
     if args.install_deps:
+        next_step("Installing Python engine dependencies")
         if not args.skip_cuda_torch:
             _ensure_windows_cuda_torch(args.torch_index_url)
         install_cmd = [sys.executable, "-m", "pip", "install", "-e", ".[gpu]"]
@@ -324,33 +356,42 @@ def main() -> int:
             install_cmd += ["-i", args.pypi_mirror]
         run(install_cmd, cwd=ROOT)
         pip_install(soulx / "requirements.txt", args.pypi_mirror)
-        pip_install(acestep / "requirements.txt", args.pypi_mirror)
-        # ACE-Step's pyproject declares these inference modules, but its pip
-        # requirements.txt currently omits them. OpenACE runs the source-tree CLI
-        # rather than installing the Python<3.13-constrained upstream package,
-        # so install the missing runtime dependencies explicitly.
-        pip_install_packages(["diskcache", "pytorch-wavelets>=1.3.0", "pywavelets>=1.9.0"], args.pypi_mirror)
+        if profile == "full" and acestep is not None:
+            pip_install(acestep / "requirements.txt", args.pypi_mirror)
+            # ACE-Step's pyproject declares these inference modules, but its pip
+            # requirements.txt currently omits them. OpenACE runs the source-tree CLI
+            # rather than installing the Python<3.13-constrained upstream package,
+            # so install the missing runtime dependencies explicitly.
+            pip_install_packages(["diskcache", "pytorch-wavelets>=1.3.0", "pywavelets>=1.9.0"], args.pypi_mirror)
         ensure_nltk_g2p_data()
 
+    next_step("Downloading SoulX-Singer vocal model checkpoints")
     download_hf("Soul-AILab/SoulX-Singer", soulx / "pretrained_models/SoulX-Singer", endpoint=args.hf_endpoint or None)
+    next_step("Downloading SoulX-Singer preprocess checkpoints")
     download_hf(
         "Soul-AILab/SoulX-Singer-Preprocess",
         soulx / "pretrained_models/SoulX-Singer-Preprocess",
         endpoint=args.hf_endpoint or None,
     )
-    download_hf("ACE-Step/Ace-Step1.5", acestep / "checkpoints", endpoint=args.hf_endpoint or None)
-    # Vocal2BGM/complete requires the base DiT variant rather than the turbo-only main snapshot.
-    download_hf(
-        "ACE-Step/acestep-v15-base",
-        acestep / "checkpoints/acestep-v15-base",
-        endpoint=args.hf_endpoint or None,
-    )
-    synced = sync_acestep_model_code(acestep)
-    if synced:
-        print("Synchronized ACE-Step checkpoint model code:", ", ".join(synced))
+    if profile == "full" and acestep is not None:
+        next_step("Downloading ACE-Step 1.5 main checkpoints")
+        download_hf("ACE-Step/Ace-Step1.5", acestep / "checkpoints", endpoint=args.hf_endpoint or None)
+        next_step("Downloading ACE-Step 1.5 base checkpoints")
+        # Vocal2BGM/complete requires the base DiT variant rather than the turbo-only main snapshot.
+        download_hf(
+            "ACE-Step/acestep-v15-base",
+            acestep / "checkpoints/acestep-v15-base",
+            endpoint=args.hf_endpoint or None,
+        )
+        synced = sync_acestep_model_code(acestep)
+        if synced:
+            print("Synchronized ACE-Step checkpoint model code:", ", ".join(synced))
     if not shutil.which("ffmpeg"):
         print(f"Warning: ffmpeg not found in PATH ({ffmpeg_install_hint('librubberband & libass')})")
-    print("Real engine sources and public weights are installed.")
+    if profile == "vocal":
+        print("SoulX-Singer vocal engine sources and public weights are installed.")
+    else:
+        print("Real engine sources and public weights are installed.")
     return 0
 
 

@@ -4,6 +4,7 @@ import { barTicks as musicalBarTicks, bpmAt, curveBpmAt, isBeatStart, isMeasureS
 import { zoomTimelineAt } from '../timelineZoom'
 import type { Project, TimelineState } from '../types'
 import { gridStepTicks, snapTicksToStep } from '../types'
+import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { DawSelect, PitchCurveIcon } from './daw'
 
 const HEIGHT = 42
@@ -125,8 +126,11 @@ export default function TempoLane(props: Props) {
   const selectionAnchorRef = useRef<number | null>(null)
   const [brushActive, setBrushActive] = useState(false)
   const [rangeOpen, setRangeOpen] = useState(false)
+  const rangeToggleRef = useRef<HTMLButtonElement | null>(null)
+  const rangePopoverRef = useRef<HTMLDivElement | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; tick: number } | null>(null)
   const [hoverHandleTick, setHoverHandleTick] = useState<number | null>(null)
+  useDismissibleLayer(rangeOpen, () => setRangeOpen(false), [rangeToggleRef, rangePopoverRef])
   const ppq = props.project.ppq
   const scrollTicks = props.timeline.scrollTicks
   const pxPerBeat = props.timeline.pxPerBeat
@@ -613,10 +617,10 @@ export default function TempoLane(props: Props) {
       })()}
       <div className="tempo-track-controls">
         <button className={brushActive ? 'active' : ''} title={t('Tempo Brush — draw fine-grained tempo points')} aria-label={t('Tempo Brush')} onClick={() => setBrushActive(active => !active)}><PitchCurveIcon size={12} /></button>
-        <button title={t('Tempo display range')} aria-label={t('Tempo display range')} onClick={() => setRangeOpen(open => !open)}>{Math.round(minimum)}-{Math.round(maximum)}</button>
+        <button ref={rangeToggleRef} title={t('Tempo display range')} aria-label={t('Tempo display range')} onClick={() => setRangeOpen(open => !open)}>{Math.round(minimum)}-{Math.round(maximum)}</button>
       </div>
       {rangeOpen && (
-        <div className="tempo-range-popover">
+        <div ref={rangePopoverRef} className="tempo-range-popover">
           <label>{t('Min')}<input key={`min-${minimum}`} aria-label={t('Tempo display minimum')} type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={minimum} onBlur={event => writeDisplayLimit('tempo_display_min', Number(event.target.value))} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
           <label>{t('Max')}<input key={`max-${maximum}`} aria-label={t('Tempo display maximum')} type="number" min={MIN_BPM} max={MAX_BPM} defaultValue={maximum} onBlur={event => writeDisplayLimit('tempo_display_max', Number(event.target.value))} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
           <button onClick={resetDisplayLimits}>{t('Auto')}</button>

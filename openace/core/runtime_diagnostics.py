@@ -536,6 +536,12 @@ def collect_runtime_diagnostics(
             "--hf-endpoint https://hf-mirror.com "
             "--pypi-mirror https://pypi.tuna.tsinghua.edu.cn/simple"
         ),
+        "vocal_official": f'"{py_exe}" scripts/bootstrap_models.py --vocal-only --install-deps',
+        "vocal_china_mirror": (
+            f'"{py_exe}" scripts/bootstrap_models.py --vocal-only --install-deps '
+            "--hf-endpoint https://hf-mirror.com "
+            "--pypi-mirror https://pypi.tuna.tsinghua.edu.cn/simple"
+        ),
         "ffmpeg_install": (
             "winget install Gyan.FFmpeg" if win else "sudo apt-get install -y ffmpeg fonts-noto-cjk"
         ),

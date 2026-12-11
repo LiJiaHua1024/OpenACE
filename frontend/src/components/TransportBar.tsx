@@ -654,9 +654,24 @@ export default function TransportBar(props: Props) {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [recordChoiceOpen])
 
+  useEffect(() => {
+    if (!recordPrefsOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setRecordPrefsOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [recordPrefsOpen])
+
   function toggleRecording() {
     if (recordBusy || recordChoiceOpen) return
     if (!recording && !preCounting && !props.midiRecording && props.recordingTrackEmpty && props.armedTrackId && props.recordingTrackType !== 'midi' && props.recordingTrackType !== 'ai_instrument') {
+      setManagerOpen(false)
+      setImportMenuOpen(false)
+      setRecordPrefsOpen(false)
       setRecordChoiceOpen(true)
       return
     }
@@ -844,7 +859,12 @@ export default function TransportBar(props: Props) {
           type="button"
           className={`icon-button project-action ${managerOpen ? 'active' : ''}`}
           data-short="Proj"
-          onClick={() => setManagerOpen(open => !open)}
+          onClick={() => {
+            setImportMenuOpen(false)
+            setRecordPrefsOpen(false)
+            setRecordChoiceOpen(false)
+            setManagerOpen(open => !open)
+          }}
           title={t('Project manager')}
           aria-label={t('Project manager')}
         >
@@ -1198,7 +1218,12 @@ export default function TransportBar(props: Props) {
           className={`icon-button transport-icon record-prefs-toggle ${recordPrefsOpen ? 'active' : ''}`}
           title={t('Recording preferences — pre-count and latency compensation')}
           aria-label={t('Recording preferences')}
-          onClick={() => setRecordPrefsOpen(open => !open)}
+          onClick={() => {
+            setManagerOpen(false)
+            setImportMenuOpen(false)
+            setRecordChoiceOpen(false)
+            setRecordPrefsOpen(open => !open)
+          }}
         >
           <SlidersHorizontal size={13} strokeWidth={1.85} aria-hidden="true" />
         </button>
@@ -1236,7 +1261,12 @@ export default function TransportBar(props: Props) {
             aria-label={t('Import files')}
             aria-haspopup="menu"
             aria-expanded={importMenuOpen}
-            onClick={() => setImportMenuOpen(open => !open)}
+            onClick={() => {
+              setManagerOpen(false)
+              setRecordPrefsOpen(false)
+              setRecordChoiceOpen(false)
+              setImportMenuOpen(open => !open)
+            }}
           >
             <Upload size={13} strokeWidth={1.85} aria-hidden="true" />
             <span className="btn-label">{props.importingAudio ? t('Importing…') : t('Import')}</span>
