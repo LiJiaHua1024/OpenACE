@@ -1,16 +1,16 @@
 {
-  "started_at": "2026-12-10T13:51:12+0000",
+  "started_at": "2026-12-11T04:12:49+0000",
   "fixture_mode": false,
   "gpu": {
     "name": "Tesla T4",
     "memory_total": "15360 MiB",
     "driver_version": "580.196.07",
-    "initial_memory_used_mib": 208
+    "initial_memory_used_mib": 183
   },
   "vocal_matrix": {
     "en": {
-      "project_id": "project_0506521bcf31",
-      "job_id": "job_54dec7ed83eb",
+      "project_id": "project_21aebdab4d20",
+      "job_id": "job_424708cf1eec",
       "job_message": "completed",
       "reference_voice": "/home/ubuntu/repos/OpenACE/openace/resources/premade_voices/soulx_demo_en_prompt.mp3",
       "language": "en",
@@ -19,21 +19,21 @@
       "duration_s": 13.375,
       "audio": {
         "mp3": "en_score_dry_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_0506521bcf31/job_54dec7ed83eb/vocal.wav",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_21aebdab4d20/job_424708cf1eec/vocal.wav",
         "duration_s": 13.375,
         "sample_rate": 24000,
         "finite": true,
-        "peak": 0.658081,
-        "max_abs_dc_offset": 2.5e-05,
+        "peak": 0.714691,
+        "max_abs_dc_offset": 1e-05,
         "dc_energy_ratio": 0.0,
-        "sub20hz_energy_ratio": 4.4e-05,
-        "ac_rms": 0.168003,
+        "sub20hz_energy_ratio": 3.1e-05,
+        "ac_rms": 0.175505,
         "ffmpeg_loudness": {
-          "input_i": -16.33,
-          "input_tp": -3.56,
-          "input_lra": 7.6,
-          "input_thresh": -26.51,
-          "target_offset": 0.12
+          "input_i": -15.6,
+          "input_tp": -2.92,
+          "input_lra": 3.9,
+          "input_thresh": -25.77,
+          "target_offset": -0.56
         }
       },
       "f0_acoustic": {
@@ -43,19 +43,19 @@
         "onset": {
           "measured_count": 8,
           "unmeasured_count": 0,
-          "median_abs_error_ms": 35.0,
-          "max_abs_error_ms": 95.0,
+          "median_abs_error_ms": 10.0,
+          "max_abs_error_ms": 75.0,
           "notes": [
             {
-              "note_id": "note_52fea45f95f3",
+              "note_id": "note_062056360f12",
               "expected_s": 0.625,
-              "measured_s": 0.67,
-              "error_ms": 45.0,
+              "measured_s": 0.62,
+              "error_ms": -5.0,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_4569fc7db7f4",
+              "note_id": "note_dfc97caa31de",
               "expected_s": 1.875,
               "measured_s": 1.94,
               "error_ms": 65.0,
@@ -63,7 +63,7 @@
               "reason": ""
             },
             {
-              "note_id": "note_5f70b995604b",
+              "note_id": "note_9ead3ae8b1a1",
               "expected_s": 3.125,
               "measured_s": 3.12,
               "error_ms": -5.0,
@@ -71,23 +71,23 @@
               "reason": ""
             },
             {
-              "note_id": "note_e85e5d5301ed",
+              "note_id": "note_1b04e6f393ba",
               "expected_s": 3.75,
-              "measured_s": 3.75,
-              "error_ms": 0.0,
+              "measured_s": 3.71,
+              "error_ms": -40.0,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_7062b5b0d6ef",
+              "note_id": "note_10a72270f4c2",
               "expected_s": 5.625,
-              "measured_s": 5.59,
-              "error_ms": -35.0,
+              "measured_s": 5.64,
+              "error_ms": 15.0,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_661643bec956",
+              "note_id": "note_8fc249ed1092",
               "expected_s": 8.125,
               "measured_s": 8.12,
               "error_ms": -5.0,
@@ -95,76 +95,76 @@
               "reason": ""
             },
             {
-              "note_id": "note_09da5df6dfbd",
+              "note_id": "note_48443e1b2ccc",
               "expected_s": 9.375,
-              "measured_s": 9.34,
-              "error_ms": -35.0,
+              "measured_s": 9.37,
+              "error_ms": -5.0,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_960003936570",
+              "note_id": "note_dd757599dfdc",
               "expected_s": 10.625,
-              "measured_s": 10.72,
-              "error_ms": 95.0,
+              "measured_s": 10.7,
+              "error_ms": 75.0,
               "status": "measured",
               "reason": ""
             }
           ]
         },
         "pitch": {
-          "measured_frame_count": 1210,
+          "measured_frame_count": 1208,
           "median_signed_error_cents": 0.0,
-          "median_abs_error_cents": 20.0,
-          "p95_abs_error_cents": 90.0,
+          "median_abs_error_cents": 10.0,
+          "p95_abs_error_cents": 60.0,
           "notes": [
             {
-              "note_id": "note_52fea45f95f3",
+              "note_id": "note_062056360f12",
               "frame_count": 75,
               "median_signed_error_cents": -10.0,
               "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_4569fc7db7f4",
+              "note_id": "note_dfc97caa31de",
               "frame_count": 75,
-              "median_signed_error_cents": 20.0,
-              "median_abs_error_cents": 30.0
+              "median_signed_error_cents": 10.0,
+              "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_5f70b995604b",
+              "note_id": "note_9ead3ae8b1a1",
               "frame_count": 38,
-              "median_signed_error_cents": 25.0,
-              "median_abs_error_cents": 25.0
+              "median_signed_error_cents": -10.0,
+              "median_abs_error_cents": 20.0
             },
             {
-              "note_id": "note_e85e5d5301ed",
+              "note_id": "note_1b04e6f393ba",
               "frame_count": 113,
               "median_signed_error_cents": 0.0,
               "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_7062b5b0d6ef",
+              "note_id": "note_10a72270f4c2",
               "frame_count": 150,
               "median_signed_error_cents": 20.0,
               "median_abs_error_cents": 20.0
             },
             {
-              "note_id": "note_661643bec956",
+              "note_id": "note_8fc249ed1092",
               "frame_count": 75,
-              "median_signed_error_cents": 20.0,
-              "median_abs_error_cents": 30.0
-            },
-            {
-              "note_id": "note_09da5df6dfbd",
-              "frame_count": 75,
-              "median_signed_error_cents": 20.0,
-              "median_abs_error_cents": 30.0
-            },
-            {
-              "note_id": "note_960003936570",
-              "frame_count": 150,
               "median_signed_error_cents": -10.0,
-              "median_abs_error_cents": 20.0
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_48443e1b2ccc",
+              "frame_count": 75,
+              "median_signed_error_cents": 40.0,
+              "median_abs_error_cents": 40.0
+            },
+            {
+              "note_id": "note_dd757599dfdc",
+              "frame_count": 150,
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 10.0
             }
           ]
         }
@@ -191,7 +191,7 @@
         ]
       },
       "silence": {
-        "longest_internal_low_energy_s": 0.0,
+        "longest_internal_low_energy_s": 0.1,
         "low_energy_threshold_db": -50.0,
         "analysis_start_s": 0.625,
         "analysis_end_s": 13.125
@@ -200,8 +200,8 @@
       "failures": []
     },
     "yue": {
-      "project_id": "project_96d46019ff00",
-      "job_id": "job_eab3d565720f",
+      "project_id": "project_3d9cb7a95ea3",
+      "job_id": "job_8f3e9ec55ce2",
       "job_message": "completed",
       "reference_voice": "/home/ubuntu/repos/OpenACE/openace/resources/premade_voices/soulx_demo_zh_prompt.mp3",
       "language": "yue",
@@ -210,21 +210,21 @@
       "duration_s": 13.9452,
       "audio": {
         "mp3": "yue_score_dry_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_96d46019ff00/job_eab3d565720f/vocal.wav",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_3d9cb7a95ea3/job_8f3e9ec55ce2/vocal.wav",
         "duration_s": 13.9452,
         "sample_rate": 24000,
         "finite": true,
-        "peak": 0.254639,
-        "max_abs_dc_offset": 2.2e-05,
+        "peak": 0.231537,
+        "max_abs_dc_offset": 1.3e-05,
         "dc_energy_ratio": 0.0,
-        "sub20hz_energy_ratio": 0.000109,
-        "ac_rms": 0.037406,
+        "sub20hz_energy_ratio": 0.000117,
+        "ac_rms": 0.038227,
         "ffmpeg_loudness": {
-          "input_i": -29.04,
-          "input_tp": -11.79,
-          "input_lra": 5.5,
-          "input_thresh": -39.17,
-          "target_offset": 1.13
+          "input_i": -28.92,
+          "input_tp": -12.64,
+          "input_lra": 6.7,
+          "input_thresh": -39.1,
+          "target_offset": 1.12
         }
       },
       "f0_acoustic": {
@@ -234,19 +234,19 @@
         "onset": {
           "measured_count": 10,
           "unmeasured_count": 1,
-          "median_abs_error_ms": 35.0,
-          "max_abs_error_ms": 103.5,
+          "median_abs_error_ms": 36.1,
+          "max_abs_error_ms": 153.5,
           "notes": [
             {
-              "note_id": "note_8a762f2b43eb",
+              "note_id": "note_173b21c56b35",
               "expected_s": 0.6522,
-              "measured_s": 0.72,
-              "error_ms": 67.8,
+              "measured_s": 0.65,
+              "error_ms": -2.2,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_7cedc761b222",
+              "note_id": "note_971c566faa2e",
               "expected_s": 1.3043,
               "measured_s": 1.27,
               "error_ms": -34.3,
@@ -254,15 +254,15 @@
               "reason": ""
             },
             {
-              "note_id": "note_81622ef9404d",
+              "note_id": "note_15c227c885a1",
               "expected_s": 1.9565,
-              "measured_s": 2.06,
-              "error_ms": 103.5,
+              "measured_s": 2.11,
+              "error_ms": 153.5,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_1a367d242291",
+              "note_id": "note_5bacb75c5966",
               "expected_s": 3.2609,
               "measured_s": 3.23,
               "error_ms": -30.9,
@@ -270,23 +270,23 @@
               "reason": ""
             },
             {
-              "note_id": "note_fa81fba3f166",
+              "note_id": "note_f284327519ee",
               "expected_s": 4.5652,
-              "measured_s": 4.53,
-              "error_ms": -35.2,
+              "measured_s": 4.61,
+              "error_ms": 44.8,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_c4fbf0e9c8ab",
+              "note_id": "note_d40bd15b9ab6",
               "expected_s": 5.2174,
-              "measured_s": 5.21,
-              "error_ms": -7.4,
+              "measured_s": 5.18,
+              "error_ms": -37.4,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_af9925224ceb",
+              "note_id": "note_e33367426ef6",
               "expected_s": 5.8696,
               "measured_s": 5.83,
               "error_ms": -39.6,
@@ -294,7 +294,7 @@
               "reason": ""
             },
             {
-              "note_id": "note_90ac4c043fa0",
+              "note_id": "note_70aa252f326f",
               "expected_s": 7.1739,
               "measured_s": 7.17,
               "error_ms": -3.9,
@@ -302,7 +302,7 @@
               "reason": ""
             },
             {
-              "note_id": "note_047befa47c7a",
+              "note_id": "note_21adc20ab16d",
               "expected_s": 9.1304,
               "measured_s": null,
               "error_ms": null,
@@ -310,7 +310,7 @@
               "reason": "acoustically ambiguous repeated/near-repeated contiguous pitch"
             },
             {
-              "note_id": "note_60f12e65251a",
+              "note_id": "note_9fbb3215d32f",
               "expected_s": 10.4348,
               "measured_s": 10.4,
               "error_ms": -34.8,
@@ -318,7 +318,7 @@
               "reason": ""
             },
             {
-              "note_id": "note_69fbfc590e07",
+              "note_id": "note_6f5d4f531f97",
               "expected_s": 11.7391,
               "measured_s": 11.7,
               "error_ms": -39.1,
@@ -328,76 +328,76 @@
           ]
         },
         "pitch": {
-          "measured_frame_count": 1280,
+          "measured_frame_count": 1262,
           "median_signed_error_cents": 0.0,
           "median_abs_error_cents": 10.0,
-          "p95_abs_error_cents": 90.0,
+          "p95_abs_error_cents": 114.4,
           "notes": [
             {
-              "note_id": "note_8a762f2b43eb",
+              "note_id": "note_173b21c56b35",
               "frame_count": 39,
               "median_signed_error_cents": -10.0,
               "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_7cedc761b222",
+              "note_id": "note_971c566faa2e",
               "frame_count": 39,
               "median_signed_error_cents": -10.0,
               "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_81622ef9404d",
+              "note_id": "note_15c227c885a1",
               "frame_count": 79,
               "median_signed_error_cents": 0.0,
               "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_1a367d242291",
+              "note_id": "note_5bacb75c5966",
               "frame_count": 78,
-              "median_signed_error_cents": -0.0,
+              "median_signed_error_cents": 5.0,
               "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_fa81fba3f166",
+              "note_id": "note_f284327519ee",
               "frame_count": 39,
-              "median_signed_error_cents": 10.0,
+              "median_signed_error_cents": 0.0,
               "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_c4fbf0e9c8ab",
+              "note_id": "note_d40bd15b9ab6",
               "frame_count": 39,
               "median_signed_error_cents": 20.0,
               "median_abs_error_cents": 20.0
             },
             {
-              "note_id": "note_af9925224ceb",
+              "note_id": "note_e33367426ef6",
               "frame_count": 78,
-              "median_signed_error_cents": 10.0,
+              "median_signed_error_cents": 0.0,
               "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_90ac4c043fa0",
+              "note_id": "note_70aa252f326f",
               "frame_count": 117,
               "median_signed_error_cents": 0.0,
-              "median_abs_error_cents": 0.0
+              "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_047befa47c7a",
+              "note_id": "note_21adc20ab16d",
               "frame_count": 78,
               "median_signed_error_cents": 30.0,
               "median_abs_error_cents": 30.0
             },
             {
-              "note_id": "note_60f12e65251a",
+              "note_id": "note_9fbb3215d32f",
               "frame_count": 78,
-              "median_signed_error_cents": 10.0,
-              "median_abs_error_cents": 10.0
+              "median_signed_error_cents": 15.0,
+              "median_abs_error_cents": 20.0
             },
             {
-              "note_id": "note_69fbfc590e07",
+              "note_id": "note_6f5d4f531f97",
               "frame_count": 117,
-              "median_signed_error_cents": -10.0,
-              "median_abs_error_cents": 20.0
+              "median_signed_error_cents": 0.0,
+              "median_abs_error_cents": 10.0
             }
           ]
         }
@@ -405,13 +405,13 @@
       "asr": {
         "ok": true,
         "requested_language": "yue",
-        "used_language": "auto",
-        "detected_language": "zh",
+        "used_language": "yue",
+        "detected_language": "yue",
         "model": "medium",
-        "transcript": "人 夜 星 光 輕 輕 照 亮 海 港",
-        "hits": 9,
+        "transcript": "夜 星 光 輕 輕 照 亮 海",
+        "hits": 8,
         "total": 10,
-        "hit_rate": 0.9,
+        "hit_rate": 0.8,
         "expected_units": [
           "今",
           "夜",
@@ -435,8 +435,8 @@
       "failures": []
     },
     "mixed": {
-      "project_id": "project_53c2f51d0ac3",
-      "job_id": "job_8b6f586cba41",
+      "project_id": "project_3e0b7f43f613",
+      "job_id": "job_3bdf145f9ccf",
       "job_message": "completed",
       "reference_voice": "/home/ubuntu/repos/OpenACE/openace/resources/premade_voices/soulx_demo_zh_prompt.mp3",
       "language": "mixed",
@@ -445,21 +445,21 @@
       "duration_s": 12.85,
       "audio": {
         "mp3": "mixed_score_dry_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_53c2f51d0ac3/job_8b6f586cba41/vocal.wav",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_3e0b7f43f613/job_3bdf145f9ccf/vocal.wav",
         "duration_s": 12.85,
         "sample_rate": 24000,
         "finite": true,
-        "peak": 0.320709,
-        "max_abs_dc_offset": 1.6e-05,
+        "peak": 0.29129,
+        "max_abs_dc_offset": 6e-06,
         "dc_energy_ratio": 0.0,
-        "sub20hz_energy_ratio": 6.1e-05,
-        "ac_rms": 0.055441,
+        "sub20hz_energy_ratio": 8.4e-05,
+        "ac_rms": 0.053223,
         "ffmpeg_loudness": {
-          "input_i": -25.67,
-          "input_tp": -9.8,
-          "input_lra": 9.0,
-          "input_thresh": -35.93,
-          "target_offset": 0.24
+          "input_i": -25.82,
+          "input_tp": -10.67,
+          "input_lra": 9.1,
+          "input_thresh": -36.31,
+          "target_offset": -0.07
         }
       },
       "f0_acoustic": {
@@ -470,18 +470,18 @@
           "measured_count": 10,
           "unmeasured_count": 0,
           "median_abs_error_ms": 40.0,
-          "max_abs_error_ms": 120.0,
+          "max_abs_error_ms": 160.0,
           "notes": [
             {
-              "note_id": "note_abbba2755c47",
+              "note_id": "note_0a6b5f1057e7",
               "expected_s": 0.6,
-              "measured_s": 0.71,
-              "error_ms": 110.0,
+              "measured_s": 0.72,
+              "error_ms": 120.0,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_6966baa37fff",
+              "note_id": "note_c3d23ddc0815",
               "expected_s": 1.2,
               "measured_s": 1.16,
               "error_ms": -40.0,
@@ -489,7 +489,7 @@
               "reason": ""
             },
             {
-              "note_id": "note_02a1a4fdc884",
+              "note_id": "note_253a98174782",
               "expected_s": 1.8,
               "measured_s": 1.76,
               "error_ms": -40.0,
@@ -497,7 +497,7 @@
               "reason": ""
             },
             {
-              "note_id": "note_488bb94c47a8",
+              "note_id": "note_ff6abfe94d20",
               "expected_s": 2.4,
               "measured_s": 2.36,
               "error_ms": -40.0,
@@ -505,15 +505,15 @@
               "reason": ""
             },
             {
-              "note_id": "note_ff10fd44da0f",
+              "note_id": "note_25cf3e706cba",
               "expected_s": 3.0,
-              "measured_s": 3.12,
-              "error_ms": 120.0,
+              "measured_s": 3.11,
+              "error_ms": 110.0,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_093fc3ad761c",
+              "note_id": "note_2e0e69939654",
               "expected_s": 4.2,
               "measured_s": 4.16,
               "error_ms": -40.0,
@@ -521,31 +521,31 @@
               "reason": ""
             },
             {
-              "note_id": "note_ddd55d026c8c",
+              "note_id": "note_564066b1bc4f",
               "expected_s": 6.0,
-              "measured_s": 6.12,
-              "error_ms": 120.0,
+              "measured_s": 6.16,
+              "error_ms": 160.0,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_051c57174d39",
+              "note_id": "note_9e900e33d2d0",
               "expected_s": 7.8,
-              "measured_s": 7.81,
-              "error_ms": 10.0,
+              "measured_s": 7.83,
+              "error_ms": 30.0,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_0124ed7c9744",
+              "note_id": "note_58bb26f87b24",
               "expected_s": 9.0,
-              "measured_s": 8.97,
-              "error_ms": -30.0,
+              "measured_s": 9.08,
+              "error_ms": 80.0,
               "status": "measured",
               "reason": ""
             },
             {
-              "note_id": "note_45edfd65a9e6",
+              "note_id": "note_f107f087e69a",
               "expected_s": 9.6,
               "measured_s": 9.6,
               "error_ms": 0.0,
@@ -555,69 +555,69 @@
           ]
         },
         "pitch": {
-          "measured_frame_count": 1145,
+          "measured_frame_count": 1144,
           "median_signed_error_cents": 0.0,
           "median_abs_error_cents": 10.0,
-          "p95_abs_error_cents": 130.0,
+          "p95_abs_error_cents": 158.5,
           "notes": [
             {
-              "note_id": "note_abbba2755c47",
+              "note_id": "note_0a6b5f1057e7",
               "frame_count": 37,
               "median_signed_error_cents": -20.0,
               "median_abs_error_cents": 20.0
             },
             {
-              "note_id": "note_6966baa37fff",
+              "note_id": "note_c3d23ddc0815",
               "frame_count": 37,
-              "median_signed_error_cents": -20.0,
+              "median_signed_error_cents": -30.0,
               "median_abs_error_cents": 30.0
             },
             {
-              "note_id": "note_02a1a4fdc884",
+              "note_id": "note_253a98174782",
               "frame_count": 37,
               "median_signed_error_cents": 10.0,
-              "median_abs_error_cents": 20.0
+              "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_488bb94c47a8",
+              "note_id": "note_ff6abfe94d20",
               "frame_count": 37,
               "median_signed_error_cents": 0.0,
-              "median_abs_error_cents": 10.0
+              "median_abs_error_cents": 0.0
             },
             {
-              "note_id": "note_ff10fd44da0f",
+              "note_id": "note_25cf3e706cba",
               "frame_count": 73,
-              "median_signed_error_cents": -0.0,
+              "median_signed_error_cents": 10.0,
               "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_093fc3ad761c",
+              "note_id": "note_2e0e69939654",
               "frame_count": 108,
+              "median_signed_error_cents": 10.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_564066b1bc4f",
+              "frame_count": 108,
+              "median_signed_error_cents": -10.0,
+              "median_abs_error_cents": 10.0
+            },
+            {
+              "note_id": "note_9e900e33d2d0",
+              "frame_count": 73,
               "median_signed_error_cents": 0.0,
               "median_abs_error_cents": 10.0
             },
             {
-              "note_id": "note_ddd55d026c8c",
-              "frame_count": 108,
-              "median_signed_error_cents": 5.0,
-              "median_abs_error_cents": 10.0
-            },
-            {
-              "note_id": "note_051c57174d39",
-              "frame_count": 73,
-              "median_signed_error_cents": 0.0,
-              "median_abs_error_cents": 10.0
-            },
-            {
-              "note_id": "note_0124ed7c9744",
+              "note_id": "note_58bb26f87b24",
               "frame_count": 37,
               "median_signed_error_cents": 0.0,
-              "median_abs_error_cents": 20.0
+              "median_abs_error_cents": 0.0
             },
             {
-              "note_id": "note_45edfd65a9e6",
+              "note_id": "note_f107f087e69a",
               "frame_count": 181,
-              "median_signed_error_cents": 10.0,
+              "median_signed_error_cents": 0.0,
               "median_abs_error_cents": 10.0
             }
           ]
@@ -629,10 +629,10 @@
         "used_language": "auto",
         "detected_language": "zh",
         "model": "medium",
-        "transcript": "我們 迎 著 晨 光 Sing for the light",
-        "hits": 8,
+        "transcript": "我們 迎 著 晨 光 幸 福 的 來",
+        "hits": 4,
         "total": 10,
-        "hit_rate": 0.8,
+        "hit_rate": 0.4,
         "expected_units": [
           "我",
           "们",
@@ -658,81 +658,219 @@
   },
   "acestep": {
     "repaint": {
-      "project_id": "project_98d97e8e8ce4",
-      "job_id": "job_4d3aa60e8274",
+      "project_id": "project_34f3642ed745",
+      "job_id": "job_22501f2118fd",
       "range_s": [
         5.0,
         10.0
       ],
-      "lyrics": "晚风轻轻吹过窗台",
+      "lyrics": "就算黑夜偶尔太长",
       "before": {
         "mp3": "repaint_before_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/ace_validation_source_18s.wav",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/ace_repaint_source_18s.wav",
         "duration_s": 18.0,
         "sample_rate": 48000,
         "finite": true,
-        "peak": 0.743612,
-        "max_abs_dc_offset": 0.000676,
-        "dc_energy_ratio": 1.2e-05,
-        "sub20hz_energy_ratio": 8.2e-05,
-        "ac_rms": 0.154819,
+        "peak": 0.85453,
+        "max_abs_dc_offset": 0.001806,
+        "dc_energy_ratio": 0.000141,
+        "sub20hz_energy_ratio": 0.000422,
+        "ac_rms": 0.145473,
         "ffmpeg_loudness": {
-          "input_i": -14.28,
-          "input_tp": -2.57,
-          "input_lra": 3.2,
-          "input_thresh": -24.28,
-          "target_offset": 0.27
+          "input_i": -15.5,
+          "input_tp": -1.36,
+          "input_lra": 1.7,
+          "input_thresh": -25.5,
+          "target_offset": 0.03
         }
       },
       "after": {
         "mp3": "repaint_after_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_98d97e8e8ce4/job_4d3aa60e8274/accompaniment.wav",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_34f3642ed745/job_22501f2118fd/accompaniment.wav",
         "duration_s": 18.0,
         "sample_rate": 48000,
         "finite": true,
-        "peak": 0.743622,
-        "max_abs_dc_offset": 0.000526,
-        "dc_energy_ratio": 9e-06,
-        "sub20hz_energy_ratio": 9e-05,
-        "ac_rms": 0.127763,
+        "peak": 0.854523,
+        "max_abs_dc_offset": 0.001332,
+        "dc_energy_ratio": 8.4e-05,
+        "sub20hz_energy_ratio": 0.000314,
+        "ac_rms": 0.141242,
         "ffmpeg_loudness": {
-          "input_i": -14.55,
-          "input_tp": -2.57,
-          "input_lra": 8.3,
-          "input_thresh": -24.6,
-          "target_offset": 0.28
+          "input_i": -15.59,
+          "input_tp": -1.36,
+          "input_lra": 1.4,
+          "input_thresh": -25.59,
+          "target_offset": 0.05
         }
       },
       "boundaries": {
         "ok": true,
-        "worst_max_sample_step": 0.037552,
+        "worst_max_sample_step": 0.033401,
         "threshold": 0.22,
         "rows": [
           {
             "time_s": 5.0,
-            "max_sample_step": 0.037552,
-            "p95_sample_step": 0.019614,
-            "ratio": 1.91
+            "max_sample_step": 0.01181,
+            "p95_sample_step": 0.006653,
+            "ratio": 1.78
           },
           {
             "time_s": 10.0,
-            "max_sample_step": 0.035736,
-            "p95_sample_step": 0.017397,
-            "ratio": 2.05
+            "max_sample_step": 0.033401,
+            "p95_sample_step": 0.008148,
+            "ratio": 4.1
           }
         ],
         "duration_delta_s": 0.0
       },
+      "interior": {
+        "range_s": [
+          5.25,
+          9.75
+        ],
+        "before_rms_db": -16.07,
+        "after_rms_db": -16.94,
+        "after_peak": 0.66866,
+        "rms_ratio": 0.9046,
+        "ok": true
+      },
       "integration": {
-        "clip_id": "clip_2a2a91d39987",
-        "updated_clip_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_98d97e8e8ce4/job_4d3aa60e8274/accompaniment.wav"
+        "clip_id": "clip_6816235a5a78",
+        "updated_clip_path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_34f3642ed745/job_22501f2118fd/accompaniment.wav"
+      },
+      "ok": true,
+      "failures": []
+    },
+    "complete": {
+      "project_id": "project_2b942c71cdbb",
+      "job_id": "job_8286cd842a51",
+      "source": {
+        "mp3": "complete_vocal_source_192k.mp3",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/ace_complete_vocal_source_18s.wav",
+        "duration_s": 18.0,
+        "sample_rate": 48000,
+        "finite": true,
+        "peak": 0.220629,
+        "max_abs_dc_offset": 9e-06,
+        "dc_energy_ratio": 0.0,
+        "sub20hz_energy_ratio": 0.000213,
+        "ac_rms": 0.035855,
+        "ffmpeg_loudness": {
+          "input_i": -25.04,
+          "input_tp": -13.13,
+          "input_lra": 4.8,
+          "input_thresh": -35.61,
+          "target_offset": -0.64
+        }
+      },
+      "output": {
+        "mp3": "complete_bgm_192k.mp3",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_2b942c71cdbb/job_8286cd842a51/accompaniment.wav",
+        "duration_s": 18.0,
+        "sample_rate": 48000,
+        "finite": true,
+        "peak": 0.891266,
+        "max_abs_dc_offset": 0.002416,
+        "dc_energy_ratio": 0.000134,
+        "sub20hz_energy_ratio": 0.000653,
+        "ac_rms": 0.205535,
+        "ffmpeg_loudness": {
+          "input_i": -13.21,
+          "input_tp": -0.95,
+          "input_lra": 3.5,
+          "input_thresh": -24.31,
+          "target_offset": 0.55
+        }
+      },
+      "runner_contract": {
+        "task_type": "complete",
+        "model": "acestep-v15-base",
+        "inference_steps": 32,
+        "guidance_scale": 7.0,
+        "dcw_enabled": false,
+        "shift": 1.0
+      },
+      "arrangement_clip": {
+        "id": "clip_4c362a274815",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_2b942c71cdbb/job_8286cd842a51/accompaniment.wav",
+        "start_ticks": 0,
+        "duration_ticks": 17280,
+        "offset_ticks": 0,
+        "fade_in_ticks": 0,
+        "fade_out_ticks": 0,
+        "gain_db": 0.0,
+        "disabled": false,
+        "label": "Vocal2BGM",
+        "color": null,
+        "transcribed_lyrics": [],
+        "analyzed_bpm": null,
+        "beat_times": [
+          0.426667,
+          0.906667,
+          1.365333,
+          1.813333,
+          2.293333,
+          2.730667,
+          3.189333,
+          3.648,
+          4.021333,
+          4.416,
+          4.821333,
+          5.194667,
+          5.568,
+          5.941333,
+          6.304,
+          6.730667,
+          7.178667,
+          7.616,
+          8.085333,
+          8.469333,
+          8.906667,
+          9.354667,
+          9.813333,
+          10.218667,
+          10.592,
+          10.976,
+          11.349333,
+          11.765333,
+          12.128,
+          12.512,
+          12.906667,
+          13.312,
+          13.685333,
+          14.165333,
+          14.613333,
+          15.050667,
+          15.541333,
+          15.957333
+        ],
+        "downbeat_times": [
+          1.813333,
+          3.648,
+          5.194667,
+          6.730667,
+          8.469333,
+          10.218667,
+          11.765333,
+          13.312,
+          15.050667
+        ],
+        "processing_history": [],
+        "warp_active": false,
+        "warp_mode": "crisp",
+        "warp_slide_seconds": 0.0,
+        "warp_slide_ticks": null,
+        "warp_markers": [],
+        "warp_source": null,
+        "created_by_job_id": "job_8286cd842a51",
+        "updated_by_job_id": null
       },
       "ok": true,
       "failures": []
     },
     "instrument_layer": {
-      "project_id": "project_a169665d49df",
-      "job_id": "job_668d54765916",
+      "project_id": "project_f15cfad479ae",
+      "job_id": "job_99092fa87bee",
       "selection_s": [
         3.0,
         15.0
@@ -740,21 +878,40 @@
       "music_track": "strings",
       "layer": {
         "mp3": "lego_strings_layer_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_a169665d49df/job_668d54765916/accompaniment.wav",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_f15cfad479ae/job_99092fa87bee/accompaniment.wav",
         "duration_s": 12.0,
         "sample_rate": 48000,
         "finite": true,
         "peak": 0.891266,
-        "max_abs_dc_offset": 0.002373,
-        "dc_energy_ratio": 0.000428,
-        "sub20hz_energy_ratio": 0.022766,
-        "ac_rms": 0.092355,
+        "max_abs_dc_offset": 0.001583,
+        "dc_energy_ratio": 0.000256,
+        "sub20hz_energy_ratio": 0.001236,
+        "ac_rms": 0.070769,
         "ffmpeg_loudness": {
-          "input_i": -19.65,
+          "input_i": -19.0,
           "input_tp": -1.0,
-          "input_lra": 2.3,
-          "input_thresh": -29.65,
-          "target_offset": 0.35
+          "input_lra": 3.7,
+          "input_thresh": -29.37,
+          "target_offset": 0.6
+        }
+      },
+      "before_total_mix": {
+        "mp3": "lego_before_total_mix_192k.mp3",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/lego_before_total_mix.wav",
+        "duration_s": 18.0,
+        "sample_rate": 48000,
+        "finite": true,
+        "peak": 0.881046,
+        "max_abs_dc_offset": 0.002633,
+        "dc_energy_ratio": 0.000202,
+        "sub20hz_energy_ratio": 0.000587,
+        "ac_rms": 0.177221,
+        "ffmpeg_loudness": {
+          "input_i": -13.98,
+          "input_tp": -1.1,
+          "input_lra": 3.1,
+          "input_thresh": -24.43,
+          "target_offset": 0.23
         }
       },
       "total_mix": {
@@ -763,22 +920,22 @@
         "duration_s": 18.0,
         "sample_rate": 48000,
         "finite": true,
-        "peak": 0.881094,
-        "max_abs_dc_offset": 0.001368,
-        "dc_energy_ratio": 5.6e-05,
-        "sub20hz_energy_ratio": 0.00375,
-        "ac_rms": 0.159829,
+        "peak": 0.882623,
+        "max_abs_dc_offset": 0.001921,
+        "dc_energy_ratio": 9.4e-05,
+        "sub20hz_energy_ratio": 0.00045,
+        "ac_rms": 0.165331,
         "ffmpeg_loudness": {
-          "input_i": -14.2,
-          "input_tp": -1.1,
-          "input_lra": 3.2,
-          "input_thresh": -24.2,
-          "target_offset": 0.19
+          "input_i": -14.19,
+          "input_tp": -1.08,
+          "input_lra": 3.3,
+          "input_thresh": -24.59,
+          "target_offset": 0.42
         }
       },
       "arrangement_clip": {
-        "id": "clip_f06953b9ecf1",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_a169665d49df/job_668d54765916/accompaniment.wav",
+        "id": "clip_2eb790de5d08",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_f15cfad479ae/job_99092fa87bee/accompaniment.wav",
         "start_ticks": 2880,
         "duration_ticks": 11520,
         "offset_ticks": 0,
@@ -791,37 +948,32 @@
         "transcribed_lyrics": [],
         "analyzed_bpm": null,
         "beat_times": [
-          0.170667,
-          0.757333,
-          1.333333,
-          1.845333,
-          2.357333,
-          2.869333,
-          3.328,
-          3.904,
-          4.330667,
-          4.778667,
-          5.301333,
-          5.813333,
-          6.282667,
-          6.784,
-          7.285333,
-          7.797333,
-          8.309333,
-          8.789333,
-          9.322667,
-          9.845333,
-          10.464,
-          10.976,
-          11.488
+          2.293333,
+          2.773333,
+          3.221333,
+          3.658667,
+          4.106667,
+          4.544,
+          5.013333,
+          5.472,
+          5.973333,
+          6.442667,
+          6.912,
+          7.456,
+          8.0,
+          8.469333,
+          8.981333,
+          9.450667,
+          9.973333,
+          10.528,
+          11.018667
         ],
         "downbeat_times": [
-          1.333333,
-          3.328,
-          5.301333,
-          7.285333,
-          9.322667,
-          11.488
+          2.293333,
+          4.106667,
+          5.973333,
+          8.0,
+          9.973333
         ],
         "processing_history": [],
         "warp_active": false,
@@ -830,81 +982,62 @@
         "warp_slide_ticks": null,
         "warp_markers": [],
         "warp_source": null,
-        "created_by_job_id": "job_668d54765916",
+        "created_by_job_id": "job_99092fa87bee",
         "updated_by_job_id": null
       },
       "expected_start_ticks": 2880,
       "ok": true,
-      "failures": [],
-      "before_total_mix": {
-        "mp3": "lego_before_total_mix_192k.mp3",
-        "path": "artifacts/gpu_v02_validation_work/lego_before_total_mix.wav",
-        "duration_s": 18.0,
-        "sample_rate": 48000,
-        "finite": true,
-        "peak": 0.768403,
-        "max_abs_dc_offset": 0.000698,
-        "dc_energy_ratio": 1.2e-05,
-        "sub20hz_energy_ratio": 8.2e-05,
-        "ac_rms": 0.15998,
-        "ffmpeg_loudness": {
-          "input_i": -14.0,
-          "input_tp": -2.29,
-          "input_lra": 3.2,
-          "input_thresh": -24.0,
-          "target_offset": 0.27
-        }
-      }
+      "failures": []
     },
     "music_enhance": {
-      "project_id": "project_ae0ebefec718",
-      "job_id": "job_1bce6dcf01f8",
+      "project_id": "project_39f5bf53736d",
+      "job_id": "job_4b0e9452246a",
       "selection_s": [
         2.0,
         14.0
       ],
       "before": {
         "mp3": "music_enhance_before_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_ae0ebefec718/music_enhance_inputs/e4461abe65f68e9c.wav",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_39f5bf53736d/music_enhance_inputs/bbb6d57d5576b1ae.wav",
         "duration_s": 12.0,
         "sample_rate": 48000,
         "finite": true,
-        "peak": 0.642926,
-        "max_abs_dc_offset": 0.000595,
-        "dc_energy_ratio": 1.2e-05,
-        "sub20hz_energy_ratio": 7.5e-05,
-        "ac_rms": 0.139,
+        "peak": 0.630634,
+        "max_abs_dc_offset": 0.001849,
+        "dc_energy_ratio": 0.000227,
+        "sub20hz_energy_ratio": 0.000592,
+        "ac_rms": 0.11808,
         "ffmpeg_loudness": {
-          "input_i": -14.92,
-          "input_tp": -3.84,
-          "input_lra": 3.2,
-          "input_thresh": -24.92,
-          "target_offset": -0.38
+          "input_i": -17.51,
+          "input_tp": -4.0,
+          "input_lra": 2.7,
+          "input_thresh": -27.78,
+          "target_offset": 0.12
         }
       },
       "after": {
         "mp3": "music_enhance_after_192k.mp3",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_ae0ebefec718/job_1bce6dcf01f8/accompaniment.wav",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_39f5bf53736d/job_4b0e9452246a/accompaniment.wav",
         "duration_s": 12.0,
         "sample_rate": 48000,
         "finite": true,
         "peak": 0.891266,
-        "max_abs_dc_offset": 0.00099,
-        "dc_energy_ratio": 5.2e-05,
-        "sub20hz_energy_ratio": 0.000267,
-        "ac_rms": 0.107082,
+        "max_abs_dc_offset": 0.00214,
+        "dc_energy_ratio": 0.0003,
+        "sub20hz_energy_ratio": 0.000699,
+        "ac_rms": 0.116629,
         "ffmpeg_loudness": {
-          "input_i": -16.07,
+          "input_i": -17.31,
           "input_tp": -1.0,
-          "input_lra": 10.3,
-          "input_thresh": -26.92,
-          "target_offset": 0.23
+          "input_lra": 3.3,
+          "input_thresh": -27.64,
+          "target_offset": 0.1
         }
       },
       "duration_delta_s": 0.0,
       "arrangement_clip": {
-        "id": "clip_b45a41ef9064",
-        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_ae0ebefec718/job_1bce6dcf01f8/accompaniment.wav",
+        "id": "clip_bc7b5c817088",
+        "path": "/home/ubuntu/repos/OpenACE/artifacts/gpu_v02_validation_work/server_data/renders/project_39f5bf53736d/job_4b0e9452246a/accompaniment.wav",
         "start_ticks": 1920,
         "duration_ticks": 11520,
         "offset_ticks": 0,
@@ -917,31 +1050,45 @@
         "transcribed_lyrics": [],
         "analyzed_bpm": null,
         "beat_times": [
-          0.053333,
-          0.565333,
-          1.141333,
-          1.696,
-          2.261333,
-          2.826667,
-          3.392,
-          3.968,
-          4.522667,
-          5.098667,
-          5.621333,
-          6.122667,
-          6.634667,
-          7.146667,
-          7.701333,
-          8.266667,
-          8.821333,
-          9.397333
+          1.226667,
+          1.610667,
+          1.994667,
+          2.378667,
+          2.762667,
+          3.157333,
+          3.541333,
+          3.925333,
+          4.309333,
+          4.693333,
+          5.077333,
+          5.461333,
+          5.845333,
+          6.229333,
+          6.613333,
+          6.997333,
+          7.381333,
+          7.712,
+          8.117333,
+          8.533333,
+          8.917333,
+          9.301333,
+          9.685333,
+          10.069333,
+          10.453333,
+          10.837333,
+          11.221333,
+          11.605333,
+          12.0
         ],
         "downbeat_times": [
-          0.565333,
-          2.826667,
-          5.098667,
-          7.146667,
-          9.397333
+          1.226667,
+          2.762667,
+          4.309333,
+          5.845333,
+          7.381333,
+          8.917333,
+          10.453333,
+          12.0
         ],
         "processing_history": [],
         "warp_active": false,
@@ -950,7 +1097,7 @@
         "warp_slide_ticks": null,
         "warp_markers": [],
         "warp_source": null,
-        "created_by_job_id": "job_1bce6dcf01f8",
+        "created_by_job_id": "job_4b0e9452246a",
         "updated_by_job_id": null
       },
       "ok": true,
@@ -1015,5 +1162,5 @@
     }
   },
   "ok": true,
-  "finished_at": "2026-12-10T13:57:39+0000"
+  "finished_at": "2026-12-11T04:19:34+0000"
 }
