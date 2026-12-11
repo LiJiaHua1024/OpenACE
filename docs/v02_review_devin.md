@@ -11,7 +11,6 @@
 | P1 | `openace/importers/ustx.py:33` | 畸形 USTX  tempo/track/voice/wave 嵌套对象可触发未受控 `AttributeError`，导入端点返回 500 而非可诊断 422。 | 增加对象/数组/有限数值校验并捕获 YAML/Unicode 错误；`tests/test_interop.py` 增加畸形嵌套回归。 |
 | P1 | `openace/engines/processes.py:44` | POSIX 子进程忽略 SIGTERM 后升级 SIGKILL，但未对升级路径再次 `wait()`，会留下 zombie。 | SIGKILL 后再次回收；`tests/test_render_cancellation.py` 用 `/proc` 状态验证无 zombie。 |
 | P1 | `openace/core/audio.py:57` | 静音输入响度为 `-inf` 时增益为 `inf`，`0 * inf` 产生 NaN；非有限输入也可能继续流入混音。 | 静音/空输入有限直通，NaN/Inf 明确拒绝，非有限增益防御；`tests/test_audio_resampling.py` 回归。 |
-| P1 | `frontend/src/components/ArrangementView.tsx:622` | Arrangement 波形解码复用的 `AudioContext` 在组件卸载后不关闭，反复进入/离开页面会泄漏浏览器音频资源。 | 卸载时经 `closeAudioContextRef()` 关闭并清空引用；`frontend/scripts/test-arrangement-audio-context-cleanup.mjs` 验证 open/closed/null 三种生命周期。 |
 | P1 | `openace/server/render_service.py:609`、`:642` | 取消端点在线程池、FIFO worker 在事件循环；取消 token 创建与 queued→running 状态切换不是同一临界区，可能出现两个 token 或已取消任务又被置为 running。 | 以 `RLock` 保护 token/job 状态迁移，先原子 claim 再执行；确定性并发回归测试通过。 |
 | P1 | `openace/server/render_service.py:574`、`:1001` | 取消端点线程池持久化 jobs.json 时会直接遍历 `self.jobs`，事件循环同时创建/插入新 job 可能触发 dict resize 竞态，取消请求 500；虽然原子写避免半截文件，但取消可用性受损。 | 插入与持久化快照共用 `RLock`，序列化前稳定快照；`tests/test_render_cancellation.py` 增加确定性并发回归。 |
 | P1 | `openace/server/app.py:3733` | REST MP4 导出复用同名标题的旧 WAV，项目编辑后会把过期主混音烧入视频；CLI/MCP 则总是重新渲染，契约漂移。 | REST 与 CLI/MCP 一致地在每请求临时目录重渲染当前 master；`tests/test_video_export.py` 验证不使用陈旧缓存。 |
@@ -19,6 +18,10 @@
 | P1 | `openace/engines/acestep.py:40`、`:287` | ACE-Step VRAM 预约仍为 4 GB 占位；真 T4 `complete/vocal2bgm` 进程实测峰值 10366 MiB，跨进程协作时会严重过度承诺显存。 | 调整为 10.5 GB 物理测量储备；`tests/test_acestep_hardware_adapter.py` 验证调度预约值。 |
 | P1 | `openace/importers/musicxml.py:91`、`openace/server/app.py:3559`、`:3576`、`:3595` | 压缩 MusicXML container 指向缺失 rootfile 时泄漏 `KeyError`；项目级 MIDI/MusicXML/USTX 导入端点未统一把畸形输入解析错误转为 422，随机/截断文件会触发 500。 | rootfile 缺失转成受控 `RuntimeError`；项目级导入端点与拖放导入一致返回 422；`tests/test_musicxml_import.py` 覆盖缺失 rootfile、截断 MIDI、坏 USTX zip。 |
 | P1 | `openace/engines/soulx.py:657-665` | 上游 SoulX 预处理会在输入音频旁盲写 `.json` sidecar；OpenACE 直接传内置/用户参考声路径，导致仓库资源目录或用户素材目录被缓存文件污染，只读安装目录还可能写失败。 | 预处理和缓存键仍以原始音频内容为准，但先把参考声复制进临时工作目录再调用上游；`tests/test_soulx_cli_contract.py` 验证源目录无 sidecar。 |
+
+### 浏览器复测后的修正：Arrangement `AudioContext` 项改列为防御性 hardening
+
+初审曾把 `frontend/src/components/ArrangementView.tsx` 的波形解码 `AudioContext` 未在卸载时关闭列为 P1。后续真实浏览器 E2E 复核确认：当前 UI 中 `ArrangementView` 在加载项目后无条件常驻挂载，项目切换/删除/编辑器切换均不会回到 `project == null`，因此不存在用户可达的“反复进入/离开 Arrangement 页面”卸载路径；该项不是当前已触发的 P1。`closeAudioContextRef()` 与 `frontend/scripts/test-arrangement-audio-context-cleanup.mjs` 仍作为低风险防御性清理保留，但不计入上表 12 项确定性 P1。是否引入真正的“关闭项目/卸载 workspace”边界见下方第 10 项。
 
 ## 留待共同决策 / 不建议在本分支强行大改
 
@@ -93,6 +96,22 @@
 - 触发条件：OpenACE 服务在大模型推理期间崩溃或被强制终止，随后另一个 OpenACE 实例立即启动渲染。
 - 真实影响：`available_gb()` 的实际显存查询通常会让新任务等待或失败，但孤儿进程在显存尚未爬到峰值时仍可能让另一个大模型启动，破坏“SoulX/ACE-Step 不共存”的强保证；孤儿也会占用显存直到自行结束。
 - 可选方案：A. 让引擎子进程自身持有/继承续期 VRAM 锁；B. POSIX 使用 parent-death-signal 或 supervisor watchdog，Windows 使用 Job Object 绑定父子生命周期；C. 启动前扫描并显式回收已知 OpenACE 引擎孤儿进程。涉及跨平台生命周期设计，不建议在发版分支硬改。
+
+### 10. Arrangement workspace 没有用户级关闭/卸载边界
+
+- 位置：`frontend/src/App.tsx:3383-3385`、`:3575`、`:1246-1288`、`:1321-1346`
+- 根因：`ArrangementView` 在加载项目后无条件渲染；没有 react-router 或编辑器 tab 条件挂载。项目打开、创建、删除和切换都直接替换当前 project 对象，不回到 `project == null`。
+- 触发条件：用户在同一 Web 会话中反复切换/删除/创建项目。
+- 真实影响：Arrangement 的波形解码 `AudioContext` 实际按“每个 Web 会话一个常驻 workspace”生命周期存在；这本身可成立，但浏览器端无法通过真实用户导航验证组件卸载清理，也没有显式关闭项目来释放 Arrangement 级资源。
+- 可选方案：A. 接受常驻 workspace 作为明确设计并把共享上下文上移为 app-scoped 所有权；B. 增加“关闭项目/返回启动页”的真实导航边界；C. 若未来引入多 workspace/tab，再统一设计资源所有权。属于交互与资源生命周期架构取舍。
+
+### 11. 播放输出时钟 stall watchdog 对慢速音频设备可能误触发
+
+- 位置：`frontend/src/App.tsx:2984-3009`
+- 根因：播放时钟超过 750 ms 未推进即判定输出卡死，关闭/重建输出链并在 400 ms 后自动重试。Devin Chrome for Testing + PulseAudio null sink 冷启动可超过该窗口；当已有独立 oscillator 正在输出时，同一播放路径不再重建且 120 BPM 走带准确。
+- 触发条件：冷启动较慢的音频设备/虚拟声卡/蓝牙输出，首次按下播放。
+- 真实影响：多数情况下自动恢复最终能播放，但会产生一次不必要的中断、输出重建和用户可见警告；这不是 Arrangement 解码或本次清理回归，但会干扰真实用户与自动化测试对“播放是否顺滑”的判断。
+- 可选方案：A. 把阈值提升到约 1.5–2.5 s 并只在时钟曾推进后失速时触发；B. 冷启动宽限期与运行中失速使用不同阈值；C. 保持现状，先收集真实硬件数据。涉及播放可靠性调参，不宜仅凭虚拟 null-sink 环境硬改。
 
 ## 已核查但未列为新缺陷的边界
 
