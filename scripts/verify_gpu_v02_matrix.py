@@ -40,6 +40,7 @@ WORK_OUT = ROOT / "artifacts" / "gpu_v02_validation_work"
 PREMADE_EN = ROOT / "openace/resources/premade_voices/soulx_demo_en_prompt.mp3"
 PREMADE_ZH = ROOT / "openace/resources/premade_voices/soulx_demo_zh_prompt.mp3"
 STUDIO_BGM_MP3 = ROOT / "docs" / "gpu_studio_demo" / "studio_demo_bgm_192k.mp3"
+STUDIO_MASTER_MP3 = ROOT / "docs" / "gpu_studio_demo" / "studio_demo_master_192k.mp3"
 
 
 def beats(*values: float) -> list[int]:
@@ -312,20 +313,52 @@ def validate_vocal_case(base: str, key: str, case: dict[str, Any]) -> dict[str, 
     }
 
 
-def make_music_excerpt(work: Path) -> Path:
-    if not STUDIO_BGM_MP3.exists():
-        raise RuntimeError(f"real studio-demo BGM source missing: {STUDIO_BGM_MP3}; run scripts/render_gpu_studio_demo.py first")
-    output = work / "ace_validation_source_18s.wav"
+def _extract_audio_excerpt(source_mp3: Path, output: Path, start_s: float, duration_s: float, label: str) -> Path:
+    if not source_mp3.exists():
+        raise RuntimeError(f"{label} source missing: {source_mp3}; run scripts/render_gpu_studio_demo.py first")
     output.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-        "-ss", "8.0", "-t", "18.0", "-i", str(STUDIO_BGM_MP3),
+        "-ss", f"{start_s:.3f}", "-t", f"{duration_s:.3f}", "-i", str(source_mp3),
         "-acodec", "pcm_s24le", str(output),
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     if result.returncode != 0 or not output.exists():
-        raise RuntimeError(f"failed to prepare real music excerpt: {result.stderr[-800:]}")
+        raise RuntimeError(f"failed to prepare {label} excerpt: {result.stderr[-800:]}")
     return output
+
+
+def make_music_excerpt(work: Path) -> Path:
+    return _extract_audio_excerpt(STUDIO_BGM_MP3, work / "ace_validation_source_18s.wav", 28.0, 18.0, "studio-demo BGM")
+
+
+def make_repaint_excerpt(work: Path) -> Path:
+    source = STUDIO_MASTER_MP3 if STUDIO_MASTER_MP3.exists() else STUDIO_BGM_MP3
+    return _extract_audio_excerpt(source, work / "ace_repaint_source_18s.wav", 27.0, 18.0, "studio-demo master")
+
+
+def repaint_interior_metrics(before: Path, after: Path, start_s: float, end_s: float) -> dict[str, Any]:
+    before_data, before_sr = longform.mono(before)
+    after_data, after_sr = longform.mono(after)
+    pad = min(0.25, max(0.0, (end_s - start_s) * 0.2))
+    s0, s1 = start_s + pad, end_s - pad
+    before_seg = before_data[max(0, int(round(s0 * before_sr))):min(len(before_data), int(round(s1 * before_sr)))]
+    after_seg = after_data[max(0, int(round(s0 * after_sr))):min(len(after_data), int(round(s1 * after_sr)))]
+    before_rms = float(np.sqrt(np.mean(np.square(before_seg)))) if len(before_seg) else 0.0
+    after_rms = float(np.sqrt(np.mean(np.square(after_seg)))) if len(after_seg) else 0.0
+    after_peak = float(np.max(np.abs(after_seg))) if len(after_seg) else 0.0
+    before_rms_db = round(float(20.0 * np.log10(max(before_rms, 1e-9))), 2)
+    after_rms_db = round(float(20.0 * np.log10(max(after_rms, 1e-9))), 2)
+    rms_ratio = round(after_rms / max(before_rms, 1e-9), 4)
+    ok = bool(len(before_seg) and len(after_seg) and after_rms_db >= -35.0 and rms_ratio >= 0.20)
+    return {
+        "range_s": [round(s0, 3), round(s1, 3)],
+        "before_rms_db": before_rms_db,
+        "after_rms_db": after_rms_db,
+        "after_peak": round(after_peak, 5),
+        "rms_ratio": rms_ratio,
+        "ok": ok,
+    }
 
 
 def create_audio_project(base: str, title: str, source: Path) -> tuple[str, Project, AudioClip]:
@@ -352,6 +385,7 @@ def boundary_step_metrics(before: Path, after: Path, times_s: list[float]) -> di
 def validate_repaint(base: str, source: Path) -> dict[str, Any]:
     project_id, project, clip = create_audio_project(base, "v0.2 GPU ACE-Step repaint validation", source)
     start_s, end_s = 5.0, 10.0
+    target_lyrics = "就算黑夜偶尔太长"
     job = longform.submit_and_wait(
         base,
         project_id,
@@ -362,7 +396,7 @@ def validate_repaint(base: str, source: Path) -> dict[str, Any]:
             "start_s": start_s,
             "end_s": end_s,
             "caption": "seamless warm mandarin pop repaint with natural boundary transitions",
-            "lyrics": "晚风轻轻吹过窗台",
+            "lyrics": target_lyrics,
             "repaint_strength": 0.55,
         },
         "ACE-Step repaint physical validation",
@@ -374,9 +408,14 @@ def validate_repaint(base: str, source: Path) -> dict[str, Any]:
     after_metrics = encode_and_metrics(output, "repaint_after_192k.mp3")
     before_metrics = encode_and_metrics(source, "repaint_before_192k.mp3")
     boundaries = boundary_step_metrics(source, output, [start_s, end_s])
+    interior = repaint_interior_metrics(source, output, start_s, end_s)
     final_project = longform.fetch_project(base, project_id)
     updated_clip = next((item for track in final_project["tracks"] for item in track.get("clips", []) if item["id"] == clip.id), None)
     failures = longform.metric_failures(after_metrics)
+    if not interior["ok"]:
+        failures.append(
+            f"repaint interior collapsed: after_rms_db={interior['after_rms_db']}, rms_ratio={interior['rms_ratio']}"
+        )
     if not boundaries["ok"]:
         failures.append("repaint boundary max_sample_step exceeds seamless threshold")
     if boundaries["duration_delta_s"] is None or float(boundaries["duration_delta_s"]) > 0.02:
@@ -387,10 +426,11 @@ def validate_repaint(base: str, source: Path) -> dict[str, Any]:
         "project_id": project_id,
         "job_id": job["id"],
         "range_s": [start_s, end_s],
-        "lyrics": "晚风轻轻吹过窗台",
+        "lyrics": target_lyrics,
         "before": before_metrics,
         "after": after_metrics,
         "boundaries": boundaries,
+        "interior": interior,
         "integration": {"clip_id": clip.id, "updated_clip_path": updated_clip.get("path") if updated_clip else None},
         "ok": not failures,
         "failures": failures,
@@ -434,6 +474,10 @@ def validate_instrument_layer(base: str, source: Path) -> dict[str, Any]:
     longform.http_download(f"{base}/api/projects/{project_id}/export/wav", master_work, timeout=1200)
     mix_metrics = encode_and_metrics(master_work, "lego_total_mix_192k.mp3")
     failures = longform.metric_failures(layer_metrics)
+    if float(layer_metrics.get("sub20hz_energy_ratio", 0.0)) > 0.008:
+        failures.append(
+            f"lego layer sub20hz_energy_ratio {layer_metrics['sub20hz_energy_ratio']} exceeds 0.008 (corrupted/rumble artifact)"
+        )
     if not layer_rows:
         failures.append("lego layer clip missing from arrangement")
     else:
@@ -546,8 +590,10 @@ def write_report(report: dict[str, Any]) -> None:
     ])
     repaint = report.get("acestep", {}).get("repaint", {})
     if repaint:
+        interior = repaint.get("interior", {})
         lines.append(
             f"| repaint | {repaint.get('range_s')} | worst step {repaint.get('boundaries', {}).get('worst_max_sample_step')}, "
+            f"interior RMS {interior.get('after_rms_db')} dB (ratio {interior.get('rms_ratio')}), "
             f"duration delta {repaint.get('boundaries', {}).get('duration_delta_s')}s | "
             f"`repaint_before_192k.mp3` / `repaint_after_192k.mp3` | {'PASS' if repaint.get('ok') else 'FAIL'} |"
         )
@@ -617,14 +663,15 @@ def main() -> int:
                 report["failures"].extend(f"{key}: {item}" for item in row.get("failures", []))
 
         if not args.skip_acestep:
-            source = make_music_excerpt(WORK_OUT)
-            for key, validator in (
-                ("repaint", validate_repaint),
-                ("instrument_layer", validate_instrument_layer),
-                ("music_enhance", validate_music_enhance),
+            repaint_source = make_repaint_excerpt(WORK_OUT)
+            bgm_source = make_music_excerpt(WORK_OUT)
+            for key, source_path, validator in (
+                ("repaint", repaint_source, validate_repaint),
+                ("instrument_layer", bgm_source, validate_instrument_layer),
+                ("music_enhance", bgm_source, validate_music_enhance),
             ):
                 try:
-                    row = validator(base, source)
+                    row = validator(base, source_path)
                 except Exception as exc:
                     row = {"ok": False, "failures": [repr(exc)], "error": repr(exc)}
                 report["acestep"][key] = row

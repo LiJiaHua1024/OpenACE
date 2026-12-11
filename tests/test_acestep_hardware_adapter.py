@@ -156,14 +156,153 @@ def test_safe_text2music_generation_duration_rejects_invalid_values():
 
 
 def test_default_inference_steps_match_upstream_model_type():
-    from openace.engines.acestep import default_inference_steps_for_task
+    from openace.engines.acestep import (
+        default_dcw_enabled_for_task,
+        default_guidance_scale_for_task,
+        default_inference_steps_for_task,
+    )
 
     assert default_inference_steps_for_task("extract") == 32
-    assert default_inference_steps_for_task("lego") == 32
+    assert default_inference_steps_for_task("lego") == 50
     assert default_inference_steps_for_task("complete") == 32
     assert default_inference_steps_for_task("text2music") == 8
     assert default_inference_steps_for_task("cover") == 8
     assert default_inference_steps_for_task("repaint") == 8
+
+    for base_task in ("extract", "lego", "complete"):
+        assert default_guidance_scale_for_task(base_task) == 7.0
+        assert default_dcw_enabled_for_task(base_task) is False
+    for turbo_task in ("text2music", "cover", "repaint"):
+        assert default_guidance_scale_for_task(turbo_task) == 1.0
+        assert default_dcw_enabled_for_task(turbo_task) is True
+
+
+def test_acestep_runner_resolves_checkpoints_and_preserves_dropped_cli_params():
+    from dataclasses import dataclass
+
+    import pytest
+
+    from openace.engines._acestep_runner import (
+        build_generation_config,
+        build_generation_params,
+        resolve_model_config_path,
+    )
+
+    available = ["acestep-v15-turbo", "acestep-v15-base"]
+    assert resolve_model_config_path("lego", available) == "acestep-v15-base"
+    assert resolve_model_config_path("complete", available) == "acestep-v15-base"
+    assert resolve_model_config_path("extract", available) == "acestep-v15-base"
+    assert resolve_model_config_path("repaint", available) == "acestep-v15-turbo"
+    assert resolve_model_config_path("cover", available) == "acestep-v15-turbo"
+    assert resolve_model_config_path("text2music", available) == "acestep-v15-turbo"
+    with pytest.raises(ValueError, match="requires a base model config"):
+        resolve_model_config_path("lego", available, requested="acestep-v15-turbo")
+
+    @dataclass
+    class FakeParams:
+        task_type: str = "text2music"
+        instruction: str = "default"
+        src_audio: str | None = None
+        caption: str = ""
+        lyrics: str = ""
+        instrumental: bool = False
+        inference_steps: int = 8
+        guidance_scale: float = 7.0
+        shift: float = 1.0
+        dcw_enabled: bool | None = None
+        repainting_start: float = 0.0
+        repainting_end: float = -1
+        chunk_mask_mode: str = "auto"
+        repaint_mode: str = "balanced"
+        repaint_strength: float = 0.5
+        audio_cover_strength: float = 1.0
+        cover_noise_strength: float = 0.0
+
+    @dataclass
+    class FakeConfig:
+        batch_size: int = 1
+        use_random_seed: bool = True
+        audio_format: str = "flac"
+
+    cfg = {
+        "task_type": "repaint",
+        "instruction": "",
+        "src_audio": "/tmp/source.wav",
+        "caption": "warm ballad",
+        "lyrics": "la",
+        "instrumental": False,
+        "inference_steps": 50,
+        "guidance_scale": 7.0,
+        "shift": 1.0,
+        "dcw_enabled": False,
+        "repainting_start": 5.0,
+        "repainting_end": 10.0,
+        "chunk_mask_mode": "explicit",
+        "repaint_mode": "balanced",
+        "repaint_strength": 0.55,
+        "audio_cover_strength": 0.65,
+        "cover_noise_strength": 0.35,
+        "lego_track": "strings",
+        "audio_format": "wav",
+    }
+    params = build_generation_params(cfg, FakeParams, {"repaint": "Repaint instr"})
+    gen_config = build_generation_config(cfg, FakeConfig)
+
+    assert params.instruction == "Repaint instr"
+    assert params.chunk_mask_mode == "explicit"
+    assert params.repaint_mode == "balanced"
+    assert params.repaint_strength == 0.55
+    assert params.cover_noise_strength == 0.35
+    assert params.dcw_enabled is False
+    assert params.guidance_scale == 7.0
+    assert params.inference_steps == 50
+    assert params.shift == 1.0
+    assert gen_config.audio_format == "wav"
+
+
+def test_acestep_instrument_layer_uses_explicit_mask_and_base_model_defaults(tmp_path, monkeypatch):
+    import json
+    from contextlib import contextmanager
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import numpy as np
+    import soundfile as sf
+
+    import openace.engines.acestep as acestep_module
+    from openace.engines.acestep import ACEStepEngine
+
+    (tmp_path / "acestep").mkdir()
+    (tmp_path / "cli.py").write_text("# fake upstream cli\n", encoding="utf-8")
+    (tmp_path / "acestep" / "inference.py").write_text("# fake upstream inference\n", encoding="utf-8")
+    src = tmp_path / "src.wav"
+    sf.write(src, np.zeros((24000, 2), dtype=np.float32), 48000)
+    captured = {}
+
+    class RecordingVRAM:
+        @contextmanager
+        def acquire(self, engine_name, estimated_gb):
+            yield
+
+    def fake_run_cancellable(cmd, cancellation, **kwargs):
+        config = json.loads(Path(cmd[cmd.index("--config") + 1]).read_text(encoding="utf-8"))
+        captured.update(config)
+        save_dir = Path(config["save_dir"])
+        sf.write(save_dir / "lego.wav", np.zeros((24000, 2), dtype=np.float32), 48000)
+        return SimpleNamespace(returncode=0, stdout="ok")
+
+    engine = ACEStepEngine(repo_path=tmp_path, vram=RecordingVRAM())
+    monkeypatch.setattr(acestep_module, "run_cancellable", fake_run_cancellable)
+    engine.instrument_layer(src, tmp_path / "layer.wav", "strings", "legato strings", 0.5, 120.0)
+
+    assert captured["task_type"] == "lego"
+    assert captured["chunk_mask_mode"] == "explicit"
+    assert captured["repainting_start"] == 0.0
+    assert captured["repainting_end"] == -1
+    assert captured["dcw_enabled"] is False
+    assert captured["guidance_scale"] == 7.0
+    assert captured["inference_steps"] == 50
+    assert captured["shift"] == 1.0
 
 
 def test_default_shift_matches_upstream_model_type():
@@ -178,13 +317,14 @@ def test_default_shift_matches_upstream_model_type():
 
 
 def test_generation_reserves_physically_measured_t4_cuda_memory(tmp_path, monkeypatch):
+    import json
+    import os
     from contextlib import contextmanager
     from pathlib import Path
     from types import SimpleNamespace
 
     import numpy as np
     import soundfile as sf
-    import tomllib
 
     import openace.engines.acestep as acestep_module
     from openace.engines.acestep import ACESTEP_CUDA_ESTIMATED_GB, ACEStepEngine
@@ -194,6 +334,8 @@ def test_generation_reserves_physically_measured_t4_cuda_memory(tmp_path, monkey
     (tmp_path / "acestep" / "inference.py").write_text("# fake upstream inference\n", encoding="utf-8")
     engine = ACEStepEngine(repo_path=tmp_path)
     acquired = []
+    captured_cmd = []
+    captured_env = {}
 
     class RecordingVRAM:
         @contextmanager
@@ -202,7 +344,9 @@ def test_generation_reserves_physically_measured_t4_cuda_memory(tmp_path, monkey
             yield
 
     def fake_run_cancellable(cmd, cancellation, **kwargs):
-        config = tomllib.loads(Path(cmd[3]).read_text(encoding="utf-8"))
+        captured_cmd[:] = cmd
+        captured_env.update(kwargs.get("env") or {})
+        config = json.loads(Path(cmd[cmd.index("--config") + 1]).read_text(encoding="utf-8"))
         save_dir = Path(config["save_dir"])
         sf.write(save_dir / "generated.wav", np.zeros((2000, 2), dtype=np.float32), 8000)
         return SimpleNamespace(returncode=0, stdout="ok")
@@ -212,5 +356,9 @@ def test_generation_reserves_physically_measured_t4_cuda_memory(tmp_path, monkey
     output = engine._run_generation({"task_type": "text2music", "duration": 1.0}, tmp_path / "out.wav")
 
     assert output.exists()
+    assert captured_cmd[:3] == [sys.executable, "-m", "openace.engines._acestep_runner"]
+    pythonpath_entries = captured_env["PYTHONPATH"].split(os.pathsep)
+    assert str(tmp_path) in pythonpath_entries
+    assert str(Path(acestep_module.__file__).resolve().parents[2]) in pythonpath_entries
     assert acquired == [("ace-step-1.5", ACESTEP_CUDA_ESTIMATED_GB)]
     assert ACESTEP_CUDA_ESTIMATED_GB >= 10.0

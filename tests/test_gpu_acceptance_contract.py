@@ -335,3 +335,35 @@ def test_studio_mix_clarity_comparison_isolates_previous_mix_settings(tmp_path, 
     assert result["ok"] is True
     assert result["hit_delta"] == 23
     assert rendered_versions == [("pocket_v056_eq.wav", 0.56, 1), ("previous_v066_no_eq.wav", 0.66, 0)]
+
+
+def test_repaint_interior_metrics_rejects_silent_hole_and_accepts_healthy_audio(tmp_path):
+    import numpy as np
+    import soundfile as sf
+
+    from scripts import verify_gpu_v02_matrix as matrix
+
+    sr = 16000
+    t = np.arange(sr * 12, dtype=np.float32) / sr
+    before = 0.25 * np.sin(2.0 * np.pi * 220.0 * t)
+    collapsed = before.copy()
+    collapsed[5 * sr:10 * sr] = 0.0005 * np.sin(2.0 * np.pi * 220.0 * t[5 * sr:10 * sr])
+    healthy = before.copy()
+    healthy[5 * sr:10 * sr] = 0.22 * np.sin(2.0 * np.pi * 330.0 * t[5 * sr:10 * sr])
+
+    before_path = tmp_path / "before.wav"
+    collapsed_path = tmp_path / "collapsed.wav"
+    healthy_path = tmp_path / "healthy.wav"
+    sf.write(before_path, before, sr)
+    sf.write(collapsed_path, collapsed, sr)
+    sf.write(healthy_path, healthy, sr)
+
+    bad = matrix.repaint_interior_metrics(before_path, collapsed_path, 5.0, 10.0)
+    assert bad["ok"] is False
+    assert bad["after_rms_db"] < -35.0
+    assert bad["rms_ratio"] < 0.20
+
+    good = matrix.repaint_interior_metrics(before_path, healthy_path, 5.0, 10.0)
+    assert good["ok"] is True
+    assert good["after_rms_db"] >= -35.0
+    assert good["rms_ratio"] >= 0.20

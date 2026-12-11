@@ -34,6 +34,7 @@ TEXT2MUSIC_MINIMUM_GENERATION_SECONDS = 10.0
 BASE_MODEL_TASK_TYPES = {"complete", "lego", "extract"}
 TURBO_INFERENCE_STEPS = 8
 BASE_MODEL_INFERENCE_STEPS = 32
+LEGO_INFERENCE_STEPS = 50
 # Physical Tesla T4 validation measured a 10366 MiB CUDA process peak for a full-length
 # complete/vocal2bgm generation. Reserve a small margin instead of the old 4 GB
 # placeholder so cooperating OpenACE processes do not overcommit 12-16 GB cards.
@@ -42,12 +43,24 @@ ACESTEP_CUDA_ESTIMATED_GB = 10.5
 
 def default_inference_steps_for_task(task_type: str) -> int:
     """Return the upstream-recommended diffusion step count for an ACE-Step task."""
+    if task_type == "lego":
+        return LEGO_INFERENCE_STEPS
     return BASE_MODEL_INFERENCE_STEPS if task_type in BASE_MODEL_TASK_TYPES else TURBO_INFERENCE_STEPS
 
 
 def default_shift_for_task(task_type: str) -> float:
     """Return the timestep shift matching the model upstream auto-selects for a task."""
     return 1.0 if task_type in BASE_MODEL_TASK_TYPES else 3.0
+
+
+def default_guidance_scale_for_task(task_type: str) -> float:
+    """Return CFG guidance strength matching non-distilled Base vs. distilled Turbo models."""
+    return 7.0 if task_type in BASE_MODEL_TASK_TYPES else 1.0
+
+
+def default_dcw_enabled_for_task(task_type: str) -> bool:
+    """Disable DCW on non-distilled Base tasks to avoid wavelet/noise distortion (upstream #1259/#1266)."""
+    return task_type not in BASE_MODEL_TASK_TYPES
 
 
 def safe_text2music_generation_duration(duration: float) -> float:
@@ -259,6 +272,8 @@ class ACEStepEngine:
                 "audio_format": "wav",
                 "batch_size": 1,
                 "inference_steps": default_inference_steps_for_task(task_type),
+                "guidance_scale": default_guidance_scale_for_task(task_type),
+                "dcw_enabled": default_dcw_enabled_for_task(task_type),
                 "seed": -1,
                 "use_random_seed": True,
                 "thinking": False,
@@ -274,14 +289,17 @@ class ACEStepEngine:
             for audio_key in ("src_audio", "reference_audio"):
                 if merged.get(audio_key):
                     merged[audio_key] = str(Path(str(merged[audio_key])).expanduser().resolve())
-            config_path = tmpdir / "generation.toml"
-            write_toml(config_path, merged)
+            config_path = tmpdir / "generation.json"
+            config_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
             env = utf8_subprocess_env()
-            env["PYTHONPATH"] = str(self.repo) + os.pathsep + env.get("PYTHONPATH", "")
+            openace_root = Path(__file__).resolve().parents[2]
+            env["PYTHONPATH"] = os.pathsep.join(
+                part for part in (str(self.repo), str(openace_root), env.get("PYTHONPATH", "")) if part
+            )
             env.setdefault("ACESTEP_CHECKPOINTS_DIR", str(self.repo / "checkpoints"))
             if uses_pre_ampere_cuda(self.device):
                 env.setdefault("ACESTEP_DTYPE", "float32")
-            cmd = [sys.executable, "cli.py", "--config", str(config_path), "--backend", "pt"]
+            cmd = [sys.executable, "-m", "openace.engines._acestep_runner", "--config", str(config_path)]
             if progress:
                 progress(0.16, "waiting for ACE-Step VRAM slot")
             with self.vram.acquire("ace-step-1.5", estimated_gb=ACESTEP_CUDA_ESTIMATED_GB):
@@ -351,6 +369,9 @@ class ACEStepEngine:
                 "src_audio": str(source_audio),
                 "instruction": "Generate the " + track.upper() + " track based on the audio context:",
                 "lego_track": track,
+                "chunk_mask_mode": "explicit",
+                "repainting_start": 0.0,
+                "repainting_end": -1,
                 "caption": caption or ("musically coherent " + track.replace("_", " ") + " layer"),
                 "instrumental": not vocal_layer,
                 "lyrics": lyric_text if vocal_layer else "[Instrumental]",
