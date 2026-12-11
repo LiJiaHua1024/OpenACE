@@ -120,7 +120,7 @@ OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/openace-server
 
 #### Windows 10 / 11
 
-> **Zero-Node Quick Option:** Download `OpenACE-*-windows-prebuilt-ui.zip` from [GitHub Releases](https://github.com/LiJiaHua1024/OpenACE/releases) and extract it—the web UI is already compiled, so **Node.js is not required** before running `start.bat` or `start.ps1`.
+> **Zero-Node Quick Option:** Download `OpenACE-*-windows-prebuilt-ui.zip` from [GitHub Releases](https://github.com/LiJiaHua1024/OpenACE/releases), extract it, and double-click `start.bat` (or run `start.ps1`)—the web UI is compiled so **Node.js is not required**. OpenACE launches as a native dark desktop window by default (`--web` / `-Web` falls back to browser mode), and AI engines can be installed directly inside the Setup drawer with one click (**Install AI Vocal**).
 
 ```powershell
 # Recommended: install full FFmpeg (includes librubberband + libass) and restart terminal
@@ -129,12 +129,13 @@ winget install Gyan.FFmpeg
 git clone https://github.com/LiJiaHua1024/OpenACE.git
 cd OpenACE
 
-# PowerShell launcher (UTF-8 console, checks FFmpeg filters, builds UI, opens browser)
-powershell -ExecutionPolicy Bypass -File .\start.ps1 -OpenBrowser
-# Or double-click / run start.bat from Command Prompt (set OPENACE_CI_SYNTH_FIXTURE=1 for CPU mock vocals)
+# Double-click start.bat or run PowerShell launcher for the native desktop window:
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+# Browser mode instead of desktop window:
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -Web -OpenBrowser
 ```
 
-Open **<http://127.0.0.1:8787>**.
+In browser mode, open **<http://127.0.0.1:8787>**.
 
 ### 2. Full Neural GPU Installation (~12 GB NVIDIA GPU)
 

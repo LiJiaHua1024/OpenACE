@@ -40,7 +40,7 @@ class _FakeWebViewWindow:
         self.kwargs = kwargs
         self.title = kwargs.get("title", "")
         self.url = kwargs.get("url", "")
-        self.events = SimpleNamespace(closed=_EventSlot())
+        self.events = SimpleNamespace(closed=_EventSlot(), shown=_EventSlot())
         self.restored = 0
         self.shown = 0
         self.destroyed = 0
@@ -268,3 +268,69 @@ def test_desktop_subwindow_routes_and_live_mixer_sync_e2e(tmp_path: Path):
             server.wait(timeout=5)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+def test_windows_dark_titlebar_dwm_attributes_and_hook():
+    import ctypes
+
+    fake_handle = SimpleNamespace(ToInt64=lambda: 0x12345)
+    win = SimpleNamespace(native=SimpleNamespace(Handle=fake_handle), events=SimpleNamespace(shown=_EventSlot()))
+
+    # On non-Windows hosts without force=True it is a safe no-op returning False.
+    if os.name != "nt":
+        assert desktop._apply_windows_dark_titlebar(win) is False
+
+    dwm_calls: list[tuple[int, int, int, int]] = []
+    pos_calls: list[tuple[int, int]] = []
+
+    class _FakeDwmapi:
+        def __init__(self, *, fail_attr20: bool = False) -> None:
+            self.fail_attr20 = fail_attr20
+
+        def DwmSetWindowAttribute(self, hwnd_arg, attr_arg, val_ref, size_arg):
+            attr = int(attr_arg.value)
+            raw_val = ctypes.cast(val_ref, ctypes.POINTER(ctypes.c_uint32)).contents.value
+            dwm_calls.append((int(hwnd_arg.value), attr, int(raw_val), int(size_arg.value)))
+            if self.fail_attr20 and attr == desktop._DWMWA_USE_IMMERSIVE_DARK_MODE:
+                return 1
+            return 0
+
+    class _FakeUser32:
+        def SetWindowPos(self, hwnd_arg, _after, _x, _y, _cx, _cy, flags_arg):
+            pos_calls.append((int(hwnd_arg.value), int(flags_arg.value)))
+            return 1
+
+    assert desktop._apply_windows_dark_titlebar(
+        win, dwmapi=_FakeDwmapi(), user32=_FakeUser32(), force=True
+    ) is True
+    assert [(attr, val) for _hwnd, attr, val, _sz in dwm_calls] == [
+        (desktop._DWMWA_USE_IMMERSIVE_DARK_MODE, 1),
+        (desktop._DWMWA_CAPTION_COLOR, desktop._DARK_CAPTION_COLORREF),
+        (desktop._DWMWA_TEXT_COLOR, desktop._DARK_TEXT_COLORREF),
+        (desktop._DWMWA_BORDER_COLOR, desktop._DARK_BORDER_COLORREF),
+    ]
+    assert dwm_calls[0][0] == 0x12345
+    assert pos_calls == [(0x12345, desktop._SWP_FRAMECHANGED_FLAGS)]
+
+    # Falls back cleanly to pre-20H1 attribute 19 if attribute 20 returns nonzero HRESULT.
+    dwm_calls.clear()
+    pos_calls.clear()
+    assert desktop._apply_windows_dark_titlebar(
+        win, dwmapi=_FakeDwmapi(fail_attr20=True), user32=_FakeUser32(), force=True
+    ) is True
+    assert [attr for _hwnd, attr, _val, _sz in dwm_calls[:2]] == [
+        desktop._DWMWA_USE_IMMERSIVE_DARK_MODE,
+        desktop._DWMWA_USE_IMMERSIVE_DARK_MODE_PRE_20H1,
+    ]
+
+    # Hooks shown slot cleanly without crashing on headless / missing native handle.
+    fake_wv = _FakeWebViewModule()
+    manager = desktop.DesktopWindowManager("http://127.0.0.1:8787", EventBus(), webview_module=fake_wv)
+    main_win = fake_wv.create_window(title="OpenACE Studio", url="http://127.0.0.1:8787/?desktop=1")
+    manager.attach_main_window(main_win)
+    manager.open_window("setup")
+    child_win = fake_wv.created[-1]
+    assert len(main_win.events.shown._handlers) == 1
+    assert len(child_win.events.shown._handlers) == 1
+    main_win.events.shown.fire()
+    child_win.events.shown.fire()

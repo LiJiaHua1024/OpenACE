@@ -120,7 +120,7 @@ OPENACE_CI_SYNTH_FIXTURE=1 .venv/bin/openace-server
 
 #### Windows 10 / 11
 
-> **免装 Node.js 懒人方案**：普通 Windows 用户可直接到 [GitHub Releases](https://github.com/LiJiaHua1024/OpenACE/releases) 下载 `OpenACE-*-windows-prebuilt-ui.zip` 解压使用——包内已含编译好的 `frontend/dist` 前端界面，**无需安装 Node.js**，直接运行 `start.bat` 或 `start.ps1` 即可。
+> **免装 Node.js 懒人方案**：普通 Windows 用户可直接到 [GitHub Releases](https://github.com/LiJiaHua1024/OpenACE/releases) 下载 `OpenACE-*-windows-prebuilt-ui.zip` 解压，直接双击 `start.bat` 或运行 `start.ps1`——包内已含编译好的 `frontend/dist` 前端界面，**无需安装 Node.js**，默认以独立深色原生桌面窗口启动（传 `--web` / `-Web` 可退回浏览器模式），进入软件后在 Setup 抽屉即可一键点击安装 AI 人声引擎。
 
 ```powershell
 # 推荐先安装完整版 FFmpeg（自带 librubberband + libass），安装后重开终端使其生效
@@ -129,12 +129,13 @@ winget install Gyan.FFmpeg
 git clone https://github.com/LiJiaHua1024/OpenACE.git
 cd OpenACE
 
-# PowerShell 一键启动（自动开启 UTF-8 控制台、检查 FFmpeg 滤镜、编译前端并弹出浏览器）
-powershell -ExecutionPolicy Bypass -File .\start.ps1 -OpenBrowser
-# 或双击 / 在 CMD 运行 start.bat（纯 CPU 调试渲染可先执行 set OPENACE_CI_SYNTH_FIXTURE=1）
+# 双击 start.bat，或运行 PowerShell 一键启动原生桌面窗口：
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+# 若需使用普通浏览器网页模式：
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -Web -OpenBrowser
 ```
 
-启动后浏览器访问 **<http://127.0.0.1:8787>**。
+网页模式下浏览器访问 **<http://127.0.0.1:8787>**。
 
 ### 2. 完整神经网络 GPU 部署（需约 12 GB 显存 NVIDIA 显卡）
 

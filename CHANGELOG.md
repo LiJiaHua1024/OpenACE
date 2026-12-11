@@ -2,6 +2,15 @@
 
 All notable changes to OpenACE are documented in this file.
 
+## [0.2.1] - 2026-12-11
+
+Out-of-the-box onboarding UX, native desktop WebView window shell, Windows dark DWM titlebar, and Git-free / NumPy-2.x-safe installer fixes.
+
+### Highlights
+- **Native Desktop WebView Window & Dark Titlebar (`openace-desktop`)**: Wrapped OpenACE in a standalone `pywebview` native window (Edge WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux) with Windows 10/11 dark DWM titlebar styling (`#101115` caption/border) on both main and child windows, live `BroadcastChannel` + SSE-synced standalone sub-windows (`mixer`, `video`, `setup`, `jobs`), browser reload/print/context-menu guards, and automatic `--web` browser fallback.
+- **In-App One-Click AI Installer & Live Guide Preview**: Added guided in-app **Fast Install (Vocal only)** and **Full Install** controls inside Setup with real-time SSE install logs, bundled `Open Demo Voice · Mandarin` / `English` automatic fallback so unconfigured vocal tracks synthesize immediately, unrendered vocal track live guide preview during playback, and unified click-outside / `Escape` dismissal across popovers and modals.
+- **Windows Installer & Launcher Hardening**: Preserved full parent environment inheritance (`PATH`, `SystemRoot`, `ComSpec`, proxy settings) in `BootstrapInstallManager`, added Windows `git` discovery alongside a pure-Python GitHub ZIP download and unified-diff patching fallback for Git-free environments, preserved NumPy 2.x / SciPy / Numba ABI wheels without downgrading locked Windows `.pyd` extensions, isolated NLTK downloads into fresh subprocesses, and added automatic NumPy/SciPy self-heal checks in `start.bat` and `start.ps1`.
+
 ## [0.2.0] - 2026-12-11
 
 Major acoustic quality, direct ACE-Step execution, Windows bootstrap, and pre-release reliability release validated on real NVIDIA Tesla T4 GPUs (Linux & Windows Server 2022).

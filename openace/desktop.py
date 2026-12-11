@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import os
 import socket
 import sys
@@ -43,6 +44,120 @@ SUBWINDOW_SPECS: dict[str, dict[str, Any]] = {
         "min_size": (420, 420),
     },
 }
+
+_DWMWA_USE_IMMERSIVE_DARK_MODE_PRE_20H1 = 19
+_DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+_DWMWA_BORDER_COLOR = 34
+_DWMWA_CAPTION_COLOR = 35
+_DWMWA_TEXT_COLOR = 36
+# Win32 COLORREF uses 0x00BBGGRR byte order (#101115 -> 0x00151110).
+_DARK_CAPTION_COLORREF = 0x00151110
+_DARK_TEXT_COLORREF = 0x00E8ECF0
+_DARK_BORDER_COLORREF = 0x002E2623
+_SWP_FRAMECHANGED_FLAGS = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020
+
+
+def _extract_win32_hwnd(window: Any) -> int | None:
+    native = getattr(window, "native", None)
+    if native is None:
+        return None
+    handle = getattr(native, "Handle", None)
+    if handle is None:
+        return None
+    for method_name in ("ToInt64", "ToInt32"):
+        converter = getattr(handle, method_name, None)
+        if callable(converter):
+            try:
+                value = int(converter())
+                if value:
+                    return value
+            except Exception:
+                continue
+    try:
+        value = int(handle)
+        return value or None
+    except Exception:
+        return None
+
+
+def _apply_windows_dark_titlebar(
+    window: Any,
+    *,
+    dwmapi: Any | None = None,
+    user32: Any | None = None,
+    force: bool = False,
+) -> bool:
+    """Enable Windows 10/11 dark DWM titlebar styling on a native WebView window."""
+    if not force and os.name != "nt":
+        return False
+    hwnd = _extract_win32_hwnd(window)
+    if not hwnd:
+        return False
+    try:
+        if dwmapi is None:
+            dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)  # type: ignore[attr-defined]
+        if user32 is None:
+            user32 = ctypes.WinDLL("user32", use_last_error=True)  # type: ignore[attr-defined]
+    except Exception:
+        return False
+
+    try:
+        hwnd_arg = ctypes.c_void_p(hwnd)
+        dark_enabled = ctypes.c_int(1)
+        hr = dwmapi.DwmSetWindowAttribute(
+            hwnd_arg,
+            ctypes.c_uint(_DWMWA_USE_IMMERSIVE_DARK_MODE),
+            ctypes.byref(dark_enabled),
+            ctypes.c_uint(ctypes.sizeof(dark_enabled)),
+        )
+        if hr != 0:
+            dwmapi.DwmSetWindowAttribute(
+                hwnd_arg,
+                ctypes.c_uint(_DWMWA_USE_IMMERSIVE_DARK_MODE_PRE_20H1),
+                ctypes.byref(dark_enabled),
+                ctypes.c_uint(ctypes.sizeof(dark_enabled)),
+            )
+
+        for attr, colorref in (
+            (_DWMWA_CAPTION_COLOR, _DARK_CAPTION_COLORREF),
+            (_DWMWA_TEXT_COLOR, _DARK_TEXT_COLORREF),
+            (_DWMWA_BORDER_COLOR, _DARK_BORDER_COLORREF),
+        ):
+            val = ctypes.c_uint32(colorref)
+            try:
+                dwmapi.DwmSetWindowAttribute(
+                    hwnd_arg,
+                    ctypes.c_uint(attr),
+                    ctypes.byref(val),
+                    ctypes.c_uint(ctypes.sizeof(val)),
+                )
+            except Exception:
+                pass
+
+        try:
+            user32.SetWindowPos(
+                hwnd_arg,
+                ctypes.c_void_p(0),
+                0,
+                0,
+                0,
+                0,
+                ctypes.c_uint(_SWP_FRAMECHANGED_FLAGS),
+            )
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
+
+def _attach_dark_titlebar(window: Any) -> None:
+    events = getattr(window, "events", None)
+    shown_slot = getattr(events, "shown", None)
+    if shown_slot is not None:
+        shown_slot += lambda *_args, target=window: _apply_windows_dark_titlebar(target)
+    if getattr(window, "native", None) is not None:
+        _apply_windows_dark_titlebar(window)
 
 
 def _load_webview() -> Any | None:
@@ -163,6 +278,7 @@ class DesktopWindowManager:
     def attach_main_window(self, window: Any) -> None:
         with self._lock:
             self._main_window = window
+        _attach_dark_titlebar(window)
         events = getattr(window, "events", None)
         if events is not None and hasattr(events, "closed"):
             events.closed += self.close_all_subwindows
@@ -223,6 +339,7 @@ class DesktopWindowManager:
             background_color="#101115",
             js_api=self.create_bridge(),
         )
+        _attach_dark_titlebar(child)
         with self._lock:
             self._subwindows[normalized] = child
             self._subwindow_urls[normalized] = url
