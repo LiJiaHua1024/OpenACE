@@ -29,6 +29,12 @@ sys.path.insert(0, str(ROOT))
 
 from openace.core.diagnostics import extract_f0, rendered_vocal_acoustic_metrics  # noqa: E402
 from openace.core.models import AudioClip, Note, Project, TempoPoint, Track, TrackType, VocalClip  # noqa: E402
+from openace.engines.acestep import (  # noqa: E402
+    default_dcw_enabled_for_task,
+    default_guidance_scale_for_task,
+    default_inference_steps_for_task,
+    default_shift_for_task,
+)
 from openace.engines.soulx import resolve_soulx_control_mode  # noqa: E402
 from openace.importers.audio import transcribe_lyric_words  # noqa: E402
 from scripts import verify_gpu_longform as longform  # noqa: E402
@@ -41,6 +47,7 @@ PREMADE_EN = ROOT / "openace/resources/premade_voices/soulx_demo_en_prompt.mp3"
 PREMADE_ZH = ROOT / "openace/resources/premade_voices/soulx_demo_zh_prompt.mp3"
 STUDIO_BGM_MP3 = ROOT / "docs" / "gpu_studio_demo" / "studio_demo_bgm_192k.mp3"
 STUDIO_MASTER_MP3 = ROOT / "docs" / "gpu_studio_demo" / "studio_demo_master_192k.mp3"
+STUDIO_VOCAL_MP3 = ROOT / "docs" / "gpu_studio_demo" / "studio_demo_vocal_dry_192k.mp3"
 
 
 def beats(*values: float) -> list[int]:
@@ -337,6 +344,10 @@ def make_repaint_excerpt(work: Path) -> Path:
     return _extract_audio_excerpt(source, work / "ace_repaint_source_18s.wav", 27.0, 18.0, "studio-demo master")
 
 
+def make_complete_excerpt(work: Path) -> Path:
+    return _extract_audio_excerpt(STUDIO_VOCAL_MP3, work / "ace_complete_vocal_source_18s.wav", 24.0, 18.0, "studio-demo dry vocal")
+
+
 def repaint_interior_metrics(before: Path, after: Path, start_s: float, end_s: float) -> dict[str, Any]:
     before_data, before_sr = longform.mono(before)
     after_data, after_sr = longform.mono(after)
@@ -432,6 +443,63 @@ def validate_repaint(base: str, source: Path) -> dict[str, Any]:
         "boundaries": boundaries,
         "interior": interior,
         "integration": {"clip_id": clip.id, "updated_clip_path": updated_clip.get("path") if updated_clip else None},
+        "ok": not failures,
+        "failures": failures,
+    }
+
+
+def validate_complete(base: str, source: Path) -> dict[str, Any]:
+    project_id = longform.create_project(base, "v0.2 GPU ACE-Step complete validation")
+    job = longform.submit_and_wait(
+        base,
+        project_id,
+        "vocal2bgm",
+        {
+            "source_audio": str(source),
+            "caption": "clean warm mandarin pop accompaniment with controlled low end, natural drums, bass and keyboard",
+            "music_track_classes": ["drums", "bass", "keyboard"],
+        },
+        "ACE-Step complete vocal2bgm physical validation",
+        10800,
+    )
+    output = Path(str(job.get("output_path") or ""))
+    if not output.exists():
+        raise RuntimeError(f"complete output missing: {output}")
+    source_metrics = encode_and_metrics(source, "complete_vocal_source_192k.mp3")
+    output_metrics = encode_and_metrics(output, "complete_bgm_192k.mp3")
+    failures = longform.metric_failures(output_metrics)
+    duration_s = float(output_metrics["duration_s"])
+    if not 15.0 <= duration_s <= 20.0:
+        failures.append(f"complete duration {duration_s} outside 15-20s smoke target")
+    if float(output_metrics.get("sub20hz_energy_ratio", 0.0)) > 0.008:
+        failures.append(
+            f"complete sub20hz_energy_ratio {output_metrics['sub20hz_energy_ratio']} exceeds 0.008 (corrupted/rumble artifact)"
+        )
+    if float(output_metrics["ac_rms"]) < 0.01:
+        failures.append("complete accompaniment output is too quiet/DC-like")
+    final_project = longform.fetch_project(base, project_id)
+    rows = [
+        item
+        for track in final_project["tracks"]
+        for item in track.get("clips", [])
+        if item.get("created_by_job_id") == job["id"]
+    ]
+    if not rows:
+        failures.append("complete output clip missing from arrangement")
+    return {
+        "project_id": project_id,
+        "job_id": job["id"],
+        "source": source_metrics,
+        "output": output_metrics,
+        "runner_contract": {
+            "task_type": "complete",
+            "model": "acestep-v15-base",
+            "inference_steps": default_inference_steps_for_task("complete"),
+            "guidance_scale": default_guidance_scale_for_task("complete"),
+            "dcw_enabled": default_dcw_enabled_for_task("complete"),
+            "shift": default_shift_for_task("complete"),
+        },
+        "arrangement_clip": rows[0] if rows else None,
         "ok": not failures,
         "failures": failures,
     }
@@ -597,10 +665,22 @@ def write_report(report: dict[str, Any]) -> None:
             f"duration delta {repaint.get('boundaries', {}).get('duration_delta_s')}s | "
             f"`repaint_before_192k.mp3` / `repaint_after_192k.mp3` | {'PASS' if repaint.get('ok') else 'FAIL'} |"
         )
+    complete = report.get("acestep", {}).get("complete", {})
+    if complete:
+        runner = complete.get("runner_contract", {})
+        lines.append(
+            f"| complete vocal2bgm | 18s dry-vocal excerpt | duration {complete.get('output', {}).get('duration_s')}s, "
+            f"sub20Hz {complete.get('output', {}).get('sub20hz_energy_ratio')}, "
+            f"TP {complete.get('output', {}).get('ffmpeg_loudness', {}).get('input_tp')}dBTP, "
+            f"base {runner.get('inference_steps')} steps/guidance {runner.get('guidance_scale')}/DCW {runner.get('dcw_enabled')}/shift {runner.get('shift')} | "
+            f"`complete_vocal_source_192k.mp3` / `complete_bgm_192k.mp3` | {'PASS' if complete.get('ok') else 'FAIL'} |"
+        )
     lego = report.get("acestep", {}).get("instrument_layer", {})
     if lego:
         lines.append(
-            f"| lego strings | {lego.get('selection_s')} | layer duration {lego.get('layer', {}).get('duration_s')}s | "
+            f"| lego strings | {lego.get('selection_s')} | layer duration {lego.get('layer', {}).get('duration_s')}s, "
+            f"sub20Hz {lego.get('layer', {}).get('sub20hz_energy_ratio')}, "
+            f"TP {lego.get('layer', {}).get('ffmpeg_loudness', {}).get('input_tp')}dBTP | "
             f"`lego_before_total_mix_192k.mp3` / `lego_total_mix_192k.mp3`, layer `lego_strings_layer_192k.mp3` | {'PASS' if lego.get('ok') else 'FAIL'} |"
         )
     enhance = report.get("acestep", {}).get("music_enhance", {})
@@ -615,8 +695,10 @@ def write_report(report: dict[str, Any]) -> None:
         "## 客观数据与排障入口",
         "",
         "- `report.json`：完整机器可读指标、job id、ASR transcript、DSP/响度数据与失败列表。",
+        "- `repaint`/`lego` 硬门禁通过时不会触发 shift/track A/B 排障；音乐性与其他随机种子/乐器层稳定性仍以人工听音为准。",
+        "- ASR hit rate 是可复现的机器听辨线索而不是硬门禁；尤其混合语种样本仍需结合 `192k` MP3 人工确认歌词清晰度。",
         "- 干声样本：`en_score_dry_192k.mp3`、`yue_score_dry_192k.mp3`、`mixed_score_dry_192k.mp3`。",
-        "- ACE-Step 对比样本：`repaint_before/after`、`lego_before_total_mix/lego_total_mix`（另附独立 `lego_strings_layer`）、`music_enhance_before/after`。",
+        "- ACE-Step 对比样本：`repaint_before/after`、`complete_vocal_source/complete_bgm`、`lego_before_total_mix/lego_total_mix`（另附独立 `lego_strings_layer`）、`music_enhance_before/after`。",
         "",
     ])
     failures = report.get("failures") or []
@@ -664,9 +746,11 @@ def main() -> int:
 
         if not args.skip_acestep:
             repaint_source = make_repaint_excerpt(WORK_OUT)
+            complete_source = make_complete_excerpt(WORK_OUT)
             bgm_source = make_music_excerpt(WORK_OUT)
             for key, source_path, validator in (
                 ("repaint", repaint_source, validate_repaint),
+                ("complete", complete_source, validate_complete),
                 ("instrument_layer", bgm_source, validate_instrument_layer),
                 ("music_enhance", bgm_source, validate_music_enhance),
             ):

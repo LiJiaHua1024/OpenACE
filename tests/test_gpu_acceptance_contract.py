@@ -367,3 +367,17 @@ def test_repaint_interior_metrics_rejects_silent_hole_and_accepts_healthy_audio(
     assert good["ok"] is True
     assert good["after_rms_db"] >= -35.0
     assert good["rms_ratio"] >= 0.20
+
+
+def test_gpu_v02_matrix_includes_complete_runner_smoke_contract():
+    source = Path("scripts/verify_gpu_v02_matrix.py").read_text(encoding="utf-8")
+    assert "def validate_complete(base: str, source: Path)" in source
+    assert '"vocal2bgm"' in source
+    assert '"music_track_classes": ["drums", "bass", "keyboard"]' in source
+    assert "complete_vocal_source_192k.mp3" in source
+    assert "complete_bgm_192k.mp3" in source
+    assert '"inference_steps": default_inference_steps_for_task("complete")' in source
+    assert '"guidance_scale": default_guidance_scale_for_task("complete")' in source
+    assert '"dcw_enabled": default_dcw_enabled_for_task("complete")' in source
+    assert '"shift": default_shift_for_task("complete")' in source
+    assert '("complete", complete_source, validate_complete)' in source
