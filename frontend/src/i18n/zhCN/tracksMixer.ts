@@ -128,6 +128,7 @@ export const TRACKS_MIXER_ZH_CN: Record<string, string> = {
   'Room': '声场',
   'Room Effect — shared vocal positioning': '空间声场 — 共享人声舞台声场定位',
   'Show/hide Master LUFS loudness monitor': '显示/隐藏主控 LUFS 响度表',
+  'Pop out Mixer window': '独立窗口打开混音台',
   'Chord mixer strip': '和弦混音条',
   'Chord Track': '和弦轨',
   'Chord fader ({db}) — double-click resets': '和弦推子 ({db}) — 双击复位',

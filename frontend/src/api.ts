@@ -1,4 +1,4 @@
-import type { AudioClip, BootstrapInstallState, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, BootstrapInstallState, DesktopCapabilities, EffectInstance, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, SubWindowKind, Track, UnisonPreset, InstrumentUnisonPreset, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 let localProjectMutationInFlight = 0
 let lastLocalProjectMutationAt = 0
@@ -37,6 +37,10 @@ export const api = {
   systemInstallStatus: () => request<BootstrapInstallState>('/api/system/install/status'),
   startSystemInstall: (payload: { profile?: 'vocal' | 'full'; use_china_mirror?: boolean; install_deps?: boolean; hf_endpoint?: string; pypi_mirror?: string }) => request<BootstrapInstallState>('/api/system/install/start', json({ method: 'POST', body: JSON.stringify(payload) })),
   cancelSystemInstall: () => request<BootstrapInstallState>('/api/system/install/cancel', json({ method: 'POST', body: JSON.stringify({}) })),
+  desktopCapabilities: () => request<DesktopCapabilities>('/api/desktop/capabilities'),
+  openDesktopWindow: (kind: SubWindowKind, projectId?: string | null) => request<{ ok: boolean; kind: SubWindowKind; open_windows: SubWindowKind[] }>('/api/desktop/windows/open', json({ method: 'POST', body: JSON.stringify({ kind, project_id: projectId || null }) })),
+  closeDesktopWindow: (kind: SubWindowKind) => request<{ ok: boolean; kind: SubWindowKind; open_windows: SubWindowKind[] }>('/api/desktop/windows/close', json({ method: 'POST', body: JSON.stringify({ kind }) })),
+  setDesktopTitle: (title: string) => request<{ ok: boolean; title: string }>('/api/desktop/title', json({ method: 'POST', body: JSON.stringify({ title }) })),
   listProjects: () => request<any[]>('/api/projects'),
   createProject: (title: string) => request<Project>('/api/projects', json({ method: 'POST', body: JSON.stringify({ title }) })),
   createStudioDemo: () => request<Project>('/api/projects/studio-demo', json({ method: 'POST', body: JSON.stringify({}) })),

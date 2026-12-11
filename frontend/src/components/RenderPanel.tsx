@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Copy, Pin, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, ExternalLink, Pin, Plus, X } from 'lucide-react'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
 import { tStatus, useI18n } from '../i18n'
 import { barForTick, tickDurationSeconds, ticksToSeconds } from '../tempo'
@@ -40,6 +40,7 @@ interface Props {
   onTriggerVocalRender?(trackId: string): Promise<RenderJob | null>
   drawerPinned?: boolean
   onToggleDrawerPinned?(): void
+  onPopOutTab?(kind: 'setup' | 'jobs'): void
 }
 
 function sourceClipForPath(project: Project, path: string, playheadTicks: number) {
@@ -1165,6 +1166,17 @@ function RenderPanel(props: Props) {
           {props.track && <span className="studio-drawer-track">{props.track.name}</span>}
         </div>
         <div className="studio-drawer-header-actions">
+          {props.onPopOutTab && (currentTab === 'system' || currentTab === 'jobs') && (
+            <button
+              type="button"
+              className="studio-drawer-popout"
+              aria-label={t('Pop out into standalone window')}
+              title={t('Pop out into standalone window')}
+              onClick={() => props.onPopOutTab!(currentTab === 'system' ? 'setup' : 'jobs')}
+            >
+              <ExternalLink size={13} aria-hidden="true" />
+            </button>
+          )}
           {props.onToggleDrawerPinned && (
             <button
               type="button"

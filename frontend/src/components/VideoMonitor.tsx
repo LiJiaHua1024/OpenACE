@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Clock, Plus, X } from 'lucide-react'
+import { Clock, ExternalLink, Plus, X } from 'lucide-react'
 import { tStatus, useI18n } from '../i18n'
 import type { Project, RenderJob } from '../types'
 import { tickDurationSeconds, ticksToSeconds } from '../tempo'
@@ -29,6 +29,8 @@ interface Props {
   jobs: RenderJob[]
   onJobCreated?(job: RenderJob): void
   onClose(): void
+  onPopOut?(): void
+  isSubWindow?: boolean
 }
 
 export default function VideoMonitor(props: Props) {
@@ -141,12 +143,25 @@ export default function VideoMonitor(props: Props) {
     ? t('Loop range · {seconds}s', { seconds: loopSeconds.toFixed(2) })
     : t('Full video · {seconds}s', { seconds: fullSeconds.toFixed(2) })
   return (
-    <div className="video-monitor-shell">
-      <div className="video-monitor">
+    <div className={`video-monitor-shell ${props.isSubWindow ? 'is-subwindow' : ''}`}>
+      <div className={`video-monitor ${props.isSubWindow ? 'is-subwindow' : ''}`}>
         <div className="video-monitor-title">
           <strong>{clip.label || t('Video monitor')}</strong>
           <span>{clip.width}×{clip.height} · {clip.audio_detached ? t('embedded audio detached') : clip.has_audio ? t('embedded audio') : t('no embedded audio')}</span>
-          <button aria-label={t('Close video monitor')} onClick={props.onClose}><X size={13} aria-hidden="true" /></button>
+          <div className="video-monitor-title-actions">
+            {props.onPopOut && !props.isSubWindow && (
+              <button
+                type="button"
+                className="v2-popout-btn"
+                title={t('Pop out Video Monitor window')}
+                aria-label={t('Pop out Video Monitor window')}
+                onClick={props.onPopOut}
+              >
+                <ExternalLink size={12} aria-hidden="true" />
+              </button>
+            )}
+            <button aria-label={t('Close video monitor')} onClick={props.onClose}><X size={13} aria-hidden="true" /></button>
+          </div>
         </div>
         {src ? <video ref={videoRef} src={src} playsInline preload="auto" controls={false} /> : <div className="inline-error">{t('Video media is outside the served uploads store')}</div>}
         {blocked && <button className="video-audio-unblock" onClick={() => videoRef.current?.play().then(() => setBlocked(false)).catch(() => setBlocked(true))}>{t('Enable video playback')}</button>}

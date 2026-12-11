@@ -575,4 +575,5 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   'Open Setup': '打开环境安装',
   'Pin drawer open when editing': '在画布编辑时固定右侧面板不自动收起',
   'Unpin drawer (auto-collapse when clicking canvas)': '取消固定（点击画布空白处自动收起面板）',
+  'Pop out into standalone window': '独立窗口打开',
 }

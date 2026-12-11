@@ -691,3 +691,13 @@ export interface BootstrapInstallState {
   restart_recommended: boolean
 }
 
+export type SubWindowKind = 'mixer' | 'video' | 'setup' | 'jobs'
+
+export interface DesktopCapabilities {
+  desktop_mode: boolean
+  backend: string
+  supports_subwindows: boolean
+  open_windows: SubWindowKind[]
+  available_kinds: SubWindowKind[]
+}
+

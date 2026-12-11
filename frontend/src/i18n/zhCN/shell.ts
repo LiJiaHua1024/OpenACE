@@ -366,4 +366,10 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Vocal track has no notes in any active clip — draw notes in the piano roll first.': '当前人声轨里还没有可演唱的音符 — 请先在下方钢琴卷帘里画出音符。',
   'Render job failed: {error}': '渲染任务失败：{error}',
   'Install or render completed; press Play to hear AI vocals.': '处理已完成，按空格或点击播放即可试听。',
+  'Pop out Video Monitor window': '独立窗口打开视频监视器',
+  'OpenACE Mixer': 'OpenACE 混音台',
+  'OpenACE Video Monitor': 'OpenACE 视频监视器',
+  'OpenACE AI Engine Setup': 'OpenACE AI 引擎安装与环境',
+  'OpenACE Render Jobs': 'OpenACE 渲染任务队列',
+  'No video clip in project yet — add a video file in the main window to preview it here.': '当前工程暂无视频片段 — 请先在主窗口添加视频文件后再在此预览。',
 }

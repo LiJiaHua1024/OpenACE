@@ -18,12 +18,13 @@ import TransportBar from './components/TransportBar'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
-import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, TimelineState, Track, VoiceProfile } from './types'
+import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, DesktopCapabilities, EffectInstance, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { tr, useI18n } from './i18n'
 import { videoTrack } from './video'
 import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
+import { createStudioSyncChannel, isDesktopWebView, openSubWindow, shouldSuppressDesktopShortcut, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -867,6 +868,9 @@ export default function App() {
   const [installState, setInstallState] = useState<BootstrapInstallState | null>(null)
   const [setupNudgeDismissed, setSetupNudgeDismissed] = useState(false)
   const [defaultVoices, setDefaultVoices] = useState<VoiceProfile[]>([])
+  const [desktopCapabilities, setDesktopCapabilities] = useState<DesktopCapabilities | null>(null)
+  const syncChannelRef = useRef<StudioSyncChannel | null>(null)
+  const lastTransportSyncAtRef = useRef(0)
   const [autoRenderPref, setAutoRenderPref] = useState<'auto' | 'on' | 'off'>(() => {
     const saved = window.localStorage.getItem('openace.autoRender')
     if (saved === '1') return 'on'
@@ -1109,6 +1113,7 @@ export default function App() {
         api.systemDiagnostics().then(diag => { if (!cancelled) setDiagnostics(diag) }).catch(() => {})
         api.systemInstallStatus().then(status => { if (!cancelled) setInstallState(status) }).catch(() => {})
         api.listVoices().then(voices => { if (!cancelled) setDefaultVoices(voices) }).catch(() => {})
+        api.desktopCapabilities().then(caps => { if (!cancelled) setDesktopCapabilities(caps) }).catch(() => {})
       } catch (e: any) {
         if (!cancelled) setError(e.message || String(e))
       }
@@ -1203,8 +1208,93 @@ export default function App() {
     source.addEventListener('voice_library', () => {
       api.listVoices().then(setDefaultVoices).catch(() => {})
     })
+    source.addEventListener('desktop_windows', event => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data)
+        if (Array.isArray(data.payload?.open_windows)) {
+          setDesktopCapabilities(curr => curr ? { ...curr, open_windows: data.payload.open_windows } : curr)
+        }
+      } catch {}
+    })
     return () => source.close()
   }, [setProjectRef, applyLoopFromProject])
+
+  useEffect(() => {
+    const channel = createStudioSyncChannel()
+    syncChannelRef.current = channel
+    const unsubscribe = channel.subscribe(message => {
+      if (message.type === 'selection' && message.selectedTrackId) {
+        const current = projectRef.current
+        if (current && message.projectId === current.id && current.tracks.some(track => track.id === message.selectedTrackId)) {
+          setSelectedTrackId(message.selectedTrackId)
+        }
+      }
+    })
+    return () => {
+      unsubscribe()
+      channel.close()
+      syncChannelRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isDesktopWebView() && !desktopCapabilities?.desktop_mode) return
+    const onContextMenu = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return
+      event.preventDefault()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (shouldSuppressDesktopShortcut(event)) event.preventDefault()
+    }
+    window.addEventListener('contextmenu', onContextMenu)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('contextmenu', onContextMenu)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [desktopCapabilities?.desktop_mode])
+
+  useEffect(() => {
+    if (!project?.title) return
+    updateNativeTitle(`OpenACE Studio — ${project.title}`, desktopCapabilities)
+  }, [project?.title, desktopCapabilities])
+
+  useEffect(() => {
+    if (!project?.id) return
+    syncChannelRef.current?.post({ type: 'project_switch', projectId: project.id })
+  }, [project?.id])
+
+  useEffect(() => {
+    if (!project?.id) return
+    syncChannelRef.current?.post({
+      type: 'selection',
+      projectId: project.id,
+      selectedTrackId,
+    })
+  }, [project?.id, selectedTrackId])
+
+  useEffect(() => {
+    if (!project?.id) return
+    const now = performance.now()
+    if (playing && now - lastTransportSyncAtRef.current < 65) return
+    lastTransportSyncAtRef.current = now
+    syncChannelRef.current?.post({
+      type: 'transport',
+      projectId: project.id,
+      playing,
+      playheadTicks,
+      loopRange: loopEnabled ? loopRange : null,
+    })
+  }, [project?.id, playing, playheadTicks, loopEnabled, loopRange])
+
+  const handlePopOutWindow = useCallback(async (kind: SubWindowKind) => {
+    const opened = await openSubWindow(kind, projectRef.current?.id, desktopCapabilities)
+    if (!opened) return
+    if (kind === 'mixer') setMixerOpen(false)
+    else if (kind === 'video') setVideoMonitorOpen(false)
+    else if (kind === 'setup' || kind === 'jobs') setStudioDrawerTab(null)
+  }, [desktopCapabilities])
 
   useEffect(() => {
     if (installState?.status !== 'running') return
@@ -3757,6 +3847,7 @@ export default function App() {
             inputMonitorActive={trackId => Boolean(inputMonitorStates[trackId]?.active)}
             inputMonitorError={trackId => inputMonitorStates[trackId]?.error || ''}
             onInputMonitorToggle={toggleInputMonitor}
+            onPopOut={() => void handlePopOutWindow('mixer')}
           />
         )}
         <main className={`center-workspace ${contextualClipEditorVisible ? '' : 'editor-collapsed'} ${audioEditorOpen ? 'audio-editor-open' : ''}`}>
@@ -4087,6 +4178,7 @@ export default function App() {
               onTriggerVocalRender={triggerVocalRender}
               drawerPinned={drawerPinned}
               onToggleDrawerPinned={toggleDrawerPinned}
+              onPopOutTab={tab => void handlePopOutWindow(tab)}
             />
           </div>
         )}
@@ -4104,7 +4196,8 @@ export default function App() {
               className="is-primary"
               onClick={() => {
                 setSetupNudgeDismissed(true)
-                setStudioDrawerTab('system')
+                if (desktopCapabilities?.supports_subwindows) void handlePopOutWindow('setup')
+                else setStudioDrawerTab('system')
               }}
             >
               {t('Install AI Vocal')}
@@ -4150,7 +4243,16 @@ export default function App() {
         </div>
       )}
       {videoMonitorOpen && project.video_track?.clip && (
-        <VideoMonitor project={project} playing={playing} playheadTicks={playheadTicks} loopRange={loopRange} jobs={jobs} onJobCreated={handleJobCreated} onClose={() => setVideoMonitorOpen(false)} />
+        <VideoMonitor
+          project={project}
+          playing={playing}
+          playheadTicks={playheadTicks}
+          loopRange={loopRange}
+          jobs={jobs}
+          onJobCreated={handleJobCreated}
+          onClose={() => setVideoMonitorOpen(false)}
+          onPopOut={() => void handlePopOutWindow('video')}
+        />
       )}
       {error && <div className="error-banner global" onClick={() => setError('')}>{error}</div>}
     </div>

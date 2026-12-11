@@ -3,6 +3,7 @@ param(
     [string]$BindHost = $(if ($env:OPENACE_HOST) { $env:OPENACE_HOST } else { "127.0.0.1" }),
     [int]$Port = $(if ($env:OPENACE_PORT) { [int]$env:OPENACE_PORT } else { 8787 }),
     [switch]$OpenBrowser,
+    [switch]$Web,
     [switch]$WithAudio,
     [switch]$WithGpu,
     [switch]$SkipBuild,
@@ -143,9 +144,27 @@ if (-not $Ffmpeg) {
     }
 }
 
-$ServerArgs = @("-m", "openace.server.app", "--host", $BindHost, "--port", "$Port")
-if ($OpenBrowser) {
-    $ServerArgs += "--open-browser"
+$UseWebMode = $Web -or $OpenBrowser -or ($env:OPENACE_WEB -eq "1")
+if ($UseWebMode) {
+    $ServerArgs = @("-m", "openace.server.app", "--host", $BindHost, "--port", "$Port")
+    if ($OpenBrowser) {
+        $ServerArgs += "--open-browser"
+    }
+    & $VenvPython @ServerArgs
+    exit $LASTEXITCODE
 }
-& $VenvPython @ServerArgs
+
+if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import webview")) {
+    Write-Host "[OpenACE] Installing desktop WebView shell (pywebview)..."
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $VenvPython -m pip install -e ".[desktop]" *> $null
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+}
+
+$DesktopArgs = @("-m", "openace.desktop", "--host", $BindHost, "--port", "$Port")
+& $VenvPython @DesktopArgs
 exit $LASTEXITCODE

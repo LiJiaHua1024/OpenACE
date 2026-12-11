@@ -3805,3 +3805,114 @@
 .oa-render-alert-close:hover {
   background: rgba(255, 255, 255, 0.1);
 }
+
+/* === Desktop WebView Sub-Windows & Pop-Out Controls === */
+.v2-popout-btn,
+.studio-drawer-popout {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--oa-text-secondary);
+  cursor: pointer;
+}
+
+.v2-popout-btn:hover,
+.studio-drawer-popout:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.video-monitor-title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.oa-subwindow-shell {
+  width: 100vw;
+  height: 100vh;
+  background: #111216;
+  color: #eef2fa;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.oa-subwindow-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0 12px 16px;
+}
+
+.oa-subwindow-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #111216;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin: 0 -12px 10px;
+  padding: 0 12px;
+}
+
+.oa-subwindow-topbar strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.oa-subwindow-mixer-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.oa-subwindow-mixer-wrap .mixer-panel.v2-mixer-panel.is-subwindow {
+  width: 100%;
+  max-width: none;
+  border-right: 0;
+  flex: 1 1 auto;
+  height: 100%;
+}
+
+.video-monitor-shell.is-subwindow {
+  position: static;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  padding: 0;
+}
+
+.video-monitor.is-subwindow {
+  position: static;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.oa-subwindow-empty {
+  flex: 1 1 auto;
+  padding: 0 12px 16px;
+  display: flex;
+  flex-direction: column;
+}

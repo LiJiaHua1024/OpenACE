@@ -1,0 +1,460 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
+import { api, renderFileUrl } from '../api'
+import { chordTrack } from '../chords'
+import {
+  closeSubWindow,
+  createStudioSyncChannel,
+  isDesktopWebView,
+  shouldSuppressDesktopShortcut,
+  type StudioSyncChannel,
+} from '../desktopBridge'
+import { tStatus, useI18n } from '../i18n'
+import type {
+  BootstrapInstallState,
+  EffectInstance,
+  Project,
+  RenderJob,
+  SubWindowKind,
+  Track,
+} from '../types'
+import { videoTrack } from '../video'
+import MixerPanel from './MixerPanel'
+import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
+import VideoMonitor from './VideoMonitor'
+
+interface Props {
+  kind: SubWindowKind
+  initialProjectId?: string | null
+}
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value))
+}
+
+const WINDOW_TITLE_KEYS: Record<SubWindowKind, string> = {
+  mixer: 'OpenACE Mixer',
+  video: 'OpenACE Video Monitor',
+  setup: 'OpenACE AI Engine Setup',
+  jobs: 'OpenACE Render Jobs',
+}
+
+export default function SubWindowApp(props: Props) {
+  const { locale, t } = useI18n()
+  const [project, setProject] = useState<Project | null>(null)
+  const [selectedTrackId, setSelectedTrackId] = useState<string | undefined>()
+  const [jobs, setJobs] = useState<RenderJob[]>([])
+  const [installState, setInstallState] = useState<BootstrapInstallState | null>(null)
+  const [error, setError] = useState('')
+  const [clockNow, setClockNow] = useState(() => Date.now())
+  const [transport, setTransport] = useState<{
+    playing: boolean
+    playheadTicks: number
+    loopRange: { start: number; end: number } | null
+  }>({ playing: false, playheadTicks: 0, loopRange: null })
+
+  const projectRef = useRef<Project | null>(null)
+  const saveTimerRef = useRef<number | null>(null)
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve())
+  const syncChannelRef = useRef<StudioSyncChannel | null>(null)
+
+  const setProjectRef = useCallback((next: Project | null) => {
+    projectRef.current = next
+    setProject(next)
+  }, [])
+
+  useEffect(() => {
+    document.title = t(WINDOW_TITLE_KEYS[props.kind])
+  }, [props.kind, t])
+
+  useEffect(() => {
+    if (!isDesktopWebView()) return
+    const onContextMenu = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return
+      event.preventDefault()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (shouldSuppressDesktopShortcut(event)) event.preventDefault()
+    }
+    window.addEventListener('contextmenu', onContextMenu)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('contextmenu', onContextMenu)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [])
+
+  const loadProjectById = useCallback(async (preferredId?: string | null) => {
+    const list = await api.listProjects()
+    const remembered = window.localStorage.getItem('openace_current_project_id')
+    const targetId =
+      (preferredId && list.some(item => item.id === preferredId) ? preferredId : null) ||
+      (remembered && list.some(item => item.id === remembered) ? remembered : null) ||
+      list[0]?.id
+    if (targetId) {
+      const loaded = await api.getProject(targetId)
+      setProjectRef(loaded)
+      setSelectedTrackId(current =>
+        current && loaded.tracks.some(track => track.id === current) ? current : loaded.tracks[0]?.id,
+      )
+      return
+    }
+    const created = await api.createProject('Untitled OpenACE Project')
+    setProjectRef(created)
+    setSelectedTrackId(created.tracks[0]?.id)
+  }, [setProjectRef])
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        await loadProjectById(props.initialProjectId)
+        const [initialJobs, initialInstall] = await Promise.all([
+          api.jobs().catch(() => [] as RenderJob[]),
+          api.systemInstallStatus().catch(() => null),
+        ])
+        if (!cancelled) {
+          setJobs(initialJobs)
+          setInstallState(initialInstall)
+        }
+      } catch (err: any) {
+        if (!cancelled) setError(err?.message || String(err))
+      }
+    })()
+    return () => { cancelled = true }
+  }, [props.initialProjectId, loadProjectById])
+
+  useEffect(() => {
+    const channel = createStudioSyncChannel()
+    syncChannelRef.current = channel
+    const unsubscribe = channel.subscribe(message => {
+      if (message.type === 'project_switch') {
+        if (projectRef.current?.id !== message.projectId) {
+          void loadProjectById(message.projectId)
+        }
+        return
+      }
+      if (message.type === 'selection') {
+        if (!projectRef.current || message.projectId === projectRef.current.id) {
+          setSelectedTrackId(message.selectedTrackId)
+        }
+        return
+      }
+      if (message.type === 'transport') {
+        if (!projectRef.current || message.projectId === projectRef.current.id) {
+          setTransport({
+            playing: message.playing,
+            playheadTicks: message.playheadTicks,
+            loopRange: message.loopRange,
+          })
+        }
+      }
+    })
+    return () => {
+      unsubscribe()
+      channel.close()
+      syncChannelRef.current = null
+    }
+  }, [loadProjectById])
+
+  useEffect(() => {
+    const source = new EventSource('/api/events')
+    source.addEventListener('project_updated', event => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data)
+        const incoming = data.payload?.project as Project | undefined
+        const current = projectRef.current
+        if (incoming && (!current || (incoming.id === current.id && incoming.updated_at > current.updated_at))) {
+          setProjectRef(incoming)
+        } else if (!incoming && data.payload?.project_id && current?.id === data.payload.project_id) {
+          void api.getProject(current.id).then(setProjectRef).catch(() => {})
+        }
+      } catch {}
+    })
+    source.addEventListener('render_job', event => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data)
+        const job = data.payload as RenderJob
+        setJobs(current => [job, ...current.filter(item => item.id !== job.id)])
+      } catch {}
+    })
+    source.addEventListener('system_install', event => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data)
+        if (data.payload) setInstallState(data.payload as BootstrapInstallState)
+      } catch {}
+    })
+    return () => source.close()
+  }, [setProjectRef])
+
+  useEffect(() => {
+    if (props.kind !== 'jobs') return
+    const timer = window.setInterval(() => {
+      api.jobs().then(setJobs).catch(() => {})
+    }, 1800)
+    return () => window.clearInterval(timer)
+  }, [props.kind])
+
+  useEffect(() => {
+    if (installState?.status !== 'running') return
+    const timer = window.setInterval(() => {
+      api.systemInstallStatus().then(setInstallState).catch(() => {})
+    }, 1200)
+    return () => window.clearInterval(timer)
+  }, [installState?.status])
+
+  const projectJobs = project ? jobs.filter(job => job.project_id === project.id).slice(0, 12) : []
+  const hasActiveJobs = projectJobs.some(job => job.status === 'queued' || job.status === 'running')
+
+  useEffect(() => {
+    if (!hasActiveJobs) return
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [hasActiveJobs])
+
+  const persistProject = useCallback((next: Project) => {
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null
+      const latest = projectRef.current
+      if (!latest || latest.id !== next.id) return
+      const runSave = saveChainRef.current.catch(() => {}).then(() => api.saveProject(latest))
+      saveChainRef.current = runSave.then(saved => {
+        if (projectRef.current && projectRef.current.id === saved.id && projectRef.current.updated_at <= saved.updated_at) {
+          setProjectRef(saved)
+        }
+      }, err => {
+        setError(err?.message || String(err))
+      })
+    }, 90)
+  }, [setProjectRef])
+
+  const mutateProject = useCallback((mutator: (next: Project) => void) => {
+    const current = projectRef.current
+    if (!current) return
+    const next = clone(current)
+    mutator(next)
+    next.updated_at = Date.now() / 1000
+    setProjectRef(next)
+    persistProject(next)
+  }, [setProjectRef, persistProject])
+
+  const selectTrack = useCallback((trackId: string) => {
+    setSelectedTrackId(trackId)
+    if (projectRef.current) {
+      syncChannelRef.current?.post({
+        type: 'selection',
+        projectId: projectRef.current.id,
+        selectedTrackId: trackId,
+      })
+    }
+  }, [])
+
+  const patchTrack = useCallback((trackId: string, patch: Partial<Track>) => {
+    mutateProject(next => {
+      const target = next.tracks.find(item => item.id === trackId)
+      if (target) Object.assign(target, patch)
+    })
+  }, [mutateProject])
+
+  const patchMasterVolume = useCallback((volume: number) => {
+    const clamped = Math.max(0, Math.min(2, volume))
+    mutateProject(next => {
+      next.metadata = { ...(next.metadata || {}), master_volume: Math.round(clamped * 10000) / 10000 }
+    })
+  }, [mutateProject])
+
+  const patchChordTrack = useCallback((patch: { mute?: boolean; volume?: number }) => {
+    mutateProject(next => {
+      const state = chordTrack(next)
+      if (patch.mute !== undefined) state.mute = patch.mute
+      if (patch.volume !== undefined) state.volume = Math.max(0, Math.min(2, patch.volume))
+    })
+  }, [mutateProject])
+
+  const patchVideoTrack = useCallback((patch: { mute?: boolean; solo?: boolean; volume?: number }) => {
+    mutateProject(next => {
+      const state = videoTrack(next)
+      if (patch.mute !== undefined) state.mute = patch.mute
+      if (patch.solo !== undefined) {
+        state.solo = patch.solo
+        if (patch.solo) for (const track of next.tracks) track.solo = false
+      }
+      if (patch.volume !== undefined) state.volume = Math.max(0, Math.min(2, patch.volume))
+    })
+  }, [mutateProject])
+
+  const patchMasterEffects = useCallback((effects: EffectInstance[]) => {
+    mutateProject(next => {
+      next.master_effects = effects
+    })
+  }, [mutateProject])
+
+  const patchRoomSize = useCallback((roomSize: 'studio_8' | 'choir_16' | 'church_30') => {
+    mutateProject(next => {
+      next.room_size = roomSize
+    })
+  }, [mutateProject])
+
+  const soloTrackAce = useCallback((trackId: string, additive = false) => {
+    mutateProject(next => {
+      const target = next.tracks.find(track => track.id === trackId)
+      if (!target) return
+      if (additive) {
+        target.solo = !target.solo
+        return
+      }
+      const exclusivelySoloed =
+        target.solo && !next.video_track?.solo && next.tracks.every(track => track.id === trackId || !track.solo)
+      for (const track of next.tracks) track.solo = track.id === trackId && !exclusivelySoloed
+      if (!additive && !exclusivelySoloed && next.video_track) next.video_track.solo = false
+    })
+  }, [mutateProject])
+
+  const handleStartInstall = useCallback(async ({ profile, useChinaMirror }: { profile: 'vocal' | 'full'; useChinaMirror: boolean }) => {
+    const next = await api.startSystemInstall({ profile, use_china_mirror: useChinaMirror, install_deps: true })
+    setInstallState(next)
+  }, [])
+
+  const handleCancelInstall = useCallback(async () => {
+    const next = await api.cancelSystemInstall()
+    setInstallState(next)
+  }, [])
+
+  const closeCurrentWindow = useCallback(() => {
+    void closeSubWindow(props.kind)
+  }, [props.kind])
+
+  function jobTiming(job: RenderJob) {
+    const end = job.finished_at || clockNow / 1000
+    const seconds = Math.max(0, end - job.created_at)
+    const formatted = seconds < 10 ? seconds.toFixed(1) : Math.round(seconds).toString()
+    if (job.status === 'queued') return t('{seconds}s elapsed', { seconds: formatted })
+    if (job.status === 'running') return t('{seconds}s elapsed', { seconds: formatted })
+    return t('{seconds}s total', { seconds: formatted })
+  }
+
+  return (
+    <div className={`oa-subwindow-shell oa-subwindow-${props.kind}`}>
+      {error && (
+        <div className="error-banner global" onClick={() => setError('')}>
+          {error}
+        </div>
+      )}
+
+      {props.kind === 'setup' && (
+        <div className="oa-subwindow-scroll">
+          <div className="oa-subwindow-topbar">
+            <strong>{t(WINDOW_TITLE_KEYS.setup)}</strong>
+            <button type="button" className="studio-drawer-close" aria-label={t('Close')} onClick={closeCurrentWindow}>
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+          <SystemDiagnosticsPanel
+            installState={installState}
+            onStartInstall={handleStartInstall}
+            onCancelInstall={handleCancelInstall}
+          />
+        </div>
+      )}
+
+      {props.kind === 'jobs' && (
+        <div className="oa-subwindow-scroll">
+          <div className="oa-subwindow-topbar">
+            <strong>{t(WINDOW_TITLE_KEYS.jobs)}</strong>
+            <button type="button" className="studio-drawer-close" aria-label={t('Close')} onClick={closeCurrentWindow}>
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+          <section id="inspector-jobs" className="side-section jobs-section">
+            <div className="panel-title">{t('Render jobs')}</div>
+            {projectJobs.length === 0 && <div className="empty-state">{t('No renders yet')}</div>}
+            {projectJobs.map(job => (
+              <div key={job.id} className={`job-card ${job.status}`}>
+                <div className="job-row">
+                  <strong>{t(job.mode)}{job.fixture ? ` · ${t('CI FIXTURE')}` : ''}</strong>
+                  <span>{tStatus(job.status, locale)} · {Math.round(job.progress * 100)}%</span>
+                </div>
+                <div className="progress"><div style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
+                <div className="job-message">{job.error || job.message}</div>
+                <div className="job-timing">{jobTiming(job)}</div>
+                {(job.status === 'queued' || job.status === 'running') && (
+                  <button
+                    type="button"
+                    className="job-cancel danger"
+                    onClick={() => void api.cancelJob(job.id).then(updated => setJobs(curr => [updated, ...curr.filter(j => j.id !== updated.id)])).catch(() => {})}
+                  >
+                    {job.status === 'queued' ? t('Cancel queued job') : t('Cancel running job')}
+                  </button>
+                )}
+                {job.output_path && renderFileUrl(job.output_path) && <audio controls src={renderFileUrl(job.output_path)!} />}
+              </div>
+            ))}
+          </section>
+          {projectJobs.find(job => job.diagnostic_path)?.diagnostic_path && (
+            <section className="side-section">
+              <div className="panel-title">{t('Acoustic X-ray')}</div>
+              <img
+                className="diagnostic-image"
+                src={renderFileUrl(projectJobs.find(job => job.diagnostic_path)!.diagnostic_path)!}
+                alt={t('diagnostic')}
+              />
+            </section>
+          )}
+        </div>
+      )}
+
+      {props.kind === 'mixer' && project && (
+        <div className="oa-subwindow-mixer-wrap">
+          <MixerPanel
+            isSubWindow
+            project={project}
+            selectedTrackId={selectedTrackId}
+            onSelect={selectTrack}
+            onPatchTrack={patchTrack}
+            onMasterVolume={patchMasterVolume}
+            onChordTrackPatch={patchChordTrack}
+            onVideoTrackPatch={patchVideoTrack}
+            onMasterEffects={patchMasterEffects}
+            onRoomSizeChange={patchRoomSize}
+            onSoloTrack={soloTrackAce}
+          />
+        </div>
+      )}
+
+      {props.kind === 'video' && project && (
+        project.video_track?.clip ? (
+          <VideoMonitor
+            isSubWindow
+            project={project}
+            playing={transport.playing}
+            playheadTicks={transport.playheadTicks}
+            loopRange={transport.loopRange}
+            jobs={jobs}
+            onJobCreated={job => setJobs(curr => [job, ...curr.filter(item => item.id !== job.id)])}
+            onClose={closeCurrentWindow}
+          />
+        ) : (
+          <div className="oa-subwindow-empty">
+            <div className="oa-subwindow-topbar">
+              <strong>{t(WINDOW_TITLE_KEYS.video)}</strong>
+              <button type="button" className="studio-drawer-close" aria-label={t('Close')} onClick={closeCurrentWindow}>
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="empty-state">
+              {t('No video clip in project yet — add a video file in the main window to preview it here.')}
+            </div>
+          </div>
+        )
+      )}
+
+      {(props.kind === 'mixer' || props.kind === 'video') && !project && (
+        <div className="oa-subwindow-empty">
+          <div className="empty-state">{t('Loading OpenACE Studio…')}</div>
+        </div>
+      )}
+    </div>
+  )
+}

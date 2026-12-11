@@ -67,7 +67,26 @@ if errorlevel 1 (
   echo [OpenACE]   winget install Gyan.FFmpeg
 )
 
-".venv\Scripts\python.exe" -m openace.server.app %*
+set "OPENACE_WEB_MODE=0"
+if "%OPENACE_WEB%"=="1" set "OPENACE_WEB_MODE=1"
+for %%A in (%*) do (
+  if /I "%%~A"=="--web" set "OPENACE_WEB_MODE=1"
+  if /I "%%~A"=="--open-browser" set "OPENACE_WEB_MODE=1"
+)
+
+if "%OPENACE_WEB_MODE%"=="1" (
+  ".venv\Scripts\python.exe" -m openace.server.app %*
+  if errorlevel 1 goto :fail
+  exit /b 0
+)
+
+".venv\Scripts\python.exe" -c "import webview" >nul 2>&1
+if errorlevel 1 (
+  echo [OpenACE] Installing desktop WebView shell ^(pywebview^)...
+  ".venv\Scripts\python.exe" -m pip install -e ".[desktop]" >nul 2>&1
+)
+
+".venv\Scripts\python.exe" -m openace.desktop %*
 if errorlevel 1 goto :fail
 exit /b 0
 

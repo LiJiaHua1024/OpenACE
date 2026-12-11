@@ -250,6 +250,12 @@ instrument_library = InstrumentLibrary(INSTRUMENTS)
 template_library = LocalTemplateLibrary(TEMPLATES, TEMPLATE_INSTANCES)
 sample_library = LocalSampleLibrary(SAMPLES)
 bootstrap_manager = BootstrapInstallManager(ROOT, event_bus)
+_desktop_window_manager: Any = None
+
+
+def set_desktop_window_manager(manager: Any | None) -> None:
+    global _desktop_window_manager
+    _desktop_window_manager = manager
 
 app = FastAPI(title="OpenACE", version=__version__)
 app.add_middleware(
@@ -278,6 +284,19 @@ class SystemInstallStartRequest(BaseModel):
     install_deps: bool = True
     hf_endpoint: str = ""
     pypi_mirror: str = ""
+
+
+class DesktopWindowOpenRequest(BaseModel):
+    kind: str
+    project_id: str | None = None
+
+
+class DesktopWindowCloseRequest(BaseModel):
+    kind: str
+
+
+class DesktopTitleRequest(BaseModel):
+    title: str
 
 
 class CreateProjectRequest(BaseModel):
@@ -769,6 +788,43 @@ def system_install_start(request: SystemInstallStartRequest) -> dict[str, Any]:
 @app.post("/api/system/install/cancel")
 def system_install_cancel() -> dict[str, Any]:
     return bootstrap_manager.cancel()
+
+
+@app.get("/api/desktop/capabilities")
+def desktop_capabilities() -> dict[str, Any]:
+    if _desktop_window_manager is not None:
+        return _desktop_window_manager.capabilities()
+    return {
+        "desktop_mode": False,
+        "backend": "browser",
+        "supports_subwindows": False,
+        "open_windows": [],
+        "available_kinds": ["mixer", "video", "setup", "jobs"],
+    }
+
+
+@app.post("/api/desktop/windows/open")
+def desktop_open_window(request: DesktopWindowOpenRequest) -> dict[str, Any]:
+    if _desktop_window_manager is None:
+        raise HTTPException(503, "desktop WebView mode is not active")
+    try:
+        return _desktop_window_manager.open_window(request.kind, project_id=request.project_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/desktop/windows/close")
+def desktop_close_window(request: DesktopWindowCloseRequest) -> dict[str, Any]:
+    if _desktop_window_manager is None:
+        raise HTTPException(503, "desktop WebView mode is not active")
+    return _desktop_window_manager.close_window(request.kind)
+
+
+@app.post("/api/desktop/title")
+def desktop_set_title(request: DesktopTitleRequest) -> dict[str, Any]:
+    if _desktop_window_manager is None:
+        raise HTTPException(503, "desktop WebView mode is not active")
+    return _desktop_window_manager.set_title(request.title)
 
 
 @app.get("/api/events")

@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Headphones, Heart, Power, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Headphones, Heart, Power, X } from 'lucide-react'
 import type { EffectInstance, FxChainPreset, FxLibraryState, LoudnessReading, Project, Track } from '../types'
 import { projectMasterVolume } from '../types'
 import LevelMeter from './LevelMeter'
@@ -35,6 +35,8 @@ interface Props {
   inputMonitorActive?(trackId: string): boolean
   inputMonitorError?(trackId: string): string
   onInputMonitorToggle?(trackId: string): void
+  onPopOut?(): void
+  isSubWindow?: boolean
 }
 
 function defaultEq3(): EffectInstance {
@@ -1519,7 +1521,7 @@ export default function MixerPanel(props: Props) {
   ) : null
 
   return (
-    <aside className="mixer-panel v2-mixer-panel" aria-label={t('Mixer')}>
+    <aside className={`mixer-panel v2-mixer-panel ${props.isSubWindow ? 'is-subwindow' : ''}`} aria-label={t('Mixer')}>
       <div ref={mixerHeadRef} className="panel-title-row v2-mixer-head">
         <div className="panel-title">{t('Mixer')}</div>
         <div className="v2-mixer-head-actions">
@@ -1529,7 +1531,18 @@ export default function MixerPanel(props: Props) {
           {props.getLoudness && props.onResetLoudness && (
             <button type="button" className={loudnessOpen ? 'toggle active loudness-toggle' : 'toggle loudness-toggle'} title={t('Show/hide Master LUFS loudness monitor')} onClick={() => setLoudnessOpen(open => !open)}>LUFS</button>
           )}
-          <span className="mixer-shortcut-hint">M</span>
+          {props.onPopOut && !props.isSubWindow && (
+            <button
+              type="button"
+              className="v2-popout-btn"
+              title={t('Pop out Mixer window')}
+              aria-label={t('Pop out Mixer window')}
+              onClick={props.onPopOut}
+            >
+              <ExternalLink size={12} aria-hidden="true" />
+            </button>
+          )}
+          {!props.isSubWindow && <span className="mixer-shortcut-hint">M</span>}
         </div>
       </div>
       <div ref={mixerHeadroomRef} className="mixer-headroom" style={{ marginTop: mixerHeadSpacer || undefined }}>
